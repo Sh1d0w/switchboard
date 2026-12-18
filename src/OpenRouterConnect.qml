@@ -56,9 +56,9 @@ ColumnLayout {
             if (id && (!r.models || r.models.length === 0)) orc.chooseModels(id)
         }
         if (provider)
-            backend.request("PATCH", "/providers/" + provider.id, { api_key: key }, done)
+            backend.requestConfirmed("PATCH", "/providers/" + provider.id, { api_key: key }, qsTr("Connect OpenRouter"), done)
         else
-            backend.request("POST", "/providers", { name: freeName("OpenRouter"), kind: "openrouter", api_key: key }, done)
+            backend.requestConfirmed("POST", "/providers", { name: freeName("OpenRouter"), kind: "openrouter", api_key: key }, qsTr("Connect OpenRouter"), done)
     }
     // provider names are unique: a new account takes "OpenRouter", else "OpenRouter 2", …
     function freeName(base) {

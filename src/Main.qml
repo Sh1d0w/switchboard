@@ -20,18 +20,21 @@ ApplicationWindow {
     Material.roundedScale: theme.radius
 
     readonly property bool artifactOpen: backend.artifact.id !== undefined
-    // Android devices' live screens, each in its own window (one per chat; Watch again raises it)
+    // Live screens (an Android device's, a browser's page), each in its own window: one per chat
+    // and kind (a chat can have both); Watch again raises it
     property var deviceWindows: ({})
     Component { id: deviceViewerComponent; DeviceViewer {} }
     // (the app's window closing takes them along: a viewer alone would keep the app open with no way back)
     onClosing: { for (const w of Object.values(deviceWindows)) w.close() }
-    function watchDevice(tid) {
-        let w = deviceWindows[tid]
+    function watchDevice(tid) { watchScreen(tid, "android") }
+    function watchScreen(tid, kind) {
+        const key = kind + "/" + tid
+        let w = deviceWindows[key]
         if (!w) {
-            w = deviceViewerComponent.createObject(null, { threadId: tid })
+            w = deviceViewerComponent.createObject(null, { threadId: tid, kind: kind })
             if (!w) return
-            const all = Object.assign({}, deviceWindows); all[tid] = w; deviceWindows = all
-            w.closing.connect(() => { const left = Object.assign({}, win.deviceWindows); delete left[tid]; win.deviceWindows = left; w.destroy() })
+            const all = Object.assign({}, deviceWindows); all[key] = w; deviceWindows = all
+            w.closing.connect(() => { const left = Object.assign({}, win.deviceWindows); delete left[key]; win.deviceWindows = left; w.destroy() })
             w.openChat.connect((id) => { backend.selectThread(id); win.raise(); win.requestActivate() })
         }
         w.show()
@@ -39,16 +42,22 @@ ApplicationWindow {
         w.raise()
         w.requestActivate()
     }
-    // The Dashboard page: an overview across projects, standing in place of the chat while it
-    // shows (the sidebar entry or Ctrl+Shift+H). The app opens on it; picking a chat, or
-    // switching projects, leaves it (it is a view over the work, not a chat of its own), but
-    // the chat the app opens by itself at start doesn't (backend.autoSelecting).
-    property bool dashboardOpen: true
+    // What stands beside the sidebar: "chat" (the open chat), "dashboard" (an overview across
+    // projects: its sidebar entry or Ctrl+Shift+H) or "operator" (the server's assistant: its
+    // entry or Ctrl+Shift+O, while the server has it). The app opens on the Dashboard. A page is
+    // a view over the work, not a chat: picking a chat, or switching projects, goes back
+    // to the chat, but the chat the app opens by itself at start doesn't (backend.autoSelecting).
+    property string view: "dashboard"
     property string shownProject: "" // the project last shown, to tell a switch from a refresh
-    function toggleDashboard() { dashboardOpen = !dashboardOpen }
-    // (the page takes the focus while it shows; hand it back when it closes, or the keyboard
+    function toggleView(page) { view = view === page ? "chat" : page }
+    // (a page takes the focus while it shows; hand it back when it closes, or the keyboard
     //  lands on a hidden item and typing goes nowhere until the chat is clicked)
-    onDashboardOpenChanged: if (!dashboardOpen) Qt.callLater(() => { if (chat.visible) chat.composer.forceActiveFocus() })
+    onViewChanged: {
+        if (view === "chat")
+            Qt.callLater(() => { if (chat.visible) chat.composer.forceActiveFocus() })
+        else if (view === "operator")
+            Qt.callLater(() => { if (operatorPage.visible && !win.popupOpen) operatorPage.composer.forceActiveFocus() })
+    }
     // The dock's views open large over the window (no side panel): Changes, Pull requests,
     // Artifacts (list and the one picked), Memory, Skills. An artifact is open only while the
     // Artifacts view shows it.
@@ -76,7 +85,7 @@ ApplicationWindow {
     // when there is room or a chat without the panel opens; its button and Ctrl+Shift+B then
     // show it over the chat (sidebarPeek). Under 744 px (a tiling window manager ignores
     // minimumWidth) the panel goes.
-    readonly property bool panelShown: lean && !dashboardOpen && backend.threadId !== "" && width >= 744
+    readonly property bool panelShown: lean && view === "chat" && backend.threadId !== "" && width >= 744
     readonly property int chatFloor: 636
     readonly property bool sidebarYields: panelShown && sidebarOpen && width - sidebarWidth - 264 < chatFloor
     readonly property bool sidebarDrawn: sidebarOpen && !sidebarYields
@@ -91,6 +100,9 @@ ApplicationWindow {
     // follows as the skill's words (a skill already there gives way). toMain: in the project's
     // chat, opened first if another (or none) is open.
     property string pendingCompose: ""
+    // a deep link's text, for the chat being opened (onDraftRequested): {thread, text}, null none.
+    // It goes into that chat's composer alone: another chat opening first drops it.
+    property var pendingDraft: null
     function compose(text, toMain) {
         if (toMain && (backend.threadId === "" || (backend.thread.parent_id || "") !== "")) {
             pendingCompose = text
@@ -98,7 +110,7 @@ ApplicationWindow {
             return
         }
         if (backend.threadId === "" || chat.sendQueued) return
-        dashboardOpen = false // (the text goes to the chat's composer: the chat must show)
+        view = "chat" // (the text goes to the chat's composer: the chat must show)
         const draft = chat.composer.text.replace(/^\s*\/[a-z0-9-]*\s*/, "")
         chat.composer.text = text + draft
         chat.composer.cursorPosition = chat.composer.length
@@ -107,7 +119,7 @@ ApplicationWindow {
     // a dock view (its pill, its shortcut): opened large, or closed when it shows. The
     // coordinator has no Changes: its shortcut says why instead.
     function inspect(tab) {
-        if (win.dashboardOpen || backend.threadId === "") return // (the views belong to the chat that shows)
+        if (win.view !== "chat" || backend.threadId === "") return // (the views belong to the chat that shows)
         if (tab === "changes" && win.lean) {
             // (the toast speaks of the chat: not over the Dashboard or a dialog, where the
             //  shortcut does nothing else either)
@@ -119,8 +131,7 @@ ApplicationWindow {
         const v = views[tab]
         if (!v) return
         // another dialog (or one over a view) has the window: nothing changes under it
-        if (picker.opened || settings.opened || projectDlg.opened || inbox.opened || artifactsBrowser.opened || automations.opened
-                || videoViewer.opened || memoryViewer.opened || skillsEditor.viewingFile || dashboardPage.scopePopup.visible)
+        if (win.dialogs.some(d => d.opened) || skillsEditor.viewingFile || win.pageMenuOpen)
             return
         const cur = views[win.openView]
         if (cur && (artifactViewer.busy && cur === artifactViewer || skillsDialog.holdOpen && skillsDialog.visible)) {
@@ -238,7 +249,8 @@ ApplicationWindow {
     Shortcut { sequence: Ui.keys.pickModel; context: Qt.ApplicationShortcut; enabled: !win.blocked && (backend.threadId !== "" && !(backend.thread.consult || "")); onActivated: picker.open() } // (a consult agent keeps its model)
     Shortcut { sequence: "Ctrl+N"; context: Qt.ApplicationShortcut; enabled: !win.blocked && (!automations.opened && !projectDlg.opened); onActivated: projectDlg.openFor(false) }
     Shortcut { sequence: "Ctrl+Shift+T"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: automations.opened ? automations.pressEscape() : automations.open() }
-    Shortcut { sequence: "Ctrl+Shift+H"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: win.toggleDashboard() }
+    Shortcut { sequence: "Ctrl+Shift+H"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: win.toggleView("dashboard") }
+    Shortcut { sequence: "Ctrl+Shift+O"; context: Qt.ApplicationShortcut; enabled: !win.blocked && backend.operatorSupported; onActivated: win.toggleView("operator") }
     Shortcut { sequence: "Ctrl+Shift+S"; context: Qt.ApplicationShortcut; onActivated: settings.openTab(0) }
     Shortcut { sequence: Ui.keys.stop; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: backend.stop(false) }
     Shortcut { sequence: Ui.keys.stopTree; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: backend.stop(true) }
@@ -247,7 +259,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Shift+B"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: win.toggleSidebar() }
     // the Overview panel's first row; again, the composer (off under a popup and without the panel)
     Shortcut {
-        sequence: "Ctrl+Shift+O"
+        sequence: "Ctrl+Shift+L"
         context: Qt.ApplicationShortcut
         enabled: !win.blocked && win.panelShown && !win.popupShown
         onActivated: overview.activeFocus ? chat.composer.forceActiveFocus() : overview.focusFirst()
@@ -260,22 +272,27 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Shift+F"; context: Qt.ApplicationShortcut; enabled: !win.blocked && (backend.projectId !== ""); onActivated: artifactsBrowser.opened ? artifactsBrowser.close() : artifactsBrowser.open() }
     Shortcut { sequence: "Ctrl+Up"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: win.cycleThread(-1) }
     Shortcut { sequence: "Ctrl+Down"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: win.cycleThread(1) }
-    // the server and this app can't work together (VersionBlock covers the window): the
-    // shortcuts to what's under it are off (quitting and Settings stay)
-    readonly property bool blocked: versionBlock.visible
+    // the server and this app can't work together (VersionBlock covers the window), or this
+    // device isn't paired yet (the gate covers it): the shortcuts to what's under are off
+    // (quitting and Settings stay)
+    readonly property bool blocked: versionBlock.visible || securityGate.visible
     // a dialog with its own Ctrl+S is open: the editors behind it leave the key alone
     readonly property bool saveKeyTaken: automations.opened || projectDlg.opened || memoryViewer.opened
-    readonly property bool popupOpen: picker.opened || settings.opened || projectDlg.opened || inbox.opened || artifactsBrowser.opened || automations.opened || artifactViewer.opened || memoryViewer.opened || changesViewer.opened
-                                      || videoViewer.opened || pullsDialog.opened || memoryDialog.opened || skillsDialog.opened || dashboardPage.scopePopup.visible
+    // The window's popups, in one place: the dialogs over it, and the dock's views (opened
+    // large over it, one at a time). A page's own menu (the Dashboard's scope, Operator's
+    // pickers) takes Esc for itself but leaves the window usable.
+    readonly property var dialogs: [picker, settings, projectDlg, inbox, artifactsBrowser, automations, videoViewer, memoryViewer]
+    readonly property var popups: dialogs.concat([artifactViewer, changesViewer, pullsDialog, memoryDialog, skillsDialog])
+    readonly property bool pageMenuOpen: dashboardPage.scopePopup.visible || operatorPage.menuOpen
+    readonly property bool popupOpen: popups.some(p => p.opened) || pageMenuOpen || confirmDialog.opened
     // (also while one animates in or out)
-    readonly property bool popupShown: picker.visible || settings.visible || projectDlg.visible || inbox.visible || artifactsBrowser.visible || automations.visible || artifactViewer.visible || memoryViewer.visible || changesViewer.visible
-                                       || videoViewer.visible || pullsDialog.visible || memoryDialog.visible || skillsDialog.visible
+    readonly property bool popupShown: popups.some(p => p.visible)
     Shortcut {
         sequence: "Esc"
         context: Qt.ApplicationShortcut
         // (not while the picture's save dialog is up: Esc is that dialog's, the viewer under it stays)
-        enabled: !win.blocked && !win.popupOpen && !chat.skillListOpen && !imageSaver.visible && (help.visible || lightbox.visible || docViewer.shown || win.artifactOpen || win.dashboardOpen || win.sidebarPeek)
-        onActivated: help.visible ? help.toggle() : lightbox.visible ? lightbox.hide() : docViewer.shown ? docViewer.back() : win.sidebarPeek ? win.sidebarPeek = false : win.artifactOpen ? backend.closeArtifact() : win.dashboardOpen = false
+        enabled: !win.blocked && !win.popupOpen && !chat.skillListOpen && !imageSaver.visible && (help.visible || lightbox.visible || docViewer.shown || win.artifactOpen || win.view !== "chat" || win.sidebarPeek)
+        onActivated: help.visible ? help.toggle() : lightbox.visible ? lightbox.hide() : docViewer.shown ? docViewer.back() : win.sidebarPeek ? win.sidebarPeek = false : win.artifactOpen ? backend.closeArtifact() : win.view = "chat"
     }
 
     Connections {
@@ -283,11 +300,15 @@ ApplicationWindow {
         function onToast(message) { toast.show(message) }
         function onMessageFailed(text, error) { toast.show(qsTr("Not sent: %1").arg(error)) }
         function onThreadSelected() {
-            if (backend.autoSelecting && win.pendingCompose === "")
+            // (a draft waits for its own chat alone: any other chat opening drops it)
+            const draft = win.pendingDraft && win.pendingDraft.thread === backend.threadId ? win.pendingDraft : null
+            win.pendingDraft = null
+            if (backend.autoSelecting && win.pendingCompose === "" && !draft)
                 return // the app opened it by itself: what shows stays
-            win.dashboardOpen = false // (a chat was picked, or a compose opened one: show it)
+            win.view = "chat" // (a chat was picked, or a compose opened one: show it)
             win.sidebarPeek = false // (picked from the sidebar shown over the chat: it goes)
-            if (win.pendingCompose !== "") { const t = win.pendingCompose; win.pendingCompose = ""; Qt.callLater(() => win.compose(t)) }
+            if (draft) Qt.callLater(() => { if (backend.threadId === draft.thread) chat.putDraft(draft.text) })
+            else if (win.pendingCompose !== "") { const t = win.pendingCompose; win.pendingCompose = ""; Qt.callLater(() => win.compose(t)) }
             else if (!win.popupOpen) Qt.callLater(() => chat.composer.forceActiveFocus())
         }
         function onProjectChanged() { // a different project: back to its chat (not its data refreshing)
@@ -295,9 +316,9 @@ ApplicationWindow {
                 return
             win.shownProject = backend.projectId
             if (!backend.autoSelecting)
-                win.dashboardOpen = false
+                win.view = "chat"
         }
-        function onThreadRequested() { if (!backend.autoSelecting) win.dashboardOpen = false } // the open chat asked for again: show it
+        function onThreadRequested() { if (!backend.autoSelecting) win.view = "chat" } // the open chat asked for again: show it
     }
 
     // Right-to-left languages mirror the window; the Translator sets the
@@ -309,6 +330,9 @@ ApplicationWindow {
 
         RowLayout {
             anchors.fill: parent
+            // (the grace banner is a strip across the top: while it shows, the content sits
+            // under it rather than under the banner, so the page's own header stays readable)
+            anchors.topMargin: graceBanner.visible ? graceBanner.height + 16 : 0
             // A tap in a popup also reaches the tap handlers of whatever lies under it (Qt gives
             // pointer handlers under an accepted press a passive grab, and empty popup areas
             // accept nothing): nothing here acts while a popup shows.
@@ -336,8 +360,9 @@ ApplicationWindow {
                     onOpenBackups: settings.openTab(6)
                     onOpenInbox: inbox.open()
                     onOpenAutomations: automations.open()
-                    onOpenDashboard: { win.sidebarPeek = false; win.toggleDashboard() }
-                    dashboardOpen: win.dashboardOpen
+                    onOpenDashboard: { win.sidebarPeek = false; win.toggleView("dashboard") }
+                    onOpenOperator: { win.sidebarPeek = false; win.toggleView("operator") }
+                    view: win.view
                     onHide: win.toggleSidebar()
                 }
             }
@@ -345,7 +370,7 @@ ApplicationWindow {
                 id: chat
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                visible: !win.dashboardOpen // the Dashboard stands in its place while it shows
+                visible: win.view === "chat" // a page stands in its place while it shows
                 onPickModel: picker.open()
                 onOpenImage: (items, index) => lightbox.show(items, index)
                 onOpenDocument: (doc) => docViewer.show(doc)
@@ -360,10 +385,18 @@ ApplicationWindow {
                 id: dashboardPage
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                visible: win.dashboardOpen
+                visible: win.view === "dashboard"
                 onOpenInbox: inbox.open()
-                onOpenChat: (threadId) => { win.dashboardOpen = false; backend.selectThread(threadId) }
+                onOpenChat: (threadId) => { win.view = "chat"; backend.selectThread(threadId) }
                 onOpenAutomations: automations.open()
+            }
+            OperatorPage {
+                id: operatorPage
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                visible: win.view === "operator"
+                onOpenSettings: settings.openTab(11)
+                onOpenThread: (threadId) => { win.view = "chat"; backend.selectThread(threadId) }
             }
             OverviewPanel {
                 id: overview
@@ -446,6 +479,18 @@ ApplicationWindow {
         }
 
         Toast { id: toast; objectName: "toast"; z: 250 } // (over the viewer: a download from it says so)
+
+        // the grace period's banner (an upgraded server serves unpaired devices for 14 days):
+        // how long is left, what it has served, and the way out
+        GraceBanner {
+            id: graceBanner
+            objectName: "graceBanner"
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.margins: 8
+            z: 400
+        }
         DocumentViewer { id: docViewer }
         Lightbox { id: lightbox; objectName: "lightbox"; onSaveImage: (item) => imageSaver.save(item, lightbox) }
         ImageSaver {
@@ -463,7 +508,23 @@ ApplicationWindow {
     Connections { // an inbox item's "Sign in", a project's Open Settings: Settings → Connections → Connected tools
         target: backend
         function onSettingsRequested(tab) { if (tab === 1) settings.openPart(1, "tools"); else settings.openTab(tab) }
+        // (Operator gone from the server, /whoami says: its page goes with it)
+        function onServerChanged() { if (win.view === "operator" && !backend.operatorSupported) win.view = "chat" }
+        function onOperatorRequested() { win.view = "operator" } // (a conversation was made for a chat: it shows)
+        // a deep link's draft: that chat, the text in its composer (never sent from here)
+        function onDraftRequested(threadId, text) {
+            if (backend.threadId === threadId) {
+                win.view = "chat"
+                chat.putDraft(text)
+                return
+            }
+            win.pendingDraft = { thread: threadId, text: text }
+            backend.selectThread(threadId)
+            if (backend.threadId !== threadId) // (it didn't open: the text goes nowhere else)
+                win.pendingDraft = null
+        }
         function onDeviceWatchRequested(tid) { win.watchDevice(tid) }
+        function onBrowserWatchRequested(tid) { win.watchScreen(tid, "browser") }
         function onMachineRequested(id, tab) { // a resource notice's Open: that machine's sheet, over Settings → Machines
             inbox.close()
             settings.openMachine(id, tab)
@@ -545,6 +606,14 @@ ApplicationWindow {
 
     // The server and this app can't work together (versions.md): which to update
     VersionBlock { id: versionBlock; anchors.fill: parent; z: 900; onOpenServerSettings: settings.openTab(3) }
+
+    // Device auth: the pairing gate stands in for the app until this device is paired with the
+    // server (claim with the bootstrap secret, or a code from an Owner device)
+    SecurityGate { id: securityGate; anchors.fill: parent; z: 950 }
+
+    // A high-risk change waiting for its confirmation (the bootstrap secret, or a card another
+    // Owner device answers): the request behind it waits in the Backend
+    ConfirmDialog { id: confirmDialog; objectName: "confirmDialog"; z: 1100 }
 
     // First launch: choose where the control plane runs; nothing else until that's done.
     Welcome {

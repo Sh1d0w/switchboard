@@ -3,9 +3,10 @@ import QtQuick.Controls
 
 // Full-window picture viewer, on a message's pictures: prev/next (buttons, Left/Right), "2 / 5",
 // the picture's name and caption under it; zoom with the wheel or a pinch, double-click for
-// 2.5x and back, drag to pan when zoomed. Only a click on the dark background (or Esc, in
-// Main, or the x) closes it: clicks on the picture and the bars don't. Download (beside the x)
-// saves a picture that is on the server as its original file (saveImage: Main's ImageSaver).
+// 2.5x and back, drag to pan when zoomed; a tap on the picture folds the bars away and back.
+// Only a click on the dark background (or Esc, in Main, or the x) closes it: clicks on the
+// picture and the bars don't. Download (beside the x) saves a picture that is on the server as
+// its original file (saveImage: Main's ImageSaver).
 // items: [{sha, name, caption, mime} or {url, name}] (a url when it isn't on the server yet)
 //
 // A chat's video enlarged (VideoPlayer's Enlarge) shows here too, as a player filling the view
@@ -18,6 +19,7 @@ Rectangle {
     property var items: []
     property int index: 0
     property bool shown: false
+    property bool barsVisible: true // (a tap on the picture folds the bars away, and back)
     readonly property int count: items ? items.length : 0
     readonly property var current: count > 0 ? items[Math.max(0, Math.min(index, count - 1))] : ({})
     readonly property bool isVideo: Ui.isVideo(current.mime || "")
@@ -36,12 +38,14 @@ Rectangle {
         items = list || []
         index = Math.max(0, Math.min(at || 0, count - 1))
         resetZoom()
+        barsVisible = true
         if (!shown) returnFocus = box.Window.activeFocusItem
         shown = true
         box.forceActiveFocus()
     }
     function hide() {
         if (!shown) return
+        foldTimer.stop()
         if (wasVisibility >= 0) // (the viewer made it fullscreen: a window that was so before stays so)
             setFullscreen(false)
         wasVisibility = -1
@@ -95,6 +99,8 @@ Rectangle {
         return pic.status === Image.Ready && q.x >= x0 && q.x <= x0 + pic.paintedWidth && q.y >= y0 && q.y <= y0 + pic.paintedHeight
     }
     function onBar(p) {
+        if (!barsVisible) // (folded: the strip is backdrop or picture again, not a control)
+            return false
         return p.y < topBar.y + topBar.height || p.y > bottomBar.y || (prevBtn.visible && prevBtn.contains(prevBtn.mapFromItem(box, p.x, p.y)))
                || (nextBtn.visible && nextBtn.contains(nextBtn.mapFromItem(box, p.x, p.y)))
     }
@@ -176,16 +182,30 @@ Rectangle {
         }
     }
 
-    TapHandler { // the background closes it; a double-click on the picture zooms in and back
+    TapHandler { // the background closes it; a double-click on the picture zooms; a lone tap folds the bars
         // (it takes the press, so nothing under the viewer gets it too: a tap on the video
         // started the chat's player under it as well; the player's own tap still sees it)
         gesturePolicy: TapHandler.ReleaseWithinBounds
-        onTapped: (point) => { if (!box.onPicture(point.position) && !box.onBar(point.position)) box.hide() }
+        onTapped: (point) => {
+            const onPic = box.onPicture(point.position)
+            const onBarHit = box.onBar(point.position)
+            if (onPic && !onBarHit && !box.isVideo)
+                foldTimer.restart() // (a lone tap toggles the bars once the double-tap window has passed)
+            else if (!onPic && !onBarHit)
+                box.hide()
+        }
         onDoubleTapped: (point) => {
+            foldTimer.stop() // (a double tap is the zoom's, not the fold's)
             if (box.isVideo || !box.onPicture(point.position)) return
             if (box.zoom > 1) box.resetZoom()
             else box.zoomAt(2.5, view.mapFromItem(box, point.position.x, point.position.y))
         }
+    }
+    Timer { // the double-tap window: the fold waits it out so a double tap only zooms (as Android's does)
+        id: foldTimer
+        interval: Qt.styleHints.mouseDoubleClickInterval
+        repeat: false
+        onTriggered: box.barsVisible = !box.barsVisible
     }
 
     Item { // top: where it is in the set, and close
@@ -193,6 +213,8 @@ Rectangle {
         anchors.left: parent.left
         anchors.right: parent.right
         height: 52
+        opacity: box.barsVisible ? 1 : 0
+        Behavior on opacity { NumberAnimation { duration: Ui.fast } }
         Rectangle {
             anchors.centerIn: parent
             visible: box.count > 1
@@ -216,6 +238,7 @@ Rectangle {
             anchors.right: parent.right
             anchors.rightMargin: 14
             anchors.verticalCenter: parent.verticalCenter
+            enabled: box.barsVisible
             icon: "x"
             tip: qsTr("Close (Esc)")
             onClicked: box.hide()
@@ -226,6 +249,7 @@ Rectangle {
             anchors.rightMargin: 10
             anchors.verticalCenter: parent.verticalCenter
             visible: !!box.current.sha
+            enabled: box.barsVisible
             icon: "download"
             tip: qsTr("Download")
             onClicked: box.saveImage(box.current)
@@ -239,7 +263,9 @@ Rectangle {
         anchors.leftMargin: 14
         anchors.verticalCenter: view.verticalCenter
         visible: box.count > 1
-        enabled: box.index > 0
+        enabled: box.barsVisible && box.index > 0
+        opacity: !box.barsVisible ? 0 : (box.index > 0 ? 1 : 0.35)
+        Behavior on opacity { NumberAnimation { duration: Ui.fast } }
         icon: "chevron-left"
         tip: qsTr("Previous (Left)")
         onClicked: box.prev()
@@ -251,7 +277,9 @@ Rectangle {
         anchors.rightMargin: 14
         anchors.verticalCenter: view.verticalCenter
         visible: box.count > 1
-        enabled: box.index < box.count - 1
+        enabled: box.barsVisible && box.index < box.count - 1
+        opacity: !box.barsVisible ? 0 : (box.index < box.count - 1 ? 1 : 0.35)
+        Behavior on opacity { NumberAnimation { duration: Ui.fast } }
         icon: "chevron-right"
         tip: qsTr("Next (Right)")
         onClicked: box.next()
@@ -264,6 +292,8 @@ Rectangle {
         anchors.bottom: parent.bottom
         height: barCol.height + 24
         color: Qt.rgba(0, 0, 0, 0.55)
+        opacity: box.barsVisible ? 1 : 0
+        Behavior on opacity { NumberAnimation { duration: Ui.fast } }
         Column {
             id: barCol
             anchors.horizontalCenter: parent.horizontalCenter
@@ -326,7 +356,7 @@ Rectangle {
         Behavior on color { ColorAnimation { duration: Ui.fast } }
         Icon { anchors.centerIn: parent; name: rb.icon; size: 20; color: "white" }
         HoverHandler { id: rbHover; cursorShape: rb.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor }
-        TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: rb.clicked() }
+        TapHandler { enabled: rb.enabled; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: rb.clicked() }
         ToolTip.visible: rbHover.hovered && rb.tip !== ""
         ToolTip.text: rb.tip
         ToolTip.delay: 500

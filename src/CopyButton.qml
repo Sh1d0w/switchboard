@@ -17,6 +17,8 @@ Item {
     property int iconSize: 14
     property color tint: Ui.muted
     property bool copied: false
+    property int expires: 0                 // credentials only: the clipboard is cleared this long
+                                            // after the copy, if nothing else was copied since
     readonly property bool hovered: hover.hovered
 
     // labelled, it is as wide as its longer label, so "Copied" doesn't nudge the header
@@ -27,6 +29,10 @@ Item {
         clipboard.copy(btn.text)
         btn.copied = true
         reset.restart()
+        // (the text copied now is kept by the clipboard object, with its timer: this button's
+        //  text is cleared with the pane long before, and a list row can go first)
+        if (btn.expires > 0)
+            clipboard.expireIn(btn.text, btn.expires)
     }
     Timer { id: reset; interval: 1500; onTriggered: btn.copied = false }
     TextMetrics { id: copyMetrics; font.pixelSize: Ui.fontSmall; text: btn.word }

@@ -37,7 +37,7 @@ Rectangle {
             lineHeight: 1.2
             color: Ui.muted; font.pixelSize: Ui.fontBody + 1
             text: vb.kind === "app-too-old"
-                  ? qsTr("The server (%1) no longer works with this version of the app. Update the app; your work on the server is untouched.").arg(backend.server.version || "")
+                  ? qsTr("The server (%1) no longer works with this version of the app. Update the app — after it updates, you'll be walked through pairing this app with the server. Your work on the server is untouched.").arg(backend.server.version || "")
                   : vb.canUpdate ? qsTr("The server (%1) is older than this app works with. Update it to Switchboard %2: chats keep running, and machines follow on their own.").arg(backend.server.version || "").arg(swbctl.version)
                                  : qsTr("The server (%1) is older than this app works with, and it can't update itself: update it on its computer.").arg(backend.server.version || "")
         }

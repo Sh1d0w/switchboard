@@ -4,9 +4,10 @@ import QtQuick.Layouts
 import Switchboard
 
 // Project settings → Docker & devices (switchboard-core: docs/site/reference/client-contract.md,
-// "Chat resources", "Android devices"): what the project's agents may run beside their chats
-// (the Docker for agents switch, and Android devices with their version and shape, applied at
-// once), how ready each of its machines is (Prepare now), and what runs or is kept now, with
+// "Chat resources", "Android devices", "Agents' browser"): what the project's agents may run
+// beside their chats (the Docker for agents switch, Android devices with their version and
+// shape, and the browser with its shape and WebGL, applied at once), how ready each of its
+// machines is (Prepare now), and what runs or is kept now, with
 // totals and Stop all. The resources are the app's live store; the
 // readiness comes from GET /projects/{id}/resources, read when the section opens and again when
 // a machine's shared item changes.
@@ -38,6 +39,28 @@ ColumnLayout {
     readonly property int androidApi: Number(backend.project.android_api || 0) || defaultApi // (0: the server's default)
     readonly property string androidProfile: backend.project.android_profile || "phone"
     readonly property bool licenseAccepted: !!android && !!android.license_accepted
+    // the browser (a server that has it: a machine says whether it can run one)
+    readonly property bool browserSupported: (backend.machines, backend.machines.some(m => !!(m.capability && m.capability.browser)))
+    readonly property bool browserOn: backend.project.browser === "on"
+    readonly property bool browserSet: backend.project.browser_default === false // set here, on or off
+    property var browserSetup: null // GET /resources/setup's browser: the server's default (on), Chrome, the shapes
+    property bool preparingBrowser: false
+    readonly property bool serverBrowserOn: !browserSetup || browserSetup.on !== false // (the server's Browser for agents; on by default)
+    readonly property var shapes: browserSetup && (browserSetup.shapes || []).length > 0 ? browserSetup.shapes
+                                  : [{ id: "desktop", width: 1280, height: 800 }, { id: "laptop", width: 1440, height: 900 }, { id: "tablet", width: 820, height: 1180 }]
+    readonly property string browserShape: backend.project.browser_shape || (shapes[0] ? shapes[0].id : "desktop")
+    // the browser's root on a machine, live from resource_shared (the read's word until one comes)
+    function browserRootOf(machineId) { return backend.resourceShared.find(s => s.machine_id === machineId && s.kind === "browser-root" && s.state !== "removed") || null }
+    function browserReadiness(m) {
+        const it = browserRootOf(m.machine_id)
+        let st = (m.prepared || {}).browser || ""
+        if (it) st = it.state === "ready" || it.state === "preparing" || it.state === "failed" ? it.state : "missing"
+        return { state: st, item: it }
+    }
+    readonly property var browserMachines: (backend.resourceShared, machinesRead.filter(m => Res.capOf(m.capability, "browser").tier === "browser"))
+    readonly property int browserReady: (backend.resourceShared, browserMachines.filter(m => browserReadiness(m).state === "ready").length)
+    readonly property bool anyBrowserToPrepare: (backend.resourceShared, browserMachines.some(m => m.online && ["ready", "preparing"].indexOf(browserReadiness(m).state) < 0))
+    readonly property bool anyBrowserPreparing: (backend.resourceShared, machinesRead.some(m => browserReadiness(m).state === "preparing"))
     // the project's version on a machine, live from resource_shared (the read's word until one comes)
     function androidItemOf(machineId) {
         return backend.resourceShared.find(s => s.machine_id === machineId && s.kind === "android-system" && Number(s.api) === sec.androidApi) || null
@@ -87,10 +110,12 @@ ColumnLayout {
 
     property int androidAsked: 0 // the last read asked: an older one's answer is dropped (it would bring the licence line back)
     function loadAndroid() {
-        if (!androidSupported) return
+        if (!androidSupported && !browserSupported) return
         const asked = ++androidAsked
         backend.request("GET", "/resources/setup", null, (e, r) => {
-            if (e || !r || !r.android || asked !== sec.androidAsked) return
+            if (e || !r || asked !== sec.androidAsked) return
+            if (r.browser) sec.browserSetup = r.browser
+            if (!r.android) return
             sec.android = r.android
             const names = {}
             for (const v of (r.android.versions || [])) names[v.api] = v.name
@@ -124,8 +149,9 @@ ColumnLayout {
     // on (true), off (false), or the default again ("")
     function setDocker(on) {
         switching = true
-        backend.request("PATCH", "/projects/" + pid, { docker: on === "" ? "" : on ? "on" : "off" }, (e) => {
+        backend.requestConfirmed("PATCH", "/projects/" + pid, { docker: on === "" ? "" : on ? "on" : "off" }, qsTr("Change this project's Docker"), (e) => {
             sec.switching = false
+            if (e === "cancelled") return // (given up: nothing changed)
             if (e) backend.toast(e)
             backend.reloadProject()
             again.restart()
@@ -134,8 +160,9 @@ ColumnLayout {
     function setAndroid(body) {
         if (switching) return // (its answer first)
         switching = true
-        backend.request("PATCH", "/projects/" + pid, body, (e) => {
+        backend.requestConfirmed("PATCH", "/projects/" + pid, body, qsTr("Change this project's Android setup"), (e) => {
             sec.switching = false
+            if (e === "cancelled") return // (given up: nothing changed)
             if (e) backend.toast(e)
             backend.reloadProject()
             again.restart()
@@ -148,6 +175,32 @@ ColumnLayout {
             sec.preparingAndroid = false
             if (e) backend.toast(e)
             else if (!r || !r.machines || r.machines.length === 0) backend.toast(qsTr("No machine to prepare: they're ready, offline or can't run Android devices"))
+            again.restart()
+        })
+    }
+    // on (true), off (false), or the default again (""); its shape and WebGL
+    function setBrowser(body) {
+        if (switching) return // (its answer first)
+        switching = true
+        backend.requestConfirmed("PATCH", "/projects/" + pid, body, qsTr("Change this project's browser setup"), (e) => {
+            sec.switching = false
+            if (e === "cancelled") return // (given up: nothing changed)
+            if (e) backend.toast(e)
+            backend.reloadProject()
+            again.restart()
+        })
+    }
+    // Prepare now (or Try again on one machine): the browser's root on the project's machines that can run it
+    property var retryingBrowser: ({}) // machine id -> its Try again is on its way
+    function prepareBrowser(machineId) {
+        if (machineId ? retryingBrowser[machineId] : preparingBrowser) return
+        if (machineId) { const on = Object.assign({}, retryingBrowser); on[machineId] = true; retryingBrowser = on }
+        else preparingBrowser = true
+        backend.request("POST", "/projects/" + pid + "/resources/browser/prepare", machineId ? { machines: [machineId] } : {}, (e, r) => {
+            if (machineId) { const off = Object.assign({}, sec.retryingBrowser); delete off[machineId]; sec.retryingBrowser = off }
+            else sec.preparingBrowser = false
+            if (e) backend.toast(e)
+            else if (!machineId && (!r || !r.machines || r.machines.length === 0)) backend.toast(qsTr("No machine to prepare: they're ready, offline or can't run a browser"))
             again.restart()
         })
     }
@@ -322,14 +375,117 @@ ColumnLayout {
                     }
                 }
             }
+            SettingRow {
+                objectName: "projectBrowserRow"
+                visible: sec.browserSupported
+                divider: true
+                title: qsTr("Browser")
+                description: qsTr("Agents get a Chrome of their own beside their chat to open and test web pages, and you can watch it.")
+                             + (sec.browserSet ? "" : "\n" + (sec.serverBrowserOn ? qsTr("On (default).") : qsTr("Off (default).")))
+                             + (sec.browserOn && sec.browserMachines.length > 0 ? " " + qsTr("Ready on %1 of %2 machines.").arg(sec.browserReady).arg(sec.browserMachines.length) : "")
+                controlWidth: 60
+                MiniSwitch {
+                    objectName: "projectBrowserSwitch"
+                    Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
+                    checked: sec.browserOn
+                    enabled: !sec.switching
+                    label: qsTr("Browser")
+                    onToggled: (on) => sec.setBrowser({ browser: on ? "on" : "off" })
+                }
+                below: ColumnLayout {
+                    visible: sec.browserSet || sec.browserOn
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 16
+                    Layout.rightMargin: 16
+                    Layout.bottomMargin: 14
+                    spacing: 10
+                    PrimaryButton { // set on this project: back to the server's Browser for agents
+                        objectName: "projectBrowserDefault"
+                        visible: sec.browserSet
+                        quiet: true
+                        implicitHeight: 26
+                        icon: "rotate-ccw"
+                        text: sec.serverBrowserOn ? qsTr("Use the default (on)") : qsTr("Use the default (off)")
+                        enabled: !sec.switching
+                        onClicked: sec.setBrowser({ browser: "" })
+                    }
+                    RowLayout {
+                        visible: sec.browserOn
+                        Layout.fillWidth: true
+                        spacing: 12
+                        ColumnLayout {
+                            Layout.preferredWidth: 230
+                            Layout.fillWidth: false
+                            spacing: 4
+                            FieldLabel { text: qsTr("Shape"); topPadding: 0 }
+                            Select {
+                                objectName: "projectBrowserShape"
+                                Layout.fillWidth: true
+                                enabled: !sec.switching
+                                model: sec.shapes.map((p, i) => { const n = Res.shapeName(p.id) || p.id; const t = qsTr("%1 · %2×%3").arg(n).arg(p.width).arg(p.height); return i === 0 ? qsTr("%1 (default)").arg(t) : t })
+                                currentIndex: Math.max(0, sec.shapes.findIndex(p => p.id === sec.browserShape))
+                                onActivated: (i) => { const p = sec.shapes[i]; if (p && p.id !== sec.browserShape) sec.setBrowser({ browser_shape: i === 0 ? "" : p.id }) }
+                            }
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 4
+                            FieldLabel { text: qsTr("WebGL (software)"); topPadding: 0 }
+                            RowLayout {
+                                spacing: 10
+                                MiniSwitch {
+                                    objectName: "projectBrowserWebgl"
+                                    checked: !!backend.project.browser_webgl
+                                    enabled: !sec.switching
+                                    label: qsTr("WebGL (software)")
+                                    onToggled: (on) => sec.setBrowser({ browser_webgl: on })
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    textFormat: Text.PlainText
+                                    wrapMode: Text.Wrap
+                                    text: qsTr("For pages that need a WebGL context (three.js, canvas games). Slower and uses more CPU; from each browser's next start.")
+                                    color: Ui.muted
+                                    font.pixelSize: Ui.fontSmall
+                                }
+                            }
+                        }
+                    }
+                    RowLayout {
+                        visible: sec.browserOn
+                        Layout.fillWidth: true
+                        spacing: 10
+                        Text {
+                            Layout.fillWidth: true
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                            text: qsTr("Prepare now builds the browser's root (Chrome included, about 1 GB) on the project's machines, so an agent's first page opens in about a second.")
+                            color: Ui.muted
+                            font.pixelSize: Ui.fontSmall
+                        }
+                        PrimaryButton {
+                            objectName: "prepareBrowser"
+                            Layout.alignment: Qt.AlignTop
+                            text: qsTr("Prepare now")
+                            icon: "download"
+                            quiet: true
+                            implicitHeight: 30
+                            busy: sec.preparingBrowser || sec.anyBrowserPreparing
+                            enabled: !sec.preparingBrowser && !sec.anyBrowserPreparing && sec.anyBrowserToPrepare
+                            onClicked: sec.prepareBrowser("")
+                        }
+                    }
+                }
+            }
         }
     }
 
     // ---- the project's machines: how ready each is ----
     SettingsSection {
-        visible: sec.dockerOn || sec.androidOn
+        visible: sec.dockerOn || sec.androidOn || (sec.browserOn && sec.browserSupported)
         title: qsTr("On this project's machines")
         description: sec.androidOn ? qsTr("Prepared machines start Docker in seconds and devices in under a minute. Others get what they need the first time an agent uses it (a few minutes, once).")
+                   : !sec.dockerOn && sec.browserOn ? qsTr("Prepared machines start a browser in about a second. Others build what they need the first time an agent uses it (a few minutes, once).")
                                    : qsTr("Prepared machines start Docker in seconds. Others build what they need the first time an agent uses it (a few minutes, once).")
         actions: PrimaryButton {
             objectName: "prepareNow"
@@ -470,6 +626,60 @@ ColumnLayout {
                                 Layout.fillWidth: true
                                 cap: ({ tier: ac.tier, command: ac.command || Res.androidPackagesCommand(ac), docs: ac.docs || Res.androidDocs })
                             }
+                            // ---- the browser: its root here ----
+                            Text {
+                                objectName: "browserReadinessLine"
+                                visible: sec.browserOn && sec.browserSupported
+                                Layout.fillWidth: true
+                                textFormat: Text.PlainText
+                                wrapMode: Text.Wrap
+                                readonly property bool has: !!(mrow.m.capability && mrow.m.capability.browser)
+                                readonly property var bc: Res.capOf(mrow.m.capability, "browser")
+                                readonly property var br: (backend.resourceShared, sec.browserReadiness(mrow.m))
+                                readonly property var it: br.item || {}
+                                readonly property bool bad: br.state === "failed" || (mrow.m.online && has && bc.tier === "none")
+                                text: {
+                                    if (!mrow.m.online) return qsTr("Browser: offline")
+                                    if (!has) return qsTr("Browser: %1").arg(Res.browserUpdateLine)
+                                    if (bc.tier !== "browser") return qsTr("A browser can't run here: %1").arg(bc.reason || qsTr("not supported"))
+                                    switch (br.state) {
+                                    case "ready": return [qsTr("Browser ready"), it.chrome ? Res.chromeWord(it.chrome) : "", Number(it.disk || 0) > 0 ? Res.bytes(it.disk) : ""].filter(x => x).join(" · ")
+                                    case "preparing": {
+                                        const p = it.progress || {}
+                                        const t = p.text || qsTr("building its root")
+                                        return p.unit === "bytes" && Number(p.total || 0) > 0 ? qsTr("Browser: %1 · %2").arg(t).arg(Res.bytesOf(p.done || 0, p.total)) : qsTr("Browser: %1").arg(t)
+                                    }
+                                    case "failed": return it.reason ? qsTr("The browser couldn't be prepared here: %1").arg(it.reason) : qsTr("The browser couldn't be prepared here")
+                                    }
+                                    return qsTr("Browser: not prepared (the first agent to open a page here prepares it)")
+                                }
+                                color: bad ? Ui.bad : br.state === "ready" ? Ui.text : Ui.muted
+                                font.pixelSize: Ui.fontSmall + 1
+                            }
+                            ProgressLine {
+                                readonly property var br: (backend.resourceShared, sec.browserReadiness(mrow.m))
+                                visible: sec.browserOn && sec.browserSupported && mrow.m.online && br.state === "preparing"
+                                Layout.fillWidth: true
+                                Layout.topMargin: 2
+                                share: { const p = (br.item || {}).progress || {}; return Number(p.total || 0) > 0 ? Math.min(1, Number(p.done || 0) / Number(p.total)) : -1 }
+                            }
+                            Text { // Set up there loads Switchboard's AppArmor profile: said first (Settings → Docker & devices does it)
+                                objectName: "browserApparmorNote"
+                                readonly property var bc: Res.capOf(mrow.m.capability, "browser")
+                                visible: sec.browserOn && mrow.m.online && bc.tier === "none" && bc.fix === "apparmor"
+                                Layout.fillWidth: true
+                                textFormat: Text.PlainText
+                                wrapMode: Text.Wrap
+                                text: Res.apparmorNote
+                                color: Ui.muted
+                                font.pixelSize: Ui.fontSmall
+                            }
+                            FixHelp { // the how-to's "What a machine needs"
+                                readonly property var bc: Res.capOf(mrow.m.capability, "browser")
+                                visible: sec.browserOn && mrow.m.online && bc.tier === "none" && (command !== "" || docs !== "")
+                                Layout.fillWidth: true
+                                cap: ({ tier: bc.tier, command: bc.command || "", docs: bc.docs || Res.browserDocs })
+                            }
                         }
                         PrimaryButton {
                             objectName: "readinessAct"
@@ -480,6 +690,20 @@ ColumnLayout {
                             icon: "refresh-cw"
                             text: mrow.cap.tier === "none" ? qsTr("Check again") : qsTr("Try again")
                             onClicked: sec.machineAct(mrow.m, mrow.cap.tier === "none" ? qsTr("Checked %1 again").arg(mrow.m.machine) : "")
+                        }
+                        PrimaryButton { // the browser's: set it up (AppArmor) or check the machine again, or prepare its root again
+                            objectName: "readinessBrowserAct"
+                            Layout.alignment: Qt.AlignTop
+                            readonly property var bc: Res.capOf(mrow.m.capability, "browser")
+                            readonly property bool failed: (backend.resourceShared, sec.browserReadiness(mrow.m).state === "failed")
+                            visible: sec.browserOn && sec.browserSupported && mrow.m.online && !!(mrow.m.capability && mrow.m.capability.browser) && (bc.tier === "none" || failed)
+                            implicitHeight: 28
+                            quiet: true
+                            icon: bc.tier === "none" && bc.fix === "apparmor" ? "shield-check" : "refresh-cw"
+                            text: bc.tier !== "none" ? qsTr("Try again") : bc.fix === "apparmor" ? qsTr("Set up") : (sec.dockerOn && mrow.cap.tier === "none") || (sec.androidOn && Res.androidCap(mrow.m.capability).tier === "none") ? qsTr("Check browser again") : qsTr("Check again")
+                            busy: !!sec.retryingBrowser[mrow.m.machine_id]
+                            enabled: !busy
+                            onClicked: bc.tier === "none" ? sec.machineAct(mrow.m, qsTr("Checked %1 again").arg(mrow.m.machine), "browser") : sec.prepareBrowser(mrow.m.machine_id)
                         }
                         PrimaryButton { // Android's: check the machine again, or try its version again
                             objectName: "readinessAndroidAct"

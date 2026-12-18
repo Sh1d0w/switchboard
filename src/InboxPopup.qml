@@ -283,6 +283,10 @@ Sheet {
             else backend.openSettings(1)
             return
         }
+        if (item.kind === "resource" && req && req.cause === "token") { // a refused token rotation: the Owner's rotate settles it (Security → Machine tokens)
+            backend.openSettings(12)
+            return
+        }
         if (item.kind === "resource" && req) { // a machine's notice: its Resources
             backend.openMachine(req.machine_id || "", "resources")
             return

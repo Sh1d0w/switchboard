@@ -117,8 +117,9 @@ public:
     // there); then " · " + its account when another account has a model of that label.
     // Labels compare case-insensitively.
     static QString tokenFor(const QString &label, const QString &account, bool collides, const QString &name = QString());
-    // A model's label as tokens show it: the vendor's name (without OpenRouter's
-    // "Vendor: " prefix), else its name.
+    // A model's label as tokens show it: the user's own display name (caps.label_user) whole,
+    // exactly as the server keeps it; else the vendor's name (without OpenRouter's "Vendor: "
+    // prefix, spaces collapsed); else its name. Android's Mentions.label, value for value.
     static QString labelOf(const QVariantMap &model);
     // Whether a token of length len at start is whole in text: the same characters, and not
     // run into a letter or digit after it ("@Opus 5" isn't whole in "@Opus 5.5").

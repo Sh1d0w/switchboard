@@ -1,6 +1,8 @@
 #pragma once
 #include <atomic>
 
+#include <QByteArray>
+#include <QElapsedTimer>
 #include <QJSValue>
 #include <QMutex>
 #include <QNetworkAccessManager>
@@ -17,6 +19,7 @@
 #include <functional>
 
 #include "chatmodel.h"
+#include "devicetoken.h"
 #include "threadmodel.h"
 
 #include "swbctl.h"
@@ -40,6 +43,11 @@ class Backend : public QObject {
     Q_PROPERTY(bool connected READ connected NOTIFY connectedChanged)
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
     Q_PROPERTY(QVariantList projects READ projects NOTIFY projectsChanged)
+    // the project list was read from the server at least once (an empty list after that means
+    // there are none): views that fan out per project tell "not yet read" from "none of them"
+    Q_PROPERTY(bool projectsLoaded READ projectsLoaded NOTIFY projectsChanged)
+    // the last /projects read failed: views that fan out per project say so instead of waiting
+    Q_PROPERTY(bool projectsFailed READ projectsFailed NOTIFY projectsChanged)
     Q_PROPERTY(QString projectId READ projectId NOTIFY projectChanged)
     Q_PROPERTY(QVariantMap project READ project NOTIFY projectChanged)
     Q_PROPERTY(QVariantList threads READ threads NOTIFY threadsChanged)
@@ -169,6 +177,8 @@ public:
     QVariantList todos() const { return m_todos; }
     QVariantList models() const { return m_models; }
     bool modelsLoaded() const { return m_modelsLoaded; }
+    bool projectsLoaded() const { return m_projectsLoaded; }
+    bool projectsFailed() const { return m_projectsFailed; }
     QVariantList machines() const { return m_machines; }
     QVariantList providers() const { return m_providers; }
     QVariantList advisorModels() const;
@@ -257,6 +267,12 @@ public:
     // where QML's requests (blobs) may go: the checked IP for an http name; none while the app and
     // the server can't work together (any thread)
     QUrl origin() const { return m_netBlocked.load() ? QUrl() : QUrl(dialBase()); }
+    // the token QML's blob loads carry (blobs are device-scope: a hardened server refuses an
+    // untokened one; any thread — the loader reads it while the app pairs, hence the lock)
+    QByteArray blobToken() const {
+        QMutexLocker l(&m_dialLock);
+        return m_device.valid() ? m_device.token.toUtf8() : QByteArray();
+    }
 
     // Where the app connects: this machine's daemon, or a server chosen in Settings.
     struct Server {
@@ -281,6 +297,31 @@ public:
     // the error request() answers when the server took longer than the request may wait
     Q_PROPERTY(QString timedOut READ timedOut CONSTANT)
     Q_PROPERTY(QVariantMap server READ server NOTIFY serverChanged)
+
+    // ---- Operator (operator.cpp; switchboard-core: docs/site/reference/operator.md) ----
+    // The server has Operator (/whoami "operator": true): without it nothing of it shows and
+    // no /operator route is called.
+    Q_PROPERTY(bool operatorSupported READ operatorSupported NOTIFY serverChanged)
+    // the open conversation's transcript (the chat's row delegates show it)
+    Q_PROPERTY(ChatModel *operatorChat READ operatorChat CONSTANT)
+    // {enabled, model_id, model_ok, model_local, daily_cap, used_today, proposable}; {} until read
+    Q_PROPERTY(QVariantMap operatorSettings READ operatorSettings NOTIFY operatorSettingsChanged)
+    // the conversations, newest first; and their proposals waiting for an answer, all told (the badge)
+    Q_PROPERTY(QVariantList operatorConversations READ operatorConversations NOTIFY operatorConversationsChanged)
+    Q_PROPERTY(int operatorWaiting READ operatorWaiting NOTIFY operatorConversationsChanged)
+    // The conversation the page shows ("": a new one, made with its first message), and it as
+    // the server holds it ({} for a new one). Its scope: a project id, "" Server.
+    Q_PROPERTY(QString operatorConversationId READ operatorConversationId NOTIFY operatorConversationChanged)
+    Q_PROPERTY(QVariantMap operatorConversation READ operatorConversation NOTIFY operatorConversationChanged)
+    Q_PROPERTY(QString operatorScope READ operatorScope NOTIFY operatorConversationChanged)
+    // the chat the open conversation was asked about (Ask Operator about this chat; this app's
+    // own note: the conversation doesn't say), "" none
+    Q_PROPERTY(QString operatorAbout READ operatorAbout NOTIFY operatorConversationChanged)
+    Q_PROPERTY(bool operatorHistoryLoading READ operatorHistoryLoading NOTIFY operatorConversationChanged)
+    // a message is on its way to it (a new conversation being made for it first)
+    Q_PROPERTY(bool operatorSending READ operatorSending NOTIFY operatorSendingChanged)
+    // Operator's feed posts undone from here (Undo on its post's row), by feed item id
+    Q_PROPERTY(QStringList operatorUndone READ operatorUndone NOTIFY operatorUndoneChanged)
     Q_PROPERTY(QString serverUpdate READ serverUpdate NOTIFY serverChanged)
     Q_PROPERTY(QString updating READ updating NOTIFY updatingChanged) // what an update is doing, "" when none
     // an update of the server, or starting the server here, can still be stopped (stopWork):
@@ -321,6 +362,9 @@ public:
     Q_INVOKABLE void startLocal(const QJSValue &callback);
     // a server address as connectTo takes it (scheme added), or "" when it can't be one
     Q_INVOKABLE QString serverAddress(const QString &url) const;
+    // (the token file's key: the normalized server address — load, save and remove all spell it
+    //  the same way, so a token kept under one spelling is found and removed under the other)
+    QString tokenKey() const;
     // a call to a server this app doesn't use yet (restoring into a new one): callback(error, data)
     Q_INVOKABLE void requestAt(const QString &baseUrl, const QString &method, const QString &path, const QVariant &body, const QJSValue &callback);
     // Checks the server answers, saves it and restarts the app on it; the callback gets an
@@ -333,8 +377,10 @@ public:
     // the checked address (resolved once, so a second lookup can't lead elsewhere)
     void checkPlain(const QString &url, std::function<void(const QString &, bool, const QString &)> done);
     void probeAndSave(const QString &url, const QString &dial, std::function<void(const QString &)> fail);
+    // withToken: the stored device token rides as Authorization (off for the claim and pair
+    // posts: they make a new identity, and an old token has nothing to say to them)
     void sendAt(const QString &base, const QString &dial, const QString &method, const QString &path, const QVariant &body,
-                std::function<void(const QString &, const QVariant &)> reply);
+                std::function<void(const QString &, const QVariant &)> reply, bool withToken = true);
     QString dialBase() const {
         QMutexLocker l(&m_dialLock); // (QML's image loader reads it from its own thread)
         return m_dial.isEmpty() ? m_base : m_dial;
@@ -354,6 +400,151 @@ public:
     bool plainMeshBase() const; // plain http to a name or a mesh address
     Q_INVOKABLE void useThisMachine(); // forget the chosen server, restart on the local one
     Q_INVOKABLE void chooseServer();   // forget the choice: the first-launch screen asks again
+
+    // ---- Device auth (switchboard-core: docs/site/reference/client-contract.md, "Device auth") ----
+    // This app's device token for the chosen server: shown once at claim or pair, kept 0600 in
+    // the config dir (devicetoken.h), sent as Authorization: Bearer on every request. A server
+    // without device auth (no "security" in /whoami) works as before: nothing is sent.
+    Q_PROPERTY(bool paired READ paired NOTIFY securityChanged)
+    Q_PROPERTY(QString deviceId READ deviceId NOTIFY securityChanged)
+    Q_PROPERTY(QString deviceName READ deviceName NOTIFY securityChanged)
+    Q_PROPERTY(QString deviceScope READ deviceScope NOTIFY securityChanged)
+    // whether this device may use the Owner's surface at all (the Owner-only settings sections,
+    // the Operator screen, the loads that read them): an unpaired app is the server's mode's
+    // business (an old server's optional mode still serves it), a paired Device is not — the
+    // surface stays out of its way instead of answering a wall of 403s
+    Q_PROPERTY(bool ownerSurface READ ownerSurface NOTIFY securityChanged)
+    // /whoami's security object: what the server needs of this app ("" mode: a server that
+    // doesn't check devices — everything below stays at its defaults)
+    Q_PROPERTY(QString securityMode READ securityMode NOTIFY securityChanged)
+    Q_PROPERTY(bool securityClaimed READ securityClaimed NOTIFY securityChanged)
+    Q_PROPERTY(bool claimAvailable READ claimAvailable NOTIFY securityChanged)
+    Q_PROPERTY(qint64 graceUntil READ graceUntil NOTIFY securityChanged)
+    Q_PROPERTY(bool graceExpired READ graceExpired NOTIFY securityChanged)
+    // the server's clock against this computer's (ms): the grace banner counts its days with
+    // the server's grace_until, not a clock this device may be wrong by
+    Q_PROPERTY(qint64 clockOffset READ clockOffset NOTIFY securityChanged)
+    // the screen that stands in for the app until this device is paired: "" (none), "claim"
+    // (the bootstrap secret) or "pair" (a code from an Owner device); securityGateNote says why
+    Q_PROPERTY(QString securityGate READ securityGate NOTIFY securityChanged)
+    Q_PROPERTY(QString securityGateNote READ securityGateNote NOTIFY securityChanged)
+    // claims this server (the first Owner device, with the bootstrap secret) or pairs it with
+    // a code from Settings → Security on an Owner device; callback(error), and the app goes on
+    Q_INVOKABLE void claimServer(const QString &secret, const QJSValue &callback);
+    Q_INVOKABLE void pairWithCode(const QString &code, const QJSValue &callback);
+    // claims a server this app doesn't use yet (restoring into a new one) and keeps its token
+    // for that address; the address is normalized and plain-http-checked like requestAt's, so
+    // the secret never goes out in the clear off the mesh; callback(error)
+    Q_INVOKABLE void claimServerAt(const QString &baseUrl, const QString &secret, const QJSValue &callback);
+    // pairs a server this app doesn't use yet with a one-time code (the Welcome restore's
+    // claimed-server path); callback(error), the token kept for that address like claimServerAt's
+    Q_INVOKABLE void pairWithCodeAt(const QString &baseUrl, const QString &code, const QJSValue &callback);
+    // whether this app holds a device token for a server (the Welcome restore asks before it
+    // sends a request that a claimed server would answer 401 pair_required to)
+    Q_INVOKABLE bool hasDeviceToken(const QString &baseUrl) const;
+    // drops this app's token for a server, memory and disk: a restore resets the server's
+    // device auth, so the token it held is void and the claim/pair gate asks again
+    Q_INVOKABLE void resetDeviceToken(const QString &baseUrl);
+    // claims the server at base with this computer's bootstrap-secret file — the Welcome
+    // restore's "on this computer" path, and the claim gate's button for this app's own server
+    // (asked, never sent by itself: an address alone doesn't prove whose data directory the
+    // file belongs to). callback(error)
+    Q_INVOKABLE void claimHere(const QString &base, const QJSValue &callback);
+    // whether claimHere can work for base: a server on this computer, and a secret file to read
+    Q_INVOKABLE bool canClaimHere(const QString &base) const;
+    Q_INVOKABLE void forgetDevice(); // drops this app's token for the chosen server (pair again)
+    // Sign out: the server revokes this device's own token (POST /auth/devices/{self}/revoke),
+    // then the app drops it. callback(error, kind): kind "last_owner" (the server keeps the only
+    // Owner: the token stays), "unreachable" or "refused" (the token stays valid on the server —
+    // the pane offers forgetting it on this device only, explicitly)
+    Q_INVOKABLE void signOut(const QJSValue &callback);
+
+    // Settings → Security (Owner): the devices, the waiting confirmations, the audit log and
+    // the vault key's state, read with loadSecurityData() and kept here until the next read
+    Q_PROPERTY(QVariantList securityDevices READ securityDevices NOTIFY securityDataChanged)
+    Q_PROPERTY(QVariantList securityConfirmations READ securityConfirmations NOTIFY securityDataChanged)
+    Q_PROPERTY(QVariantList securityAudit READ securityAudit NOTIFY securityDataChanged)
+    Q_PROPERTY(QVariantMap vaultStatus READ vaultStatus NOTIFY securityDataChanged)
+    // whether /vault has answered since the app started (the backups wizard's vault-key step
+    // decides on the server's key: asking before it knows skips the step by accident)
+    Q_PROPERTY(bool vaultLoaded READ vaultLoaded NOTIFY securityDataChanged)
+    // why /vault didn't answer (a failure is not "no vault key": the wizard stays on the step)
+    Q_PROPERTY(QString vaultError READ vaultError NOTIFY securityDataChanged)
+    Q_PROPERTY(QVariantMap pairCode READ pairCode NOTIFY securityDataChanged) // {code, scope, caps, expires_at}
+    // whether the pane's list reads have answered (its empty states say "none yet" only once the
+    // server has said so — an unloaded list is not an empty one)
+    Q_PROPERTY(bool securityLoaded READ securityLoaded NOTIFY securityDataChanged)
+    Q_PROPERTY(bool machinesLoaded READ machinesLoaded NOTIFY machinesChanged)
+    // reads the four; whenDone (optional) fires once all four have answered or failed
+    Q_INVOKABLE void loadSecurityData(const QJSValue &whenDone = QJSValue());
+    Q_INVOKABLE void createPairCode(const QString &scope, bool approvals, const QJSValue &callback);
+    Q_INVOKABLE void clearPairCode(); // (the code leaves the screen: spent, expired or hidden)
+    Q_INVOKABLE void answerConfirmation(const QString &id, bool approve, const QJSValue &callback);
+    Q_INVOKABLE void cancelConfirmation(const QString &id, const QJSValue &callback);
+    Q_INVOKABLE void enforceSecurity(const QJSValue &callback); // ends the grace now
+    Q_INVOKABLE void rotateMachineToken(const QString &id, const QJSValue &callback); // → {token} once
+    // writes text to a file the user picked (the vault key's .sbvk export); ok, and the path
+    Q_INVOKABLE QVariantMap saveTextFile(const QString &url, const QString &text);
+    Q_INVOKABLE QString readTextFile(const QString &url); // a local file's text ("" when it can't be read): the restore's .sbvk loader
+    // the vault key's export is written: POST /vault/export/ack {key_id, created} from the file
+    // the server handed out (switchboard-core: client-contract.md, "Vault key") — only then does
+    // the server count it as exported. callback(error): the server's words for a stale export
+    // ("export again"); any other refusal — a server without the route too — is said, never
+    // a quiet "saved": the server still counts the key as never exported
+    Q_INVOKABLE void ackVaultExport(const QVariant &file, const QJSValue &callback);
+
+    // ---- Confirmations (the high-risk changes) ----
+    // A request the server answers 409 confirm_required doesn't fail: it waits for a
+    // confirmation (confirmWaiting opens the dialog), given with the bootstrap secret or as a
+    // card another Owner device answers. The caller's callback hears the confirmed result, or
+    // the refusal ("denied", "cancelled", the server's words). requestConfirmed is request()
+    // with the change's purpose for the dialog; requestConfirmedAt is for a server this app
+    // doesn't use yet (the restore flow).
+    Q_INVOKABLE void requestConfirmed(const QString &method, const QString &path, const QVariant &body,
+                                      const QString &purpose, const QJSValue &callback);
+    Q_INVOKABLE void requestConfirmedAt(const QString &baseUrl, const QString &method, const QString &path,
+                                        const QVariant &body, const QString &purpose, const QJSValue &callback);
+    Q_PROPERTY(bool confirmWaiting READ confirmWaiting NOTIFY confirmChanged)
+    Q_PROPERTY(bool confirmOnCard READ confirmOnCard NOTIFY confirmChanged) // raised, waiting for another device
+    Q_PROPERTY(QString confirmPurpose READ confirmPurpose NOTIFY confirmChanged)
+    Q_PROPERTY(QString confirmMethod READ confirmMethod NOTIFY confirmChanged)
+    Q_PROPERTY(QString confirmPath READ confirmPath NOTIFY confirmChanged)
+    Q_PROPERTY(QString confirmBase READ confirmBase NOTIFY confirmChanged) // the server the change goes to ("" : this app's own)
+    Q_PROPERTY(QString confirmError READ confirmError NOTIFY confirmChanged) // the dialog's last refusal
+    Q_INVOKABLE void confirmWithSecret(const QString &secret); // issues a confirm token, sends the request
+    Q_INVOKABLE void confirmWithCard();                        // raises a card, waits for an Owner device
+    Q_INVOKABLE void cancelConfirmWait();                      // gives up (and cancels a raised card)
+
+    bool paired() const { return m_device.valid(); }
+    QString deviceId() const { return m_device.deviceId; }
+    QString deviceName() const { return m_device.name; }
+    QString deviceScope() const { return m_device.scope; }
+    bool ownerSurface() const { return !m_device.valid() || m_device.scope == QLatin1String("owner"); }
+    QString securityMode() const { return m_security.value("mode").toString(); }
+    bool securityClaimed() const { return m_security.value("claimed").toBool(); }
+    bool claimAvailable() const { return m_security.value("claim_available").toBool(); }
+    qint64 graceUntil() const { return static_cast<qint64>(m_security.value("grace_until").toLongLong()); }
+    bool graceExpired() const { return m_security.value("grace_expired").toBool(); }
+    qint64 clockOffset() const { return m_clockKnown ? m_clockOffset : 0; }
+    QString securityGate() const { return m_securityGate; }
+    QString securityGateNote() const { return m_securityGateNote; }
+    QVariantList securityDevices() const { return m_secDevices; }
+    QVariantList securityConfirmations() const; // (the list less the rows this session proved spent)
+    QVariantList securityAudit() const { return m_secAudit; }
+    QVariantMap vaultStatus() const { return m_vaultStatus; }
+    bool vaultLoaded() const { return m_vaultLoaded; }
+    QString vaultError() const { return m_vaultError; }
+    bool securityLoaded() const { return m_securityLoaded; }
+    bool machinesLoaded() const { return m_machinesLoaded; }
+    QVariantMap pairCode() const { return m_pairCode; }
+    bool confirmWaiting() const { return m_confirm.active; }
+    bool confirmOnCard() const { return m_confirm.active && !m_confirm.cardId.isEmpty(); }
+    QString confirmPurpose() const { return m_confirm.purpose; }
+    QString confirmMethod() const { return m_confirm.method; }
+    QString confirmPath() const { return m_confirm.path; }
+    QString confirmBase() const { return m_confirm.base; }
+    QString confirmError() const { return m_confirmError; }
+
     void setEngine(QJSEngine *engine) { m_engine = engine; }
     void setSwbctl(Swbctl *swbctl) { m_swbctl = swbctl; }
 
@@ -399,10 +590,22 @@ public:
     Q_INVOKABLE void openMachine(const QString &machineId, const QString &tab) { emit machineRequested(machineId, tab); }
     // a chat's Android device's live screen, in its own window (view only; DeviceViewer.qml)
     Q_INVOKABLE void watchDevice(const QString &threadId) { emit deviceWatchRequested(threadId); }
+    // a chat's live screen by its resource's kind: an Android device's ("android") or its browser's page ("browser")
+    Q_INVOKABLE void watchScreen(const QString &threadId, const QString &kind) {
+        if (kind == "browser")
+            emit browserWatchRequested(threadId);
+        else
+            emit deviceWatchRequested(threadId);
+    }
     // The live screen's request (switchboard-core: client-contract.md, "The live screen"), for
     // DeviceScreen: null with *err when it can't go, or with *wait when it should be asked again
     // in a moment (the first /whoami is still on its way).
-    QNetworkReply *openScreen(const QString &threadId, QString *err, bool *wait);
+    // `kind`: the resource whose screen it is ("android", "browser")
+    QNetworkReply *openScreen(const QString &threadId, QString *err, bool *wait, const QString &kind = QStringLiteral("android"));
+    // take control's POST …/browser/{control,input} (client-contract.md, "Take control"): the
+    // body as given, the answer's status (0: not reached) and body to `done`. Not counted as a
+    // change of what's loaded (input comes up to 30 times a second), never logged: it can hold passwords.
+    void postBrowser(const QString &threadId, const QString &route, const QByteArray &body, std::function<void(int, const QByteArray &)> done);
     Q_INVOKABLE void reloadProject() { loadProject(); }
     Q_INVOKABLE void selectProject(const QString &id);
     Q_INVOKABLE void selectThread(const QString &id);
@@ -560,6 +763,13 @@ public:
     // Web and mail links open in the browser; artifact:<id> links (what agents write for an
     // artifact) open it in the Artifacts view; color:#rrggbb (a colour's swatch) copies the colour.
     Q_INVOKABLE bool openLink(const QString &url);
+    // A link in Operator's text (RichMessage.noLinks): only what stays in the app, a known
+    // chat's id (chat:) and a colour's swatch (color:).
+    Q_INVOKABLE bool openInAppLink(const QString &url);
+    // A switchboard: deep link (Markdown::deepLink): Settings' tab, a project's settings, a
+    // machine, a chat, an automation, or a chat with a text put in its composer (draftRequested;
+    // never sent). One whose project, chat, machine or automation is gone says so.
+    Q_INVOKABLE bool openDeepLink(const QString &href);
     // the artifact id an artifact: link names, "" when it isn't one
     static QString artifactLinkId(const QString &url);
     Q_INVOKABLE QString modelLabel(const QString &modelId) const;
@@ -569,6 +779,8 @@ public:
     Q_INVOKABLE QString chatLabel(const QString &threadId) const;
     // a chat's own title (its role when untitled; "" when unknown), for lists within a project
     Q_INVOKABLE QString chatTitle(const QString &threadId) const;
+    // a known chat's status ("running", "idle", "done"…; "" when it isn't known here)
+    Q_INVOKABLE QString chatStatus(const QString &threadId) const { return m_threads.value(threadId).toMap().value("status").toString(); }
     QHash<QString, QString> chatTitles() const; // every chat the app knows: id -> chatTitle (links in prose)
     // whether the app knows this chat (false once it's deleted)
     Q_INVOKABLE bool knowsThread(const QString &threadId) const { return m_threads.contains(threadId); }
@@ -632,8 +844,63 @@ public:
     // be shown as this approval's (another commit, a malformed answer). Tests call it directly.
     static QVariantMap checkStagedDiff(const QVariant &data, const QString &commit);
 
+    // ---- Operator ----
+    // the server's flag and this device's scope: the Operator routes are the Owner's, and a
+    // Device-scope device never opens them (the tab stays out of its way, the stream stays shut)
+    bool operatorSupported() const { return m_server.value("operator").toBool() && ownerSurface(); }
+    ChatModel *operatorChat() { return &m_opChat; }
+    QVariantMap operatorSettings() const { return m_opSettings; }
+    QVariantList operatorConversations() const;
+    int operatorWaiting() const;
+    QString operatorConversationId() const { return m_opConvId; }
+    QVariantMap operatorConversation() const { return m_opConvs.value(m_opConvId).toMap(); }
+    QString operatorScope() const { return m_opScope; }
+    QString operatorAbout() const { return m_opAbout.value(m_opConvId); }
+    bool operatorHistoryLoading() const { return m_opHistoryLoading; }
+    bool operatorSending() const { return m_opCreating || m_opSending > 0; }
+    QStringList operatorUndone() const { return QStringList(m_opUndone.cbegin(), m_opUndone.cend()); }
+    // Settings' Operator tab: the settings as the server has them now (used_today moves)
+    Q_INVOKABLE void loadOperatorSettings();
+    // PUT /operator/settings with these fields (enabled, model_id, daily_cap)
+    Q_INVOKABLE void setOperatorSettings(const QVariantMap &fields);
+    Q_INVOKABLE void openOperatorConversation(const QString &id);
+    // a new conversation in this scope (a project id, "" Server): made with its first message
+    Q_INVOKABLE void newOperatorConversation(const QString &scope);
+    // The message to the open conversation (made first when it is new). Not sent: the text
+    // comes back with operatorSendFailed.
+    Q_INVOKABLE void operatorSend(const QString &text);
+    Q_INVOKABLE void operatorStop();
+    // approve or deny a proposal; done() when the answer came, whatever it was
+    Q_INVOKABLE void answerProposal(const QString &id, const QString &answer, const QJSValue &done = QJSValue());
+    Q_INVOKABLE void deleteOperatorConversation(const QString &id);
+    Q_INVOKABLE void clearOperatorConversations(const QJSValue &done = QJSValue());
+    // a new conversation about this chat, in its project (the chat's menu); operatorRequested
+    // when it is there
+    Q_INVOKABLE void askOperatorAbout(const QString &threadId);
+    // Undo on Operator's feed post: the item is dismissed (PATCH /feed/{id})
+    Q_INVOKABLE void undoOperatorPost(const QString &itemId);
+    // An event of Operator's stream or history as its transcript takes it: one of the contract's
+    // types with the contract's payload fields, else {} (no row of a chat's is made from it).
+    static QVariantMap operatorTranscriptEvent(const QVariantMap &event);
+
 signals:
     void settingModelChanged();
+    // device auth: /whoami's security object, this app's token and the gate changed
+    void securityChanged();
+    // Settings → Security's lists (devices, confirmations, audit, vault) changed
+    void securityDataChanged();
+    // a high-risk change is waiting for a confirmation (confirmWaiting opens the dialog)
+    void confirmChanged();
+    void operatorSettingsChanged();
+    void operatorConversationsChanged();
+    void operatorConversationChanged();
+    void operatorUndoneChanged();
+    void operatorSendingChanged();
+    void operatorSendFailed(const QString &text, const QString &error);
+    // the Operator page should show (a conversation was made for a chat)
+    void operatorRequested();
+    // a deep link's draft: that chat, with this text put in its composer (not sent)
+    void draftRequested(const QString &threadId, const QString &text);
     // plain http to the server lost its mesh route: every open connection to it is dropped
     void meshLost();
     void connectedChanged();
@@ -688,6 +955,7 @@ signals:
     void projectSettingsRequested(const QString &projectId, const QString &section);
     void machineRequested(const QString &machineId, const QString &tab);
     void deviceWatchRequested(const QString &threadId);
+    void browserWatchRequested(const QString &threadId);
     void mcpStepChanged();
     // a project's connected tools changed (attached, a policy): its settings reload them
     void projectMcpChanged(const QString &projectId);
@@ -723,11 +991,52 @@ private:
     // the same, with the HTTP status (0 when the server wasn't reached)
     using StatusCallback = std::function<void(int status, const QString &error, const QVariant &data)>;
     void callStatus(const QString &method, const QString &path, const QVariant &body, StatusCallback cb);
+    // callStatus that tells the caller when the server answered the given error with 409 (the
+    // confirm dance), and hands back the exact bytes it sent (the confirm token is bound to
+    // their hash, and a retry must send them again)
+    using KeyedCallback = std::function<void(int status, const QString &error, const QVariant &data, const QByteArray &body)>;
+    void callKeyed(const QString &method, const QString &path, const QVariant &body, const QString &key409, KeyedCallback cb);
+    // device auth: parse /whoami's security, decide the gate, try the automatic claim
+    void applySecurity();
+    // a request's 401 from the device check (pair_required, device_revoked): for the app's own
+    // server the gate and the token (handlePairRequired); for another one (the restore flow's)
+    // its stored token goes when the server says it is revoked
+    void deviceRefused(const QString &err, bool current, const QString &base, const QString &sentToken);
+    void handlePairRequired(const QString &sentToken = QString());
+    // this app's device record changed (paired, refreshed from /whoami, dropped): the token
+    // file is the caller's business; this keeps the properties, the Operator and the Owner's
+    // loads in step with the scope
+    void adoptDevice(const DeviceToken::Record &r);
+    // /whoami's security.device (switchboard-core: client-contract.md, "Device auth"): the
+    // scope, name and caps the server holds for this app's token now
+    void applyDeviceInfo(const QVariantMap &dev);
+    QString signedOutNote() const;
+    // the bytes a QML body turns into on the wire (sendAt and the confirm dance agree on them)
+    static QByteArray jsonBytes(const QVariant &body);
+    void beginConfirmHold(const QString &base, const QString &dial, const QString &method, const QString &path,
+                          const QString &purpose, const QByteArray &body, const QJSValue &callback);
+    // the same hold for a C++ caller (the server update's uploads): the answer comes to the
+    // internal callback with the status, never to QML
+    void holdConfirmed(const QString &base, const QString &dial, const QString &method, const QString &path,
+                       const QString &purpose, const QByteArray &body, const QString &contentType,
+                       std::function<void(int, const QString &, const QVariant &)> internal);
+    // a request to a server this app isn't necessarily on (the restore flow's, the confirm
+    // routes of a held request): its own token from the store, optional X-Switchboard-Confirm.
+    // dial is the address checked for base ("" : base itself), sent to with base kept in Host —
+    // the rule sendAt keeps, so a name checked over plain http is never resolved again
+    // timeoutMs: the transfer's limit (the server update's uploads are big; a card's poll is not)
+    void rawCall(const QString &base, const QString &dial, const QString &method, const QString &path,
+                 const QByteArray &body, const QString &confirmCredential, const QString &contentType,
+                 std::function<void(int, const QString &, const QVariant &)> cb, int timeoutMs = 600000);
+    void setGate(const QString &kind, const QString &note);
+    void clearGate();
     void setError(const QString &e);
     void setConnected(bool c);
     void openStream();
     void closeStream();
     void onStreamData();
+    // Server-sent events: each whole block in buf (taken out of it) as its event name and data.
+    static void takeEvents(QByteArray &buf, const std::function<void(const QByteArray &name, const QByteArray &data)> &each);
     void handleEvent(const QVariantMap &ev);
     void applyFeedEvent(const QVariantMap &p);
     void loadThreads(std::function<void(bool ok, int status)> done = {});
@@ -814,6 +1123,83 @@ private:
     bool m_baseChecked = false; // its address passed checkPlain (again after each disconnect)
     QString m_dial;              // the checked base URL requests go to ("": m_base); m_dialLock
     mutable QMutex m_dialLock;
+    // device auth (switchboard-core: client-contract.md, "Device auth"): this app's token for
+    // m_base, /whoami's security object, the gate standing in for the app, and Settings →
+    // Security's lists
+    DeviceToken::Record m_device;
+    // every write of the record (app thread): under the lock, so blobToken()'s loader-thread
+    // reads see a whole record
+    void setDeviceRecord(const DeviceToken::Record &r) {
+        QMutexLocker l(&m_dialLock);
+        m_device = r;
+    }
+    QVariantMap m_security;
+    QString m_securityGate, m_securityGateNote;
+    // the server refused this app's token (device_revoked): the pair gate stands in every mode
+    // until the app pairs again — optional and grace serve unpaired callers, but a device an
+    // Owner revoked doesn't carry on as one (cleared by a new token, or the user's own forget)
+    bool m_deviceRevoked = false;
+    // the refusals' /whoami: coalesced, so a burst of 401s (the loads at start) asks once
+    QTimer m_whoamiSoon;
+    void whoamiSoon() { if (!m_whoamiSoon.isActive()) m_whoamiSoon.start(); }
+    QVariantList m_secDevices, m_secConfirmations, m_secAudit;
+    QVariantMap m_vaultStatus, m_pairCode;
+    // a high-risk change waiting for its confirmation: the request held (exact body bytes, so
+    // the credential's binding holds), and the card it raised when waiting for another device
+    struct ConfirmWait {
+        bool active = false;
+        qint64 seq = 0; // (which wait this is: a reply from a replaced wait is ignored)
+        QString base; // the server it goes to
+        QString dial; // the checked address for base ("" : base itself)
+        QString method, path, purpose, cardId;
+        QString contentType = "application/json";
+        QByteArray body;
+        QString bodyHash; // (the body's SHA-256, computed once when it is held: the credentials bind to it)
+        QJSValue callback;
+        std::function<void(int, const QString &, const QVariant &)> internal; // (a C++ caller's, else null)
+        bool raising = false; // (a card is being raised: a second ask waits for the first)
+        bool sent = false;    // (the held request went up with its credential: never again)
+        QElapsedTimer waited; // (since the card was raised: the wait ends with the card's life)
+    };
+    // how long a raised card is waited for: its ten minutes on the server, and a little (the
+    // tests shorten it)
+    qint64 m_cardWaitMs = 10 * 60 * 1000 + 30 * 1000;
+    ConfirmWait m_confirm;
+    qint64 m_confirmSeq = 0;
+    // the confirmation ids this session's secret confirmations spent: the server keeps those
+    // rows "pending" until they expire (a core quirk), so the list filters what it can prove
+    QSet<QString> m_confirmedIds;
+    bool m_vaultLoaded = false;
+    QString m_vaultError;
+    bool m_securityLoaded = false, m_machinesLoaded = false;
+    // the devices listed when the shown pairing code was raised (unknown when the list wasn't
+    // loaded then: the next load sets it, counting the devices paired since the code as new),
+    // and when it was raised on the server's clock: a new device in the list means the code
+    // was spent — a device paired with it
+    QSet<QString> m_pairCodeBaseline;
+    bool m_pairCodeBaselineKnown = false;
+    qint64 m_pairCodeRaisedAt = 0;
+    bool pairCodeSpent(const QVariantList &devices);
+    void armPairCodeExpiry();
+    QString m_confirmError;
+    QTimer m_confirmTimer; // watches a card's state while it waits for an Owner device
+    // the request a confirmation guards, sent with its credential
+    void sendConfirmed(const QString &credential);
+public:
+    // the canonical target (switchboard-core: client-contract.md, "Confirming a change"): the
+    // path as on the wire, plus the query parsed and re-encoded the way Go's net/url does
+    // (keys sorted, every value kept); a query that doesn't parse binds exactly as sent
+    static QString canonicalTarget(const QString &target);
+    // what goes on the wire for a request to "/api/v1" + path: Qt's request line (the path
+    // encoded, dot segments normalized, the fragment dropped)
+    static QString wireTarget(const QString &path);
+private:
+    void runHeld(const QString &credential);
+    void confirmDone(int status, const QString &err, const QVariant &data);
+    // claims or pairs base with the bootstrap secret / a code, keeping the token for it
+    void doAuthPost(const QString &base, const QString &dial, const QString &path, const QVariant &body,
+                    std::function<void(const QString &, const QVariant &)> done);
+    void keepToken(const QString &base, const QVariant &data);
     QTimer m_meshTimer;          // plain http to a mesh address: the route checked every second
     bool m_connected = false;
     bool m_settingModel = false;
@@ -828,6 +1214,8 @@ private:
     QString m_threadId;
     QVariantList m_todos, m_models, m_providers, m_inbox, m_artifacts, m_machines;
     bool m_modelsLoaded = false;
+    bool m_projectsLoaded = false;
+    bool m_projectsFailed = false;
     QVariantList m_chatArtifacts;
     QString m_artifactScope;
     int m_artifactsTotal = 0, m_chatArtifactsTotal = 0, m_chatArtifactsSeq = 0;
@@ -1032,6 +1420,44 @@ private:
     bool m_historyLoading = false;
     bool m_olderLoading = false; // loadOlderHistory's page is on its way
     QVariantList m_historyBuffer; // live events for the open chat while its history loads
+
+    // ---- Operator (operator.cpp): its own stream, sequence and transcript ----
+    ChatModel m_opChat;
+    QVariantMap m_opSettings;
+    QVariantMap m_opConvs;                // id -> Conversation
+    QString m_opConvId, m_opScope;
+    QHash<QString, QString> m_opAbout;    // conversation -> the chat it was asked about (this run of the app)
+    QSet<QString> m_opUndone;
+    bool m_opHistoryLoading = false;
+    QVariantList m_opBuffer;              // the open conversation's live events while its history loads
+    int m_opGen = 0;                      // (an answer for a conversation no longer open is dropped)
+    bool m_opCreating = false;            // a new conversation is being made (its first message waits)
+    int m_opSending = 0;                  // messages on their way
+    bool m_opFromStart = false;           // the stream open now replays from the first event (after the snapshot)
+    bool m_opSettingsStale = false;       // that replay had settings: read again at its end
+    QPointer<QNetworkReply> m_opStream;
+    QByteArray m_opStreamBuf;
+    qint64 m_opLastId = 0;
+    int m_opStreamGen = 0;
+    bool m_opStarting = false;            // GET /operator is on its way before the first stream
+    bool m_opLive = false;                // the stream's replay is over (ready)
+    bool m_opListDirty = false, m_opSettingsDirty = false; // (the replay's changes, told at ready)
+    QTimer m_opReconnect;
+    int m_opFailures = 0;                 // streams (or snapshots) in a row that never came up
+    void syncOperator();                  // open or close Operator's stream as the server allows
+    bool operatorAllowed() const;         // the server has Operator and its stream may be open now
+    void operatorRetry();                 // syncOperator() again in a moment (longer while it keeps failing)
+    void openOperatorStream();
+    void closeOperatorStream();
+    void dropOperator();                  // the server has no Operator (any more): nothing of it kept
+    void onOperatorStreamData();
+    void handleOperatorEvent(const QVariantMap &ev);
+    void applyOperatorSnapshot(const QVariantMap &data);
+    void putOperatorConversation(const QVariantMap &conv);
+    void operatorListChanged();
+    void loadOperatorHistory(const QString &id, int gen, const QVariantList &later);
+    void sendOperatorMessage(const QString &id, const QString &text);
+    void applyProposal(const QVariantMap &proposal);
 
     QPointer<QNetworkReply> m_stream;
     QByteArray m_streamBuf;

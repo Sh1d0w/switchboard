@@ -13,6 +13,7 @@ Item {
     property string md: ""
     property bool keep: true // (false while the table is still being written: not cached)
     property int fontSize: Ui.fontBody
+    property bool noLinks: false // Operator's: no link leads out (RichMessage.noLinks)
 
     // the filled table's layout: {width, rows: [each row's top, then its bottom], end}
     readonly property real tableWidth: (edit.filled, markdown.tableLayout(edit.textDocument).width || 0)
@@ -122,7 +123,7 @@ Item {
                 // columns sized for the chat's width: again when the theme (revision), the
                 // markdown, the size or the width changes (in steps of 8 px, so dragging the
                 // pane's edge doesn't fill the cache with a table per pixel).
-                readonly property int filled: (markdown.revision, markdown.fillTable(textDocument, block.md, block.fontSize, Math.max(0, Math.floor((block.width - 2) / 8) * 8), block.keep))
+                readonly property int filled: (markdown.revision, markdown.fillTable(textDocument, block.md, block.fontSize, Math.max(0, Math.floor((block.width - 2) / 8) * 8), block.keep, block.noLinks))
                 textFormat: TextEdit.RichText
                 color: Ui.text
                 font.pixelSize: block.fontSize
@@ -130,7 +131,7 @@ Item {
                 readOnly: true
                 selectByMouse: true
                 selectionColor: Ui.selection
-                onLinkActivated: (link) => backend.openLink(link)
+                onLinkActivated: (link) => block.noLinks ? backend.openInAppLink(link) : backend.openLink(link)
                 LinkCursor {}
             }
         }

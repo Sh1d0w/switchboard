@@ -361,18 +361,21 @@ void Notifier::setWindow(QWindow *window) {
     if (!window)
         return;
     connect(window, &QWindow::activeChanged, this, &Notifier::seen);
-    // the Dashboard closing shows the chat behind it (Main.qml's dashboardOpen)
+    // a page (the Dashboard) closing shows the chat behind it (Main.qml's view)
     const QMetaObject *mo = window->metaObject();
-    const int at = mo->indexOfProperty("dashboardOpen");
+    const int at = mo->indexOfProperty("view");
     const int slot = metaObject()->indexOfSlot("seen()");
     if (at >= 0 && slot >= 0 && mo->property(at).hasNotifySignal())
         connect(window, mo->property(at).notifySignal(), this, metaObject()->method(slot));
 }
 
-// The chat shown in the window, while the window is in front (not the Dashboard's page).
+// The chat shown in the window, while the window is in front (not a page in its place, such
+// as the Dashboard: Main.qml's view other than "chat"; a window without one shows the chat).
 bool Notifier::looking(const QString &threadId) const {
-    return !threadId.isEmpty() && m_window && m_window->isActive() && !m_window->property("dashboardOpen").toBool()
-        && m_backend->threadId() == threadId;
+    if (threadId.isEmpty() || !m_window || !m_window->isActive() || m_backend->threadId() != threadId)
+        return false;
+    const QString view = m_window->property("view").toString();
+    return view.isEmpty() || view == QLatin1String("chat");
 }
 
 QString Notifier::chatTitle(const QString &threadId) const {
@@ -406,7 +409,10 @@ Note Notifier::describe(const QVariantMap &item, const QString &chat, const QStr
         n.summary = tr("%1 needs you to sign in again").arg(s("server_name"));
         detail = s("reason");
     } else if (kind == "resource") { // a machine's notice: its own words (Docker for agents can't run there…)
-        n.summary = !s("title").isEmpty() ? s("title") : s("kind") == "android" ? tr("Android devices need you") : tr("Docker for agents needs you");
+        n.summary = !s("title").isEmpty()      ? s("title")
+                    : s("kind") == "android" ? tr("Android devices need you")
+                    : s("kind") == "browser" ? tr("The browser for agents needs you")
+                                             : tr("Docker for agents needs you");
         detail = s("text");
     } else if (action == "automation_failed") {
         n.summary = tr("Automation couldn't start: %1").arg(s("name"));

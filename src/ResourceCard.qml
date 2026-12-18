@@ -41,13 +41,16 @@ Item {
             }
         }
         if (r && r.kind === "android") return Res.deviceStep(step, r.detail)
+        if (r && r.kind === "browser") return Res.browserStep(step)
         return step === "start" ? qsTr("Starting") : step
     }
     function note() {
         if (!r) return ""
-        if (ready) return r.kind === "android" ? qsTr("Later devices start in under a minute.") : qsTr("Later chats start %1 in seconds.").arg(Res.kindName(r.kind))
+        if (ready) return r.kind === "android" ? qsTr("Later devices start in under a minute.")
+                        : r.kind === "browser" ? qsTr("Later browsers start in about a second.") : qsTr("Later chats start %1 in seconds.").arg(Res.kindName(r.kind))
         return r.kind === "docker" ? qsTr("%1 builds this once. Later chats start Docker in seconds.").arg(card.machine)
              : r.kind === "android" ? qsTr("%1 downloads this once. Later devices start in under a minute, for every chat on it.").arg(card.machine)
+             : r.kind === "browser" ? qsTr("%1 builds the browser's root and downloads Chrome once. Later browsers start in about a second, for every chat on it.").arg(card.machine)
              : qsTr("%1 prepares this once.").arg(card.machine)
     }
     function detail(step, st) {
@@ -96,8 +99,9 @@ Item {
                         objectName: "resourceCardTitle"
                         textFormat: Text.PlainText
                         readonly property string what: !card.r ? "" : card.r.kind === "android" ? qsTr("Android") : Res.kindName(card.r.kind)
-                        text: !card.r ? "" : card.ready ? qsTr("%1 ready on %2").arg(what).arg(card.machine)
-                                                        : qsTr("Getting %1 ready on %2").arg(what).arg(card.machine)
+                        readonly property bool browser: !!card.r && card.r.kind === "browser"
+                        text: !card.r ? "" : card.ready ? (browser ? qsTr("Browser ready on %1").arg(card.machine) : qsTr("%1 ready on %2").arg(what).arg(card.machine))
+                                                        : (browser ? qsTr("Getting the browser ready on %1").arg(card.machine) : qsTr("Getting %1 ready on %2").arg(what).arg(card.machine))
                         color: Ui.strong
                         font.pixelSize: Ui.fontBody
                         font.weight: Font.DemiBold

@@ -4,26 +4,29 @@ import QtQuick
 // Chat resources' words (switchboard-core: docs/site/reference/client-contract.md, "Chat
 // resources"): what runs beside the chats, today a chat's Docker VM. Every list, the chip, the
 // card and the settings say a resource the same way through these; they read the kind only for
-// its name and icon, so a later kind (an Android device) needs only its words here. The Android
+// its name and icon, so a later kind (an Android device, the browser) needs only its words here. The Android
 // app says the same (its ResourceWords.kt). A binding that calls one of these which reads the
 // backend names what it reads itself ((backend.resources, Res.machineLine(m))): reads made in
 // here aren't tracked for it.
 QtObject {
     // ---- the kind ----
-    function kindRank(kind) { return kind === "docker" ? 0 : kind === "android" ? 1 : 2 }
-    function kindName(kind) { return kind === "docker" ? qsTr("Docker") : kind === "android" ? qsTr("Android device") : (kind || "") }
-    function kindWord(kind) { return kind === "docker" ? qsTr("Docker") : kind === "android" ? qsTr("Device") : (kind || "") }
-    function kindIcon(kind) { return kind === "docker" ? "container" : kind === "android" ? "smartphone" : "box" }
+    function kindRank(kind) { return kind === "docker" ? 0 : kind === "android" ? 1 : kind === "browser" ? 2 : 3 }
+    function kindName(kind) { return kind === "docker" ? qsTr("Docker") : kind === "android" ? qsTr("Android device") : kind === "browser" ? qsTr("Browser") : (kind || "") }
+    function kindWord(kind) { return kind === "docker" ? qsTr("Docker") : kind === "android" ? qsTr("Device") : kind === "browser" ? qsTr("Browser") : (kind || "") }
+    function kindIcon(kind) { return kind === "docker" ? "container" : kind === "android" ? "smartphone" : kind === "browser" ? "app-window" : "box" }
+    // the kinds with a live screen (Watch on a running one: DeviceViewer, by kind)
+    function watchable(kind) { return kind === "android" || kind === "browser" }
     // the distinct kinds of a list, in kind order
     function kinds(list) {
         const out = []
         for (const r of list) if (out.indexOf(r.kind) < 0) out.push(r.kind)
         return out.sort((a, b) => kindRank(a) - kindRank(b) || (a < b ? -1 : a > b ? 1 : 0))
     }
-    // "Docker", "Docker + device"
+    // "Docker", "Docker + device", "Docker + 2" (three kinds: the first and how many more)
     function kindsWord(ks) {
         if (ks.length === 0) return ""
         if (ks.length === 1) return kindWord(ks[0])
+        if (ks.length > 2) return qsTr("%1 + %2").arg(kindWord(ks[0])).arg(ks.length - 1)
         return qsTr("%1 + %2").arg(kindWord(ks[0])).arg(kindWord(ks[1]).toLowerCase())
     }
 
@@ -72,7 +75,13 @@ QtObject {
         case "starting": w = r.started_at ? qsTr("Starting · %1").arg(Ui.clock(serverNow - r.started_at)) : qsTr("Starting"); break
         case "running": w = r.started_at ? qsTr("Running · %1").arg(Ui.clock(serverNow - r.started_at)) : qsTr("Running"); break
         case "stopping": w = qsTr("Stopping"); break
-        case "stopped": w = kept && r.disk && r.disk.own > 0 ? qsTr("Stopped · %1 kept").arg(bytes(r.disk.own)) : qsTr("Stopped"); break
+        case "stopped": {
+            // (the user's own Stop of a browser holds: the agent's next request doesn't start it)
+            const mine = r.kind === "browser" && r.detail && r.detail.held
+            const word = mine ? qsTr("Stopped by you") : qsTr("Stopped")
+            w = kept && r.disk && r.disk.own > 0 ? qsTr("%1 · %2 kept").arg(word).arg(bytes(r.disk.own)) : word
+            break
+        }
         case "failed": w = qsTr("Couldn't start"); break
         default: w = r.state || ""
         }
@@ -94,6 +103,10 @@ QtObject {
             const what = deviceWhat(d)
             if (what) out.push({ text: what, warn: false })
         }
+        if (r.kind === "browser") {
+            const what = browserWhat(d)
+            if (what) out.push({ text: what, warn: false })
+        }
         if (r.memory && Number(r.memory.limit || 0) > 0) {
             const full = Number(r.memory.used || 0) > 0.9 * Number(r.memory.limit)
             out.push({ text: bytesOf(r.memory.used || 0, r.memory.limit) + (full ? qsTr(" · nearly full") : ""), warn: full })
@@ -111,8 +124,78 @@ QtObject {
     function sharedName(kind, api) {
         return kind === "docker-image" ? qsTr("VM image") : kind === "docker-cache" ? qsTr("Image cache")
              : kind === "android-emulator" ? qsTr("Android emulator")
-             : kind === "android-system" ? (api ? versionName(api) : qsTr("Android system image")) : kind
+             : kind === "android-system" ? (api ? versionName(api) : qsTr("Android system image"))
+             : kind === "browser-root" ? qsTr("Browser root") : kind
     }
+
+    // ---- the browser (switchboard-core: docs/site/reference/client-contract.md, "Agents' browser") ----
+    // "Chrome 159": the major version of its Chrome ("159.0.8154.59"; "Chrome" before one is known)
+    function chromeWord(v) {
+        const major = String(v || "").split(".")[0]
+        return /^\d+$/.test(major) ? qsTr("Chrome %1").arg(major) : qsTr("Chrome")
+    }
+    // the shapes' words; "" or an unknown one reads as its size (a project's "" is resolved by the server)
+    function shapeName(id) { return id === "desktop" ? qsTr("Desktop") : id === "laptop" ? qsTr("Laptop") : id === "tablet" ? qsTr("Tablet") : "" }
+    // "Desktop · 1280×800 · WebGL": its shape, its pages' viewport and software WebGL when on
+    function browserWhat(d) {
+        d = d || {}
+        const parts = []
+        const name = shapeName(d.shape)
+        if (name) parts.push(name)
+        if (Number(d.width || 0) > 0 && Number(d.height || 0) > 0) parts.push(qsTr("%1×%2").arg(d.width).arg(d.height))
+        if (d.webgl) parts.push(qsTr("WebGL"))
+        if (d.control === "user") parts.push(qsTr("in control")) // (a viewer holds it: take control)
+        return parts.join(" · ")
+    }
+    // a browser's preparation step, named (`root`: the machine builds its root once; `chrome`: Chrome's download)
+    function browserStep(step) {
+        switch (step) {
+        case "root": return qsTr("Browser root (once per machine)")
+        case "chrome": return qsTr("Chrome download")
+        case "start": return qsTr("Starting the browser")
+        }
+        return step
+    }
+    function browserCap(c) { return kindCap(c, "browser") }
+    // ---- the browser's action log (an `A` record's fields; client-contract.md, "The browser's live view") ----
+    // Its strings are the page's words: drawn as plain text only, never as rich text or links.
+    function actionIcon(kind) {
+        return ({ navigate: "globe", click: "mouse-pointer-click", type: "text-cursor", key: "keyboard", scroll: "arrow-up-down",
+                  script: "code", shot: "camera", tab: "app-window", dialog: "message-square", download: "download",
+                  blocked: "ban", more: "ellipsis" })[kind] || "circle-dot"
+    }
+    // An action log line's words (client-contract.md, "The browser's live view", A): the server's
+    // `text` is the whole line, shown as it is ("clicked 'Sign in'", "3 scripts run"); without
+    // one, a line of its kind. The user's own (`by` you: this app in control; user: another
+    // viewer) say who first. A kind this app doesn't know shows its text (a generic icon).
+    function actionWords(kind, by, text, url) {
+        text = String(text || ""); url = String(url || "")
+        let w = text
+        if (!w) switch (kind) {
+        case "navigate": w = url ? qsTr("went to %1").arg(url) : qsTr("went to a page"); break
+        case "click": w = qsTr("clicked"); break
+        case "type": w = qsTr("typed"); break
+        case "key": w = qsTr("pressed a key"); break
+        case "scroll": w = qsTr("scrolled"); break
+        case "script": w = qsTr("ran a script"); break
+        case "shot": w = qsTr("took a screenshot"); break
+        case "tab": w = qsTr("switched tabs"); break
+        case "dialog": w = qsTr("the page showed a dialog"); break
+        case "download": w = qsTr("started a download"); break
+        case "blocked": w = qsTr("blocked a host"); break
+        case "more": w = qsTr("…and more"); break
+        default: w = url || String(kind || "")
+        }
+        return by === "you" ? qsTr("You %1").arg(w) : by === "user" ? qsTr("A viewer %1").arg(w) : w
+    }
+    // the how-to's part about what a machine needs (when the server's capability carries no `docs`)
+    readonly property string browserDocs: "https://github.com/Sh1d0w/switchboard-core/blob/main/docs/site/how-to/browser-for-agents.md#what-a-machine-needs"
+    // shown first, before Set up, where Set up can load Switchboard's AppArmor profile (`fix` apparmor)
+    readonly property string apparmorNote: qsTr("Set up adds an AppArmor profile, switchboard-browser, which lets Switchboard's browser units (and any local program that asks for it by name) use user namespaces, as Ubuntu's own profiles for browsers do.")
+    // a machine on an older Switchboard has no `browser` capability
+    readonly property string browserUpdateLine: qsTr("Update this machine to give its agents a browser")
+    // the machines whose "Browser can't start here" card was closed (until the app restarts)
+    property var browserCantClosed: ({})
 
     // ---- Android devices (switchboard-core: docs/site/reference/client-contract.md, "Android devices") ----
     // the shapes' words (the server's names for its profiles are longer: "Phone, full HD")
@@ -144,7 +227,7 @@ QtObject {
     }
     // "2 watching" (its screen, now; "" when nobody does)
     function watchingWord(n) { n = Number(n || 0); return n <= 0 ? "" : qsTr("%1 watching").arg(n) }
-    function viewersOf(r) { return r && r.kind === "android" && r.detail ? Number(r.detail.viewers || 0) : 0 }
+    function viewersOf(r) { return r && watchable(r.kind) && r.detail ? Number(r.detail.viewers || 0) : 0 }
     // a device's preparation step, named
     function deviceStep(step, d) {
         switch (step) {
@@ -194,11 +277,14 @@ QtObject {
     // for 20 min". Any other end is said as it comes ("4 are watching already", "can't read the
     // device's screen", a later server's new one): never "The device stopped: 4 are watching already".
     // (a sentence, with its full stop, as the viewer's other notices; Android's DeviceWords.endWords)
-    function screenEndWords(reason, by) {
+    // The browser's (kind `browser`) says "The browser stopped" the same way.
+    function screenEndWords(reason, by, kind) {
         const stop = ["idle", "user", "agent", "chat", "machine"].indexOf(by || "") >= 0
         const r = String(reason || "").trim().replace(/\.+$/, "")
-        if (r === "") return stop ? qsTr("The device stopped.") : qsTr("The screen's stream ended.")
-        if (stop && r.toLowerCase().indexOf("the device stopped") !== 0) return qsTr("The device stopped: %1.").arg(r)
+        const b = kind === "browser"
+        if (r === "") return stop ? (b ? qsTr("The browser stopped.") : qsTr("The device stopped.")) : qsTr("The screen's stream ended.")
+        const said = b ? "the browser stopped" : "the device stopped"
+        if (stop && r.toLowerCase().indexOf(said) !== 0) return (b ? qsTr("The browser stopped: %1.") : qsTr("The device stopped: %1.")).arg(r)
         return cap(r) + "."
     }
     function holdLine(r) { return holdParts(r).map(p => p.text).join(" · ") }
@@ -253,17 +339,20 @@ QtObject {
     // ---- the buttons' words ----
     function stopConfirm(r) {
         if (r.state === "preparing") return qsTr("Stop? It won't start") // (the machine's image build goes on for the others)
-        return r.kind === "docker" ? qsTr("Stop? Its containers stop") : r.kind === "android" ? qsTr("Stop? The app's state stays") : qsTr("Stop?")
+        return r.kind === "docker" ? qsTr("Stop? Its containers stop") : r.kind === "android" ? qsTr("Stop? The app's state stays")
+             : r.kind === "browser" ? qsTr("Stop? Its profile stays") : qsTr("Stop?")
     }
     function stopTip(r) {
         return r.kind === "docker" ? qsTr("Docker starts again if the agent uses it.")
-             : r.kind === "android" ? qsTr("The device starts again only when the agent asks for it.") : ""
+             : r.kind === "android" ? qsTr("The device starts again only when the agent asks for it.")
+             : r.kind === "browser" ? qsTr("It stays stopped until the agent starts it on purpose, or you start it here.") : ""
     }
     function freeConfirm(r) {
         const own = r.disk ? Number(r.disk.own || 0) : 0
         if (own <= 0) return qsTr("Free disk?")
         return r.kind === "docker" ? qsTr("Free %1? Images download again").arg(bytes(own))
              : r.kind === "android" ? qsTr("Free %1? Installed apps go").arg(bytes(own))
+             : r.kind === "browser" ? qsTr("Free %1? Sign-ins and downloads go").arg(bytes(own))
              : qsTr("Free %1?").arg(bytes(own))
     }
     // Set up again, only when the cause is the machine's (its image failed to be prepared, or it
@@ -273,7 +362,8 @@ QtObject {
         const api = r.kind === "android" && r.detail ? Number(r.detail.api || 0) : 0
         for (const s of backend.resourceShared)
             if (s.machine_id === r.machine_id && s.state === "failed"
-                && (s.kind === r.kind + "-image" || (r.kind === "android" && (s.kind === "android-emulator" || (s.kind === "android-system" && (!api || s.api === api))))))
+                && (s.kind === r.kind + "-image" || (r.kind === "browser" && s.kind === "browser-root")
+                    || (r.kind === "android" && (s.kind === "android-emulator" || (s.kind === "android-system" && (!api || s.api === api))))))
                 return true
         for (const m of backend.machines)
             if (m.id === r.machine_id && capOf(m.capability, r.kind).tier === "none") return true
@@ -301,6 +391,11 @@ QtObject {
                     const w = watchingWord(r.detail.viewers)
                     if (w) bits.push(w)
                 }
+                if (r.kind === "browser" && r.detail) {
+                    bits.push(chromeWord(r.detail.chrome))
+                    const w = watchingWord(r.detail.viewers)
+                    if (w) bits.push(w)
+                }
                 if (r.memory && r.memory.used > 0) bits.push(bytes(r.memory.used))
                 what = bits.join(", ")
             }
@@ -324,6 +419,7 @@ QtObject {
         for (const r of list) if (r.state !== "stopped") n[r.kind] = (n[r.kind] || 0) + 1
         return kinds(list.filter(r => r.state !== "stopped")).map(k => k === "docker" ? qsTr("%1 Docker").arg(n[k])
                                                                  : k === "android" ? (n[k] === 1 ? qsTr("1 device") : qsTr("%1 devices").arg(n[k]))
+                                                                 : k === "browser" ? (n[k] === 1 ? qsTr("1 browser") : qsTr("%1 browsers").arg(n[k]))
                                                                  : qsTr("%1 %2").arg(n[k]).arg(k)).join(" · ")
     }
     // what runs on a machine, for its row: "2 Docker · 9.4 GB" ("" when nothing runs)
@@ -372,11 +468,15 @@ QtObject {
 
     // a kind's capability from a machine's (or a setup line's) `capability`: {docker: {tier, reason?,
     // fix?, docs?, command?, offer?}}, the same shape everywhere ({} when absent: an older machine).
-    // A tier this app doesn't know reads as none (the contract's rule: it can't say what runs there).
+    // A tier this app doesn't know reads as none (the contract's rule: it can't say what runs there):
+    // each kind's own (Docker's vm and compose, a device's device, the browser's browser).
+    readonly property var tiers: ({ docker: ["vm", "compose", "none"], android: ["device", "none"], browser: ["browser", "none"] })
     function capOf(c, kind) {
-        const k = c && c[kind || "docker"]
+        kind = kind || "docker"
+        const k = c && c[kind]
         if (!k || typeof k !== "object") return ({})
-        return k.tier === "vm" || k.tier === "compose" || k.tier === "none" ? k : Object.assign({}, k, { tier: "none" })
+        const known = tiers[kind] || ["none"]
+        return known.indexOf(k.tier) >= 0 ? k : Object.assign({}, k, { tier: "none" })
     }
     function dockerCap(c) { return capOf(c, "docker") }
 }

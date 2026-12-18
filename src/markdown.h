@@ -9,6 +9,7 @@
 #include <QTextDocumentFragment>
 #include <QTextFormat>
 #include <QVariantList>
+#include <QVariantMap>
 #include <functional>
 
 #include "highlighter.h"
@@ -36,10 +37,22 @@ class Markdown : public QObject {
 public:
     explicit Markdown(Theme *theme, QObject *parent = nullptr);
     int revision() const { return m_revision; }
-    Q_INVOKABLE QString render(const QString &markdown, int fontPixelSize) const;
+    // noLinks: Operator's text (switchboard-core: docs/site/reference/operator.md, "Rendering
+    // rules"): nothing in it leads out of the app. A link shows as plain text, its label then its
+    // address in parentheses; an image as its alt text. A deep link (deepLink()) shows as its
+    // label, plain, and a line of nothing but deep links goes (deepLinks() lists them, for
+    // buttons under the text). In-app links stay: a known chat's id, a colour's swatch.
+    Q_INVOKABLE QString render(const QString &markdown, int fontPixelSize, bool noLinks = false) const;
     // render(), kept: for finished text shown again and again (a delegate is made each time
     // its row scrolls into view)
-    Q_INVOKABLE QString renderCached(const QString &markdown, int fontPixelSize) const;
+    Q_INVOKABLE QString renderCached(const QString &markdown, int fontPixelSize, bool noLinks = false) const;
+    // A switchboard: deep link's parts when it is one of the forms Operator may write, else {}:
+    // {kind: settings|project|machine|chat|automation|draft, tab (settings), id, section
+    // (project), text (draft), icon}. Only the form is checked: whether the project, chat,
+    // machine or automation is there is the opener's (Backend::openDeepLink).
+    static QVariantMap deepLink(const QString &href);
+    // The deep links in Operator's markdown, in order, each once: [{href, label, icon}].
+    Q_INVOKABLE QVariantList deepLinks(const QString &markdown) const;
 
     struct Segment {
         enum Kind { Prose, Code, Table } kind = Prose;
@@ -66,11 +79,11 @@ public:
     // render()'s, from a cached document unless `keep` is false. Returns a number that is new
     // with every fill: bind what reads the laid-out text (positionToRectangle) to it, as the
     // TextEdit's own signals come while the text is being replaced.
-    Q_INVOKABLE int fill(QQuickTextDocument *target, const QString &markdown, int fontPixelSize, bool keep = true) const;
+    Q_INVOKABLE int fill(QQuickTextDocument *target, const QString &markdown, int fontPixelSize, bool keep = true, bool noLinks = false) const;
     // A table segment's text: the table alone, no grid (TableBlock draws the header band and
     // the row lines), cells padded, columns sized for `width` (see tableDocument). Returns as
     // fill() does.
-    Q_INVOKABLE int fillTable(QQuickTextDocument *target, const QString &markdown, int fontPixelSize, int width, bool keep = true) const;
+    Q_INVOKABLE int fillTable(QQuickTextDocument *target, const QString &markdown, int fontPixelSize, int width, bool keep = true, bool noLinks = false) const;
     // A filled table's layout, in the document's coordinates: {width, rows: [each row's top,
     // then the table's bottom], end: the position after its last cell}. Empty without a table.
     Q_INVOKABLE QVariantMap tableLayout(QQuickTextDocument *target) const;
@@ -90,14 +103,14 @@ public:
         qsizetype size = 0; // a guess at the memory it holds, in QChars
     };
     // What fill() and fillCode() copy in, and the copying (for QTextDocuments in C++ and tests).
-    Content proseDocument(const QString &markdown, int fontPixelSize, bool keep = true) const;
+    Content proseDocument(const QString &markdown, int fontPixelSize, bool keep = true, bool noLinks = false) const;
     Content codeDocument(const QString &code, const QString &lang, int lines = 0, bool keep = true) const;
     // A table's: each column as wide as its widest line when they all fit `width`; else
     // narrower columns wrap their text, none below about 15 characters (or its longest word)
     // unless it is shorter; when even that is too wide, columns take their width up to about
     // 26 characters and the table scrolls. Column alignment from the delimiter row; numbers
     // in right-aligned columns use tabular figures.
-    Content tableDocument(const QString &markdown, int fontPixelSize, int width, bool keep = true) const;
+    Content tableDocument(const QString &markdown, int fontPixelSize, int width, bool keep = true, bool noLinks = false) const;
     static constexpr int tableCellPadX = 12, tableCellPadY = 7; // a cell's padding, in pixels
     static constexpr int listIndent = 40; // a list level's indent in prose (QTextDocument's)
     static void put(QTextDocument *doc, const Content &content);

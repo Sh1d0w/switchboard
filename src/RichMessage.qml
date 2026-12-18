@@ -16,7 +16,11 @@ Item {
     // identifies the message, so its code blocks' folding outlives its items
     // ("" = they don't)
     property string stateKey: ""
-    implicitHeight: column.implicitHeight
+    // Operator's text: nothing in it leads out of the app (Markdown::render's noLinks); its deep
+    // links are buttons under it
+    property bool noLinks: false
+    implicitHeight: column.implicitHeight + (links.visible ? links.implicitHeight + 10 : 0)
+    function activate(link) { root.noLinks ? backend.openInAppLink(link) : backend.openLink(link) }
 
     property string shown: text
     onTextChanged: streaming ? (throttle.running || throttle.start()) : (shown = text)
@@ -82,7 +86,7 @@ Item {
                         // The text is filled in from C++ with a copy of the rendered document
                         // (kept there): no `text`, so a row made again parses no HTML. Again
                         // when the theme (revision), the markdown or the size changes.
-                        readonly property int filled: (markdown.revision, markdown.fill(textDocument, seg.md, root.fontSize, seg.keep))
+                        readonly property int filled: (markdown.revision, markdown.fill(textDocument, seg.md, root.fontSize, seg.keep, root.noLinks))
                         textFormat: TextEdit.RichText
                         color: Ui.text
                         font.pixelSize: root.fontSize
@@ -90,7 +94,7 @@ Item {
                         readOnly: true
                         selectByMouse: true
                         selectionColor: Ui.selection
-                        onLinkActivated: (link) => backend.openLink(link)
+                        onLinkActivated: (link) => root.activate(link)
                         LinkCursor {}
                     }
                 }
@@ -111,6 +115,7 @@ Item {
                             md: seg.md
                             keep: seg.keep
                             fontSize: root.fontSize - 1
+                            noLinks: root.noLinks
                         }
                     }
                 }
@@ -137,6 +142,33 @@ Item {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    // the deep links (Operator's): small buttons, each once, once the text is all there
+    Flow {
+        id: links
+        y: column.implicitHeight + 10
+        width: parent.width
+        spacing: 6
+        readonly property var list: root.noLinks && !root.streaming ? (markdown.revision, markdown.deepLinks(root.shown)) : []
+        visible: list.length > 0
+        Repeater {
+            model: links.list
+            delegate: Chip {
+                required property var modelData
+                objectName: "deepLink"
+                readonly property string href: modelData.href
+                text: modelData.label
+                icon: modelData.icon
+                tint: Ui.accent
+                filled: true
+                clickable: true
+                implicitHeight: 26
+                maximumWidth: links.width
+                tip: modelData.label
+                onClicked: backend.openDeepLink(modelData.href)
             }
         }
     }

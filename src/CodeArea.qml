@@ -12,6 +12,7 @@ Rectangle {
     property int maxHeight: 360
     property alias readOnly: edit.readOnly
     property alias wrapMode: edit.wrapMode // NoWrap for code (scrolls sideways); Wrap for prose
+    property bool tabMoves: false // Tab leaves the field (a password) instead of typing a tab (code)
     implicitHeight: Math.min(Math.max(rows * 18, edit.contentHeight) + 20, maxHeight)
     radius: Ui.smallRadius
     color: Ui.sidebar
@@ -60,6 +61,14 @@ Rectangle {
             selectByMouse: true
             wrapMode: TextEdit.NoWrap
             onCursorRectangleChanged: flick.ensureVisible(cursorRectangle)
+            Keys.onTabPressed: (e) => {
+                if (area.tabMoves) nextItemInFocusChain(true).forceActiveFocus(Qt.TabFocusReason)
+                else e.accepted = false
+            }
+            Keys.onBacktabPressed: (e) => {
+                if (area.tabMoves) nextItemInFocusChain(false).forceActiveFocus(Qt.BacktabFocusReason)
+                else e.accepted = false
+            }
             // (deleting text shrinks the line: keep the view within it)
             onWidthChanged: flick.contentX = Math.max(0, Math.min(flick.contentX, width - flick.width))
         }

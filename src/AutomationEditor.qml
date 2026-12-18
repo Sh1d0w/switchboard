@@ -137,6 +137,7 @@ Item {
                 onClicked: menu.visible ? menu.close() : menu.open()
                 Popup { // Duplicate, Pause/Resume, Delete
                     id: menu
+                    objectName: "automationMoreMenu"
                     y: more.height + 4
                     x: more.width - width
                     width: 260

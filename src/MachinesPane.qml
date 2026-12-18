@@ -46,7 +46,7 @@ ColumnLayout {
     // gave up on a failed setup: the machine it made goes too
     function abandon() {
         hostSetup.cancel()
-        if (setupMachine) backend.request("DELETE", "/machines/" + setupMachine.id + "?force=1", null, () => backend.loadMachines())
+        if (setupMachine) backend.requestConfirmed("DELETE", "/machines/" + setupMachine.id + "?force=1", null, qsTr("Remove this machine"), () => backend.loadMachines())
         setupMachine = null
     }
 
@@ -226,7 +226,8 @@ ColumnLayout {
                             onClicked: {
                                 if (row.open) { pane.editing = ""; return }
                                 pane.edit = { labels: (row.m.labels || []).join(", "), capacity: String(row.m.capacity), price: pane.priceText(row.m.price || 0),
-                                              androidLimit: String(Res.androidCap(row.m.capability).limit || 0) }
+                                              androidLimit: String(Res.androidCap(row.m.capability).limit || 0),
+                                              browserLimit: String(Res.capOf(row.m.capability, "browser").limit || 0) }
                                 pane.editing = row.m.id
                             }
                         }
@@ -262,7 +263,7 @@ ColumnLayout {
                                 ToolTip.visible: hovered
                                 ToolTip.delay: 500
                                 ToolTip.text: pane.uninstallTip
-                                onConfirmed: backend.request("DELETE", "/machines/" + row.m.id + "?force=1", null, (e) => { pane.err = e || ""; backend.loadMachines() })
+                                onConfirmed: backend.requestConfirmed("DELETE", "/machines/" + row.m.id + "?force=1", null, qsTr("Remove this machine"), (e) => { if (e === "cancelled") return; pane.err = e || ""; backend.loadMachines() })
                             }
                         }
                     }
@@ -365,6 +366,55 @@ ColumnLayout {
                                     }
                                 }
                             }
+                            // ---- the browser here: whether it can run one, and how many at once ----
+                            RowLayout {
+                                objectName: "machineBrowser"
+                                readonly property var bc: Res.capOf(row.m.capability, "browser")
+                                visible: !!(row.m.capability && row.m.capability.browser)
+                                Layout.fillWidth: true
+                                spacing: 10
+                                Icon { Layout.alignment: Qt.AlignVCenter; name: "app-window"; size: 14; color: parent.bc.tier === "browser" ? Ui.muted : Ui.warn }
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    Layout.alignment: Qt.AlignVCenter
+                                    spacing: 2
+                                    Text {
+                                        objectName: "machineBrowserCap"
+                                        Layout.fillWidth: true
+                                        textFormat: Text.PlainText
+                                        wrapMode: Text.Wrap
+                                        text: parent.parent.bc.tier === "browser" ? qsTr("Can run agents' browsers.") : qsTr("Can't run a browser: %1").arg(parent.parent.bc.reason || qsTr("not supported"))
+                                        color: parent.parent.bc.tier === "browser" ? Ui.text : Ui.warn
+                                        font.pixelSize: Ui.fontSmall + 1
+                                    }
+                                    Text {
+                                        visible: parent.parent.bc.tier === "browser"
+                                        Layout.fillWidth: true
+                                        textFormat: Text.PlainText
+                                        wrapMode: Text.Wrap
+                                        text: qsTr("How many may run here at once; 0 means no limit.")
+                                        color: Ui.muted
+                                        font.pixelSize: Ui.fontSmall
+                                    }
+                                }
+                                ColumnLayout {
+                                    visible: parent.bc.tier === "browser"
+                                    spacing: 2
+                                    FieldLabel { text: qsTr("Browsers at once"); topPadding: 0 }
+                                    Field {
+                                        id: blimit
+                                        objectName: "machineBrowserLimit"
+                                        Layout.preferredWidth: 96
+                                        horizontalAlignment: TextInput.AlignHCenter
+                                        text: row.open ? (pane.edit.browserLimit || "0") : ""
+                                        onTextEdited: pane.edit.browserLimit = text
+                                        validator: IntValidator { bottom: 0; top: 64 }
+                                        ToolTip.visible: hovered
+                                        ToolTip.delay: 500
+                                        ToolTip.text: qsTr("How many agents' browsers may run here at once; 0: no limit. An agent asking for one more is told which chats hold them.")
+                                    }
+                                }
+                            }
                             RowLayout {
                                 Layout.fillWidth: true
                                 spacing: 8
@@ -376,13 +426,13 @@ ColumnLayout {
                                     ToolTip.visible: hovered
                                     ToolTip.delay: 500
                                     ToolTip.text: pane.uninstallTip
-                                    onConfirmed: { pane.editing = ""; backend.request("DELETE", "/machines/" + row.m.id, null, (e) => { pane.err = e || ""; backend.loadMachines() }) }
+                                    onConfirmed: { pane.editing = ""; backend.requestConfirmed("DELETE", "/machines/" + row.m.id, null, qsTr("Remove this machine"), (e) => { if (e === "cancelled") return; pane.err = e || ""; backend.loadMachines() }) }
                                 }
                                 Item { Layout.fillWidth: true }
                                 PrimaryButton { quiet: true; flat: true; text: qsTr("Cancel"); onClicked: pane.editing = "" }
                                 PrimaryButton {
                                     text: qsTr("Save")
-                                    enabled: cap.acceptableInput && price.acceptableInput && (!alimit.visible || alimit.acceptableInput)
+                                    enabled: cap.acceptableInput && price.acceptableInput && (!alimit.visible || alimit.acceptableInput) && (!blimit.visible || blimit.acceptableInput)
                                     onClicked: {
                                         pane.patch(row.m.id, { labels: lbl.text.split(",").map(s => s.trim()).filter(s => s), capacity: parseInt(cap.text),
                                                                price: parseFloat(price.text.replace(",", ".")) || 0 })
@@ -390,6 +440,10 @@ ColumnLayout {
                                         const lim = parseInt(alimit.text) || 0
                                         if (ac.tier === "device" && lim !== Number(ac.limit || 0))
                                             backend.request("PUT", "/machines/" + encodeURIComponent(row.m.id) + "/resources/android-limit", { limit: lim }, (e) => { if (e) pane.err = e; backend.loadMachines() })
+                                        const bc = Res.capOf(row.m.capability, "browser")
+                                        const blim = parseInt(blimit.text) || 0
+                                        if (bc.tier === "browser" && blim !== Number(bc.limit || 0))
+                                            backend.request("PUT", "/machines/" + encodeURIComponent(row.m.id) + "/resources/browser-limit", { limit: blim }, (e) => { if (e) pane.err = e; backend.loadMachines() })
                                         pane.editing = ""
                                     }
                                 }

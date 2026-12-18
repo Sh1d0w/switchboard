@@ -63,9 +63,9 @@ ColumnLayout {
     }
     function setEverywhere(s, on) {
         err = ""
-        backend.request("PATCH", "/mcp/servers/" + s.id, { global_on: on }, (e) => { mc.err = e || ""; backend.loadMcpServers() })
+        backend.requestConfirmed("PATCH", "/mcp/servers/" + s.id, { global_on: on }, on ? qsTr("Turn this MCP server on") : qsTr("Turn this MCP server off"), (e) => { if (e === "cancelled") return; mc.err = e || ""; backend.loadMcpServers() })
     }
-    function remove(s) { backend.request("DELETE", "/mcp/servers/" + s.id, null, (e) => { mc.err = e || ""; backend.loadMcpServers() }) }
+    function remove(s) { backend.requestConfirmed("DELETE", "/mcp/servers/" + s.id, null, qsTr("Remove this MCP server"), (e) => { if (e === "cancelled") return; mc.err = e || ""; backend.loadMcpServers() }) }
     function disconnectServer(s) { backend.request("POST", "/mcp/servers/" + s.id + "/disconnect", null, (e) => { mc.err = e || ""; backend.loadMcpServers() }) }
 
     Component.onCompleted: backend.loadMcpServers()
@@ -232,9 +232,10 @@ ColumnLayout {
                                     onClicked: {
                                         mc.busyId = row.modelData.id
                                         mc.err = ""
-                                        backend.request("PATCH", "/mcp/servers/" + row.modelData.id,
-                                                        { header: { name: row.modelData.header || "Authorization", scheme: row.modelData.scheme || "bearer", value: newKey.text } }, (e, r) => {
+                                        backend.requestConfirmed("PATCH", "/mcp/servers/" + row.modelData.id,
+                                                        { header: { name: row.modelData.header || "Authorization", scheme: row.modelData.scheme || "bearer", value: newKey.text } }, qsTr("Change this MCP server"), (e, r) => {
                                             mc.busyId = ""
+                                            if (e === "cancelled") return // (given up: the form stays, as it was)
                                             if (e) { mc.err = e; return }
                                             newKey.text = ""
                                             row.replacing = false

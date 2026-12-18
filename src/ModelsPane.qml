@@ -72,10 +72,14 @@ ColumnLayout {
     property string priceFor: ""   // the model whose prices are being edited
     readonly property var priceModel: priceFor ? (backend.models.find(m => m.id === priceFor) || null) : null
     property var prices: ({})
+    // a model's own display name (PATCH /models/{id} label): it came with Operator, at the same
+    // API level, so /whoami's "operator" is what says a server takes it
+    readonly property bool labelsSupported: backend.operatorSupported
     function editPrices(m) {
         if (priceFor === m.id) { priceFor = ""; return }
         prices = { in: m.caps.price_in ? String(m.caps.price_in) : "", out: m.caps.price_out ? String(m.caps.price_out) : "",
-                   cached: m.caps.price_cached ? String(m.caps.price_cached) : "", ctx: m.caps.context_user ? String(m.caps.context_user) : "" }
+                   cached: m.caps.price_cached ? String(m.caps.price_cached) : "", ctx: m.caps.context_user ? String(m.caps.context_user) : "",
+                   label: m.caps.label_user || "" }
         priceFor = m.id
     }
     // ---- renaming a provider (one at a time; what's typed lives here: the cards are rebuilt
@@ -110,8 +114,9 @@ ColumnLayout {
         if (rowBusy || nameProblem(name, p.id)) return
         rowBusy = p.id
         rowErr = ""
-        backend.request("PATCH", "/providers/" + p.id, { name: cleanName(name) }, (e) => {
+        backend.requestConfirmed("PATCH", "/providers/" + p.id, { name: cleanName(name) }, qsTr("Rename this provider"), (e) => {
             rowBusy = ""
+            if (e === "cancelled") return // (given up: the field stays, as it was)
             if (e) { rowErr = e; return } // the field stays, with what was typed
             if (renaming === p.id) { renaming = ""; renameDraft = "" }
             backend.refresh()
@@ -127,8 +132,9 @@ ColumnLayout {
     function setTier(p, key) {
         if (rowBusy || (p.service_tier || "") === key) return
         rowBusy = p.id
-        backend.request("PATCH", "/providers/" + p.id, { service_tier: key }, (e) => {
+        backend.requestConfirmed("PATCH", "/providers/" + p.id, { service_tier: key }, qsTr("Change this provider's service tier"), (e) => {
             rowBusy = ""
+            if (e === "cancelled") return // (given up: the row stays, as it was)
             pane.err = e || ""
             backend.refresh() // (a refused one shows what's saved again)
         })
@@ -291,7 +297,7 @@ ColumnLayout {
                         },
                         IconButton { objectName: "renameProvider"; icon: "pencil"; tip: qsTr("Rename"); active: provRow.editing; onClicked: provRow.editing ? pane.closeRename() : pane.startRename(card.modelData) },
                         IconButton { icon: "refresh-cw"; tip: qsTr("Refresh models"); onClicked: backend.request("POST", "/providers/" + card.modelData.id + "/refresh", null, () => backend.refresh()) },
-                        IconButton { icon: "trash-2"; tip: qsTr("Remove"); hoverTint: Ui.bad; onClicked: backend.request("DELETE", "/providers/" + card.modelData.id, null, () => backend.refresh()) }
+                        IconButton { icon: "trash-2"; tip: qsTr("Remove"); hoverTint: Ui.bad; onClicked: backend.requestConfirmed("DELETE", "/providers/" + card.modelData.id, null, qsTr("Remove this provider"), () => backend.refresh()) }
                     ]
 
                     // rename in place
@@ -434,7 +440,9 @@ ColumnLayout {
                         divider: true
                         titleWeight: Font.Medium
                         // OpenRouter's ids say less than its names ("Anthropic: Claude Opus 5.5" → "Claude Opus 5.5")
-                        title: card.modelData.kind === "openrouter" && modelData.caps.label ? modelData.caps.label.split(": ").pop() : modelData.name
+                        // (the user's display name first)
+                        title: modelData.caps.label_user ? modelData.caps.label_user
+                             : card.modelData.kind === "openrouter" && modelData.caps.label ? modelData.caps.label.split(": ").pop() : modelData.name
                         subtitle: title !== modelData.name ? modelData.name : ""
                         mono: true
                         leadingWidth: 56
@@ -516,6 +524,21 @@ ColumnLayout {
                                 columns: 5
                                 columnSpacing: 10
                                 rowSpacing: 4
+                                FieldLabel { visible: pane.labelsSupported; text: qsTr("Display name"); topPadding: 0; Layout.columnSpan: 5 }
+                                Field {
+                                    objectName: "modelDisplayName"
+                                    visible: pane.labelsSupported
+                                    Layout.columnSpan: 4
+                                    Layout.fillWidth: true
+                                    Layout.bottomMargin: 6
+                                    placeholderText: qsTr("As the provider names it")
+                                    maximumLength: 60
+                                    text: pane.prices.label || ""
+                                    onTextEdited: pane.prices.label = text
+                                    ToolTip.visible: hovered
+                                    ToolTip.text: qsTr("The name the app shows for this model; empty shows the provider's.")
+                                }
+                                Item { visible: pane.labelsSupported; implicitWidth: 1 }
                                 FieldLabel { text: qsTr("Context (tokens)"); topPadding: 0 }
                                 FieldLabel { text: qsTr("Input $/M"); topPadding: 0 }
                                 FieldLabel { text: qsTr("Cached $/M"); topPadding: 0 }
@@ -544,11 +567,16 @@ ColumnLayout {
                                 RowLayout {
                                     spacing: 4
                                     PrimaryButton {
+                                        objectName: "priceSave"
                                         text: qsTr("Save")
                                         onClicked: {
                                             const n = (v) => Number(String(v || "0").replace(",", ".")) || 0
-                                            backend.request("PATCH", "/models/" + pane.priceFor, { price_in: n(pane.prices.in), price_out: n(pane.prices.out), price_cached: n(pane.prices.cached),
-                                                                                                  context: Math.round(n(pane.prices.ctx)) },
+                                            const body = { price_in: n(pane.prices.in), price_out: n(pane.prices.out), price_cached: n(pane.prices.cached),
+                                                           context: Math.round(n(pane.prices.ctx)) }
+                                            const label = String(pane.prices.label || "").trim() // ("" clears it)
+                                            if (pane.labelsSupported && label !== (pane.priceModel.caps.label_user || ""))
+                                                body.label = label
+                                            backend.request("PATCH", "/models/" + pane.priceFor, body,
                                                             (e) => { pane.err = e || ""; if (!e) { pane.priceFor = ""; backend.refresh() } })
                                         }
                                     }
@@ -582,7 +610,7 @@ ColumnLayout {
             spacing: 0
             SettingRow {
                 title: qsTr("Second opinions")
-                description: qsTr("A model agents and plain chats consult on their plan, when stuck, or when you ask. Projects can choose their own or turn it off.")
+                description: qsTr("A model agents and plain chats consult on their plan, when stuck, or when you ask — and that reviews their finished work before they hand it over. Projects can choose their own or turn it off.")
                 hint: qsTr("The coordinator never consults it: it only delegates. Each consultation shows in the chat as a card and counts in Usage under its model. Pick a stronger model than the ones doing the work.")
                 controlWidth: 300
                 Select {
@@ -768,9 +796,10 @@ ColumnLayout {
                     onClicked: {
                         pane.busy = true
                         const compat = pane.kind === "openai-compatible"
-                        backend.request("POST", "/providers", { name: pname.text.trim(), kind: pane.kind, base_url: compat ? purl.text.trim() : "",
-                                                                api_key: (compat ? pkeyOpt.text : pkey.text).trim() }, (e, r) => {
+                        backend.requestConfirmed("POST", "/providers", { name: pname.text.trim(), kind: pane.kind, base_url: compat ? purl.text.trim() : "",
+                                                                api_key: (compat ? pkeyOpt.text : pkey.text).trim() }, qsTr("Add a model provider"), (e, r) => {
                             pane.busy = false
+                            if (e === "cancelled") return // (given up: the form stays, as it was)
                             pane.err = e || (r && r.warning) || ""
                             if (!e) {
                                 pname.text = ""; purl.text = ""; pkey.text = ""; pkeyOpt.text = ""

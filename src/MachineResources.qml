@@ -25,7 +25,8 @@ ColumnLayout {
     readonly property var cap: Res.dockerCap(machine ? machine.capability : null)
     readonly property var image: (backend.resourceShared, backend.resourceShared.find(s => s.machine_id === mid && s.kind === "docker-image") || null)
     readonly property var acap: machine && machine.capability && machine.capability.android ? machine.capability.android : ({})
-    readonly property bool cant: cap.tier === "none" || acap.tier === "none"
+    readonly property var bcap: Res.capOf(machine ? machine.capability : null, "browser")
+    readonly property bool cant: cap.tier === "none" || acap.tier === "none" || bcap.tier === "none"
     readonly property var all: (backend.resources, backend.threads, backend.machineResources(mid).sort(Res.byWorst))
     readonly property var rows: all.filter(r => r.state !== "stopped")
     readonly property var kept: all.filter(r => r.state === "stopped" && r.disk && Number(r.disk.own || 0) > 0)
@@ -51,7 +52,7 @@ ColumnLayout {
 
     // Check again: each kind that can't run here, probed at once (or the kinds asked: Set up again)
     function checkAgain(only) {
-        const kinds = only || [cap.tier === "none" ? "docker" : "", acap.tier === "none" ? "android" : ""].filter(k => k)
+        const kinds = only || [cap.tier === "none" ? "docker" : "", acap.tier === "none" ? "android" : "", bcap.tier === "none" ? "browser" : ""].filter(k => k)
         if (kinds.length === 0) return
         checking = true
         let left = kinds.length
@@ -68,6 +69,8 @@ ColumnLayout {
         else if (cap.tier === "none") not.push(qsTr("Docker can't run here: %1").arg(cap.reason || qsTr("not supported")))
         if (acap.tier === "device") can.push(Number(acap.limit || 0) > 0 ? qsTr("Android devices, %1 at once").arg(acap.limit) : qsTr("Android devices"))
         else if (acap.tier === "none") not.push(qsTr("Android devices can't run here: %1").arg(Res.androidCantLine(acap)))
+        if (bcap.tier === "browser") can.push(Number(bcap.limit || 0) > 0 ? qsTr("browsers, %1 at once").arg(bcap.limit) : qsTr("browsers"))
+        else if (bcap.tier === "none") not.push(qsTr("A browser can't run here: %1").arg(bcap.reason || qsTr("not supported")))
         return (can.length > 0 ? [qsTr("Can run: %1").arg(can.join(" · "))] : []).concat(not).join("\n")
     }
 
@@ -195,6 +198,20 @@ ColumnLayout {
             FixHelp { // Android's: the host packages it lacks
                 Layout.fillWidth: true
                 cap: ({ tier: view.acap.tier, command: view.acap.command || Res.androidPackagesCommand(view.acap), docs: view.acap.docs || Res.androidDocs })
+            }
+            Text { // the browser's: Check again there loads Switchboard's AppArmor profile, said first
+                objectName: "machineApparmorNote"
+                visible: view.bcap.tier === "none" && view.bcap.fix === "apparmor"
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                text: Res.apparmorNote
+                color: Ui.muted
+                font.pixelSize: Ui.fontSmall
+            }
+            FixHelp { // the browser's: the how-to's "What a machine needs"
+                Layout.fillWidth: true
+                cap: ({ tier: view.bcap.tier, command: view.bcap.command || "", docs: view.bcap.docs || Res.browserDocs })
             }
         }
     }

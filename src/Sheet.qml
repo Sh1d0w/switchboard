@@ -25,6 +25,7 @@ Popup {
     width: Math.min(640, (parent ? parent.width : 800) - 60)
     height: Math.min(fixedHeight > 0 ? fixedHeight : implicitContentHeight, (parent ? parent.height : 700) - 60)
     modal: true
+    focus: true // (Esc reaches it at once)
     padding: 0
     closePolicy: Popup.CloseOnEscape
     Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.5) }

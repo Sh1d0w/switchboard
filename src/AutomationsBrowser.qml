@@ -237,7 +237,9 @@ Popup {
     }
     function toggleRow(i) {
         if (i < 0 || i >= rows.count) return
-        const a = backend.automation(rows.get(i).aid)
+        const r = rows.get(i)
+        if (r.kind !== "r") return
+        const a = backend.automation(r.aid)
         if (a.id) setEnabled(a.id, !a.enabled)
     }
 
@@ -275,7 +277,7 @@ Popup {
         if (!dirty) projectFilter = backend.projectId
         sync()
     }
-    onOpened: { search.forceActiveFocus(); if (selectedId === "" && !isNew && rows.count > 0) select(rows.get(0).aid) }
+    onOpened: { search.forceActiveFocus(); const first = firstRow(); if (selectedId === "" && !isNew && first !== "") select(first) }
     onClosed: { // a draft goes with the popup
         if (isNew) { isNew = false; draft = null; base = null }
         else if (dirty) discard()
@@ -291,10 +293,13 @@ Popup {
     Timer { interval: 30000; repeat: true; running: br.opened; onTriggered: br.now = Date.now() }
 
     // ---- the list: filtered, sorted, grouped; rows move rather than redraw ----
+    // Group headers are model items of their own (kind "h"), not ListView sections: a section
+    // property turning on over a changing model left the view's flow stale (headers painted over
+    // the rows). As plain items a header always takes its space in the flow.
     ListModel { id: rows }
     function projectName(id) { const p = backend.projects.find(x => x.id === id); return p ? p.name : "" }
     function rowOf(id) {
-        for (let i = 0; i < rows.count; ++i) if (rows.get(i).aid === id) return i
+        for (let i = 0; i < rows.count; ++i) if (rows.get(i).kind === "r" && rows.get(i).aid === id) return i
         return -1
     }
     function wanted() {
@@ -312,16 +317,32 @@ Popup {
         })
         return xs
     }
+    // the view's items: each project's header (all-projects view only), then its rows
+    function itemsOf() {
+        const out = []
+        let last = null
+        for (const a of wanted()) {
+            const pn = projectName(a.project_id)
+            if (projectFilter === "" && pn !== last) { out.push({ kind: "h", aid: "", project: pn }); last = pn }
+            out.push({ kind: "r", aid: a.id, project: pn })
+        }
+        return out
+    }
+    function itemKey(item) { return item.kind === "h" ? "h|" + item.project : item.aid }
+    function firstRow() {
+        for (let i = 0; i < rows.count; ++i) if (rows.get(i).kind === "r") return rows.get(i).aid
+        return ""
+    }
     function sync() {
-        const items = wanted()
+        const items = itemsOf()
         const want = {}
-        for (const a of items) want[a.id] = true
-        for (let i = rows.count - 1; i >= 0; --i) if (!want[rows.get(i).aid]) rows.remove(i)
+        for (const it of items) want[itemKey(it)] = true
+        for (let i = rows.count - 1; i >= 0; --i) if (!want[itemKey(rows.get(i))]) rows.remove(i)
         for (let i = 0; i < items.length; ++i) {
-            const r = { aid: items[i].id, project: projectName(items[i].project_id) }
-            if (i < rows.count && rows.get(i).aid === r.aid) { rows.set(i, r); continue }
+            const r = items[i]
+            if (i < rows.count && itemKey(rows.get(i)) === itemKey(r)) { rows.set(i, r); continue }
             let j = -1
-            for (let k = i + 1; k < rows.count; ++k) if (rows.get(k).aid === r.aid) { j = k; break }
+            for (let k = i + 1; k < rows.count; ++k) if (itemKey(rows.get(k)) === itemKey(r)) { j = k; break }
             if (j >= 0) { rows.move(j, i, 1); rows.set(i, r) } else rows.insert(i, r)
         }
         if (selectedId !== "") list.currentIndex = rowOf(selectedId)
@@ -330,7 +351,8 @@ Popup {
         sync()
         // the selected one went out of view: the first that's in it, unless a draft holds the editor
         if (opened && !dirty && !isNew && selectedId !== "" && rowOf(selectedId) < 0) {
-            if (rows.count > 0) select(rows.get(0).aid)
+            const first = firstRow()
+            if (first !== "") select(first)
             else { selectedId = ""; draft = null; base = null }
         }
     }
@@ -521,22 +543,6 @@ Popup {
                         activeFocusOnTab: true
                         boundsBehavior: Flickable.StopAtBounds
                         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-                        section.property: br.projectFilter === "" ? "project" : ""
-                        section.delegate: Text {
-                            required property string section
-                            width: list.width
-                            leftPadding: 12
-                            topPadding: 10
-                            bottomPadding: 4
-                            textFormat: Text.PlainText
-                            text: section
-                            color: Ui.muted
-                            font.pixelSize: Ui.fontSmall
-                            font.weight: Font.DemiBold
-                            font.capitalization: Font.AllUppercase
-                            font.letterSpacing: 0.8
-                            elide: Text.ElideRight
-                        }
                         Keys.onUpPressed: br.step(-1)
                         Keys.onDownPressed: br.step(1)
                         Keys.onSpacePressed: br.toggleRow(currentIndex)
@@ -546,7 +552,7 @@ Popup {
                             if (br.dirty) { br.nudge(); return } // (save or discard the draft first)
                             editor.delArmed ? editor.confirmDelete() : editor.armDelete()
                         }
-                        Keys.onReturnPressed: if (currentIndex >= 0) br.select(rows.get(currentIndex).aid)
+                        Keys.onReturnPressed: { if (currentIndex >= 0) { const r = rows.get(currentIndex); if (r.kind === "r") br.select(r.aid) } }
                         add: Transition {
                             NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.normal; easing.type: Easing.OutCubic }
                             NumberAnimation { property: "scale"; from: 0.98; to: 1; duration: Ui.normal; easing.type: Easing.OutCubic }
@@ -561,17 +567,42 @@ Popup {
                             NumberAnimation { property: "opacity"; to: 1; duration: Ui.normal }
                             NumberAnimation { property: "scale"; to: 1; duration: Ui.normal }
                         }
-                        delegate: AutomationRow {
+                        delegate: Item {
+                            id: item
+                            required property string kind
                             required property string aid
+                            required property string project
                             required property int index
+                            readonly property bool header: kind === "h"
                             width: list.width
-                            a: (backend.automations, backend.automation(aid))
-                            now: br.now
-                            selected: aid === br.selectedId && !br.isNew
-                            current: list.activeFocus && index === list.currentIndex
-                            onClicked: { list.forceActiveFocus(); br.select(aid) }
-                            onToggled: (on) => br.setEnabled(aid, on)
-                            onRunNow: br.runNow(aid, null)
+                            implicitHeight: header ? groupText.implicitHeight : 62
+                            Text {
+                                id: groupText
+                                visible: item.header
+                                width: list.width
+                                leftPadding: 12
+                                topPadding: 10
+                                bottomPadding: 4
+                                textFormat: Text.PlainText
+                                text: item.project
+                                color: Ui.muted
+                                font.pixelSize: Ui.fontSmall
+                                font.weight: Font.DemiBold
+                                font.capitalization: Font.AllUppercase
+                                font.letterSpacing: 0.8
+                                elide: Text.ElideRight
+                            }
+                            AutomationRow {
+                                visible: !item.header
+                                width: item.width
+                                a: (backend.automations, backend.automation(item.aid))
+                                now: br.now
+                                selected: item.aid === br.selectedId && !br.isNew
+                                current: list.activeFocus && item.index === list.currentIndex
+                                onClicked: { list.forceActiveFocus(); br.select(item.aid) }
+                                onToggled: (on) => br.setEnabled(item.aid, on)
+                                onRunNow: br.runNow(item.aid, null)
+                            }
                         }
                     }
                     // a draft that isn't in the list yet
@@ -710,10 +741,14 @@ Popup {
         }
     }
 
-    // Up/Down: the next row, selected (unless a draft holds the editor)
+    // Up/Down: the next row (group headers are skipped), selected (unless a draft holds the editor)
     function step(d) {
         if (rows.count === 0) return
-        const i = Math.max(0, Math.min(rows.count - 1, (list.currentIndex < 0 ? (d > 0 ? -1 : rows.count) : list.currentIndex) + d))
+        let i = list.currentIndex < 0 ? (d > 0 ? -1 : rows.count) : list.currentIndex
+        do {
+            i = Math.max(0, Math.min(rows.count - 1, i + d))
+        } while (rows.get(i).kind !== "r" && i > 0 && i < rows.count - 1)
+        if (rows.get(i).kind !== "r") return // (a header at the edge: no row to land on)
         if (dirty && rows.get(i).aid !== selectedId) { nudge(); keepCurrent(); return } // (never off a draft)
         list.currentIndex = i
         list.positionViewAtIndex(i, ListView.Contain)

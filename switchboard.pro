@@ -25,8 +25,10 @@ HEADERS += \
     src/iconprovider.h \
     src/loopbackauth.h \
     src/chatmodel.h \
+    src/browsercontrol.h \
     src/devicescreen.h \
     src/diffmodel.h \
+    src/devicetoken.h \
     src/hexcolors.h \
     src/markdown.h \
     src/mentions.h \
@@ -49,12 +51,14 @@ HEADERS += \
 SOURCES += \
     src/main.cpp \
     src/backend.cpp \
+    src/operator.cpp \
     src/resourcestore.cpp \
     src/highlighter.cpp \
     src/hostsetup.cpp \
     src/iconprovider.cpp \
     src/loopbackauth.cpp \
     src/chatmodel.cpp \
+    src/browsercontrol.cpp \
     src/devicescreen.cpp \
     src/diffmodel.cpp \
     src/hexcolors.cpp \

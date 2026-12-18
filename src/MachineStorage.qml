@@ -89,7 +89,8 @@ ColumnLayout {
         case "chat_cache": return qsTr("Clear? Made again when needed")
         case "build_cache": return qsTr("Clear? Builds redo their steps")
         case "tidy": return qsTr("Tidy now?")
-        case "resource_disk": return item && item.kind === "android" ? qsTr("Free? Installed apps go") : qsTr("Free? Images download again")
+        case "resource_disk": return item && item.kind === "android" ? qsTr("Free? Installed apps go")
+                                   : item && item.kind === "browser" ? qsTr("Free? Sign-ins and downloads go") : qsTr("Free? Images download again")
         case "resource_shared": return item && item.kind === "docker-cache" ? qsTr("Empty? Images download again")
                                      : item && item.kind === "android-emulator" ? Res.sharedRemoveConfirm(item)
                                      : item && item.kind === "android-system" ? qsTr("Remove? Chats' devices on it go too") // (the report doesn't count them)
@@ -112,27 +113,33 @@ ColumnLayout {
         // (the palette has no seventh and eighth colour: these two are picked apart from the others,
         // the accent included, whatever it is; HexColors.storageTints. A server from before them: 0)
         { key: "resources", label: qsTr("Docker for agents"), tint: tints.docker },
-        { key: "android", label: qsTr("Android devices"), tint: tints.android }
+        { key: "android", label: qsTr("Android devices"), tint: tints.android },
+        { key: "browser", label: qsTr("Browser"), tint: tints.browser }
     ]
     readonly property var tints: HexColors.storageTints({ accent: Ui.accent, red: Ui.bad, green: Ui.ok, yellow: Ui.warn, cyan: Ui.link, magenta: Ui.agent, muted: Ui.muted })
     // what agents run beside their chats, kept here (switchboard-core: internal/core/resources.go,
-    // storageResources): Docker's disks and VM image, and Android's devices, emulator and versions,
-    // each in its own section and segment, as on Android
+    // storageResources): Docker's disks and VM image, Android's devices, emulator and versions, and
+    // the browsers' profiles and root, each in its own section and segment, as on Android
     readonly property var resRows: r.resources || []
     function isAndroid(x) { return String(x.kind).startsWith("android") }
-    readonly property var dockerRows: resRows.filter(x => !isAndroid(x))
+    function isBrowser(x) { return x.kind === "browser" || x.kind === "browser-root" }
+    readonly property var dockerRows: resRows.filter(x => !isAndroid(x) && !isBrowser(x))
     readonly property var androidRows: resRows.filter(x => isAndroid(x))
+    readonly property var browserRows: resRows.filter(x => isBrowser(x))
     readonly property real androidBytes: { let t = 0; for (const x of androidRows) t += Number(x.size || 0); return t }
-    // a segment's bytes: the report's total, but Docker's without Android's (the server counts both as resources)
+    readonly property real browserBytes: { let t = 0; for (const x of browserRows) t += Number(x.size || 0); return t }
+    // a segment's bytes: the report's total, but Docker's without Android's and the browsers' (the server counts all as resources)
     function segBytes(key) {
         if (key === "android") return androidBytes
-        if (key === "resources") return Math.max(0, Number(r.totals.resources || 0) - androidBytes)
+        if (key === "browser") return browserBytes
+        if (key === "resources") return Math.max(0, Number(r.totals.resources || 0) - androidBytes - browserBytes)
         return Number(r.totals[key] || 0)
     }
-    // the legend's kinds: Docker only from a server that has it (and not where only Android is), Android where it is
+    // the legend's kinds: Docker only from a server that has it (and not where only Android or the browser is), the others where they are
     function segShown(key) {
         if (key === "android") return androidRows.length > 0
-        if (key === "resources") return r.totals.resources !== undefined && (dockerRows.length > 0 || androidRows.length === 0)
+        if (key === "browser") return browserRows.length > 0
+        if (key === "resources") return r.totals.resources !== undefined && (dockerRows.length > 0 || (androidRows.length === 0 && browserRows.length === 0))
         return true
     }
     // a Docker for agents disk's state (a chat's or the VM image's): the resources' own words, not a chat's
@@ -619,6 +626,7 @@ ColumnLayout {
                 detail: cache ? qsTr("Images agents pulled, shared by this machine's chats")
                       : modelData.kind === "android-emulator" ? qsTr("The emulator and adb, for every version")
                       : modelData.kind === "android-system" ? qsTr("What devices of this version start from")
+                      : modelData.kind === "browser-root" ? qsTr("What every browser here runs from, Chrome included")
                       : shared ? qsTr("What chats' Docker VMs start from")
                       : pname
                 chips: [[view.resState(modelData.state), view.resTint(modelData.state)]]
@@ -640,6 +648,12 @@ ColumnLayout {
         entries: view.dockerRows
         title: qsTr("Docker for agents")
         hint: qsTr("Each chat's Docker disk (its images, volumes and containers) and the VM image they start from. A chat's disk goes when the chat is done or deleted.")
+    }
+    ResourceSection {
+        objectName: "storageBrowser"
+        entries: view.browserRows
+        title: qsTr("Browser")
+        hint: qsTr("Each chat's browser profile (its sign-ins, site data and downloads) and the root every browser here runs from. A chat's profile goes when the chat is done or deleted.")
     }
     ResourceSection {
         objectName: "storageAndroid"

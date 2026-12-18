@@ -21,6 +21,7 @@
 #ifdef Q_OS_UNIX
 #include <unistd.h>
 #include <csignal>
+#include <sys/stat.h>
 #endif
 
 #include "chatmodel.h"
@@ -39,6 +40,7 @@
 #include <QElapsedTimer>
 #include <QPointer>
 #include "backend.h"
+#include "netguard.h"
 #include "uploads.h"
 #include "videoreview.h"
 #include "markdown.h"
@@ -528,6 +530,7 @@ struct MockGitHost {
         QString method, path;
         QJsonObject body;
         QString query; // (after the ?)
+        QMap<QString, QString> headers; // (as sent, names as they arrived)
     };
     QTcpServer server;
     QJsonArray conns;
@@ -580,8 +583,15 @@ private:
             return;
         sock->readAll();
         const QList<QByteArray> first = all.left(all.indexOf('\r')).split(' ');
+        QMap<QString, QString> hdrs;
+        const QList<QByteArray> headLines = all.left(head).split('\n');
+        for (int i = 1; i < headLines.size(); ++i) {
+            const int c = headLines[i].indexOf(':');
+            if (c > 0)
+                hdrs.insert(QString::fromLatin1(headLines[i].left(c)), QString::fromUtf8(headLines[i].mid(c + 1).trimmed()));
+        }
         Req req{QString::fromLatin1(first.value(0)), QString::fromUtf8(first.value(1)).section('?', 0, 0).mid(7), // (without /api/v1)
-                QJsonDocument::fromJson(all.mid(head + 4, length)).object(), QString::fromUtf8(first.value(1)).section('?', 1)};
+                QJsonDocument::fromJson(all.mid(head + 4, length)).object(), QString::fromUtf8(first.value(1)).section('?', 1), hdrs};
         log << req;
         int status = 200;
         headers.clear();
@@ -1311,7 +1321,7 @@ struct MainWindowHarness {
             return nullptr;
         auto *w = qobject_cast<QQuickWindow *>(engine->rootObjects().first());
         if (!startPage)
-            w->setProperty("dashboardOpen", false);
+            w->setProperty("view", "chat");
         w->resize(1320, 860);
         w->show();
         w->requestActivate();
@@ -1335,9 +1345,121 @@ struct MainWindowHarness {
     QString ownWarnings() const {
         QStringList out;
         for (const QString &w : warnings)
-            if (QRegularExpression("(Main|Sidebar|ChatPane|ChatDock|DockChip|Changes|DockDialog|ArtifactViewer|PullsPanel|ChangesView|ChangesViewer|ChangedFileList|OverflowMenu|TimersList)\\.qml").match(w).hasMatch())
+            if (QRegularExpression("(Main|Sidebar|ChatPane|ChatDock|DockChip|Changes|DockDialog|ArtifactViewer|PullsPanel|ChangesView|ChangesViewer|ChangedFileList|OverflowMenu|TimersList|Composer|OperatorEntry|OperatorPage|OperatorChangeCard|OperatorPane)\\.qml").match(w).hasMatch())
                 out << w;
         return out.join("\n");
+    }
+};
+
+// A stand-in for the server's Operator (switchboard-core: docs/site/reference/operator.md) on a
+// MockGitHost: GET /operator, its stream, the conversation, proposal and settings routes. Its
+// stream answers the stored events after `since`, then ready, and the mock closes the answer:
+// the app opens it again 1.5 s later from the highest id it saw, so what push() stores arrives
+// as a live stream does, in steps. What the app asked is in the host's log.
+struct FakeOperator {
+    QJsonObject settings{{"enabled", true}, {"model_id", "pv_l/qwen"}, {"model_ok", true}, {"model_local", true}, {"daily_cap", 2000000},
+                         {"used_today", 183402}, {"proposable", QJsonArray{"set_model_label", "set_project_machines", "set_shiny_thing"}}};
+    QMap<QString, QJsonObject> convs;
+    QMap<QString, QJsonObject> proposals;
+    QJsonArray events; // stored, oldest first
+    qint64 nextId = 1;
+    int made = 0;
+    QString approveAs = "applied"; // the state an approve answers
+    int answerStatus = 200;        // (409: answered meanwhile)
+    QStringList sinces;            // each stream's since=, in order
+
+    static QJsonObject conv(const QString &id, const QString &scope, const QString &title, int waiting = 0, bool running = false, qint64 updated = 1) {
+        return {{"id", id}, {"scope", scope}, {"scope_name", scope.isEmpty() ? "" : "Demo"}, {"title", title}, {"created", updated},
+                {"updated", updated}, {"running", running}, {"waiting", waiting}};
+    }
+    void push(const QString &type, const QString &thread, const QJsonObject &payload) {
+        events.append(QJsonObject{{"id", nextId++}, {"type", type}, {"thread_id", thread}, {"project_id", convs.value(thread).value("scope").toString()},
+                                  {"ts", qint64(1797310590000)}, {"payload", payload}});
+    }
+    void putConv(const QJsonObject &c) {
+        convs[c["id"].toString()] = c;
+        push("op_conversation", c["id"].toString(), c);
+    }
+    void putProposal(const QJsonObject &p) {
+        proposals[p["id"].toString()] = p;
+        push("op_proposal", p["conversation_id"].toString(), p);
+    }
+    static QJsonObject proposal(const QString &id, const QString &conv, const QString &warning = "") {
+        return {{"id", id}, {"conversation_id", conv}, {"kind", "set_project_machines"}, {"title", "Change Demo · machines"},
+                {"target", QJsonObject{{"type", "project"}, {"id", "pj_window"}, {"name", "Demo"}}},
+                {"changes", QJsonArray{QJsonObject{{"field", "machines"}, {"label", "Machines"}, {"before", "pier"}, {"after", "pier, atlas"}}}},
+                {"effects", QJsonArray{"1 waiting agent can start on atlas", "Nothing running is restarted"}},
+                {"warning", warning}, {"note", "pier has been offline since 04:12; atlas is at 12% CPU."}, {"state", "waiting"},
+                {"error", ""}, {"created", 1}, {"expires", 2}, {"resolved", 0}};
+    }
+    bool handle(const MockGitHost::Req &r, int &status, QByteArray &body) {
+        auto json = [](const QJsonValue &v) { return v.isArray() ? QJsonDocument(v.toArray()).toJson(QJsonDocument::Compact) : QJsonDocument(v.toObject()).toJson(QJsonDocument::Compact); };
+        const QStringList parts = r.path.split('/');
+        if (r.method == "GET" && r.path == "/operator") {
+            QJsonArray list;
+            for (const QJsonObject &c : convs)
+                list.append(c);
+            body = json(QJsonObject{{"settings", settings}, {"conversations", list}});
+        } else if (r.method == "GET" && r.path == "/operator/stream") {
+            const qint64 since = QUrlQuery(r.query).queryItemValue("since").toLongLong();
+            sinces << QString::number(since);
+            for (const QJsonValue &e : std::as_const(events))
+                if (e["id"].toInteger() > since)
+                    body += "id: " + QByteArray::number(e["id"].toInteger()) + "\nevent: message\ndata: " + json(e) + "\n\n";
+            body += "event: ready\ndata: {}\n\n: ping\n\n";
+        } else if (r.method == "PUT" && r.path == "/operator/settings") {
+            for (auto it = r.body.begin(); it != r.body.end(); ++it)
+                settings[it.key()] = it.value();
+            push("op_settings", "", settings);
+            body = json(settings);
+        } else if (r.method == "POST" && r.path == "/operator/conversations") {
+            QJsonObject c = conv("op_new" + QString::number(++made), r.body["scope"].toString(), "", 0, false, 1000 + made);
+            putConv(c);
+            body = json(c);
+        } else if (r.method == "DELETE" && r.path == "/operator/conversations") {
+            convs.clear();
+            push("op_conversation_deleted", "", QJsonObject{{"id", "*"}});
+            body = R"({"ok":true})";
+        } else if (r.method == "DELETE" && parts.size() == 4 && parts[2] == "conversations") {
+            convs.remove(parts[3]);
+            push("op_conversation_deleted", "", QJsonObject{{"id", parts[3]}});
+            body = R"({"ok":true})";
+        } else if (r.method == "GET" && parts.size() == 5 && parts[4] == "events") {
+            QJsonArray mine;
+            for (const QJsonValue &e : std::as_const(events))
+                if (e["thread_id"].toString() == parts[3] && e["type"].toString() != "op_conversation")
+                    mine.append(e);
+            body = json(mine);
+        } else if (r.method == "POST" && parts.size() == 5 && parts[4] == "messages") {
+            push("user_message", parts[3], QJsonObject{{"text", r.body["text"]}});
+            body = R"({"ok":true})";
+        } else if (r.method == "POST" && parts.size() == 5 && parts[4] == "stop") {
+            body = R"({"ok":true})";
+        } else if (r.method == "POST" && parts.size() == 5 && parts[2] == "proposals" && parts[4] == "answer") {
+            if (answerStatus != 200) {
+                status = answerStatus;
+                body = R"({"error":"This change was answered already"})";
+                return true;
+            }
+            QJsonObject p = proposals.value(parts[3]);
+            p["state"] = r.body["answer"].toString() == "approve" ? approveAs : "denied";
+            putProposal(p);
+            body = json(p);
+        } else if (r.method == "GET" && r.path == "/operator/proposals") {
+            QJsonArray list;
+            for (const QJsonObject &p : proposals)
+                list.append(p);
+            body = json(list);
+        } else {
+            return false;
+        }
+        return true;
+    }
+    int count(const MockGitHost &host, const QString &method, const QString &prefix) const {
+        int n = 0;
+        for (const auto &r : host.log)
+            n += r.method == method && r.path.startsWith(prefix);
+        return n;
     }
 };
 
@@ -1551,6 +1673,35 @@ static QJsonObject device(const QString &thread, const QString &state, qint64 no
     return r;
 }
 
+// A chat's browser as the server sends it (switchboard-core: client-contract.md, "Agents'
+// browser"): Chrome 159, the desktop shape, on gmktec; running for 2:05 with `viewers` watching
+// its page; `held` its user's own Stop.
+static QJsonObject browserRes(const QString &thread, const QString &state, qint64 now, int viewers = 0, bool held = false) {
+    QJsonObject r{{"id", thread + "/browser"}, {"kind", "browser"}, {"thread_id", thread}, {"project_id", "pj"}, {"machine_id", "m1"},
+                  {"machine", "gmktec"}, {"state", state}, {"now", now},
+                  {"disk", QJsonObject{{"own", 39845888.0}, {"shared", 1073741824.0}, {"shared_id", "browser-root"}}},
+                  {"detail", QJsonObject{{"chrome", "159.0.8154.59"}, {"shape", "desktop"}, {"width", 1280}, {"height", 800}, {"viewers", viewers},
+                                         {"held", held}, {"webgl", false}}}};
+    if (state == "running" || state == "starting") {
+        r["started_at"] = now - (2 * 60 + 5) * 1000;
+        r["memory"] = QJsonObject{{"used", 432013312.0}, {"limit", 2147483648.0}};
+        r["stops"] = QJsonObject{{"rule", "idle"}, {"after_s", 300}, {"text", "after 5 min without use, or with its chat"}};
+    }
+    if (state == "stopped") {
+        r["by"] = held ? "user" : "idle";
+        r["reason"] = held ? "you stopped it" : "not used for 5 minutes";
+        r["stopped_at"] = now - 3 * 60 * 1000;
+    }
+    if (state == "failed") {
+        r["by"] = "error";
+        r["reason"] = "Chrome used all of its 2 GB of memory";
+    }
+    if (state == "preparing")
+        r["progress"] = QJsonObject{{"step", "chrome"}, {"text", "Downloading Chrome 159"}, {"done", 52428800.0}, {"total", 167772160.0}, {"unit", "bytes"},
+                                    {"steps", QJsonArray{"root", "chrome", "start"}}, {"took", QJsonObject{{"root", 74000}}}};
+    return r;
+}
+
 // A JPEG of one colour, as the live screen's frames are.
 static QByteArray jpegOf(const QColor &c, int w = 72, int h = 160) {
     QImage img(w, h, QImage::Format_RGB32);
@@ -1575,6 +1726,21 @@ static QByteArray screenFrame(const QColor &c, int w = 72, int h = 160) {
     qToBigEndian<quint64>(quint64(QDateTime::currentMSecsSinceEpoch()), t);
     return screenRecord('F', QByteArray(t, 8) + jpegOf(c, w, h));
 }
+// a frame captured at `at` (the server's ms)
+static QByteArray screenFrameAt(const QColor &c, int w, int h, qint64 at) {
+    char t[8];
+    qToBigEndian<quint64>(quint64(at), t);
+    return screenRecord('F', QByteArray(t, 8) + jpegOf(c, w, h));
+}
+// a browser's M (client-contract.md, "The browser's live view"): the frames' size, the page's
+// address, title and tabs (the page's own words: a title may hold markup)
+static QByteArray browserMeta(const QString &url, const QString &title, int tabs, int viewers, int w = 160, int h = 100, int n = 1) {
+    return screenRecord('M', QJsonDocument(QJsonObject{{"width", w}, {"height", h}, {"css_width", 1280}, {"css_height", 800}, {"url", url}, {"title", title},
+                                                       {"tabs", tabs}, {"chrome", "159.0.8154.59"}, {"max_fps", 10}, {"viewers", viewers}, {"n", n}})
+                                 .toJson(QJsonDocument::Compact));
+}
+// an action of the agent's (A)
+static QByteArray browserAction(const QJsonObject &a) { return screenRecord('A', QJsonDocument(a).toJson(QJsonDocument::Compact)); }
 static QByteArray screenMeta(int w, int h, int viewers, int rotation = 0) {
     return screenRecord('M', QJsonDocument(QJsonObject{{"width", w}, {"height", h}, {"rotation", rotation}, {"device_width", 720},
                                                        {"device_height", 1600}, {"max_fps", 5}, {"viewers", viewers}}).toJson(QJsonDocument::Compact));
@@ -1600,20 +1766,86 @@ struct ScreenServer {
         return "refused: " + QString::number(status);
     }
     std::function<void(QTcpSocket *)> onOpen; // a stream just answered: its first records
+    // take control's POSTs (…/browser/control, …/browser/input), as the server took them, oldest first
+    struct Post {
+        QString route;
+        QJsonObject body;
+        QByteArray head;
+    };
+    QList<Post> posts;
+    // each POST's answer: its status and body (unset: control's take {control: "tok-1", idle_s: 300},
+    // release {control: "", idle_s: 0}; input 204)
+    std::function<bool(const Post &, int &status, QByteArray &body)> onPost;
+    // takes held unanswered (a machine's launcher takes a second or two), answered by answerTakes()
+    bool holdTakes = false;
+    QList<QPointer<QTcpSocket>> heldTakes;
+    void answerTakes(int status, const QByteArray &body) {
+        for (const QPointer<QTcpSocket> &sock : std::exchange(heldTakes, {}))
+            if (sock) {
+                sock->write("HTTP/1.1 " + QByteArray::number(status) + " X\r\nContent-Type: application/json\r\nContent-Length: " + QByteArray::number(body.size())
+                            + "\r\nConnection: close\r\n\r\n" + body);
+                sock->disconnectFromHost();
+            }
+    }
+    QList<QJsonObject> inputs() const {
+        QList<QJsonObject> out;
+        for (const Post &p : posts)
+            if (p.route == "input") out << p.body;
+        return out;
+    }
+    // every input event sent, in order
+    QList<QJsonObject> events() const {
+        QList<QJsonObject> out;
+        for (const QJsonObject &m : inputs())
+            for (const QJsonValue &e : m.value("events").toArray()) out << e.toObject();
+        return out;
+    }
+    void answerPost(QTcpSocket *sock, const QByteArray &head, const QByteArray &body) {
+        const QByteArray line = head.left(head.indexOf("\r\n"));
+        Post p{line.contains("/browser/control") ? "control" : "input", QJsonDocument::fromJson(body).object(), head};
+        posts << p;
+        if (holdTakes && p.route == "control" && p.body.value("action") == "take") {
+            heldTakes << sock;
+            return;
+        }
+        int st = p.route == "input" ? 204 : 200;
+        QByteArray out;
+        if (!onPost || !onPost(p, st, out)) {
+            if (p.route == "control")
+                out = p.body.value("action") == "take" ? R"({"control":"tok-1","idle_s":300})" : R"({"control":"","idle_s":0})";
+        }
+        sock->write("HTTP/1.1 " + QByteArray::number(st) + " X\r\nContent-Type: application/json\r\nContent-Length: " + QByteArray::number(out.size())
+                    + "\r\nConnection: close\r\n\r\n" + out);
+        sock->disconnectFromHost();
+    }
     ScreenServer() {
         server.listen(QHostAddress::LocalHost);
         QObject::connect(&server, &QTcpServer::newConnection, &server, [this] {
             while (QTcpSocket *sock = server.nextPendingConnection()) {
                 auto buf = std::make_shared<QByteArray>();
-                QObject::connect(sock, &QTcpSocket::readyRead, sock, [this, sock, buf] {
-                    if (buf->contains("\r\n\r\n"))
+                auto done = std::make_shared<bool>(false);
+                QObject::connect(sock, &QTcpSocket::readyRead, sock, [this, sock, buf, done] {
+                    if (*done)
                         return; // (answered already)
                     *buf += sock->readAll();
                     if (!buf->contains("\r\n\r\n"))
                         return;
-                    heads << *buf;
                     const QByteArray line = buf->left(buf->indexOf("\r\n"));
-                    if (!line.contains("/resources/android/screen")) {
+                    if (line.startsWith("POST") && (line.contains("/resources/browser/control") || line.contains("/resources/browser/input"))) {
+                        const int at = int(buf->indexOf("\r\n\r\n")) + 4;
+                        const QByteArray head = buf->left(at);
+                        static const QRegularExpression len("Content-Length: *(\\d+)", QRegularExpression::CaseInsensitiveOption);
+                        const int want = len.match(QString::fromLatin1(head)).captured(1).toInt();
+                        if (buf->size() - at < want)
+                            return; // (the rest of its body)
+                        *done = true;
+                        heads << head;
+                        answerPost(sock, head, buf->mid(at, want));
+                        return;
+                    }
+                    *done = true;
+                    heads << *buf;
+                    if (!line.contains("/resources/android/screen") && !line.contains("/resources/browser/screen")) {
                         sock->write("HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}");
                         sock->disconnectFromHost();
                         return;
@@ -1693,6 +1925,7 @@ public:
     QList<QUrl> m_opened; // what the app opened in a browser (none opens during the tests)
     QTemporaryDir m_data; // XDG_DATA_HOME for every test: no copy of swbctl lands in the real one
     QTemporaryDir m_swbctlDir; // the stand-in swbctl that SB_SWBCTL names for every test
+    QTemporaryDir m_cfg; // XDG_CONFIG_HOME for every test: no Backend reads the developer's real device-tokens file
     // Two Anthropic accounts (Work, Personal) with Claude Opus 5.5 on each, and OpenRouter; a
     // coordinator and a plain chat in one project.
     static void stubMentionModels(Backend &b) {
@@ -2191,8 +2424,17 @@ private:
         // the user put the pop-up away, the app takes picks again only after a press it sees
         // itself: the user's click is that press, made here first, where nothing of the design is.)
         void at(const QString &id, const QString &how) {
-            if (how == "click" && big->property("pickGated").toBool())
-                userClick(QPointF(4, web->height() - 4));
+            if (how == "click" && big->property("pickGated").toBool()) {
+                // (the press goes where nothing of the design is — the gap left of the first
+                // artboard, at the view's bottom-left. A layout step may be pending (the
+                // kept-comment row taking its place shrinks the canvas): the view is waited out
+                // until it has stopped moving, and the point is worked out after the press's own
+                // event-loop turn — a click against the old height lands on the row and reopens
+                // what waits there)
+                QVERIFY2(QTest::qWaitFor([&] { const qreal h = web->height(); QTest::qWait(20); return web->height() == h; }, 5000),
+                         "the canvas view never stopped resizing");
+                userClick([&] { return QPointF(4, web->height() - 4); });
+            }
             js(QStringLiteral(R"((function () {
   Element.prototype.setPointerCapture = function () {};
   var vp = document.getElementById('viewport'), el = null, id = '%1';
@@ -2225,14 +2467,18 @@ private:
         // handled its release. The page is another process and gets the click a moment after the
         // app: pointer events a test then makes up in the page (at(), a pin) must come after it,
         // or the page takes the two for one gesture and picks nothing.
-        bool userClick(QPointF where) {
+        // (the point is worked out after the ask()'s event-loop turn and just before the press:
+        // a layout step landing in between would leave a point worked out earlier on the old
+        // geometry — the click would land on what took the canvas's place)
+        bool userClick(std::function<QPointF()> where) {
             const QString ups = "(function () { if (window.sbTestUps === undefined) { window.sbTestUps = 0; "
                                 "window.addEventListener('pointerup', function () { window.sbTestUps++; }, true); } return window.sbTestUps; })()";
             const int before = ask(ups).toInt();
-            clickPage(where);
+            clickPage(where());
             return QTest::qWaitFor([&] { return !big->property("pickGated").toBool(); }, 5000)
                    && QTest::qWaitFor([&] { return ask(ups).toInt() > before; }, 10000);
         }
+        bool userClick(QPointF where) { return userClick([&] { return where; }); }
         // where a part is in the window (its middle), as the page says
         QPoint spot(const QString &part) {
             const QJsonArray r = QJsonDocument::fromJson(ask(QStringLiteral(R"((function () {
@@ -2256,8 +2502,11 @@ private slots:
         HexColorTools::registerType();
         // Nothing reaches GitHub, a browser or the user's data: a stand-in swbctl (the shared
         // Swbctl reads SB_SWBCTL when it's made), links caught here, data in a temporary home
-        QVERIFY(m_data.isValid() && m_swbctlDir.isValid());
+        QVERIFY(m_data.isValid() && m_swbctlDir.isValid() && m_cfg.isValid());
         qputenv("XDG_DATA_HOME", m_data.path().toUtf8());
+        // (every Backend the suite constructs loads a device token: pointed at the real one, a
+        // parse failure there would rename the developer's file to .corrupt)
+        qputenv("XDG_CONFIG_HOME", m_cfg.path().toUtf8());
         writeFile(m_swbctlDir.path() + "/golden", "");
         qputenv("SB_SWBCTL", fakeSwbctl(m_swbctlDir.path()).toUtf8());
         qunsetenv("SB_SWBCTL_LOCK");
@@ -4937,8 +5186,8 @@ private slots:
     // is no taller than the window, its list scrolls under a fixed title, and a click inside the
     // card leaves it open while one outside closes it. Pictures with SB_SHOTS.
     void helpOverlayFitsWindow() {
-        // (the tall one shows all of it: the video viewer's rows made it longer than 900)
-        const QList<QSize> sizes{QSize(1200, 1100), QSize(720, 640), QSize(600, 420)};
+        // (the tall one shows all of it: the video viewer's rows made it longer than 900, Operator's a row more)
+        const QList<QSize> sizes{QSize(1200, 1160), QSize(720, 640), QSize(600, 420)};
         const QByteArray qml = "import QtQuick\nRectangle { color: Ui.bg\n"
                                "  HelpOverlay { objectName: \"help\"; Component.onCompleted: toggle() } }";
         // the pictures first, so they exist even when a check below fails
@@ -4968,7 +5217,7 @@ private slots:
 
             // every description wraps within its own width and stays inside the card's padding
             const auto descs = itemsNamed(card, "helpDesc");
-            QCOMPARE(descs.size(), 35); // (every row of the model)
+            QCOMPARE(descs.size(), 36); // (every row of the model)
             for (QQuickItem *d : descs) {
                 const QString t = d->property("text").toString();
                 QVERIFY2(d->property("contentWidth").toReal() <= d->width() + 0.5,
@@ -5594,7 +5843,7 @@ private slots:
         QVERIFY(large->contains(large->mapFromScene(over)));
         QTest::mouseClick(&h.view, Qt::LeftButton, {}, over);
         // (fetched, or from the cache an earlier test of the run filled)
-        QTRY_VERIFY_WITH_TIMEOUT(!large->property("localUrl").toString().isEmpty(), 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(!large->property("url").toString().isEmpty(), 3000);
         QVERIFY(large->property("wanted").toBool());
         QVERIFY(!player->property("wanted").toBool());
         QVERIFY(!plain->property("wanted").toBool());
@@ -5648,11 +5897,11 @@ private slots:
         plain->setProperty("name", QUuid::createUuid().toString(QUuid::WithoutBraces) + ".mp4"); // (never in the cache)
         QSignalSpy enlarged(plain, SIGNAL(enlargeRequested(QVariant)));
         QMetaObject::invokeMethod(plain, "toggle");
-        QVERIFY(plain->property("wanted").toBool() && plain->property("localUrl").toString().isEmpty());
+        QVERIFY(plain->property("wanted").toBool() && plain->property("url").toString().isEmpty());
         QMetaObject::invokeMethod(plain, "enlarge");
         QCOMPARE(enlarged.count(), 1);
         QCOMPARE(mapOf(enlarged.at(0).at(0)).value("playing").toBool(), false);
-        QTRY_VERIFY_WITH_TIMEOUT(!plain->property("localUrl").toString().isEmpty(), 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(!plain->property("url").toString().isEmpty(), 3000);
         QVERIFY(!plain->property("wanted").toBool());
         QVERIFY(!plain->property("playing").toBool());
         // a video that can't be fetched (gone from the server): the app says so and the play
@@ -5664,7 +5913,7 @@ private slots:
         QVERIFY(gone->property("wanted").toBool());
         QTRY_VERIFY_WITH_TIMEOUT(!gone->property("wanted").toBool(), 5000);
         QVERIFY(!gone->property("fetching").toBool());
-        QVERIFY(gone->property("localUrl").toString().isEmpty());
+        QVERIFY(gone->property("url").toString().isEmpty());
         QCOMPARE(toasts.count(), 1);
         QVERIFY2(toasts.at(0).at(0).toString().startsWith("Couldn't download the file"), qPrintable(toasts.at(0).at(0).toString()));
         QStringList own;
@@ -5672,6 +5921,255 @@ private slots:
             if (!x.contains("not fetched")) // (the fake video's bytes)
                 own << x;
         QVERIFY2(own.isEmpty(), qPrintable(own.join("\n")));
+    }
+
+    // Enlarge once the inline player has the file: the viewer goes on with it handed over (the
+    // item's localUrl), not fetched again — the sha crosses the wire once.
+    void videoPlayerEnlargeHandsOverTheFetchedFile() {
+        TempCache cache; // (a cold cache: the GET counts below are on the wire)
+        MockGitHost host;
+        QHash<QString, QByteArray> blobs;
+        const QString vid(64, 'a');
+        blobs.insert(vid, QByteArray("the file, already here"));
+        serveBlobs(host, blobs);
+        AppHarness h(host.url(), "dark", 1000, 760);
+        QVERIFY2(h.load(R"(Rectangle {
+            id: root
+            color: Ui.bg
+            VideoPlayer { objectName: "player"; x: 20; y: 20; sha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"; name: "handover.mp4" }
+            Lightbox { objectName: "lightbox" }
+        })"), qPrintable(h.warnings.join("\n")));
+        QObject *box = h.find("lightbox");
+        QQuickItem *player = qobject_cast<QQuickItem *>(h.find("player"));
+        QVERIFY(box && player);
+        auto mapOf = [](const QVariant &v) { // (a JS object, or a map)
+            return (v.userType() == qMetaTypeId<QJSValue>() ? v.value<QJSValue>().toVariant() : v).toMap();
+        };
+        QSignalSpy enlarged(player, SIGNAL(enlargeRequested(QVariant)));
+        // the inline player fetches the file on a tap, and has it
+        QMetaObject::invokeMethod(player, "toggle");
+        QVERIFY(player->property("wanted").toBool());
+        QTRY_VERIFY_WITH_TIMEOUT(!player->property("url").toString().isEmpty(), 3000);
+        const int fetched = host.count("GET", "/blobs/" + vid);
+        QVERIFY(fetched > 0);
+        // Enlarge: the item carries the file's url, and the viewer's player takes it over as its
+        // localUrl — the same file, no second fetch of it
+        QMetaObject::invokeMethod(player, "enlarge");
+        QCOMPARE(enlarged.count(), 1);
+        const QVariantMap item = mapOf(enlarged.at(0).at(0));
+        QCOMPARE(item.value("localUrl").toString(), player->property("url").toString());
+        QVERIFY(!item.value("localUrl").toString().isEmpty());
+        QMetaObject::invokeMethod(box, "show", Q_ARG(QVariant, QVariantList{QVariant(item)}), Q_ARG(QVariant, 0));
+        QTRY_VERIFY(box->property("shown").toBool());
+        QQuickItem *loader = itemsNamed(qobject_cast<QQuickItem *>(box), "lightboxVideo").value(0);
+        QVERIFY(loader);
+        QTRY_VERIFY(loader->property("item").value<QQuickItem *>());
+        QQuickItem *large = loader->property("item").value<QQuickItem *>();
+        QTRY_VERIFY_WITH_TIMEOUT(!large->property("url").toString().isEmpty(), 3000);
+        QCOMPARE(large->property("localUrl").toString(), player->property("url").toString()); // (handed over)
+        QCOMPARE(large->property("url").toString(), player->property("url").toString());
+        QCOMPARE(host.count("GET", "/blobs/" + vid), fetched); // (the viewer didn't fetch it again)
+        QMetaObject::invokeMethod(box, "hide");
+    }
+
+    // Stepping from one video to the next in the viewer (a group's tiles open it on mixed lists
+    // that can hold adjacent videos): the one player every video page serves is the next video's
+    // — its poster back, nothing fetched, wanted or playing of the last. (The review's finding:
+    // the first video's frames and audio went on under the second's name.)
+    void lightboxStepsBetweenVideos() {
+        TempCache cache; // (a cold cache: the fetches below are counted on the wire)
+        MockGitHost host;
+        QHash<QString, QByteArray> blobs;
+        const QString vidA(64, 'e'), vidB(64, 'f'); // (file ids are hex: cacheBlob checks it, and the cache path carries the sha)
+        blobs.insert(vidA, QByteArray("video A"));
+        blobs.insert(vidB, QByteArray("video B"));
+        serveBlobs(host, blobs);
+        AppHarness h(host.url(), "dark", 1000, 760);
+        QVERIFY2(h.load(R"(Rectangle {
+            id: root
+            color: Ui.bg
+            Lightbox { objectName: "lightbox" }
+        })"), qPrintable(h.warnings.join("\n")));
+        QObject *box = h.find("lightbox");
+        QVERIFY(box);
+        QQuickItem *boxItem = qobject_cast<QQuickItem *>(box);
+        const QVariantMap itemA{{"sha", vidA}, {"name", "a.mp4"}, {"mime", "video/mp4"}};
+        const QVariantMap itemB{{"sha", vidB}, {"name", "b.mp4"}, {"mime", "video/mp4"}};
+        const QVariantList items{QVariant(itemA), QVariant(itemB)};
+        QMetaObject::invokeMethod(box, "show", Q_ARG(QVariant, items), Q_ARG(QVariant, 0));
+        QTRY_VERIFY(box->property("shown").toBool());
+        QQuickItem *loader = itemsNamed(boxItem, "lightboxVideo").value(0);
+        QVERIFY(loader);
+        QTRY_VERIFY(loader->property("item").value<QQuickItem *>());
+        QQuickItem *player = loader->property("item").value<QQuickItem *>();
+        QCOMPARE(player->property("sha").toString(), vidA);
+        QTRY_COMPARE(box->property("opacity").toReal(), 1.0); // (faded in: until it shows, clicks go past it)
+        // play the first: its file is fetched (the cache path carries the sha)
+        const QPoint mid = player->mapToScene({player->width() / 2, player->height() / 2}).toPoint();
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, mid);
+        QTRY_VERIFY_WITH_TIMEOUT(player->property("url").toString().contains(vidA), 3000);
+        QVERIFY(player->property("wanted").toBool());
+        // step to the next: the same player, now the next video's — nothing of the first left
+        QMetaObject::invokeMethod(box, "next");
+        QCOMPARE(box->property("index").toInt(), 1);
+        QCOMPARE(player->property("sha").toString(), vidB);
+        QCOMPARE(player->property("url").toString(), QString());
+        QVERIFY(!player->property("wanted").toBool());
+        QVERIFY(!player->property("playing").toBool());
+        QVERIFY(!player->property("showsFrame").toBool()); // (the next one's poster is back, not the last's frames)
+        // play the next: it is its own file that arrives
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, mid);
+        QTRY_VERIFY_WITH_TIMEOUT(player->property("url").toString().contains(vidB), 3000);
+        QVERIFY(host.count("GET", "/blobs/" + vidB) > 0);
+        // and back: the first video again, fresh (a tap fetches it, from the cache this time)
+        QMetaObject::invokeMethod(box, "prev");
+        QCOMPARE(player->property("sha").toString(), vidA);
+        QCOMPARE(player->property("url").toString(), QString());
+        QVERIFY(!player->property("playing").toBool());
+        QMetaObject::invokeMethod(box, "hide");
+    }
+
+    // A run of the agent's media as one block of tiles (MediaGroup): the cap and its "+N" tile
+    // (the viewer opens on the first hidden one), a tile's click on the one tapped, a video's
+    // poster with its play disc, the film icon when the server made none or the poster wouldn't
+    // load, Download on hover — and not over a picture that wouldn't load.
+    void mediaGroupTiles() {
+        MockGitHost host;
+        QHash<QString, QByteArray> blobs;
+        const QString shaA(64, 'a'), shaB(64, 'b'), shaV(64, 'e'), shaV2(64, 'f'), shaV3(64, '0'), shaP(64, 'c');
+        blobs.insert(shaA, pngOf(800, 800, QColor("#2f6fdf"), "a"));
+        blobs.insert(shaB, pngOf(800, 800, QColor("#d0634b"), "b"));
+        blobs.insert(shaV, QByteArray("video one"));
+        blobs.insert(shaV2, QByteArray("video two"));
+        blobs.insert(shaV3, QByteArray("video three"));
+        blobs.insert(shaP, pngOf(1280, 800, QColor("#3faf6f"), "p"));
+        serveBlobs(host, blobs); // (shas 64 'z' and 'd' are never served: a picture, and a poster, that wouldn't load)
+        AppHarness h(host.url(), "dark", 1000, 760);
+        QTemporaryDir downloads;
+        h.backend.m_downloadDir = downloads.path(); // (never the real Downloads)
+        auto img = [](const QString &sha, const QString &name) {
+            return QString("{ sha: \"%1\", name: \"%2\", mime: \"image/png\", w: 800, h: 800 }").arg(sha, name);
+        };
+        QVERIFY2(h.load(("Rectangle {\n"
+                         "    id: root\n"
+                         "    color: Ui.bg\n"
+                         "    MediaGroup { objectName: \"group\"; x: 20; y: 20\n"
+                         "        items: [" + img(QString(64, 'a'), "a.png") + ",\n"
+                         "                  " + img(QString(64, 'b'), "b.png") + ",\n"
+                         "                  " + img(QString(64, 'a'), "c.png") + ",\n"
+                         "                  { sha: \"" + QString(64, 'e') + "\", name: \"clip1.mp4\", mime: \"video/mp4\" },\n"
+                         "                  { sha: \"" + QString(64, 'f') + "\", name: \"clip2.mp4\", mime: \"video/mp4\", poster: { sha: \"" + QString(64, 'c') + "\", w: 1280, h: 800 } },\n"
+                         "                  { sha: \"" + QString(64, '0') + "\", name: \"clip3.mp4\", mime: \"video/mp4\", poster: { sha: \"" + QString(64, 'd') + "\", w: 1280, h: 800 } },\n"
+                         "                  " + img(QString(64, 'z'), "broken.png") + ",\n"
+                         "                  " + img(QString(64, 'a'), "e.png") + ",\n"
+                         "                  " + img(QString(64, 'a'), "f.png") + ",\n"
+                         "                  " + img(QString(64, 'a'), "g.png") + "] }\n"
+                         "    ImageSaver { objectName: \"saver\" }\n"
+                         "}").toUtf8().constData()), qPrintable(h.warnings.join("\n")));
+        QObject *group = h.find("group"), *saver = h.find("saver");
+        QVERIFY(group && saver);
+        QQuickItem *groupItem = qobject_cast<QQuickItem *>(group);
+        QSignalSpy opened(group, SIGNAL(openImage(QVariant,int)));
+        QSignalSpy saved(group, SIGNAL(saveImage(QVariant)));
+        auto tiles = itemsNamed(groupItem, "mediaGroupTile");
+        QCOMPARE(tiles.size(), 8); // (the cap: two of the ten are behind the "+N")
+        QQuickItem *more = itemsNamed(groupItem, "mediaGroupMore").value(0);
+        QVERIFY(more && more->isVisible());
+        // a video with no poster: the film icon on the surface, no disc, nothing fetched
+        QQuickItem *film3 = itemsNamed(tiles[3], "mediaGroupFilm").value(0);
+        QVERIFY(film3 && film3->isVisible());
+        QVERIFY(!itemsNamed(tiles[3], "mediaGroupDisc").value(0)->isVisible());
+        QCOMPARE(host.count("GET", "/blobs/" + shaV), 0);
+        // a video whose poster loads: the poster and its play disc, no film icon
+        QTRY_VERIFY_WITH_TIMEOUT(host.count("GET", "/blobs/" + shaP) > 0, 3000);
+        QQuickItem *disc4 = itemsNamed(tiles[4], "mediaGroupDisc").value(0);
+        QVERIFY(disc4 && disc4->isVisible());
+        QVERIFY(!itemsNamed(tiles[4], "mediaGroupFilm").value(0)->isVisible());
+        // a video whose poster wouldn't load: the film icon stands in once it has, no disc
+        QTRY_VERIFY(itemsNamed(tiles[5], "mediaGroupFilm").value(0)->isVisible());
+        QVERIFY(!itemsNamed(tiles[5], "mediaGroupDisc").value(0)->isVisible());
+        // a picture that wouldn't load has no Download corner (as the message grid's); a loaded one does
+        QTRY_VERIFY_WITH_TIMEOUT(itemsNamed(tiles[6], "mediaGroupDownload").value(0)->property("visible").toBool() == false, 3000);
+        QVERIFY(itemsNamed(tiles[0], "mediaGroupDownload").value(0)->property("visible").toBool());
+        // a tile's click opens the viewer on the one tapped; "+N" on the first hidden one
+        h.click(tiles[0]);
+        QTRY_COMPARE(opened.count(), 1);
+        QCOMPARE(opened.at(0).at(1).toInt(), 0);
+        h.click(tiles[4]);
+        QTRY_COMPARE(opened.count(), 2);
+        QCOMPARE(opened.at(1).at(1).toInt(), 4);
+        h.click(more);
+        QTRY_COMPARE(opened.count(), 3);
+        QCOMPARE(opened.at(2).at(1).toInt(), 8); // (the cap: the first hidden item)
+        // Download on hover saves that tile's file, and doesn't open the viewer
+        QTest::mouseMove(&h.view, QPoint(900, 700));
+        const QPoint mid1 = tiles[1]->mapToScene({tiles[1]->width() / 2, tiles[1]->height() / 2}).toPoint();
+        QTest::mouseMove(&h.view, mid1);
+        QQuickItem *dl1 = itemsNamed(tiles[1], "mediaGroupDownload").value(0);
+        QTRY_COMPARE(dl1->property("opacity").toReal(), 1.0);
+        h.click(dl1);
+        QTRY_COMPARE(saved.count(), 1);
+        QTest::qWait(400);
+        QCOMPARE(opened.count(), 3); // (the Download's click opened nothing)
+        const QVariantMap item = saved.at(0).at(0).userType() == qMetaTypeId<QJSValue>()
+                                     ? saved.at(0).at(0).value<QJSValue>().toVariant().toMap()
+                                     : saved.at(0).at(0).toMap();
+        QCOMPARE(item.value("sha").toString(), shaB);
+        QCOMPARE(item.value("name").toString(), QString("b.png"));
+        // the tiles are square, as wide as the design's
+        QCOMPARE(qRound(tiles[0]->width()), 148);
+        QCOMPARE(qRound(tiles[0]->height()), 148);
+        h.shot("media-group-tiles");
+    }
+
+    // A message's own pictures and videos with two or more of them are one grid of uniform tiles
+    // (AttachmentGrid's grouped branch): a video among them is a tile like the rest — poster and
+    // play disc, or the film icon with none (however the mime is cased) — the click opens the
+    // viewer on the one tapped, and no video keeps its in-place player.
+    void attachmentGridGroupsVideosWithPictures() {
+        MockGitHost host;
+        QHash<QString, QByteArray> blobs;
+        const QString shaA(64, 'a'), shaB(64, 'b'), shaV(64, 'e'), shaV2(64, 'f'), shaP(64, 'c');
+        blobs.insert(shaA, pngOf(800, 800, QColor("#2f6fdf"), "a"));
+        blobs.insert(shaB, pngOf(800, 800, QColor("#d0634b"), "b"));
+        blobs.insert(shaV, QByteArray("video one"));
+        blobs.insert(shaV2, QByteArray("video two"));
+        blobs.insert(shaP, pngOf(1280, 800, QColor("#3faf6f"), "p"));
+        serveBlobs(host, blobs);
+        AppHarness h(host.url(), "dark", 1000, 760);
+        QVERIFY2(h.load(R"(Rectangle {
+            id: root
+            color: Ui.bg
+            AttachmentGrid { objectName: "grid"; x: 20; y: 20; alignLeft: true; maxWidth: 560
+                items: [{ sha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", name: "a.png", mime: "image/png", w: 800, h: 800 },
+                        { sha: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", name: "clip.mp4", mime: "video/mp4", poster: { sha: "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", w: 1280, h: 800 } },
+                        { sha: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", name: "b.png", mime: "image/png", w: 800, h: 800 },
+                        { sha: "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", name: "clip2.mp4", mime: "Video/MP4" }] }
+            Lightbox { objectName: "lightbox" }
+        })"), qPrintable(h.warnings.join("\n")));
+        QObject *grid = h.find("grid");
+        QVERIFY(grid);
+        QQuickItem *gridItem = qobject_cast<QQuickItem *>(grid);
+        QSignalSpy opened(grid, SIGNAL(openImage(QVariant,int)));
+        auto tiles = itemsNamed(gridItem, "attachmentTile");
+        QCOMPARE(tiles.size(), 4); // (all the media, mixed, as tiles)
+        QVERIFY(itemsNamed(gridItem, "videoBar").isEmpty()); // (no video plays in place here)
+        // the video with its poster: poster fetched, play disc over it, Download on the tile
+        QTRY_VERIFY_WITH_TIMEOUT(host.count("GET", "/blobs/" + shaP) > 0, 3000);
+        QVERIFY(itemsNamed(tiles[1], "attachmentDisc").value(0)->isVisible());
+        QVERIFY(!itemsNamed(tiles[1], "attachmentFilm").value(0)->isVisible());
+        QVERIFY(itemsNamed(tiles[1], "attachmentDownload").value(0)->property("visible").toBool());
+        // the video with none ("Video/MP4", cased differently): the film icon stands in
+        QVERIFY(itemsNamed(tiles[3], "attachmentFilm").value(0)->isVisible());
+        QVERIFY(!itemsNamed(tiles[3], "attachmentDisc").value(0)->isVisible());
+        // the click opens the viewer on the one tapped, pictures and videos in one list
+        h.click(tiles[1]);
+        QTRY_COMPARE(opened.count(), 1);
+        QCOMPARE(opened.at(0).at(1).toInt(), 1);
+        h.click(tiles[3]); // ("Video/MP4", cased differently: still a video tile)
+        QTRY_COMPARE(opened.count(), 2);
+        QCOMPARE(opened.at(1).at(1).toInt(), 3);
+        h.shot("attachment-grid-mixed");
     }
 
     // The window (Main.qml) and a picture's download: the viewer's Download opens the saver on the
@@ -5867,6 +6365,12 @@ private slots:
         QCOMPARE(downloadButton->property("tip").toString(), QString());
         QMetaObject::invokeMethod(menu, "close");
         QTRY_COMPARE(downloadButton->property("tip").toString(), QString("Download"));
+        // ESC closes the menu itself (it holds the focus, focus: true) and leaves the panel open
+        QMetaObject::invokeMethod(big, "openDownloadMenu");
+        QTRY_VERIFY(menu->property("opened").toBool());
+        pressEscapeOnPopup(&view, menu);
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        QVERIFY(big->property("visible").toBool());
         {
             const QVariant wasCanvas = big->property("canvas"), wasImage = big->property("canvasImage");
             big->setProperty("canvas", true); // (as the page's ready line sets them: can: image)
@@ -5882,6 +6386,10 @@ private slots:
             QCOMPARE(imageButton->property("tip").toString(), QString());
             QMetaObject::invokeMethod(imageMenu, "close");
             QTRY_COMPARE(imageButton->property("tip").toString(), QString("Copy an artboard as an image"));
+            QMetaObject::invokeMethod(big, "openImageMenu"); // (and ESC closes it, not the view under it)
+            QTRY_VERIFY(imageMenu->property("opened").toBool());
+            pressEscapeOnPopup(&view, imageMenu);
+            QTRY_VERIFY(!imageMenu->property("visible").toBool());
             big->setProperty("canvas", wasCanvas);
             big->setProperty("canvasImage", wasImage);
         }
@@ -7789,6 +8297,90 @@ private slots:
         QCOMPARE(live.items()[3].text, QString("what mine.png shows")); // (the chat's own: the row's text)
     }
 
+    // Consecutive media events — pictures and videos, nothing between — are one grouped block
+    // (a "mediaGroup" row holding the events' fields as items), the same live and replayed. A
+    // document or file is a media row of its own and breaks a run; a lone picture or video stays
+    // a media row of its own (design: chat timeline, grouped media).
+    void consecutiveMediaGroups() {
+        auto media = [](qint64 id, const char *sha, const char *name, const char *mime) {
+            QVariantMap p{{"sha", QString(64, sha[0])}, {"name", name}, {"mime", mime}, {"size", 10},
+                          {"caption", QString("what %1 shows").arg(name)}, {"w", 1280}, {"h", 800}};
+            if (QString(mime).startsWith("video/", Qt::CaseInsensitive))
+                p.insert("poster", QVariantMap{{"sha", QString(64, 'p')}, {"w", 960}, {"h", 540}});
+            return ev(id, "media", p);
+        };
+        const QVariantList evs{
+            ev(1, "user_message", {{"text", "go"}}),
+            media(2, "a", "a.png", "image/png"),
+            media(3, "b", "b.png", "image/png"),
+            media(4, "c", "c.mp4", "video/mp4"),
+            ev(5, "assistant_text", {{"message_id", "m1"}, {"text", "Done."}}),
+            media(6, "d", "d.png", "image/png"),
+            media(7, "e", "e.pdf", "application/pdf"), // a document: its own row, and it breaks a run
+            media(8, "f", "f.png", "image/png"),
+            media(9, "g", "g.png", "image/png"),
+            media(10, "h", "h.png", "Image/PNG"), // cased differently: still groups (Android's do)
+            media(11, "i", "i.mp4", "Video/MP4"),
+        };
+        ChatModel live, history;
+        for (const auto &e : evs)
+            live.apply(e.toMap());
+        history.load(evs);
+        auto shape = [](const ChatModel &m) {
+            QStringList out;
+            for (const auto &it : m.items()) {
+                QStringList names;
+                for (const auto &f : it.meta.value("items").toList())
+                    names << f.toMap().value("name").toString();
+                out << it.kind + "/" + it.title + (names.isEmpty() ? QString() : "/" + names.join(","));
+            }
+            return out;
+        };
+        QCOMPARE(shape(history), shape(live));
+        QCOMPARE(shape(live), (QStringList{"user/", "mediaGroup//a.png,b.png,c.mp4", "assistant/",
+                                           "media/d.png", "media/e.pdf",
+                                           "mediaGroup//f.png,g.png,h.png,i.mp4"}));
+        // the group holds the events' fields: a picture's size and a video's poster with it
+        const QVariantList files = live.items()[1].meta.value("items").toList();
+        QCOMPARE(files.size(), 3);
+        const QVariantMap first = files.first().toMap();
+        QCOMPARE(first.value("sha").toString(), QString(64, 'a'));
+        QCOMPARE(first.value("mime").toString(), QString("image/png"));
+        QCOMPARE(first.value("w").toInt(), 1280);
+        QCOMPARE(first.value("caption").toString(), QString("what a.png shows"));
+        const QVariantMap video = files.last().toMap();
+        QCOMPARE(video.value("mime").toString(), QString("video/mp4"));
+        QCOMPARE(video.value("poster").toMap().value("sha").toString(), QString(64, 'p'));
+        // the second group formed from the four after the document (the run before it broke): the
+        // mixed-case ones among them group with the rest, as Android's do
+        QCOMPARE(live.items()[5].meta.value("items").toList().size(), 4);
+        QCOMPARE(live.items()[1].title, QString()); // (the group's captions live in the viewer)
+        // a group as the very first row (a chat that opens with the agent's pictures)
+        ChatModel firstRow;
+        firstRow.apply(media(1, "a", "a.png", "image/png"));
+        firstRow.apply(media(2, "b", "b.png", "image/png"));
+        QCOMPARE(firstRow.rowCount(), 1);
+        QCOMPARE(firstRow.items()[0].kind, QString("mediaGroup"));
+        QCOMPARE(firstRow.items()[0].meta.value("items").toList().size(), 2);
+        // a live media event while the agent's text streams: the group forms before the streamed
+        // tail (the same placement helperMedia's files take), and the stored text lands in the
+        // tail's row after it
+        ChatModel streamed;
+        streamed.apply(ev(1, "assistant_delta", {{"message_id", "m1"}, {"text", "Hel"}}));
+        streamed.apply(media(2, "a", "a.png", "image/png"));
+        streamed.apply(media(3, "b", "b.png", "image/png"));
+        QCOMPARE(streamed.rowCount(), 2);
+        QCOMPARE(streamed.items()[0].kind, QString("mediaGroup"));
+        QCOMPARE(streamed.items()[0].meta.value("items").toList().size(), 2);
+        QVERIFY(streamed.items()[1].streaming);
+        streamed.apply(ev(4, "assistant_text", {{"message_id", "m1"}, {"text", "Hello!"}}));
+        QCOMPARE(streamed.rowCount(), 2);
+        QCOMPARE(streamed.items()[0].kind, QString("mediaGroup"));
+        QCOMPARE(streamed.items()[1].kind, QString("assistant"));
+        QCOMPARE(streamed.items()[1].text, QString("Hello!"));
+        QVERIFY(!streamed.items()[1].streaming);
+    }
+
     // A helper started with the user's push/PR permission says so on its card.
     void helperCardShowsPassedOnGrant() {
         ChatModel m;
@@ -8362,6 +8954,81 @@ private slots:
         }
     }
 
+    // A message Operator proposed and the user approved (user_message with via "operator") is
+    // the user's bubble with a "via Operator" note under it (the headset icon); the user's own
+    // messages, and a via this app doesn't know, have none. It stands with "Queued".
+    void viaOperatorNote() {
+        ChatModel m;
+        m.apply(ev(1, "user_message", {{"text", "Rebase first"}, {"via", "operator"}}));
+        m.apply(ev(2, "user_message", {{"text", "Mine"}}));
+        m.apply(ev(3, "user_message", {{"text", "Other"}, {"via", "swbctl"}}));
+        QCOMPARE(m.rowCount(), 3);
+        QCOMPARE(m.items()[0].kind, QString("user"));
+        QCOMPARE(m.items()[0].meta.value("via").toString(), QString("operator"));
+        QVERIFY(!m.items()[1].meta.contains("via"));
+        QVERIFY(!m.items()[2].meta.contains("via"));
+        ChatModel h; // (from history: the same)
+        h.load({ev(1, "user_message", {{"text", "Rebase first"}, {"via", "operator"}})});
+        QCOMPARE(h.items()[0].meta.value("via").toString(), QString("operator"));
+
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        MockGitHost host;
+        Theme theme;
+        Markdown md(&theme);
+        PreviewSandbox preview;
+        Clipboard clipboard;
+        Backend backend(host.url());
+        backend.m_threads.insert("main", QVariantMap{{"id", "main"}, {"project_id", "pj"}, {"parent_id", ""}, {"kind", "chat"}, {"role", ""},
+                                                     {"title", "Demo"}, {"status", "running"}, {"created", 1}, {"branch", ""}});
+        backend.m_projects = {QVariantMap{{"id", "pj"}, {"name", "Demo"}}};
+        backend.m_projectId = "pj";
+        backend.m_threadId = "main";
+        backend.m_chat.apply(ev(1, "user_message", {{"text", "Fix the sidebar"}}));
+        backend.m_chat.apply(ev(2, "tool_progress", {{"id", "c1"}, {"kind", "execute"}, {"title", "go test ./..."}, {"status", "in_progress"}}));
+        backend.m_chat.apply(ev(3, "user_message", {{"text", "Rebase onto main first.\nThen run the booking tests."}, {"via", "operator"}, {"queued", true}}));
+        QQuickView view;
+        backend.setEngine(view.engine());
+        QStringList warnings;
+        QObject::connect(view.engine(), &QQmlEngine::warnings, [&](const QList<QQmlError> &ws) { for (const auto &w : ws) warnings << w.toString(); });
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.rootContext()->setContextProperty("swbctl", Swbctl::shared());
+        view.rootContext()->setContextProperty("markdown", &md);
+        view.rootContext()->setContextProperty("preview", &preview);
+        view.rootContext()->setContextProperty("clipboard", &clipboard);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.setSource(QUrl("qrc:/ChatPane.qml"));
+        QCOMPARE(view.status(), QQuickView::Ready);
+        view.resize(900, 640);
+        view.show();
+        view.requestActivate();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        emit backend.threadSelected();
+        emit backend.threadChanged();
+        auto shown = [&](const char *name) {
+            QList<QQuickItem *> out;
+            for (QQuickItem *i : itemsNamed(view.contentItem(), name))
+                if (i->isVisible())
+                    out << i;
+            return out;
+        };
+        QTRY_COMPARE(shown("viaOperatorRow").size(), 1); // (only the approved one's)
+        QTRY_COMPARE(shown("queuedRow").size(), 1);
+        QQuickItem *note = shown("viaOperatorRow").first();
+        QCOMPARE(textsIn(note), QString("via Operator"));
+        bool headset = false; // a real icon (Icon.qml), never a glyph
+        for (QQuickItem *i : note->findChildren<QQuickItem *>())
+            headset = headset || i->property("name").toString() == "headset";
+        QVERIFY(headset);
+        QVERIFY(!note->mapRectToScene(note->boundingRect()).intersects(shown("queuedRow").first()->mapRectToScene(shown("queuedRow").first()->boundingRect())));
+        if (const QString dir = qEnvironmentVariable("SB_SHOTS"); !dir.isEmpty()) {
+            QTest::qWait(400);
+            view.grabWindow().save(dir + "/via-operator.png");
+        }
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
+    }
+
     // A message sent as /name keeps its text as typed and names the skill; an agent's skill,
     // saved with the user's approval, shows as a line; its approval card resolves in place.
     void skillsInTheTranscript() {
@@ -8576,6 +9243,104 @@ private slots:
         QVERIFY(h.texts().contains("Initialise the map"));
         QVERIFY2(h.warnings.filter("MessageDelegate").isEmpty(), qPrintable(h.warnings.join("\n")));
         h.shot("advice-card");
+    }
+
+    // The advice card's open state survives the chat and the transcript being rebuilt (the
+    // state lives in the model, like a work row's: ChatModel::setAdviceOpen); a row the list
+    // drops and makes again is adviceOpenSurvivesADroppedRow.
+    void adviceOpenSurvivesTranscriptRebuild() {
+        qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel"); // (the delegate's approval cards use it)
+        QmlHarness h(760, 900);
+        auto *md = new Markdown(&h.theme);
+        md->setParent(&h.view); // (outlives the rows: they go with the view)
+        h.view.rootContext()->setContextProperty("markdown", md);
+        const QVariantMap adviceEvent = ev(1, "advice", {{"situation", "plan"}, {"question", "How should the fix go?"},
+                                                         {"advice", QString("Read the failing test first, then the store. ").repeated(12)}, {"model", "pv/wise"}});
+        h.backend.m_chat.apply(adviceEvent);
+        QVERIFY2(h.load("import QtQuick\nRectangle { color: Ui.bg; ListView { anchors.fill: parent; anchors.margins: 20; spacing: 6; model: backend.chat; delegate: MessageDelegate { columnWidth: 700 } } }"),
+                 qPrintable(h.warnings.join("\n")));
+        QTRY_VERIFY(h.texts().contains("Show all advice"));
+        QQuickItem *toggle = nullptr;
+        for (QQuickItem *i : itemsNamed(h.view.contentItem(), "adviceToggle"))
+            if (i->isVisible())
+                toggle = i;
+        QVERIFY(toggle);
+        // The advice area animates to its height as the row realizes and the toggle rides its
+        // bottom edge: its scene position is polled until it stops moving (bounded), or the
+        // click — which Qt 6 does not wait for — lands where the toggle was, not where it is.
+        QTest::qWait(50);
+        QPoint at = toggle->mapToScene(QPointF(toggle->width() / 2, toggle->height() / 2)).toPoint();
+        for (int i = 0, stable = 0; i < 100; ++i) {
+            QTest::qWait(30);
+            const QPoint now = toggle->mapToScene(QPointF(toggle->width() / 2, toggle->height() / 2)).toPoint();
+            stable = now == at ? stable + 1 : 0;
+            at = now;
+            if (stable >= 2)
+                break;
+        }
+        QTest::mouseMove(&h.view, at);
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, at);
+        QTRY_VERIFY(h.texts().contains("Show less"));
+        // a new message in the chat: the card stays open
+        h.backend.m_chat.apply(ev(2, "user_message", {{"text", "thanks, doing that"}}));
+        QTRY_VERIFY(h.texts().contains("thanks, doing that"));
+        QVERIFY2(h.texts().contains("Show less"), "a new message folded the open advice card back");
+        // the transcript rebuilt (a page of older history joins above: the model resets): open
+        h.backend.m_chat.load({adviceEvent});
+        QVERIFY2(h.texts().contains("Show less"), "the rebuilt transcript folded the open advice card back");
+        QVERIFY2(h.warnings.filter("MessageDelegate").isEmpty(), qPrintable(h.warnings.join("\n")));
+        h.shot("advice-open");
+    }
+
+    // The reported flow: the view follows the chat's tail, the plan row leaves the list's viewport
+    // and its cache, the list drops it, and the row made again reads the model's open state
+    // (meta.open) — open again. (The list keeps its first row's delegate alive offscreen, so the
+    // card is not row 0.)
+    void adviceOpenSurvivesADroppedRow() {
+        qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel"); // (the delegate's approval cards use it)
+        QmlHarness h(760, 500);
+        auto *md = new Markdown(&h.theme);
+        md->setParent(&h.view); // (outlives the rows: they go with the view)
+        h.view.rootContext()->setContextProperty("markdown", md);
+        const QVariantMap adviceEvent = ev(3, "advice", {{"situation", "plan"}, {"question", "How should the fix go?"},
+                                                         {"advice", QString("Read the failing test first, then the store. ").repeated(12)}, {"model", "pv/wise"}});
+        h.backend.m_chat.apply(ev(1, "user_message", {{"text", "Before the plan."}}));
+        h.backend.m_chat.apply(ev(2, "user_message", {{"text", "Before the plan, again."}}));
+        h.backend.m_chat.apply(adviceEvent);
+        for (int i = 0; i < 40; ++i)
+            h.backend.m_chat.apply(ev(4 + i, "user_message", {{"text", QString("Message %1: %2").arg(i).arg(QString("some words to fill a line, repeated a few times. ").repeated(3))}}));
+        QVERIFY2(h.load("import QtQuick\nRectangle { color: Ui.bg; ListView { id: lv; objectName: 'lv'; anchors.fill: parent; anchors.margins: 20; cacheBuffer: 0; spacing: 6; model: backend.chat; delegate: MessageDelegate { columnWidth: 700 } } }"),
+                 qPrintable(h.warnings.join("\n")));
+        auto *lv = h.view.rootObject()->findChild<QQuickItem *>("lv");
+        QVERIFY(lv);
+        QTRY_VERIFY(h.texts().contains("Show all advice"));
+        QQuickItem *toggle = nullptr;
+        for (QQuickItem *i : itemsNamed(h.view.contentItem(), "adviceToggle"))
+            if (i->isVisible())
+                toggle = i;
+        QVERIFY(toggle);
+        // The advice area animates to its height as the row realizes and the toggle rides its
+        // bottom edge: its scene position is polled until it stops moving (bounded), or the
+        // click — which Qt 6 does not wait for — lands where the toggle was, not where it is.
+        QTest::qWait(50);
+        QPoint at = toggle->mapToScene(QPointF(toggle->width() / 2, toggle->height() / 2)).toPoint();
+        for (int i = 0, stable = 0; i < 100; ++i) {
+            QTest::qWait(30);
+            const QPoint now = toggle->mapToScene(QPointF(toggle->width() / 2, toggle->height() / 2)).toPoint();
+            stable = now == at ? stable + 1 : 0;
+            at = now;
+            if (stable >= 2)
+                break;
+        }
+        QTest::mouseMove(&h.view, at);
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, at);
+        QTRY_VERIFY(h.texts().contains("Show less"));
+        QMetaObject::invokeMethod(lv, "positionViewAtEnd");
+        QTest::qWait(400);
+        QVERIFY2(itemsNamed(h.view.contentItem(), "adviceToggle").isEmpty(), "the card's row was not dropped");
+        QMetaObject::invokeMethod(lv, "positionViewAtBeginning");
+        QTest::qWait(400);
+        QTRY_VERIFY2(h.texts().contains("Show less"), "the made-again card came back closed");
     }
 
     // A timer's time in words (the transcript's line and the header's chip): to the nearest
@@ -8979,11 +9744,13 @@ private slots:
         const QStringList accents{"#7aa2f7", "#8B9CFF", "#38bdf8", "#d946ef", "#fb923c", "#c28a90", "#a33051"};
         const QStringList picks[4]{{"00", "00", "00", "00", "01", "12", "00"}, {"00", "00", "00", "00", "00", "00", "10"},
                                    {"00", "00", "00", "00", "01", "10", "00"}, {"00", "00", "00", "00", "00", "00", "10"}};
+        // the browser's pick by palette (the same for every accent here)
+        const QString browserPicks[5]{"0", "2", "1", "1", "2"};
         const auto apart = [](Palette p, const HexColors::StorageTints &t) {
             double d = 1e9;
             for (const QColor &x : {p.accent, p.magenta, p.cyan, p.green, p.yellow, p.muted})
-                d = std::min({d, HexColors::deltaE2000(t.docker, x), HexColors::deltaE2000(t.android, x)});
-            return std::min(d, HexColors::deltaE2000(t.docker, t.android));
+                d = std::min({d, HexColors::deltaE2000(t.docker, x), HexColors::deltaE2000(t.android, x), HexColors::deltaE2000(t.browser, x)});
+            return std::min({d, HexColors::deltaE2000(t.docker, t.android), HexColors::deltaE2000(t.browser, t.docker), HexColors::deltaE2000(t.browser, t.android)});
         };
         for (int i = 0; i < palettes.size(); ++i) {
             for (int j = 0; j < accents.size(); ++j) {
@@ -8992,6 +9759,7 @@ private slots:
                 const auto t = HexColors::storageTints(p);
                 if (i < 4)
                     QCOMPARE(QString::number(t.dockerPick) + QString::number(t.androidPick), picks[i][j]);
+                QCOMPARE(QString::number(t.browserPick), browserPicks[i]);
                 QVERIFY2(apart(p, t) >= 15, qPrintable(QString("%1, accent %2: %3").arg(palettes[i].first, accents[j]).arg(apart(p, t))));
             }
             // and a sweep of accents round the hue circle
@@ -9009,6 +9777,7 @@ private slots:
         const auto near = [](const QColor &a, const char *b) { return HexColors::deltaE2000(a, QColor(b)) < 0.5; }; // (a half-way channel rounds either way)
         QVERIFY(near(HexColors::storageTints(tokyo).docker, "#d88caa"));
         QVERIFY(near(HexColors::storageTints(tokyo).android, "#ec927b"));
+        QVERIFY(near(HexColors::storageTints(tokyo).browser, "#8ecfb5"));
         // the measure itself: Sharma, Wu and Dalal's CIEDE2000 test data (pairs 1, 7, 17 and 25),
         // equal colours 0, black and white 100, and Tokyo Night's cyan and magenta (as Android's test)
         QVERIFY(qAbs(HexColors::deltaE2000Lab(50, 2.6772, -79.7751, 50, 0, -82.7485) - 2.0425) < 0.0001);
@@ -9024,6 +9793,7 @@ private slots:
                                                   {"cyan", QColor("#7dcfff")}, {"magenta", QColor("#bb9af7")}, {"muted", QColor("#565f89")}});
         QVERIFY(near(q.value("docker").value<QColor>(), "#d88caa"));
         QVERIFY(near(q.value("android").value<QColor>(), "#ec927b"));
+        QVERIFY(near(q.value("browser").value<QColor>(), "#8ecfb5"));
     }
 
     // A device in the chat's list: its version and shape as its title, what it holds, when it
@@ -9698,6 +10468,1673 @@ private slots:
         for (int i = 0; i < m.rowCount(); ++i) texts << m.data(m.index(i), ChatModel::TextRole).toString();
         QVERIFY2(texts.contains("Network blocked for the Android device: ads.example.com (not allowed)"), qPrintable(texts.join("|")));
         QVERIFY2(texts.contains("Network blocked: pypi.org (not allowed)"), qPrintable(texts.join("|")));
+    }
+
+    // the last request's body to `path` (the app reads things again after an answer: the log's last isn't always it)
+    static QJsonObject bodyOf(const MockGitHost &host, const QString &method, const QString &path) {
+        QJsonObject out;
+        for (const auto &q : host.log)
+            if (q.method == method && q.path == path) out = q.body;
+        return out;
+    }
+
+    // ---- the browser (switchboard-core: docs/site/reference/client-contract.md, "Agents' browser", "The browser's live view") ----
+
+    // The action log's records: an object's fields of the contract's types only; anything else
+    // (not JSON, an array, a string, wrong types, a point off any frame) is skipped or dropped
+    // field by field; the page's words keep their markup as text, lose their control characters
+    // and are clipped; the log keeps the newest 500.
+    void browserActionRecords() {
+        bool ok = true;
+        auto a = ScreenActions::parse(R"({"t":1765800000000,"kind":"click","text":"Sign in","x":412.5,"y":300,"by":"agent"})", &ok);
+        QVERIFY(ok);
+        QCOMPARE(a.t, qint64(1765800000000));
+        QCOMPARE(a.kind, QString("click"));
+        QCOMPARE(a.text, QString("Sign in"));
+        QVERIFY(a.hasPoint());
+        QCOMPARE(a.x, 412.5);
+        for (const QByteArray &bad : {QByteArray("not json"), QByteArray("[1,2,3]"), QByteArray("\"click\""), QByteArray("42"), QByteArray()}) {
+            ScreenActions::parse(bad, &ok);
+            QVERIFY2(!ok, bad.constData());
+        }
+        // wrong types: dropped one by one, the rest kept
+        a = ScreenActions::parse(R"({"t":"yesterday","kind":7,"text":{"a":1},"url":["x"],"x":"12","y":-4,"by":true})", &ok);
+        QVERIFY(ok);
+        QCOMPARE(a.t, qint64(0));
+        QVERIFY(a.kind.isEmpty() && a.text.isEmpty() && a.url.isEmpty() && a.by.isEmpty());
+        QVERIFY(!a.hasPoint());
+        a = ScreenActions::parse(R"({"kind":"click","x":10,"y":1e300})", &ok);
+        QVERIFY(!a.hasPoint()); // (a point off any frame: none)
+        // markup stays text; line breaks and control characters are spaces; a long one is clipped
+        a = ScreenActions::parse(QJsonDocument(QJsonObject{{"kind", "click"}, {"text", "<b>Pay</b>\n<img src=x onerror=alert(1)>\x01" + QString(QChar(0x202e))}}).toJson(), &ok);
+        QCOMPARE(a.text, QString("<b>Pay</b> <img src=x onerror=alert(1)>"));
+        a = ScreenActions::parse(QJsonDocument(QJsonObject{{"kind", "navigate"}, {"url", QString(5000, 'a')}}).toJson(), &ok);
+        QCOMPARE(a.url.size(), ScreenActions::maxText + 1);
+        QVERIFY(a.url.endsWith(QChar(0x2026)));
+        // the log keeps the newest 500, in order
+        ScreenActions log;
+        QList<ScreenActions::Action> many;
+        for (int i = 0; i < 620; ++i) {
+            ScreenActions::Action x;
+            x.t = i;
+            x.kind = "scroll";
+            many << x;
+        }
+        log.append(many.mid(0, 300));
+        log.append(many.mid(300));
+        QCOMPARE(log.count(), ScreenActions::cap);
+        QCOMPARE(log.at(0).t, qint64(120));
+        QCOMPARE(log.at(log.count() - 1).t, qint64(619));
+        QCOMPARE(log.get(0).value("kind").toString(), QString("scroll"));
+        QVERIFY(!log.get(0).contains("x")); // (no point: no x)
+        log.clear();
+        QCOMPARE(log.count(), 0);
+    }
+
+    // A browser's live view from a server: its own route (and the client header), M's address,
+    // title and tabs, the action log (the backlog, then each as it comes; garbage and unknown
+    // records skipped), the last click while its frame is the newest (gone on a new page, or a
+    // frame more than 5 s after it), a reconnect that replaces the log instead of doubling it,
+    // the browser's own refusal words, and the end a machine that can't cast the page yet sends.
+    void browserScreenStream() {
+        const qint64 t0 = QDateTime::currentMSecsSinceEpoch();
+        ScreenServer srv;
+        srv.onOpen = [&](QTcpSocket *s) {
+            ScreenServer::send(s, browserMeta("http://localhost:3000/checkout", "Checkout", 2, 1)
+                                      + browserAction({{"t", double(t0 - 9000)}, {"kind", "navigate"}, {"url", "http://localhost:3000/checkout"}})
+                                      + screenRecord('A', "not json") + screenRecord('A', "[\"click\"]")
+                                      + browserAction({{"t", double(t0 - 2000)}, {"kind", "click"}, {"text", "Your details"}, {"x", 40}, {"y", 30}})
+                                      + screenRecord('C', R"({"held":false})") + screenRecord('Z', "a later record")
+                                      + browserAction({{"t", double(t0 - 1000)}, {"kind", "type"}, {"text", "typed 16 characters into #email"}})
+                                      + screenFrameAt(Qt::white, 160, 100, t0),
+                               13);
+        };
+        LightTheme light;
+        QmlHarness h(400, 300, srv.url());
+        h.view.rootContext()->setContextProperty("theme", light.theme.get());
+        QVERIFY2(h.load("import QtQuick\nimport Switchboard\nRectangle { color: Ui.bg; property bool on: true;"
+                        " DeviceScreen { objectName: \"dev\"; anchors.fill: parent; server: backend; kind: \"browser\"; threadId: \"th\"; active: parent.on } }"),
+                 qPrintable(h.warnings.join("\n")));
+        auto *dev = qobject_cast<DeviceScreen *>(h.find("dev"));
+        QVERIFY(dev);
+        dev->retryDelays = {50, 50, 50};
+        QTRY_COMPARE(dev->state(), QString("live"));
+        QTRY_COMPARE(dev->frames(), 1);
+        QVERIFY2(srv.heads[0].startsWith("GET /api/v1/threads/th/resources/browser/screen HTTP/1.1"), srv.heads[0].constData());
+        QVERIFY(srv.heads[0].contains("Switchboard-Client-Api: " + QByteArray::number(Backend::clientApi)));
+        QCOMPARE(dev->meta().value("url").toString(), QString("http://localhost:3000/checkout"));
+        QCOMPARE(dev->meta().value("tabs").toInt(), 2);
+        ScreenActions &log = dev->actionLog();
+        QCOMPARE(log.count(), 3); // (the garbage and the unknown records skipped)
+        QCOMPARE(log.at(0).kind, QString("navigate"));
+        QCOMPARE(log.at(1).text, QString("Your details"));
+        QCOMPARE(log.at(2).text, QString("typed 16 characters into #email"));
+        // the click, 2 s before the newest frame: ringed
+        QCOMPARE(dev->lastClick().value("x").toDouble(), 40.0);
+        // a frame 6 s after it: the click is old news
+        QTcpSocket *s = srv.last();
+        ScreenServer::send(s, screenFrameAt(Qt::white, 160, 100, t0 + 4500), 9);
+        QTRY_VERIFY(dev->lastClick().isEmpty());
+        // a new click, then another page: its ring goes with the page
+        ScreenServer::send(s, browserAction({{"t", double(t0 + 4600)}, {"kind", "click"}, {"text", "Pay"}, {"x", 100}, {"y", 80}}));
+        QTRY_COMPARE(dev->lastClick().value("x").toDouble(), 100.0);
+        QCOMPARE(log.count(), 4);
+        ScreenServer::send(s, browserMeta("http://localhost:3000/done", "Thanks", 2, 1, 160, 100, 2));
+        QTRY_VERIFY(dev->lastClick().isEmpty());
+        // a backlog's click long before the newest frame never rings
+        ScreenServer::send(s, screenFrameAt(Qt::white, 160, 100, t0 + 20000) + browserAction({{"t", double(t0 + 5000)}, {"kind", "click"}, {"x", 1}, {"y", 1}}));
+        QTRY_COMPARE(log.count(), 5);
+        QVERIFY(dev->lastClick().isEmpty());
+        // the connection goes without E: the next one's backlog replaces the log (never doubled)
+        s->disconnectFromHost();
+        QTRY_COMPARE(int(srv.heads.size()), 2);
+        QTRY_COMPARE(dev->state(), QString("live"));
+        QTRY_COMPARE(log.count(), 3);
+        // the browser's own words for a refusal
+        QCOMPARE(DeviceScreen::words(409, "the browser isn't running", "browser"), QString("The browser isn't running. The agent starts it when it opens a page."));
+        QCOMPARE(DeviceScreen::words(404, "this chat has no such resource", "browser"), QString("This chat has no browser now."));
+        QCOMPARE(DeviceScreen::words(429, "", "browser"), QString("4 are watching already."));
+        srv.status = 409;
+        dev->restart();
+        QTRY_COMPARE(dev->status(), 409);
+        QCOMPARE(dev->message(), QString("The browser isn't running. The agent starts it when it opens a page."));
+        // a machine that can't cast the page yet: one E, its reason, and no retry
+        srv.status = 200;
+        srv.onOpen = [](QTcpSocket *s) {
+            ScreenServer::send(s, screenRecord('E', R"({"reason":"the browser's live view isn't available on this machine yet","by":"error"})"));
+            s->disconnectFromHost();
+        };
+        const int asked = int(srv.heads.size());
+        dev->restart();
+        QTRY_COMPARE(dev->state(), QString("ended"));
+        QCOMPARE(dev->message(), QString("the browser's live view isn't available on this machine yet"));
+        QCOMPARE(dev->endedBy(), QString("error"));
+        QTest::qWait(300);
+        QCOMPARE(int(srv.heads.size()), asked + 1);
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
+    // The browser's viewer window: whose browser (the chat, Chrome, the shape, the machine), the
+    // address line from M (its address, its title as plain text even with markup in it, the tabs),
+    // the page with the last click ringed, the action log beside it in the log's words (the page's
+    // words as plain text), the memory in the foot and Stop browser, sent once to the browser's
+    // own route; and the end a machine that can't cast the page sends, said in place of the page.
+    void browserViewerWindow() {
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        const QString markup = "<b>Harbor</b> Lights &amp; <i>Checkout</i> <img src=\"x\">";
+        ScreenServer srv;
+        srv.onOpen = [&](QTcpSocket *s) {
+            QByteArray recs = browserMeta("http://localhost:3000/checkout", markup, 3, 2, 1280, 800);
+            const QList<QJsonObject> acts{
+                {{"t", double(now - 9000)}, {"kind", "navigate"}, {"text", "went to http://localhost:3000/checkout"}, {"url", "http://localhost:3000/checkout"}},
+                {{"t", double(now - 7000)}, {"kind", "click"}, {"text", "clicked 'Your details'"}, {"x", 300}, {"y", 210}},
+                {{"t", double(now - 6000)}, {"kind", "type"}, {"text", "typed 16 characters into #email"}},
+                {{"t", double(now - 5000)}, {"kind", "shot"}},
+                {{"t", double(now - 4500)}, {"kind", "blocked"}, {"text", "blocked fonts.example-cdn.com · not in the allowlist"}},
+                {{"t", double(now - 4000)}, {"kind", "script"}, {"text", "3 scripts run"}},
+                {{"t", double(now - 3000)}, {"kind", "key"}, {"text", "pressed Enter ×2"}},
+                {{"t", double(now - 2500)}, {"kind", "dance"}, {"text", "<a href=\"x\">a later kind</a>"}},
+                {{"t", double(now - 2000)}, {"kind", "more"}, {"text", "…and 12 more"}},
+                {{"t", double(now - 1000)}, {"kind", "click"}, {"by", "user"}, {"text", "clicked 'Sign in'"}, {"x", 900}, {"y", 560}},
+            };
+            for (const auto &a : acts)
+                recs += browserAction(a);
+            QImage page(1280, 800, QImage::Format_RGB32);
+            page.fill(QColor("#f4f1ea"));
+            {
+                QPainter p(&page);
+                p.fillRect(0, 0, 1280, 64, QColor("#1f2a44"));
+                p.setPen(Qt::white);
+                QFont f = p.font();
+                f.setPixelSize(22);
+                p.setFont(f);
+                p.drawText(40, 40, "Harbor Lights");
+                p.setPen(QColor("#1f2a44"));
+                f.setPixelSize(30);
+                p.setFont(f);
+                p.drawText(80, 150, "Your details");
+                for (int i = 0; i < 3; ++i)
+                    p.fillRect(80, 190 + i * 80, 560, 48, QColor("#ffffff")), p.drawRect(80, 190 + i * 80, 560, 48);
+                p.fillRect(760, 190, 420, 300, QColor("#ffffff"));
+                p.fillRect(820, 520, 300, 70, QColor("#e0a526"));
+                p.drawText(900, 565, "Sign in");
+            }
+            QByteArray jpeg;
+            QBuffer buf(&jpeg);
+            buf.open(QIODevice::WriteOnly);
+            page.save(&buf, "JPEG", 85);
+            char t[8];
+            qToBigEndian<quint64>(quint64(now), t);
+            recs += screenRecord('F', QByteArray(t, 8) + jpeg);
+            ScreenServer::send(s, recs, 4096);
+        };
+        QmlHarness h(200, 200, srv.url());
+        h.backend.m_threads.insert("th", QVariantMap{{"id", "th"}, {"project_id", "pj"}, {"title", "Checkout flow tests"}, {"status", "running"}});
+        h.backend.m_machines = {QVariantMap{{"id", "m1"}, {"name", "gmktec"}, {"capability", QVariantMap{{"browser", QVariantMap{{"tier", "browser"}, {"limit", 0}}}}}}};
+        h.backend.handleEvent(resourceEv(browserRes("th", "running", now, 2)));
+        h.backend.setEngine(h.view.engine());
+        QVERIFY(h.load("import QtQuick\nItem {}"));
+        QQmlComponent c(h.view.engine(), QUrl("qrc:/DeviceViewer.qml"));
+        std::unique_ptr<QObject> o(c.createWithInitialProperties({{"threadId", "th"}, {"kind", "browser"}}, h.view.rootContext()));
+        QVERIFY2(o, qPrintable(c.errorString()));
+        auto *w = qobject_cast<QQuickWindow *>(o.get());
+        QVERIFY(w);
+        QCOMPARE(w->objectName(), QString("browserViewer"));
+        w->resize(1180, 760);
+        w->show();
+        QVERIFY(QTest::qWaitForWindowExposed(w));
+        auto shown = [&](const char *name) {
+            QStringList out;
+            for (QQuickItem *t : itemsNamed(w->contentItem(), name))
+                if (t->isVisible()) out << t->property("text").toString();
+            return out.join("|");
+        };
+        QTRY_COMPARE(srv.open(), 1);
+        QCOMPARE(w->title(), QString("Browser · Checkout flow tests"));
+        QCOMPARE(shown("deviceViewerWhat"), QString("Chrome 159 · Desktop · 1280×800 · on gmktec"));
+        QTRY_COMPARE(shown("deviceViewerState"), QString("Live · view only"));
+        QCOMPARE(shown("deviceViewerViewersText"), QString("2 watching"));
+        QCOMPARE(shown("browserUrl"), QString("http://localhost:3000/checkout"));
+        QCOMPARE(shown("browserTabsText"), QString("3 tabs"));
+        // the page's title, markup and all, as text: never rich text
+        QCOMPARE(shown("browserTitle"), markup);
+        for (QQuickItem *t : itemsNamed(w->contentItem(), "browserTitle"))
+            QCOMPARE(t->property("textFormat").toInt(), int(Qt::PlainText));
+        auto *dev = qobject_cast<DeviceScreen *>(w->findChild<QObject *>("deviceScreen"));
+        QVERIFY(dev);
+        QTRY_COMPARE(dev->frames(), 1);
+        // the log, in its words; an unknown kind's text as it is (as text)
+        QTRY_COMPARE(itemsNamed(w->contentItem(), "browserActionText").size(), 10);
+        QStringList words;
+        for (QQuickItem *t : itemsNamed(w->contentItem(), "browserActionText")) {
+            words << t->property("text").toString();
+            QCOMPARE(t->property("textFormat").toInt(), int(Qt::PlainText));
+        }
+        QCOMPARE(words, (QStringList{"went to http://localhost:3000/checkout", "clicked 'Your details'", "typed 16 characters into #email", "took a screenshot",
+                                     "blocked fonts.example-cdn.com · not in the allowlist", "3 scripts run", "pressed Enter ×2", "<a href=\"x\">a later kind</a>", "…and 12 more",
+                                     "A viewer clicked 'Sign in'"}));
+        QCOMPARE(shown("browserActionsMode"), QString("watching"));
+        QVERIFY(!itemsNamed(w->contentItem(), "browserActionsEmpty").value(0)->isVisible());
+        // the last click, ringed where it was on the picture
+        QQuickItem *ring = itemsNamed(w->contentItem(), "browserClickRing").value(0);
+        QTRY_VERIFY(ring && ring->isVisible());
+        const QRectF pic = dev->picture();
+        const QPointF centre = ring->mapToItem(dev, QPointF(ring->width() / 2, ring->height() / 2));
+        QVERIFY2(qAbs(centre.x() - (pic.x() + 900 * pic.width() / 1280)) < 1.5 && qAbs(centre.y() - (pic.y() + 560 * pic.height() / 800)) < 1.5,
+                 qPrintable(QString("%1,%2 in %3,%4 %5x%6").arg(centre.x()).arg(centre.y()).arg(pic.x()).arg(pic.y()).arg(pic.width()).arg(pic.height())));
+        QCOMPARE(shown("deviceViewerMemory"), QString("412 MB of 2.0 GB"));
+        QCOMPARE(itemsNamed(w->contentItem(), "deviceViewerStop").value(0)->property("text").toString(), QString("Stop browser"));
+        // its machine doesn't offer take control (capability.browser.control): no button
+        for (QQuickItem *t : itemsNamed(w->contentItem(), "browserTakeControl"))
+            QVERIFY(!t->isVisible());
+        if (!qEnvironmentVariableIsEmpty("SB_SHOTS")) {
+            QTest::qWait(500);
+            w->grabWindow().save(qEnvironmentVariable("SB_SHOTS") + "/browser-viewer.png");
+        }
+        // Stop browser: once, to the browser's route
+        QVERIFY(QMetaObject::invokeMethod(w, "stopDevice"));
+        QVERIFY(QMetaObject::invokeMethod(w, "stopDevice"));
+        QTRY_VERIFY(!w->property("stopping").toBool());
+        QTest::qWait(150);
+        int stops = 0;
+        for (const QByteArray &hd : srv.heads)
+            stops += hd.startsWith("POST /api/v1/threads/th/resources/browser/stop ");
+        QCOMPARE(stops, 1);
+        // the browser stops while watched: its reason, said as the browser's
+        ScreenServer::send(srv.last(), screenRecord('E', R"({"reason":"not used for 5 minutes","by":"idle"})"));
+        QTRY_COMPARE(shown("deviceViewerNoticeText"), QString("The browser stopped: not used for 5 minutes."));
+        QCOMPARE(shown("deviceViewerState"), QString("Ended"));
+        // a machine that can't cast the page yet: its reason in place of the page
+        srv.onOpen = [](QTcpSocket *s) { ScreenServer::send(s, screenRecord('E', R"({"reason":"the browser's live view isn't available on this machine yet","by":"error"})")); };
+        QVERIFY(QMetaObject::invokeMethod(dev, "restart"));
+        QTRY_COMPARE(shown("deviceViewerNoticeText"), QString("The browser's live view isn't available on this machine yet."));
+        if (!qEnvironmentVariableIsEmpty("SB_SHOTS")) {
+            QTest::qWait(400);
+            w->grabWindow().save(qEnvironmentVariable("SB_SHOTS") + "/browser-viewer-not-available.png");
+        }
+        w->close();
+        QTRY_COMPARE(srv.open(), 0);
+        o.reset();
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
+    // A browser in the chat's list: "Browser" and its Chrome, what it is (its shape, its memory),
+    // when it stops, who watches, Watch (which asks for the browser's viewer); the user's own Stop
+    // reads "Stopped by you", with Start while its chat runs (the browser's start route); one the
+    // idle stop took reads "Stopped"; failed, the reason; getting ready, the browser's steps; the
+    // words of several kinds at once, and a failed browser's Set up again only when its machine's
+    // root failed.
+    void browserResourceRows() {
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &out) {
+            if (r.method == "POST") { out = R"({"ok":true})"; return true; }
+            return false;
+        };
+        QmlHarness h(600, 1000, host.url());
+        h.backend.m_machines = {QVariantMap{{"id", "m1"}, {"name", "gmktec"}, {"capability", QVariantMap{{"browser", QVariantMap{{"tier", "browser"}, {"limit", 0}}}}}}};
+        h.backend.m_threadId = "th";
+        for (const char *t : {"th", "t2", "t3", "t4", "t5"})
+            h.backend.m_threads.insert(t, QVariantMap{{"id", t}, {"project_id", "pj"}, {"title", QString("Chat ") + t}, {"status", QString(t) == "t5" ? "done" : "running"}});
+        h.backend.handleEvent(resourceEv(browserRes("th", "running", now, 2)));
+        h.backend.handleEvent(resourceEv(browserRes("t2", "stopped", now, 0, true)));
+        h.backend.handleEvent(resourceEv(browserRes("t3", "stopped", now)));
+        h.backend.handleEvent(resourceEv(browserRes("t4", "failed", now)));
+        h.backend.handleEvent(resourceEv(browserRes("t5", "preparing", now)));
+        h.backend.setEngine(h.view.engine());
+        QVERIFY2(h.load("import QtQuick\nimport QtQuick.Layouts\nimport Switchboard\nRectangle { color: Ui.bg;"
+                        " ColumnLayout { x: 20; y: 12; width: parent.width - 40; spacing: 6;"
+                        "  Repeater { model: backend.resources.slice().sort((a, b) => a.thread_id < b.thread_id ? -1 : 1);"
+                        "   ResourceRow { required property var modelData; objectName: \"row-\" + modelData.thread_id; Layout.fillWidth: true; r: modelData } }"
+                        "  ResourceCard { objectName: \"card\"; Layout.fillWidth: true; Layout.preferredHeight: height; threadId: \"t5\"; animated: false; after: 0 } } }"),
+                 qPrintable(h.warnings.join("\n")));
+        auto rowText = [&](const char *row, const char *name) {
+            QQuickItem *r = itemsNamed(h.view.contentItem(), row).value(0);
+            QStringList out;
+            for (QQuickItem *t : itemsNamed(r, name))
+                if (t->isVisible()) out << t->property("text").toString();
+            return out.join("|");
+        };
+        auto button = [&](const char *row, const char *name) { return itemsNamed(itemsNamed(h.view.contentItem(), row).value(0), name).value(0); };
+        QCOMPARE(rowText("row-th", "resourceTitle"), QString("Browser"));
+        QCOMPARE(rowText("row-th", "resourceTitleDetail"), QString("Chrome 159"));
+        QVERIFY2(rowText("row-th", "resourceState").startsWith("Running · 2:0"), qPrintable(rowText("row-th", "resourceState")));
+        QCOMPARE(rowText("row-th", "resourceHolds"), QString("Desktop · 1280×800 · 412 MB of 2.0 GB"));
+        QCOMPARE(rowText("row-th", "resourceDisk"), QString("Disk 38 MB · shares 1.0 GB"));
+        QCOMPARE(rowText("row-th", "resourceStops"), QString("Stops after 5 min without use, or with its chat"));
+        QCOMPARE(rowText("row-th", "resourceViewersText"), QString("2 watching"));
+        QVERIFY(button("row-th", "resourceWatch")->isVisible());
+        QVERIFY(!button("row-th", "resourceStart")->isVisible());
+        QSignalSpy watch(&h.backend, &Backend::browserWatchRequested);
+        QSignalSpy device(&h.backend, &Backend::deviceWatchRequested);
+        h.click(button("row-th", "resourceWatch"));
+        QTRY_COMPARE(watch.size(), 1);
+        QCOMPARE(watch[0][0].toString(), QString("th"));
+        QCOMPARE(device.size(), 0);
+        // the user's own Stop holds: "Stopped by you", and Start while the chat runs
+        QCOMPARE(rowText("row-t2", "resourceState"), QString("Stopped by you"));
+        QCOMPARE(rowText("row-t2", "resourceStops"), QString("Stopped 3 min ago: you stopped it. Disk kept: 38 MB"));
+        QVERIFY(button("row-t2", "resourceStart")->isVisible());
+        QVERIFY(!button("row-t2", "resourceWatch")->isVisible());
+        QCOMPARE(rowText("row-t3", "resourceState"), QString("Stopped"));
+        QCOMPARE(rowText("row-t3", "resourceStops"), QString("Stopped 3 min ago: not used for 5 minutes. Disk kept: 38 MB"));
+        h.click(button("row-t2", "resourceStart"));
+        QTRY_COMPARE(host.count("POST", "/threads/t2/resources/browser/start"), 1);
+        QVERIFY(button("row-t2", "resourceStart")->property("busy").toBool()); // (until its row changes)
+        QVERIFY(!button("row-t2", "resourceFree")->property("busy").toBool()); // (only Start turns)
+        // failed: the reason, no Set up again (the cause isn't the machine's); then its root failed there: Set up again
+        QCOMPARE(rowText("row-t4", "resourceState"), QString("Couldn't start"));
+        QCOMPARE(rowText("row-t4", "resourceStops"), QString("Chrome used all of its 2 GB of memory"));
+        QVERIFY(!button("row-t4", "resourceSetup")->isVisible());
+        h.backend.handleEvent({{"type", "resource_shared"}, {"payload", QVariantMap{{"id", "browser-root"}, {"kind", "browser-root"}, {"machine_id", "m1"}, {"state", "failed"},
+                                                                                     {"reason", "Docker isn't there to build the browser"}}}});
+        QTRY_VERIFY(button("row-t4", "resourceSetup")->isVisible());
+        h.click(button("row-t4", "resourceSetup"));
+        QTRY_COMPARE(host.count("POST", "/machines/m1/resources/setup"), 1);
+        QCOMPARE(bodyOf(host, "POST", "/machines/m1/resources/setup"), (QJsonObject{{"kind", "browser"}}));
+        // getting ready: the download and its bar; the first use's card in the browser's steps
+        QVERIFY2(rowText("row-t5", "resourcePrep").startsWith("Downloading Chrome 159 · 50 of 160 MB"), qPrintable(rowText("row-t5", "resourcePrep")));
+        QTRY_VERIFY(itemsNamed(h.view.contentItem(), "card").value(0)->property("shown").toBool());
+        QCOMPARE(rowText("card", "resourceCardTitle"), QString("Getting the browser ready on gmktec"));
+        QCOMPARE(rowText("card", "resourceCardStep"), QString("Browser root (once per machine)|Chrome download|Starting the browser"));
+        h.shot("browser-resource-rows");
+        // several kinds' words
+        QCOMPARE(h.eval(h.view.rootObject(), "Res.chipTip(backend.chatResources(\"th\", false), false)").toString(),
+                 QString("Running beside this chat: Browser (Chrome 159, 2 watching, 412 MB)"));
+        QCOMPARE(h.eval(h.view.rootObject(), "Res.countsLine(backend.resources)").toString(), QString("3 browsers"));
+        QCOMPARE(h.eval(h.view.rootObject(), "Res.kindsWord(['docker', 'android', 'browser'])").toString(), QString("Docker + 2"));
+        QCOMPARE(h.eval(h.view.rootObject(), "Res.kindsWord(['docker', 'browser'])").toString(), QString("Docker + browser"));
+        QCOMPARE(h.eval(h.view.rootObject(), "Res.kindIcon('browser')").toString(), QString("app-window"));
+        // a shape it doesn't know, or none: its size only
+        QCOMPARE(h.eval(h.view.rootObject(), "Res.browserWhat({shape: '', width: 1024, height: 768})").toString(), QString("1024×768"));
+        QCOMPARE(h.eval(h.view.rootObject(), "Res.browserWhat({shape: 'kiosk', width: 1920, height: 1080, webgl: true})").toString(), QString("1920×1080 · WebGL"));
+        // a user holds it (detail.control "user"): the rows say so
+        QCOMPARE(h.eval(h.view.rootObject(), "Res.browserWhat({shape: 'desktop', width: 1280, height: 800, control: 'user'})").toString(), QString("Desktop · 1280×800 · in control"));
+        QCOMPARE(h.eval(h.view.rootObject(), "Res.browserWhat({shape: 'desktop', width: 1280, height: 800, control: ''})").toString(), QString("Desktop · 1280×800"));
+        // the log's lines: the server's whole line as it is (client-contract.md: A's `text`); its kind's
+        // words where it has none; the user's own ("You …") and another viewer's ("A viewer …")
+        const QList<std::pair<QString, QString>> lines{
+            {"Res.actionWords('click', '', \"double-clicked 'Pay now'\", '')", "double-clicked 'Pay now'"},
+            {"Res.actionWords('click', '', 'Pay now', '')", "Pay now"},
+            {"Res.actionWords('click', '', '', '')", "clicked"},
+            {"Res.actionWords('key', '', 'pressed Escape', '')", "pressed Escape"},
+            {"Res.actionWords('scroll', '', 'scrolled down', '')", "scrolled down"},
+            {"Res.actionWords('shot', '', '2 screenshots taken', '')", "2 screenshots taken"},
+            {"Res.actionWords('navigate', '', '', 'https://example.com/a')", "went to https://example.com/a"},
+            {"Res.actionWords('blocked', '', 'blocked cdn.example.com · not in the allowlist', '')", "blocked cdn.example.com · not in the allowlist"},
+            {"Res.actionWords('download', '', 'started a download: report.pdf', '')", "started a download: report.pdf"},
+            {"Res.actionWords('tab', '', 'closed a tab: Checkout', '')", "closed a tab: Checkout"},
+            {"Res.actionWords('dialog', '', 'the page said: Saved', '')", "the page said: Saved"},
+            {"Res.actionWords('more', '', '…and 12 more', '')", "…and 12 more"},
+            {"Res.actionWords('zoom', '', 'zoomed to 150%', '')", "zoomed to 150%"},
+            {"Res.actionWords('click', 'user', \"clicked 'Pay now'\", '')", "A viewer clicked 'Pay now'"},
+            {"Res.actionWords('type', 'you', \"typed into 'Email'\", '')", "You typed into 'Email'"},
+            {"Res.actionWords('dance', '', '', '')", "dance"},
+        };
+        for (const auto &[js, want] : lines)
+            QCOMPARE(h.eval(h.view.rootObject(), js).toString(), want);
+        // each kind's tiers: a device's and a browser's own aren't read as none (an unknown one is)
+        QCOMPARE(h.eval(h.view.rootObject(), "Res.capOf({android: {tier: 'device'}}, 'android').tier").toString(), QString("device"));
+        QCOMPARE(h.eval(h.view.rootObject(), "Res.capOf({browser: {tier: 'browser'}}, 'browser').tier").toString(), QString("browser"));
+        QCOMPARE(h.eval(h.view.rootObject(), "Res.capOf({browser: {tier: 'gpu'}}, 'browser').tier").toString(), QString("none"));
+        QCOMPARE(h.eval(h.view.rootObject(), "Res.capOf({docker: {tier: 'vm'}}, 'browser').tier").toString(), QString());
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
+    // Project settings → Docker & devices: the Browser row (the server's default until set, PATCH
+    // at once, "Use the default"), its shape and WebGL, Prepare now, and each machine's root for
+    // it, live; where it can't run, why, with the AppArmor profile's words before its Set up, or
+    // the how-to and Check again; a machine on an older Switchboard says to update it.
+    void browserProjectSection() {
+        QJsonObject project{{"id", "pj"}, {"name", "Harbor Lights"}, {"docker", "on"}, {"android", ""}, {"browser", "on"}, {"browser_default", true}, {"browser_shape", ""}, {"browser_webgl", false}};
+        QJsonObject patched;
+        const QJsonObject bcap{{"tier", "browser"}, {"limit", 0}, {"chrome", "159.0.8154.59"}, {"control", false}};
+        QJsonArray machines{QJsonObject{{"machine_id", "m1"}, {"machine", "atlas"}, {"online", true},
+                                        {"capability", QJsonObject{{"docker", QJsonObject{{"tier", "vm"}}}, {"browser", bcap}}}, {"prepared", QJsonObject{{"docker", "ready"}, {"browser", "missing"}}}},
+                            QJsonObject{{"machine_id", "m2"}, {"machine", "pier"}, {"online", true},
+                                        {"capability", QJsonObject{{"docker", QJsonObject{{"tier", "vm"}}},
+                                                                   {"browser", QJsonObject{{"tier", "none"}, {"reason", "Chrome's sandbox needs user namespaces, and AppArmor restricts them here"},
+                                                                                           {"fix", "apparmor"}, {"docs", "https://example.com/how-to#what-a-machine-needs"}, {"limit", 0}}}}},
+                                        {"prepared", QJsonObject{{"docker", "ready"}}}},
+                            QJsonObject{{"machine_id", "m3"}, {"machine", "old-nuc"}, {"online", true},
+                                        {"capability", QJsonObject{{"docker", QJsonObject{{"tier", "vm"}}}}}, {"prepared", QJsonObject{{"docker", "ready"}}}}};
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &out) {
+            if (r.method == "GET" && r.path == "/projects/pj/resources") {
+                out = QJsonDocument(QJsonObject{{"resources", QJsonArray{}}, {"shared", QJsonArray{}}, {"machines", machines}}).toJson(QJsonDocument::Compact);
+                return true;
+            }
+            if (r.method == "GET" && r.path == "/resources/setup") {
+                out = QJsonDocument(QJsonObject{{"browser", QJsonObject{{"on", true}, {"chrome", "159.0.8154.59"}, {"memory_gb", 2}, {"disk_gb", 2}, {"idle_quiet_min", 5},
+                                                                        {"shapes", QJsonArray{QJsonObject{{"id", "desktop"}, {"width", 1280}, {"height", 800}},
+                                                                                              QJsonObject{{"id", "laptop"}, {"width", 1440}, {"height", 900}},
+                                                                                              QJsonObject{{"id", "tablet"}, {"width", 820}, {"height", 1180}}}},
+                                                                        {"machines", QJsonArray{}}}}}).toJson(QJsonDocument::Compact);
+                return true;
+            }
+            if (r.method == "PATCH" && r.path == "/projects/pj") {
+                patched = r.body;
+                for (auto it = r.body.begin(); it != r.body.end(); ++it) project[it.key()] = it.value();
+                if (r.body.contains("browser")) {
+                    project["browser_default"] = r.body.value("browser").toString().isEmpty();
+                    if (r.body.value("browser").toString().isEmpty()) project["browser"] = "on";
+                }
+                out = "{}";
+                return true;
+            }
+            if (r.method == "GET" && r.path == "/projects/pj") { out = QJsonDocument(QJsonObject{{"project", project}}).toJson(QJsonDocument::Compact); return true; }
+            if (r.method == "POST" && r.path == "/projects/pj/resources/browser/prepare") { out = R"({"machines":["m1"]})"; return true; }
+            if (r.method == "POST") { out = R"({"ok":true})"; return true; }
+            return false;
+        };
+        QmlHarness h(900, 1150, host.url());
+        h.backend.m_machines = {QVariantMap{{"id", "m1"}, {"name", "atlas"}, {"capability", QVariantMap{{"docker", QVariantMap{{"tier", "vm"}}}, {"browser", bcap.toVariantMap()}}}}};
+        h.backend.m_project = project.toVariantMap();
+        h.backend.m_projectId = "pj";
+        h.backend.setEngine(h.view.engine());
+        QVERIFY2(h.load("import QtQuick\nimport QtQuick.Controls.Material\nimport Switchboard\nRectangle { width: 900; height: 1150; color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent; Material.background: Ui.raised; Material.foreground: Ui.strong;"
+                        " ProjectResources { objectName: \"sec\"; x: 32; y: 14; width: parent.width - 64; active: true } }"),
+                 qPrintable(h.warnings.join("\n")));
+        auto lines = [&](const char *name) {
+            QStringList out;
+            for (QQuickItem *t : itemsNamed(h.view.contentItem(), name))
+                if (t->isVisible()) out << t->property("text").toString();
+            return out;
+        };
+        auto item = [&](const char *name) { return itemsNamed(h.view.contentItem(), name).value(0); };
+        QTRY_VERIFY(item("projectBrowserRow") && item("projectBrowserRow")->isVisible());
+        QVERIFY(item("projectBrowserSwitch")->property("checked").toBool()); // (on by default)
+        QVERIFY2(h.texts().contains("On (default)."), qPrintable(h.texts()));
+        QVERIFY(!item("projectBrowserDefault")->isVisible());
+        QTRY_COMPARE(item("projectBrowserShape")->property("model").toStringList(),
+                     (QStringList{"Desktop · 1280×800 (default)", "Laptop · 1440×900", "Tablet · 820×1180"}));
+        QCOMPARE(item("projectBrowserShape")->property("currentIndex").toInt(), 0);
+        QVERIFY(!item("projectBrowserWebgl")->property("checked").toBool());
+        // each machine: not prepared yet; AppArmor's words before its Set up; an older Switchboard
+        QTRY_COMPARE(lines("browserReadinessLine"), (QStringList{"Browser: not prepared (the first agent to open a page here prepares it)",
+                                                                 "A browser can't run here: Chrome's sandbox needs user namespaces, and AppArmor restricts them here",
+                                                                 "Browser: Update this machine to give its agents a browser"}));
+        QCOMPARE(lines("browserApparmorNote").size(), 1);
+        QVERIFY(lines("browserApparmorNote")[0].startsWith("Set up adds an AppArmor profile, switchboard-browser, which lets Switchboard's browser units"));
+        QList<QQuickItem *> acts;
+        for (auto *a : itemsNamed(h.view.contentItem(), "readinessBrowserAct")) if (a->isVisible()) acts << a;
+        QCOMPARE(acts.size(), 1);
+        QCOMPARE(acts[0]->property("text").toString(), QString("Set up"));
+        h.shot("browser-project-row");
+        h.click(acts[0]);
+        QTRY_COMPARE(host.count("POST", "/machines/m2/resources/setup"), 1);
+        QCOMPARE(bodyOf(host, "POST", "/machines/m2/resources/setup"), (QJsonObject{{"kind", "browser"}}));
+        // the shape and WebGL: PATCH at once (the default shape is "")
+        QMetaObject::invokeMethod(item("projectBrowserShape"), "activated", Q_ARG(int, 2));
+        QTRY_COMPARE(patched.value("browser_shape").toString(), QString("tablet"));
+        QTRY_COMPARE(item("projectBrowserShape")->property("currentIndex").toInt(), 2);
+        QTRY_VERIFY(item("projectBrowserShape")->isEnabled());
+        QMetaObject::invokeMethod(item("projectBrowserShape"), "activated", Q_ARG(int, 0));
+        QTRY_COMPARE(patched.value("browser_shape").toString(), QString(""));
+        QTRY_VERIFY(item("projectBrowserWebgl")->isEnabled());
+        h.click(item("projectBrowserWebgl"));
+        QTRY_COMPARE(patched.value("browser_webgl").toBool(), true);
+        QTRY_VERIFY(item("projectBrowserWebgl")->isEnabled());
+        // Prepare now, and its progress live
+        QTRY_VERIFY(item("prepareBrowser")->isEnabled());
+        h.click(item("prepareBrowser"));
+        QTRY_COMPARE(host.count("POST", "/projects/pj/resources/browser/prepare"), 1);
+        h.backend.handleEvent({{"type", "resource_shared"}, {"payload", QVariantMap{{"id", "browser-root"}, {"kind", "browser-root"}, {"machine_id", "m1"}, {"state", "preparing"},
+                                                                                     {"progress", QVariantMap{{"step", "root"}, {"text", "Building the browser's root"}, {"done", 4}, {"total", 0}, {"unit", "steps"}}}}}});
+        QTRY_COMPARE(lines("browserReadinessLine").value(0), QString("Browser: Building the browser's root"));
+        QTRY_VERIFY(!item("prepareBrowser")->isEnabled());
+        h.backend.handleEvent({{"type", "resource_shared"}, {"payload", QVariantMap{{"id", "browser-root"}, {"kind", "browser-root"}, {"machine_id", "m1"}, {"state", "ready"},
+                                                                                     {"chrome", "159.0.8154.59"}, {"disk", 1073741824.0}, {"used_by", 0}}}});
+        QTRY_COMPARE(lines("browserReadinessLine").value(0), QString("Browser ready · Chrome 159 · 1.0 GB"));
+        QVERIFY2(h.texts().contains("Ready on 1 of 1 machines."), qPrintable(h.texts()));
+        // off: PATCH off; then the default again
+        h.click(item("projectBrowserSwitch"));
+        QTRY_COMPARE(patched.value("browser").toString(), QString("off"));
+        QTRY_VERIFY(item("projectBrowserDefault")->isVisible());
+        QCOMPARE(item("projectBrowserDefault")->property("text").toString(), QString("Use the default (on)"));
+        QVERIFY(!item("projectBrowserShape")->isVisible());
+        h.click(item("projectBrowserDefault"));
+        QTRY_VERIFY(patched.contains("browser") && patched.value("browser").toString().isEmpty());
+        QTRY_VERIFY(item("projectBrowserSwitch")->property("checked").toBool());
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
+    // Settings → Docker & devices, the Browser card: Browser for agents (every project's default),
+    // the Chrome it pins, memory, disk and the idle stop (saved when edited, out of range back
+    // to the saved), and each machine: ready with its root (Remove asks once more) and how many at
+    // once; one whose Set up loads the AppArmor profile (its words first); one whose administrator
+    // fixes it (the how-to, Check again); an older one; one not set up (Set up there).
+    void browserSettingsCard() {
+        bool on = true;
+        int mem = 2;
+        QList<QJsonObject> puts;
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &out) {
+            const auto settings = [&] { return QJsonDocument(QJsonObject{{"docker_keep", false}, {"browser_on", on}, {"browser_memory_gb", mem}, {"browser_disk_gb", 2},
+                                                                         {"browser_idle_quiet_min", 5}}).toJson(); };
+            if (r.method == "GET" && r.path == "/resources/setup") {
+                const QJsonObject ok{{"browser", QJsonObject{{"tier", "browser"}, {"limit", 2}, {"chrome", "159.0.8154.59"}, {"control", false}}}};
+                const QJsonObject root{{"id", "browser-root"}, {"kind", "browser-root"}, {"machine_id", "local"}, {"machine", "atlas"}, {"state", "ready"},
+                                       {"chrome", "159.0.8154.59"}, {"disk", 1073741824.0}, {"used_by", 0}};
+                QJsonArray ms{QJsonObject{{"machine_id", "local"}, {"machine", "atlas"}, {"online", true}, {"capability", ok}, {"state", "ready"}, {"bytes", 1073741824.0},
+                                          {"items", QJsonArray{root}}, {"running", 1}},
+                              QJsonObject{{"machine_id", "m2"}, {"machine", "pier"}, {"online", true}, {"state", "cant"}, {"bytes", 0}, {"items", QJsonArray{}}, {"running", 0},
+                                          {"capability", QJsonObject{{"browser", QJsonObject{{"tier", "none"}, {"reason", "Chrome's sandbox needs user namespaces, and AppArmor restricts them here"},
+                                                                                             {"fix", "apparmor"}, {"limit", 0}}}}}},
+                              QJsonObject{{"machine_id", "m3"}, {"machine", "nas"}, {"online", true}, {"state", "cant"}, {"bytes", 0}, {"items", QJsonArray{}}, {"running", 0},
+                                          {"capability", QJsonObject{{"browser", QJsonObject{{"tier", "none"}, {"reason", "Chrome's sandbox needs user namespaces: an administrator loads Switchboard's AppArmor profile"},
+                                                                                             {"docs", "https://github.com/Sh1d0w/switchboard-core/blob/main/docs/site/how-to/browser-for-agents.md#what-a-machine-needs"}, {"limit", 0}}}}}},
+                              QJsonObject{{"machine_id", "m4"}, {"machine", "old-nuc"}, {"online", true}, {"state", "cant"}, {"bytes", 0}, {"items", QJsonArray{}}, {"running", 0},
+                                          {"capability", QJsonObject{{"docker", QJsonObject{{"tier", "vm"}}}}}},
+                              QJsonObject{{"machine_id", "m5"}, {"machine", "gmktec"}, {"online", true}, {"state", "missing"}, {"bytes", 0}, {"items", QJsonArray{}}, {"running", 0},
+                                          {"capability", ok}}};
+                out = QJsonDocument(QJsonObject{{"docker", QJsonObject{{"keep", false}, {"machines", QJsonArray{}}}},
+                                                {"browser", QJsonObject{{"on", on}, {"chrome", "159.0.8154.59"}, {"memory_gb", mem}, {"disk_gb", 2}, {"idle_quiet_min", 5},
+                                                                        {"shapes", QJsonArray{}}, {"machines", ms}}}}).toJson(QJsonDocument::Compact);
+                return true;
+            }
+            if (r.method == "GET" && r.path == "/settings/resources") { out = settings(); return true; }
+            if (r.method == "PUT" && r.path == "/settings/resources") {
+                puts << r.body;
+                if (r.body.contains("browser_on")) on = r.body.value("browser_on").toBool();
+                if (r.body.contains("browser_memory_gb")) mem = r.body.value("browser_memory_gb").toInt();
+                out = settings();
+                return true;
+            }
+            if (r.method == "POST" && r.path == "/resources/setup") { out = R"({"machines":["m5"]})"; return true; }
+            if (r.method == "PUT" || r.method == "DELETE" || r.method == "POST") { out = R"({"ok":true})"; return true; }
+            return false;
+        };
+        QmlHarness h(900, 1250, host.url());
+        h.backend.m_machines = {QVariantMap{{"id", "local"}, {"name", "atlas"}, {"capability", QVariantMap{{"browser", QVariantMap{{"tier", "browser"}}}}}}};
+        h.backend.setEngine(h.view.engine());
+        QVERIFY2(h.load("import QtQuick\nimport QtQuick.Controls.Material\nimport Switchboard\nRectangle { width: 900; height: 1250; color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent; Material.background: Ui.raised; Material.foreground: Ui.strong;"
+                        " ResourcesPane { objectName: \"pane\"; x: 32; y: 14; width: parent.width - 64; active: true } }"),
+                 qPrintable(h.warnings.join("\n")));
+        auto lines = [&](const char *name) {
+            QStringList out;
+            for (QQuickItem *t : itemsNamed(h.view.contentItem(), name))
+                if (t->isVisible()) out << t->property("text").toString();
+            return out;
+        };
+        auto shownItems = [&](const char *name) {
+            QList<QQuickItem *> out;
+            for (QQuickItem *t : itemsNamed(h.view.contentItem(), name))
+                if (t->isVisible()) out << t;
+            return out;
+        };
+        QTRY_COMPARE(lines("browserMachineState"), (QStringList{"Ready · 1.0 GB · Chrome 159 · 1 running",
+                                                                "Can't run a browser: Chrome's sandbox needs user namespaces, and AppArmor restricts them here",
+                                                                "Can't run a browser: Chrome's sandbox needs user namespaces: an administrator loads Switchboard's AppArmor profile",
+                                                                "Update this machine to give its agents a browser", "Not set up"}));
+        QCOMPARE(lines("browserChromeText"), QStringList{"Chrome 159.0.8154.59 · pinned with this server"});
+        QVERIFY(shownItems("browserOn").value(0)->property("checked").toBool());
+        // AppArmor's words, once, beside the machine whose Set up loads it; the how-to beside the other
+        QCOMPARE(lines("browserApparmorNote").size(), 1);
+        QCOMPARE(lines("fixDocs"), QStringList{"How to fix"});
+        QStringList acts;
+        for (auto *a : shownItems("browserMachineAct")) acts << a->property("text").toString();
+        QCOMPARE(acts, (QStringList{"Set up", "Check again", "Set up"}));
+        QCOMPARE(lines("browserLimit"), (QStringList{"2", "2"}));
+        QTRY_COMPARE(lines("browserSetting:browser_memory_gb"), QStringList{"2"});
+        QCOMPARE(lines("browserSetting:browser_disk_gb"), QStringList{"2"});
+        QCOMPARE(lines("browserSetting:browser_idle_quiet_min"), QStringList{"5"});
+        h.shot("browser-settings-card");
+        // AppArmor's Set up: the machine's setup, for the browser
+        h.click(shownItems("browserMachineAct").value(0));
+        QTRY_COMPARE(host.count("POST", "/machines/m2/resources/setup"), 1);
+        QCOMPARE(bodyOf(host, "POST", "/machines/m2/resources/setup"), (QJsonObject{{"kind", "browser"}}));
+        // a machine not set up: Set up there
+        QTRY_VERIFY(shownItems("browserMachineAct").value(2)->isEnabled());
+        h.click(shownItems("browserMachineAct").value(2));
+        QTRY_COMPARE(host.count("POST", "/resources/setup"), 1);
+        QCOMPARE(bodyOf(host, "POST", "/resources/setup"), (QJsonObject{{"kind", "browser"}, {"machines", QJsonArray{"m5"}}}));
+        // memory: saved when edited; out of range: back to the saved
+        auto *memField = shownItems("browserSetting:browser_memory_gb").value(0);
+        h.click(memField);
+        QTest::keyClick(&h.view, Qt::Key_A, Qt::ControlModifier);
+        h.type("4");
+        QTest::keyClick(&h.view, Qt::Key_Return);
+        QTRY_COMPARE(mem, 4);
+        QCOMPARE(puts.last(), (QJsonObject{{"browser_memory_gb", 4}}));
+        QMetaObject::invokeMethod(h.find("pane"), "setBrowserNumber", Q_ARG(QVariant, "browser_memory_gb"), Q_ARG(QVariant, QVariant::fromValue<QObject *>(memField)),
+                                  Q_ARG(QVariant, 1), Q_ARG(QVariant, 8));
+        memField->setProperty("text", "99");
+        QMetaObject::invokeMethod(h.find("pane"), "setBrowserNumber", Q_ARG(QVariant, "browser_memory_gb"), Q_ARG(QVariant, QVariant::fromValue<QObject *>(memField)),
+                                  Q_ARG(QVariant, 1), Q_ARG(QVariant, 8));
+        QCOMPARE(memField->property("text").toString(), QString("4"));
+        QCOMPARE(puts.size(), 1);
+        // a machine's Browsers at once
+        auto *limit = shownItems("browserLimit").value(0);
+        h.click(limit);
+        QTest::keyClick(&h.view, Qt::Key_A, Qt::ControlModifier);
+        h.type("3");
+        QTest::keyClick(&h.view, Qt::Key_Return);
+        QTRY_COMPARE(host.count("PUT", "/machines/local/resources/browser-limit"), 1);
+        QCOMPARE(bodyOf(host, "PUT", "/machines/local/resources/browser-limit"), (QJsonObject{{"limit", 3}}));
+        // Browser for agents off: every project that follows it
+        h.click(shownItems("browserOn").value(0));
+        QTRY_VERIFY(!on);
+        QCOMPARE(puts.last(), (QJsonObject{{"browser_on", false}}));
+        // Remove the root: asks once more
+        auto rm = shownItems("browserRemoveRoot");
+        QCOMPARE(rm.size(), 1);
+        h.click(rm[0]);
+        QTRY_COMPARE(rm[0]->property("text").toString(), QString("Remove? Built again on next use (minutes)"));
+        QTest::qWait(550);
+        h.click(rm[0]);
+        QTRY_COMPARE(host.count("DELETE", "/machines/local/resources/shared/browser-root"), 1);
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
+    // A machine with browsers: its Resources tab says it can run them (how many at once) or why
+    // not, with Check again for the browser; its Storage has the chats' profiles and the root in
+    // their own section and segment, with their own Free / Remove words; its edit sets Browsers at
+    // once with its own PUT only when it changed.
+    void browserMachineViews() {
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        QVariantList machines;
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &out) {
+            if (r.method == "GET" && r.path == "/machines/m1/resources") {
+                out = QJsonDocument(QJsonObject{{"resources", QJsonArray{browserRes("th", "running", now, 1), resource("t2", "running", now)}}, {"shared", QJsonArray{}}}).toJson();
+                return true;
+            }
+            if (r.method == "GET" && r.path == "/machines/m2/resources") { out = R"({"resources":[],"shared":[]})"; return true; }
+            if (r.method == "GET" && r.path == "/machines/m1/storage") {
+                out = QJsonDocument(QJsonObject{{"taken", QDateTime::currentDateTimeUtc().toString(Qt::ISODate)}, {"disk", QJsonObject{{"total", 500e9}, {"free", 300e9}, {"used", 200e9}, {"path", "/"}}},
+                    {"totals", QJsonObject{{"images", 0}, {"build_cache", 0}, {"projects", 0}, {"chats", 0}, {"other", 0}, {"reclaimable", 0}, {"resources", 1503238553.0 + 39845888.0 + 1073741824.0}}},
+                    {"images", QJsonArray{}}, {"build_cache", QJsonObject{}}, {"projects", QJsonArray{}}, {"chats", QJsonArray{}}, {"other", QJsonArray{}}, {"foreign_images", QJsonArray{}},
+                    {"resources", QJsonArray{QJsonObject{{"id", "t2/docker"}, {"clean", "resource_disk"}, {"kind", "docker"}, {"thread_id", "t2"}, {"title", "Migrate CI"}, {"project", "pj"},
+                                                         {"state", "running"}, {"size", 1503238553.0}, {"clean_option", QJsonObject{{"why_not", "its Docker runs: stop it first"}}}},
+                                             QJsonObject{{"id", "t3/browser"}, {"clean", "resource_disk"}, {"kind", "browser"}, {"thread_id", "t3"}, {"title", "Checkout flow tests"}, {"project", "pj"},
+                                                         {"state", "stopped"}, {"size", 39845888.0}, {"clean_option", QJsonObject{{"ok", true}, {"note", "Free its profile"}}}},
+                                             QJsonObject{{"id", "browser-root"}, {"clean", "resource_shared"}, {"kind", "browser-root"}, {"title", "The browser's root"},
+                                                         {"state", "ready"}, {"size", 1073741824.0}, {"clean_option", QJsonObject{{"why_not", "a browser runs from it"}}}}}}}).toJson();
+                return true;
+            }
+            if (r.method == "GET" && r.path == "/machines") { out = QJsonDocument::fromVariant(machines).toJson(QJsonDocument::Compact); return true; }
+            if (r.method == "PUT" || r.method == "PATCH") { out = QJsonDocument(r.body).toJson(); return true; }
+            if (r.method == "POST") { out = R"({"ok":true,"freed":0,"done":"freed"})"; return true; }
+            return false;
+        };
+        QmlHarness h(760, 900, host.url());
+        const QVariantMap m1{{"id", "m1"}, {"name", "gmktec"}, {"online", true},
+                             {"capability", QVariantMap{{"docker", QVariantMap{{"tier", "vm"}}}, {"browser", QVariantMap{{"tier", "browser"}, {"limit", 3}}}}}};
+        const QVariantMap m2{{"id", "m2"}, {"name", "pier"}, {"online", true},
+                             {"capability", QVariantMap{{"docker", QVariantMap{{"tier", "vm"}}},
+                                                        {"browser", QVariantMap{{"tier", "none"}, {"reason", "Chrome's sandbox needs user namespaces, and AppArmor restricts them here"},
+                                                                                {"fix", "apparmor"}, {"limit", 0}}}}}};
+        h.backend.m_machines = {m1, m2};
+        h.backend.m_projects = {QVariantMap{{"id", "pj"}, {"name", "Portal"}}};
+        for (const char *t : {"th", "t2", "t3"})
+            h.backend.m_threads.insert(t, QVariantMap{{"id", t}, {"project_id", "pj"}, {"title", QString("Chat ") + t}, {"status", "running"}});
+        h.backend.setEngine(h.view.engine());
+        QVERIFY2(h.load("import QtQuick\nimport QtQuick.Controls.Material\nRectangle { color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent;"
+                        " Material.background: Ui.raised; Material.foreground: Ui.strong; MachineUsage { objectName: \"usage\" } }"),
+                 qPrintable(h.warnings.join("\n")));
+        QObject *sheet = h.find("usage");
+        auto lines = [&](const char *name) {
+            QStringList out;
+            for (QQuickItem *t : itemsNamed(h.view.contentItem(), name))
+                if (t->isVisible()) out << t->property("text").toString();
+            return out;
+        };
+        QMetaObject::invokeMethod(sheet, "show", Q_ARG(QVariant, m1), Q_ARG(QVariant, "resources"));
+        QTRY_COMPARE(lines("resourceTitle").size(), 2);
+        QCOMPARE(lines("machineCanRun"), QStringList{"Can run: Docker (VM) · browsers, 3 at once"});
+        QCOMPARE(lines("machineResourcesHead"), QStringList{"1 Docker · 1 browser"});
+        QCOMPARE(lines("resourceWatch"), QStringList{"Watch"});
+        // Storage: the profile and the root in their own section and segment
+        QMetaObject::invokeMethod(sheet, "pick", Q_ARG(QVariant, "storage"));
+        QTRY_VERIFY(itemsNamed(h.view.contentItem(), "storageBrowser").value(0) && itemsNamed(h.view.contentItem(), "storageBrowser").value(0)->isVisible());
+        const QString texts = h.texts();
+        for (const char *want : {"Checkout flow tests", "Browser root", "What every browser here runs from, Chrome included", "Migrate CI"})
+            QVERIFY2(texts.contains(QString::fromUtf8(want)), qPrintable(QString::fromUtf8(want) + " in " + texts));
+        QObject *bsec = itemsNamed(h.view.contentItem(), "storageBrowser").value(0);
+        QCOMPARE(h.eval(bsec, "view.segBytes('browser')").toDouble(), 39845888.0 + 1073741824.0);
+        QCOMPARE(h.eval(bsec, "view.segBytes('resources')").toDouble(), 1503238553.0); // (the report's total less the browser's)
+        QVERIFY(h.eval(bsec, "view.segShown('browser') && view.segShown('resources') && !view.segShown('android')").toBool());
+        auto *freeBtn = itemsNamed(h.view.contentItem(), "clean:resource_disk:t3/browser").value(0);
+        QVERIFY(freeBtn);
+        h.shot("browser-machine-storage");
+        h.click(freeBtn);
+        QTRY_VERIFY2(h.texts().contains("Free? Sign-ins and downloads go"), qPrintable(h.texts()));
+        // a machine that can't: why, AppArmor's words, Check again for the browser
+        QMetaObject::invokeMethod(sheet, "show", Q_ARG(QVariant, m2), Q_ARG(QVariant, "resources"));
+        QTRY_COMPARE(lines("machineCanRun"), QStringList{"Can run: Docker (VM)\nA browser can't run here: Chrome's sandbox needs user namespaces, and AppArmor restricts them here"});
+        QCOMPARE(lines("machineApparmorNote").size(), 1);
+        QQuickItem *again = nullptr;
+        for (QQuickItem *d : itemsNamed(h.view.contentItem(), "machineCheckAgain")) if (d->isVisible()) again = d;
+        QVERIFY(again);
+        h.click(again);
+        QTRY_COMPARE(host.count("POST", "/machines/m2/resources/setup"), 1);
+        QJsonObject setupBody;
+        for (const auto &q : host.log) if (q.method == "POST" && q.path == "/machines/m2/resources/setup") setupBody = q.body;
+        QCOMPARE(setupBody, (QJsonObject{{"kind", "browser"}}));
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+
+        // Settings → Machines, the machine's edit: Browsers at once, its own PUT only when changed
+        HostSetup hostSetup;
+        QmlHarness h2(940, 760, host.url());
+        h2.view.rootContext()->setContextProperty("hostSetup", &hostSetup);
+        h2.backend.setEngine(h2.view.engine());
+        const QVariantMap base{{"online", true}, {"state", "active"}, {"running", 0}, {"capacity", 4}, {"labels", QVariantList{}}, {"info", QVariantMap{}}};
+        QVariantMap local = base, pier = base;
+        local.insert({{"id", "local"}, {"name", "This machine"}, {"capability", QVariantMap{{"browser", QVariantMap{{"tier", "browser"}, {"limit", 0}}}}}});
+        pier.insert({{"id", "m2"}, {"name", "pier"}, {"capability", m2.value("capability")}});
+        machines = {local, pier};
+        h2.backend.m_machines = machines;
+        QVERIFY2(h2.load("import QtQuick\nimport QtQuick.Controls.Material\nRectangle { color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent; Material.background: Ui.raised; Material.foreground: Ui.strong;"
+                         " MachinesPane { objectName: \"pane\"; anchors.fill: parent } }"),
+                 qPrintable(h2.warnings.join("\n")));
+        QObject *pane = h2.find("pane");
+        auto lines2 = [&](const char *name) {
+            QStringList out;
+            for (QQuickItem *t : itemsNamed(h2.view.contentItem(), name))
+                if (t->isVisible()) out << t->property("text").toString();
+            return out;
+        };
+        auto open = [&](const char *id, const char *limit) {
+            pane->setProperty("edit", QVariantMap{{"labels", ""}, {"capacity", "4"}, {"price", ""}, {"androidLimit", "0"}, {"browserLimit", limit}});
+            pane->setProperty("editing", id);
+        };
+        open("m2", "0");
+        QTRY_COMPARE(lines2("machineBrowserCap"), QStringList{"Can't run a browser: Chrome's sandbox needs user namespaces, and AppArmor restricts them here"});
+        QVERIFY(lines2("machineBrowserLimit").isEmpty());
+        open("local", "0");
+        QTRY_COMPARE(lines2("machineBrowserCap"), QStringList{"Can run agents' browsers."});
+        QQuickItem *field = nullptr;
+        for (auto *f : itemsNamed(h2.view.contentItem(), "machineBrowserLimit")) if (f->isVisible()) field = f;
+        QVERIFY(field);
+        h2.click(field);
+        QTest::keyClick(&h2.view, Qt::Key_A, Qt::ControlModifier);
+        h2.type("2");
+        QQuickItem *save = nullptr;
+        std::function<void(QQuickItem *)> find = [&](QQuickItem *i) {
+            for (QQuickItem *c : i->childItems()) {
+                if (c->isVisible() && c->property("text").toString() == "Save" && c->property("busy").isValid()) save = c;
+                find(c);
+            }
+        };
+        find(h2.view.contentItem());
+        QVERIFY(save);
+        h2.click(save);
+        QTRY_COMPARE(host.count("PUT", "/machines/local/resources/browser-limit"), 1);
+        QCOMPARE(host.count("PUT", "/machines/local/resources/android-limit"), 0);
+        open("local", "0");
+        find(h2.view.contentItem());
+        h2.click(save);
+        QTRY_COMPARE(host.count("PATCH", "/machines/local"), 2);
+        QTest::qWait(100);
+        QCOMPARE(host.count("PUT", "/machines/local/resources/browser-limit"), 1);
+        QVERIFY2(h2.warnings.isEmpty(), qPrintable(h2.warnings.join("\n")));
+    }
+
+    // "Browser can't start here": in a chat of a project whose browser is on, placed on a machine
+    // that can't run one (its reason, what isn't available and what still works, Open Settings),
+    // or on an older Switchboard (update it); never for a project with it off, a chat on a
+    // machine that can, or a server without the browser; closed, it stays closed for that machine.
+    void browserCantCard() {
+        LightTheme light;
+        QmlHarness h(820, 420);
+        h.view.rootContext()->setContextProperty("theme", light.theme.get());
+        const QVariantMap can{{"id", "m1"}, {"name", "atlas"}, {"capability", QVariantMap{{"browser", QVariantMap{{"tier", "browser"}, {"limit", 0}}}}}};
+        const QVariantMap cant{{"id", "m2"}, {"name", "pier"}, {"capability", QVariantMap{{"browser", QVariantMap{{"tier", "none"}, {"fix", "apparmor"},
+                                                                                                                   {"reason", "Chrome's sandbox isn't available (AppArmor restricts user namespaces)."}}}}}};
+        const QVariantMap older{{"id", "m3"}, {"name", "old-nuc"}, {"capability", QVariantMap{{"docker", QVariantMap{{"tier", "vm"}}}}}};
+        h.backend.m_machines = {can, cant, older};
+        h.backend.m_project = {{"id", "pj"}, {"name", "Harbor Lights"}, {"browser", "on"}, {"browser_default", true}};
+        h.backend.m_threads.insert("th", QVariantMap{{"id", "th"}, {"project_id", "pj"}, {"title", "Checkout flow tests"}, {"status", "idle"}, {"machine_id", "m2"}});
+        h.backend.m_threadId = "th";
+        h.backend.setEngine(h.view.engine());
+        QVERIFY2(h.load("import QtQuick\nimport Switchboard\nRectangle { color: Ui.bg; BrowserCantCard { objectName: \"card\"; y: 20; width: parent.width } }"),
+                 qPrintable(h.warnings.join("\n")));
+        QObject *card = h.find("card");
+        QTRY_VERIFY(card->property("shown").toBool());
+        QVERIFY2(h.texts().contains("Browser can't start here"), qPrintable(h.texts()));
+        QVERIFY2(h.texts().contains("pier can't run a browser: Chrome's sandbox isn't available (AppArmor restricts user namespaces)."), qPrintable(h.texts()));
+        QVERIFY2(h.texts().contains("Graphics, motion videos and HTML to PDF still work. Fix it in Settings → Docker & devices → Browser."), qPrintable(h.texts()));
+        h.shot("browser-cant-start");
+        QSignalSpy settings(&h.backend, &Backend::settingsRequested);
+        h.click(itemsNamed(h.view.contentItem(), "browserCantSettings").value(0));
+        QTRY_COMPARE(settings.size(), 1);
+        QCOMPARE(settings[0][0].toInt(), 10);
+        // an older Switchboard there
+        QVariantMap t = h.backend.thread();
+        t["machine_id"] = "m3";
+        card->setProperty("thread", t);
+        QTRY_VERIFY2(h.texts().contains("old-nuc runs an older Switchboard: update this machine to give its agents a browser."), qPrintable(h.texts()));
+        // a machine that can; a project with it off; a coordinator; a server without the browser
+        t["machine_id"] = "m1";
+        card->setProperty("thread", t);
+        QTRY_VERIFY(!card->property("shown").toBool());
+        t["machine_id"] = "m2";
+        card->setProperty("thread", t);
+        QTRY_VERIFY(card->property("shown").toBool());
+        card->setProperty("lean", true);
+        QVERIFY(!card->property("shown").toBool());
+        card->setProperty("lean", false);
+        h.backend.m_project["browser"] = "off";
+        emit h.backend.projectChanged();
+        QTRY_VERIFY(!card->property("shown").toBool());
+        h.backend.m_project["browser"] = "on";
+        emit h.backend.projectChanged();
+        QTRY_VERIFY(card->property("shown").toBool());
+        h.backend.m_machines = {QVariantMap{{"id", "m2"}, {"name", "pier"}, {"capability", QVariantMap{{"docker", QVariantMap{{"tier", "vm"}}}}}}};
+        emit h.backend.machinesChanged();
+        QTRY_VERIFY(!card->property("shown").toBool()); // (no machine says anything of a browser: a server without it)
+        // closed: stays closed for that machine
+        h.backend.m_machines = {can, cant, older};
+        emit h.backend.machinesChanged();
+        QTRY_VERIFY(card->property("shown").toBool());
+        h.click(itemsNamed(h.view.contentItem(), "browserCantClose").value(0));
+        QTRY_VERIFY(!card->property("shown").toBool());
+        t["machine_id"] = "m3";
+        card->setProperty("thread", t);
+        QTRY_VERIFY(card->property("shown").toBool()); // (another machine's)
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
+    // A server without the browser (no machine has capability.browser) shows nothing of it: no
+    // project row, no Settings card, no can't-start card, no browser word in the ••• tip.
+    void browserNotOnThisServer() {
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &out) {
+            if (r.method == "GET" && r.path == "/resources/setup") { out = R"({"docker":{"keep":false,"machines":[]}})"; return true; }
+            if (r.method == "GET" && r.path == "/projects/pj/resources") { out = R"({"resources":[],"shared":[],"machines":[]})"; return true; }
+            if (r.method == "GET" && r.path == "/settings/resources") { out = R"({"docker_keep":false})"; return true; }
+            return false;
+        };
+        QmlHarness h(900, 900, host.url());
+        h.backend.m_machines = {QVariantMap{{"id", "local"}, {"name", "atlas"}, {"capability", QVariantMap{{"docker", QVariantMap{{"tier", "vm"}}}}}}};
+        h.backend.m_project = {{"id", "pj"}, {"name", "Portal"}, {"docker", "on"}, {"browser", "on"}};
+        h.backend.m_projectId = "pj";
+        h.backend.m_threads.insert("th", QVariantMap{{"id", "th"}, {"project_id", "pj"}, {"status", "idle"}, {"machine_id", "local"}});
+        h.backend.m_threadId = "th";
+        h.backend.setEngine(h.view.engine());
+        QVERIFY2(h.load("import QtQuick\nimport QtQuick.Layouts\nimport Switchboard\nRectangle { color: Ui.bg; ColumnLayout { width: parent.width;"
+                        " ProjectResources { Layout.fillWidth: true; active: true } ResourcesPane { Layout.fillWidth: true; active: true }"
+                        " BrowserCantCard { objectName: \"card\"; Layout.fillWidth: true } } }"),
+                 qPrintable(h.warnings.join("\n")));
+        QTest::qWait(400);
+        for (const char *name : {"projectBrowserRow", "browserSetup", "browserReadinessLine", "browserMachine"})
+            for (QQuickItem *i : itemsNamed(h.view.contentItem(), name))
+                QVERIFY2(!i->isVisible(), name);
+        QVERIFY(!h.find("card")->property("shown").toBool());
+        QVERIFY2(!h.texts().contains("Browser"), qPrintable(h.texts()));
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
+    // Watch in the app's window: a chat's device and its browser each have their own viewer (one
+    // per chat and kind), the browser's reading the browser's screen.
+    void browserWatchInTheWindow() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        Backend &b = mw.backend;
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        int browserScreens = 0, deviceScreens = 0;
+        auto base = mw.custom;
+        mw.custom = [&, base](const MockGitHost::Req &r, int &st, QByteArray &out) {
+            if (r.method == "GET" && r.path == "/threads/h1/resources/browser/screen") {
+                ++browserScreens;
+                out = browserMeta("http://localhost:3000/", "Home", 1, 1) + screenFrame(Qt::white, 160, 100)
+                      + screenRecord('E', R"({"reason":"the browser stopped","by":"agent"})");
+                return true;
+            }
+            if (r.method == "GET" && r.path == "/threads/h1/resources/android/screen") {
+                ++deviceScreens;
+                out = screenMeta(72, 160, 1) + screenFrame(Qt::green) + screenRecord('E', R"({"reason":"the device stopped","by":"agent"})");
+                return true;
+            }
+            return base ? base(r, st, out) : false;
+        };
+        b.m_machines = {QVariantMap{{"id", "m1"}, {"name", "gmktec"}, {"online", true},
+                                    {"capability", QVariantMap{{"android", QVariantMap{{"tier", "device"}, {"limit", 0}}}, {"browser", QVariantMap{{"tier", "browser"}, {"limit", 0}}}}}}};
+        QJsonObject br = browserRes("h1", "running", now, 1);
+        b.handleEvent(resourceEv(device("h1", "running", now, 1)));
+        b.handleEvent(resourceEv(br));
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        auto viewers = [](const char *name) {
+            QList<QQuickWindow *> out;
+            for (QWindow *t : QGuiApplication::topLevelWindows())
+                if (t->objectName() == name && t->isVisible()) out << qobject_cast<QQuickWindow *>(t);
+            return out;
+        };
+        b.watchScreen("h1", "browser");
+        QTRY_COMPARE(viewers("browserViewer").size(), 1);
+        QCOMPARE(viewers("browserViewer").first()->title(), QString("Browser · Fix the login form"));
+        QTRY_COMPARE(browserScreens, 1);
+        b.watchDevice("h1");
+        QTRY_COMPARE(viewers("deviceViewer").size(), 1);
+        QTRY_COMPARE(deviceScreens, 1);
+        QCOMPARE(viewers("browserViewer").size(), 1);
+        b.watchScreen("h1", "browser"); // (the same window again)
+        QTest::qWait(200);
+        QCOMPARE(viewers("browserViewer").size(), 1);
+        w->close();
+        QTRY_VERIFY(viewers("browserViewer").isEmpty() && viewers("deviceViewer").isEmpty());
+    }
+
+    // A refusal the chat's browser met says so; a machine's browser notice has its own summary.
+    // ---- take control (switchboard-core: docs/site/reference/client-contract.md, "Take control") ----
+
+    // BrowserControl by itself: nothing is sent unless it holds control; a take with the stream's
+    // viewer; messages one at a time, seq counted from 1, `m` the picture's n, moves merged to the
+    // last, wheels summed, a new picture's n dropping what was queued for the old one; 429 and 400
+    // said and dropped, 409 the end of the hold; a reconnect's stream taken again with the token;
+    // a C record without this app's hold, with its reason, ends it; Qt's keys as the table's codes,
+    // a dead key not sent, a layout's character from the physical key; a wheel notch (a
+    // touchpad-tagged one too) 100 CSS px; the address line's rules; a paste past 16 KB refused.
+    void browserControlRules() {
+        struct Sent {
+            QString route;
+            QJsonObject body;
+            BrowserControl::Answer answer;
+        };
+        QList<Sent> sent;
+        BrowserControl c;
+        c.setSender([&](const QString &route, const QByteArray &body, BrowserControl::Answer answer) {
+            sent << Sent{route, QJsonDocument::fromJson(body).object(), answer};
+        });
+        // not in control: nothing at all
+        c.move(10, 10, 0);
+        c.button(true, 10, 10, "left", 1, 0);
+        c.key(true, "KeyA", "a", 0, false);
+        c.text("x");
+        c.wheel(1, 1, 0, 100, 0);
+        c.nav("reload");
+        c.answerDialog(true);
+        QCOMPARE(c.paste("hello"), QString("Take control first."));
+        QCOMPARE(c.go("example.com"), QString("Take control first."));
+        QTest::qWait(80);
+        QVERIFY(sent.isEmpty());
+        // a take needs the stream's viewer
+        c.take();
+        QVERIFY(sent.isEmpty());
+        QVERIFY(!c.error().isEmpty());
+        c.setViewer("v-1");
+        c.setFrame(3, 1280, 800);
+        c.take();
+        QCOMPARE(sent.size(), 1);
+        QCOMPARE(sent[0].route, QString("control"));
+        QCOMPARE(sent[0].body, (QJsonObject{{"action", "take"}, {"viewer", "v-1"}}));
+        QCOMPARE(c.state(), QString("taking"));
+        sent[0].answer(200, R"({"control":"tok-9","idle_s":300})");
+        QVERIFY(c.on());
+        QCOMPARE(c.idleLeft(), 300);
+        // a click: one message, seq 1, the picture's n
+        c.button(true, 640, 400, "left", 1, 0);
+        c.button(false, 640, 400, "left", 1, 0);
+        QTRY_COMPARE(sent.size(), 2);
+        QCOMPARE(sent[1].route, QString("input"));
+        QCOMPARE(sent[1].body.value("control").toString(), QString("tok-9"));
+        QCOMPARE(sent[1].body.value("seq").toInt(), 1);
+        QCOMPARE(sent[1].body.value("m").toInt(), 3);
+        QCOMPARE(sent[1].body.value("events").toArray(),
+                 (QJsonArray{QJsonObject{{"type", "down"}, {"x", 640}, {"y", 400}, {"button", "left"}}, QJsonObject{{"type", "up"}, {"x", 640}, {"y", 400}, {"button", "left"}}}));
+        // while it's on its way: moves merged to the last, wheels summed; the next once it's answered
+        c.move(1, 1, 0);
+        c.move(2, 2, 0);
+        c.move(3, 3, BrowserControl::Shift);
+        c.wheel(3, 3, 0, 100, 0);
+        c.wheel(3, 3, 0, 100, 0);
+        QTest::qWait(80);
+        QCOMPARE(sent.size(), 2);
+        sent[1].answer(204, {});
+        QTRY_COMPARE(sent.size(), 3);
+        QCOMPARE(sent[2].body.value("seq").toInt(), 2);
+        QCOMPARE(sent[2].body.value("events").toArray(),
+                 (QJsonArray{QJsonObject{{"type", "move"}, {"x", 3}, {"y", 3}, {"mods", 8}}, QJsonObject{{"type", "wheel"}, {"x", 3}, {"y", 3}, {"dx", 0}, {"dy", 200}}}));
+        // a new picture: what was queued for the old one goes
+        c.key(true, "KeyB", "b", 0, false);
+        c.setFrame(4, 1280, 800);
+        sent[2].answer(204, {});
+        QTest::qWait(80);
+        QCOMPARE(sent.size(), 3);
+        // the server let go of what was held on the old picture: the key's up isn't sent (a stray one)
+        c.key(false, "KeyB", "", 0, false);
+        c.key(true, "Enter", "x", 0, false); // (a named key's character isn't sent)
+        QTRY_COMPARE(sent.size(), 4);
+        QCOMPARE(sent[3].body.value("m").toInt(), 4);
+        QCOMPARE(sent[3].body.value("events").toArray(), (QJsonArray{QJsonObject{{"type", "key"}, {"down", true}, {"code", "Enter"}}}));
+        // 429: said, dropped, still in control
+        sent[3].answer(429, R"({"error":"too fast"})");
+        QCOMPARE(c.error(), QString("too fast"));
+        QVERIFY(c.on());
+        c.text("é");
+        QTRY_COMPARE(sent.size(), 5);
+        sent[4].answer(204, {});
+        QVERIFY(c.error().isEmpty());
+        // focus lost: the up of what's held (Enter, still down)
+        c.releaseHeld();
+        QTRY_COMPARE(sent.size(), 6);
+        QCOMPARE(sent[5].body.value("events").toArray(), (QJsonArray{QJsonObject{{"type", "key"}, {"down", false}, {"code", "Enter"}}}));
+        sent[5].answer(204, {});
+        // a paste: text with paste true; past 16 KB refused, nothing sent
+        QCOMPARE(c.paste(QString(17 * 1024, 'a')), QString("Too long to paste: 16 KB at most at once."));
+        QCOMPARE(c.paste("one-time code 314159"), QString());
+        QTRY_COMPARE(sent.size(), 7);
+        QCOMPARE(sent[6].body.value("events").toArray(), (QJsonArray{QJsonObject{{"type", "text"}, {"text", "one-time code 314159"}, {"paste", true}}}));
+        sent[6].answer(204, {});
+        // 16 KB that its JSON escapes swell (quotes, newlines, control characters: up to 6 bytes each)
+        // fits a message (128 KB as sent): sent whole, in one message
+        const QString escaped = QString("\"\n\x01").repeated(16 * 1024 / 3 + 1).left(16 * 1024);
+        QCOMPARE(escaped.toUtf8().size(), 16 * 1024);
+        QCOMPARE(c.paste(escaped), QString());
+        QTRY_COMPARE(sent.size(), 8);
+        QVERIFY(QJsonDocument(sent[7].body).toJson(QJsonDocument::Compact).size() > 16 * 1024 * 3);
+        QCOMPARE(sent[7].body.value("events").toArray().first().toObject().value("text").toString(), escaped);
+        sent[7].answer(204, {});
+        sent.removeAt(7); // (the numbering below as before)
+        QVERIFY(c.error().isEmpty());
+        // the address line: https:// added; other schemes refused
+        QCOMPARE(c.go("javascript:alert(1)"), QString("Only http and https addresses open here."));
+        QCOMPARE(c.go("ftp://files.example.com"), QString("Only http and https addresses open here."));
+        QCOMPARE(c.go("localhost:3000/checkout"), QString());
+        QTRY_COMPARE(sent.size(), 8);
+        QCOMPARE(sent[7].body.value("events").toArray(), (QJsonArray{QJsonObject{{"type", "go"}, {"url", "https://localhost:3000/checkout"}}}));
+        sent[7].answer(204, {});
+        QString why;
+        QCOMPARE(BrowserControl::address("http://example.com/a?b=1", &why), QString("http://example.com/a?b=1"));
+        QVERIFY(BrowserControl::address("not an address", &why).isEmpty());
+        // a user or password in it, or no host: refused here with the reason (the server says 400)
+        QCOMPARE(c.go("https://admin:hunter2@accounts.example.com/"), QString("An address with a user name or password can't be opened here."));
+        QCOMPARE(c.go("admin@accounts.example.com"), QString("An address with a user name or password can't be opened here."));
+        QCOMPARE(c.go("https:///path-only"), QString("That isn't an address."));
+        QCOMPARE(c.go("http://"), QString("That isn't an address."));
+        QTest::qWait(60);
+        QCOMPARE(sent.size(), 8);
+        // a reconnect's stream: taken again with the token; input waits meanwhile
+        c.setViewer("v-2");
+        QCOMPARE(sent.size(), 9);
+        QCOMPARE(sent[8].body, (QJsonObject{{"action", "take"}, {"viewer", "v-2"}, {"control", "tok-9"}}));
+        c.nav("reload");
+        QTest::qWait(80);
+        QCOMPARE(sent.size(), 9);
+        sent[8].answer(200, R"({"control":"tok-9","idle_s":300})");
+        QTRY_COMPARE(sent.size(), 10);
+        QCOMPARE(sent[9].body.value("events").toArray(), (QJsonArray{QJsonObject{{"type", "nav"}, {"to", "reload"}}}));
+        QCOMPARE(sent[9].body.value("seq").toInt(), 1); // (counted again from the take, as the server does)
+        // 409: not in control any more: off, why, nothing more sent
+        sent[9].answer(409, "{\"error\":\"you're not in control\"}");
+        QVERIFY(!c.on());
+        QCOMPARE(c.ended(), QString("you're not in control"));
+        c.text("more");
+        QTest::qWait(80);
+        QCOMPARE(sent.size(), 10);
+        // the C record that follows says why, in the server's words (only the holder's stream gets one)
+        c.takeC({{"held", false}, {"you", false}, {"idle_s", 0}, {"reason", "5 minutes without input"}});
+        QCOMPARE(c.ended(), QString("5 minutes without input"));
+        // taken again; a C record that says it lapsed ends it with its reason; another viewer's hold
+        c.take();
+        sent[10].answer(200, R"({"control":"tok-10","idle_s":300})");
+        QVERIFY(c.on());
+        c.takeC({{"held", false}, {"you", false}, {"idle_s", 0}, {"reason", "5 minutes without input"}});
+        QVERIFY(!c.on());
+        QCOMPARE(c.ended(), QString("5 minutes without input"));
+        c.takeC({{"held", true}, {"you", false}, {"idle_s", 280}});
+        QVERIFY(c.other());
+        // hand back: release with the token; a refused take says the server's words
+        c.takeC({{"held", false}, {"you", false}, {"idle_s", 0}});
+        c.take();
+        sent[11].answer(200, R"({"control":"tok-11","idle_s":300})");
+        c.handBack();
+        QCOMPARE(sent[12].body, (QJsonObject{{"action", "release"}, {"control", "tok-11"}}));
+        sent[12].answer(200, R"({"control":"","idle_s":0})");
+        QCOMPARE(c.state(), QString("off"));
+        c.take();
+        sent[13].answer(409, R"({"error":"another viewer is in control"})");
+        QCOMPARE(c.error(), QString("another viewer is in control"));
+        QVERIFY(!c.on());
+        // a take waits for the launcher (busy: "taking"); the stream's C from before it (the stream's
+        // first record, without a reason) doesn't end it once it's answered
+        c.take();
+        QCOMPARE(c.state(), QString("taking"));
+        c.takeC({{"held", false}, {"you", false}, {"idle_s", 0}});
+        QCOMPARE(c.state(), QString("taking"));
+        sent[14].answer(200, R"({"control":"tok-14","idle_s":300})");
+        QVERIFY(c.on());
+        c.takeC({{"held", false}, {"you", false}, {"idle_s", 0}});
+        QVERIFY(c.on());
+        c.takeC({{"held", true}, {"you", true}, {"idle_s", 300}});
+        QVERIFY(c.on());
+        // the browser's machine goes offline: control ends with the server's reason
+        c.button(true, 5, 5, "left", 1, 0);
+        c.takeC({{"held", false}, {"you", false}, {"idle_s", 0}, {"reason", "the browser's machine isn't answering"}});
+        QVERIFY(!c.on());
+        QCOMPARE(c.ended(), QString("the browser's machine isn't answering"));
+        c.releaseHeld(); // (nothing held any more: the server let go)
+        QTest::qWait(80);
+        for (int i = 15; i < sent.size(); ++i)
+            QVERIFY2(sent[i].route != "input" || !QJsonDocument(sent[i].body).toJson().contains("\"up\""), "an up after control ended");
+
+        {
+            // a take on its way when the view goes (hidden, ended): off at once, and the hold its
+            // answer brings all the same is handed back, not kept
+            QList<Sent> s2;
+            BrowserControl d;
+            d.setSender([&](const QString &route, const QByteArray &body, BrowserControl::Answer answer) {
+                s2 << Sent{route, QJsonDocument::fromJson(body).object(), answer};
+            });
+            d.setViewer("w-1");
+            d.setFrame(1, 1280, 800);
+            d.take();
+            d.handBack();
+            QCOMPARE(d.state(), QString("off"));
+            QCOMPARE(s2.size(), 1);
+            s2[0].answer(200, R"({"control":"late-1","idle_s":300})");
+            QVERIFY(!d.on());
+            QCOMPARE(s2.size(), 2);
+            QCOMPARE(s2[1].body, (QJsonObject{{"action", "release"}, {"control", "late-1"}}));
+            s2[1].answer(200, R"({"control":"","idle_s":0})");
+            d.take();
+            d.streamEnded("the browser stopped");
+            QCOMPARE(d.state(), QString("off"));
+            s2[2].answer(200, R"({"control":"late-2","idle_s":300})");
+            QVERIFY(!d.on());
+            QCOMPARE(s2[3].body, (QJsonObject{{"action", "release"}, {"control", "late-2"}}));
+            d.take(); // (the stream's id went with it)
+            QCOMPARE(s2.size(), 4);
+            // a hold the C record calls this stream's, with no token here (a take's answer was
+            // lost): not another viewer's, so it can be taken again (the server gives the same token)
+            d.setViewer("w-2");
+            d.takeC({{"held", true}, {"you", true}, {"idle_s", 300}});
+            QVERIFY(!d.other());
+            d.takeC({{"held", true}, {"you", false}, {"idle_s", 300}});
+            QVERIFY(d.other());
+            d.takeC({{"held", false}, {"you", false}, {"idle_s", 0}});
+            d.take();
+            s2[4].answer(200, R"({"control":"tok-a","idle_s":300})");
+            QVERIFY(d.on());
+            // a message the server wasn't reached with is tried again with its seq; a reconnect's
+            // take again (the server's seq starts again) drops it: its old seq, sent after, would
+            // have the server drop every message that follows
+            d.text("a");
+            QTRY_COMPARE(s2.size(), 6);
+            QCOMPARE(s2[5].body.value("seq").toInt(), 1);
+            s2[5].answer(204, {});
+            d.text("b");
+            QTRY_COMPARE(s2.size(), 7);
+            QCOMPARE(s2[6].body.value("seq").toInt(), 2);
+            s2[6].answer(0, {}); // (tried again in 250 ms)
+            d.setViewer("w-3");
+            QCOMPARE(s2.size(), 8);
+            s2[7].answer(200, R"({"control":"tok-a","idle_s":300})");
+            QVERIFY(d.on());
+            QTest::qWait(400);
+            QCOMPARE(s2.size(), 8); // (the old message isn't sent again)
+            d.text("c");
+            QTRY_COMPARE(s2.size(), 9);
+            QCOMPARE(s2[8].body.value("seq").toInt(), 1);
+            QCOMPARE(s2[8].body.value("events").toArray(), (QJsonArray{QJsonObject{{"type", "text"}, {"text", "c"}}}));
+            s2[8].answer(204, {});
+            // another viewer's hold in the record that ends this app's
+            QTest::qWait(10);
+            d.takeC({{"held", true}, {"you", false}, {"idle_s", 300}, {"reason", "your view of the browser closed"}});
+            QVERIFY(!d.on());
+            QVERIFY(d.other());
+            // a prompt's answer: 4 KB of UTF-8 at most, never half a character
+            d.takeC({{"held", false}, {"you", false}, {"idle_s", 0}});
+            d.take();
+            s2[9].answer(200, R"({"control":"tok-b","idle_s":300})");
+            d.answerDialog(true, QString("a") + QString::fromUtf8("\xf0\x9f\x99\x82").repeated(2000));
+            QTRY_COMPARE(s2.size(), 11);
+            const QString answer = s2[10].body.value("events").toArray().first().toObject().value("text").toString();
+            QVERIFY2(answer.toUtf8().size() <= 4096 && answer.toUtf8().size() > 4090, qPrintable(QString::number(answer.toUtf8().size())));
+            QVERIFY(!answer.contains(QChar(0xfffd)) && !answer.back().isHighSurrogate());
+            QCOMPARE(BrowserControl::clipped(QString::fromUtf8("a\xc3\xa9"), 2), QString("a"));
+            s2[10].answer(204, {});
+            // handed back by the app itself (its view's stream broke): said with why
+            d.handBack("the page's stream was broken");
+            QCOMPARE(s2[11].body, (QJsonObject{{"action", "release"}, {"control", "tok-b"}}));
+            QCOMPARE(d.ended(), QString("the page's stream was broken"));
+            s2[11].answer(200, R"({"control":"","idle_s":0})");
+            // a stream back more than 10 s after it went: the server ended the hold, and a take
+            // with the old token would be a new one nobody asked for; not sent, said why
+            d.take();
+            s2[12].answer(200, R"({"control":"tok-c","idle_s":300})");
+            QVERIFY(d.on());
+            d.streamGone();
+            d.goneAtForTests = QDateTime::currentMSecsSinceEpoch() - 11000;
+            d.streamOpening();
+            d.setViewer("w-9");
+            QVERIFY(!d.on());
+            QCOMPARE(d.ended(), QString("your view of the browser closed"));
+            QCOMPARE(s2.size(), 13);
+        }
+
+        // Qt's keys as the table's
+        const auto keyOf = [](int key, const QString &text, Qt::KeyboardModifiers mods = {}, quint32 scan = 0, bool xkb = false) {
+            QKeyEvent e(QEvent::KeyPress, key, mods, scan, 0, 0, text);
+            return BrowserControl::keyOf(&e, xkb);
+        };
+        QCOMPARE(keyOf(Qt::Key_A, "a"), (QVariantMap{{"code", "KeyA"}, {"key", "a"}}));
+        QCOMPARE(keyOf(Qt::Key_A, "\x01", Qt::ControlModifier), (QVariantMap{{"code", "KeyA"}, {"key", "a"}}));
+        QCOMPARE(keyOf(Qt::Key_A, "A", Qt::ShiftModifier), (QVariantMap{{"code", "KeyA"}, {"key", "A"}}));
+        QCOMPARE(keyOf(Qt::Key_Return, "\r"), (QVariantMap{{"code", "Enter"}}));
+        QCOMPARE(keyOf(Qt::Key_At, "@", Qt::ShiftModifier), (QVariantMap{{"code", "Digit2"}, {"key", "@"}}));
+        QVERIFY(keyOf(Qt::Key_Dead_Acute, "").isEmpty());          // (its letter comes as committed text)
+        QVERIFY(keyOf(Qt::Key_AltGr, "").isEmpty());
+        QCOMPARE(keyOf(Qt::Key_Eacute, "é"), (QVariantMap{{"text", "é"}})); // (no physical key known: its character)
+        QVERIFY(keyOf(Qt::Key_VolumeUp, "").isEmpty());
+        // the physical key where XKB gives it: an AZERTY's A key (evdev 16 + 8) types "a", code KeyQ
+        QCOMPARE(keyOf(Qt::Key_A, "a", {}, 24, true), (QVariantMap{{"code", "KeyQ"}, {"key", "a"}}));
+        QCOMPARE(keyOf(Qt::Key_Eacute, "é", {}, 11, true), (QVariantMap{{"code", "Digit2"}, {"key", "é"}}));
+        // a virtual keyboard's keys (wtype, auto-type: any key on any keycode) and a remapped one:
+        // what the key gave, not the keycode's place
+        QCOMPARE(keyOf(Qt::Key_T, "t", {}, 9, true), (QVariantMap{{"code", "KeyT"}, {"key", "t"}}));     // (t on Escape's keycode)
+        QCOMPARE(keyOf(Qt::Key_Eacute, "é", {}, 9, true), (QVariantMap{{"text", "é"}}));                 // (é there: its character)
+        QCOMPARE(keyOf(Qt::Key_Tab, "\t", {}, 38, true), (QVariantMap{{"code", "Tab"}}));               // (Tab on A's)
+        QCOMPARE(keyOf(Qt::Key_End, "", {}, 9, true), (QVariantMap{{"code", "End"}}));                  // (End on Escape's)
+        QCOMPARE(keyOf(Qt::Key_Escape, "\x1b", {}, 66, true), (QVariantMap{{"code", "Escape"}}));       // (Caps Lock as Escape)
+        QCOMPARE(keyOf(Qt::Key_Shift, "", {}, 62, true), (QVariantMap{{"code", "ShiftRight"}}));        // (a modifier keeps its side)
+        QCOMPARE(keyOf(Qt::Key_Return, "\r", {}, 104, true), (QVariantMap{{"code", "Enter"}}));         // (the keypad's Enter)
+        QCOMPARE(keyOf(0x6d3, "", Qt::ControlModifier), (QVariantMap{}));        // (no scan code, no Latin key: nothing)
+        QCOMPARE(keyOf(0x6d3, "\x03", Qt::ControlModifier, 54, true), (QVariantMap{{"code", "KeyC"}})); // (a Cyrillic layout's Ctrl+C stays C)
+        QCOMPARE(BrowserControl::codeOfScan(9), QString("Escape"));
+        QCOMPARE(BrowserControl::codeOfScan(36), QString("Enter"));
+        QCOMPARE(BrowserControl::codeOfScan(133), QString("MetaLeft"));
+        QCOMPARE(BrowserControl::modsOf(Qt::ControlModifier | Qt::ShiftModifier), 10);
+        // wheels: a mouse notch, Hyprland's touchpad-tagged notch (pixels 15, no phase), a touchpad's pixels
+        QCOMPARE(BrowserControl::wheelDelta({0, -120}, {}, Qt::NoScrollPhase, 1), QPointF(0, 100));
+        QCOMPARE(BrowserControl::wheelDelta({0, 120}, {0, 15}, Qt::NoScrollPhase, 2), QPointF(0, -100));
+        QCOMPARE(BrowserControl::wheelDelta({0, -40}, {0, -20}, Qt::ScrollUpdate, 1.5), QPointF(0, 30));
+        QCOMPARE(BrowserControl::wheelDelta({0, -120 * 200}, {}, Qt::NoScrollPhase, 1), QPointF(0, 10000));
+    }
+
+    // Take control in the viewer, against a fake server: offered where the machine can hand the
+    // page over; until taken, a click, a key or a wheel in the picture sends nothing. Taken: the bar,
+    // the yellow outline, back/forward/reload and an empty address line beside the page's host;
+    // a click in the frame's pixels, a drag, a wheel notch from a touchpad-tagged device, a dead
+    // key's letter, typing, a paste (Ctrl+V), Esc going to the page (not closing the window); the
+    // user's own log lines as "You …"; a page's dialog answered; 429 said, 409 the end; another
+    // viewer's hold; Hand back and Ctrl+Alt+Esc.
+    void browserTakeControlWindow() {
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        QImage page(1280, 800, QImage::Format_RGB32);
+        page.fill(QColor("#f4f1ea"));
+        {
+            QPainter p(&page);
+            p.fillRect(0, 0, 1280, 64, QColor("#1f2a44"));
+            p.setPen(Qt::white);
+            QFont f = p.font();
+            f.setPixelSize(22);
+            p.setFont(f);
+            p.drawText(40, 40, "Example Accounts");
+            p.setPen(QColor("#1f2a44"));
+            f.setPixelSize(28);
+            p.setFont(f);
+            p.drawText(440, 200, "Sign in to continue");
+            p.fillRect(440, 240, 400, 48, Qt::white);
+            p.drawRect(440, 240, 400, 48);
+            p.fillRect(440, 310, 400, 48, Qt::white);
+            p.drawRect(440, 310, 400, 48);
+            p.fillRect(540, 390, 200, 56, QColor("#e0a526"));
+            p.drawText(595, 428, "Sign in");
+        }
+        QByteArray jpeg;
+        {
+            QBuffer buf(&jpeg);
+            buf.open(QIODevice::WriteOnly);
+            page.save(&buf, "JPEG", 85);
+        }
+        const auto meta = [&](qint64 n, const QJsonObject &dialog = {}) {
+            QJsonObject m{{"width", 1280}, {"height", 800}, {"css_width", 1280}, {"css_height", 800}, {"url", "https://accounts.example.com/signin?next=…"},
+                          {"title", "Sign in"}, {"tabs", 2}, {"chrome", "159.0.8154.59"}, {"max_fps", 10}, {"viewers", 2}, {"n", n}, {"viewer", "view-1"}};
+            if (!dialog.isEmpty()) m["dialog"] = dialog;
+            return screenRecord('M', QJsonDocument(m).toJson(QJsonDocument::Compact));
+        };
+        const auto controlRec = [](bool held, bool you, int idle, const QString &reason = {}) {
+            QJsonObject c{{"held", held}, {"you", you}, {"idle_s", idle}};
+            if (!reason.isEmpty()) c["reason"] = reason;
+            return screenRecord('C', QJsonDocument(c).toJson(QJsonDocument::Compact));
+        };
+        ScreenServer srv;
+        srv.onOpen = [&](QTcpSocket *s) {
+            char t[8];
+            qToBigEndian<quint64>(quint64(now), t);
+            ScreenServer::send(s, controlRec(false, false, 0) + meta(1)
+                                      + browserAction({{"t", double(now - 9000)}, {"kind", "navigate"}, {"text", "went to https://accounts.example.com/signin?next=…"}, {"url", "https://accounts.example.com/signin?next=…"}})
+                                      + browserAction({{"t", double(now - 8000)}, {"kind", "type"}, {"text", "typed 17 characters into 'Email'"}})
+                                      + screenRecord('F', QByteArray(t, 8) + jpeg),
+                               4096);
+        };
+        QTimer keepAlive; // (the server's K every 5 s: 15 s of nothing is a dead stream)
+        keepAlive.setInterval(4000);
+        QObject::connect(&keepAlive, &QTimer::timeout, [&] {
+            if (srv.last()) ScreenServer::send(srv.last(), screenRecord('K', {}));
+        });
+        keepAlive.start();
+        QmlHarness h(200, 200, srv.url());
+        h.backend.m_threads.insert("th", QVariantMap{{"id", "th"}, {"project_id", "pj"}, {"title", "Checkout flow tests"}, {"status", "running"}});
+        h.backend.m_machines = {QVariantMap{{"id", "m1"}, {"name", "gmktec"}, {"capability", QVariantMap{{"browser", QVariantMap{{"tier", "browser"}, {"limit", 0}, {"control", true}}}}}}};
+        h.backend.handleEvent(resourceEv(browserRes("th", "running", now, 2)));
+        h.backend.setEngine(h.view.engine());
+        QVERIFY(h.load("import QtQuick\nItem {}"));
+        QQmlComponent comp(h.view.engine(), QUrl("qrc:/DeviceViewer.qml"));
+        std::unique_ptr<QObject> o(comp.createWithInitialProperties({{"threadId", "th"}, {"kind", "browser"}}, h.view.rootContext()));
+        QVERIFY2(o, qPrintable(comp.errorString()));
+        auto *w = qobject_cast<QQuickWindow *>(o.get());
+        w->resize(1180, 760);
+        w->show();
+        QVERIFY(QTest::qWaitForWindowExposed(w));
+        w->requestActivate();
+        auto item = [&](const char *name) {
+            for (QQuickItem *t : itemsNamed(w->contentItem(), name))
+                if (t->isVisible()) return t;
+            return static_cast<QQuickItem *>(nullptr);
+        };
+        auto shown = [&](const char *name) { QQuickItem *t = item(name); return t ? t->property("text").toString() : QString(); };
+        auto click = [&](QQuickItem *i) { QTest::mouseClick(w, Qt::LeftButton, {}, i->mapToScene({i->width() / 2, i->height() / 2}).toPoint()); };
+        // what was sent, the pointer's moves aside (a hover can come with any click)
+        auto acts = [&] {
+            QList<QJsonObject> out;
+            for (const QJsonObject &e : srv.events())
+                if (e.value("type") != "move") out << e;
+            return out;
+        };
+        auto lastOf = [](const QList<QJsonObject> &l) { return l.isEmpty() ? QJsonObject() : l.last(); };
+        auto lastPost = [&] { return srv.posts.isEmpty() ? QJsonObject() : srv.posts.last().body; };
+        auto *dev = qobject_cast<DeviceScreen *>(w->findChild<QObject *>("deviceScreen"));
+        QVERIFY(dev);
+        QTRY_COMPARE(dev->frames(), 1);
+        const auto at = [&](double fx, double fy) { // (the picture moves when the control bar comes)
+            const QRectF pic = dev->picture();
+            return dev->mapToScene(QPointF(pic.x() + fx * pic.width() / 1280, pic.y() + fy * pic.height() / 800)).toPoint();
+        };
+        const auto wheelAt = [&](QPoint pos, QPoint angle, QPoint pixels) {
+            static QPointingDevice tp("Hyprland touchpad", 4242, QInputDevice::DeviceType::TouchPad, QPointingDevice::PointerType::Finger,
+                                      QInputDevice::Capability::Position | QInputDevice::Capability::Scroll | QInputDevice::Capability::PixelScroll, 2, 3);
+            QWheelEvent ev(pos, w->mapToGlobal(pos), pixels, angle, Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false, Qt::MouseEventNotSynthesized, &tp);
+            QCoreApplication::sendEvent(w, &ev);
+        };
+
+        // offered, not taken: nothing reaches the server
+        QTRY_VERIFY(item("browserTakeControl"));
+        QCOMPARE(shown("browserTakeControl"), QString("Take control"));
+        QTest::mouseClick(w, Qt::LeftButton, {}, at(640, 418));
+        QTest::keyClick(w, Qt::Key_A);
+        wheelAt(at(640, 400), {0, -120}, {0, -15});
+        QTest::qWait(120);
+        QVERIFY(srv.posts.isEmpty());
+        QVERIFY(w->isVisible());
+        if (!qEnvironmentVariableIsEmpty("SB_SHOTS")) {
+            QTest::mouseMove(w, at(900, 600));
+            QTest::qWait(500);
+            w->grabWindow().save(qEnvironmentVariable("SB_SHOTS") + "/browser-take-control.png");
+        }
+
+        // taken: busy until the launcher beside the browser has it (the answer waits for it)
+        srv.holdTakes = true;
+        click(item("browserTakeControl"));
+        QTRY_COMPARE(srv.heldTakes.size(), 1);
+        QVERIFY(item("browserTakeControl")->property("busy").toBool());
+        QVERIFY(!item("browserTakeControl")->isEnabled());
+        QTest::mouseClick(w, Qt::LeftButton, {}, at(640, 418)); // (not in control yet: nothing)
+        QTest::qWait(100);
+        QCOMPARE(srv.posts.size(), 1);
+        srv.holdTakes = false;
+        srv.answerTakes(200, R"({"control":"tok-1","idle_s":300})");
+        QCOMPARE(srv.posts[0].route, QString("control"));
+        QCOMPARE(srv.posts[0].body, (QJsonObject{{"action", "take"}, {"viewer", "view-1"}}));
+        QVERIFY(srv.posts[0].head.contains("Switchboard-Client-Api: " + QByteArray::number(Backend::clientApi)));
+        QTRY_VERIFY(item("browserControlBar"));
+        ScreenServer::send(srv.last(), controlRec(true, true, 300));
+        QVERIFY(item("browserControlOutline"));
+        QCOMPARE(shown("browserControlNote"), QString("What you type goes to this page and to this chat's agent."));
+        QCOMPARE(shown("deviceViewerState"), QString("In control"));
+        QCOMPARE(shown("browserControlHint"), QString("hands back after 5 min without input · Ctrl+Alt+Esc"));
+        QCOMPARE(shown("browserActionsMode"), QString("you're in control"));
+        QVERIFY(item("browserGo") && item("browserBack") && item("browserForward") && item("browserReload"));
+        QCOMPARE(item("browserGo")->property("text").toString(), QString()); // (never prefilled: the real address has values where M has …)
+        QCOMPARE(shown("browserUrlHost"), QString("https://accounts.example.com"));
+        QVERIFY(!item("browserTakeControl"));
+
+        // a click, in the frame's pixels
+        QTest::mouseClick(w, Qt::LeftButton, {}, at(640, 418));
+        QTRY_VERIFY(acts().size() >= 2);
+        QList<QJsonObject> ev = acts();
+        QCOMPARE(ev[0].value("type").toString(), QString("down"));
+        QCOMPARE(ev[1].value("type").toString(), QString("up"));
+        QVERIFY2(qAbs(ev[0].value("x").toDouble() - 640) < 3 && qAbs(ev[0].value("y").toDouble() - 418) < 3, qPrintable(QJsonDocument(ev[0]).toJson()));
+        QCOMPARE(srv.inputs().first().value("m").toInt(), 1);
+        QCOMPARE(srv.inputs().first().value("seq").toInt(), 1);
+        QCOMPARE(srv.inputs().first().value("control").toString(), QString("tok-1"));
+        // a drag: down, moves (merged while one is on its way), up
+        int before = int(srv.events().size());
+        QTest::mousePress(w, Qt::LeftButton, {}, at(450, 260));
+        for (int i = 1; i <= 8; ++i)
+            QTest::mouseMove(w, at(450 + i * 40, 260));
+        QTest::mouseRelease(w, Qt::LeftButton, {}, at(770, 260));
+        QTRY_VERIFY(srv.events().size() > before + 1 && srv.events().last().value("type") == "up");
+        ev = srv.events().mid(before);
+        while (!ev.isEmpty() && ev.first().value("type") == "move") // (the hover to where it starts)
+            ev.removeFirst();
+        QVERIFY(!ev.isEmpty());
+        QCOMPARE(ev.first().value("type").toString(), QString("down"));
+        QVERIFY(ev.size() >= 3);
+        QVERIFY2(ev.size() < 2 + 8, "moves merged");
+        QVERIFY(qAbs(ev[ev.size() - 2].value("x").toDouble() - 770) < 3);
+        // a wheel notch from a touchpad-tagged device (Hyprland): 100 CSS px down
+        before = int(acts().size());
+        wheelAt(at(640, 400), {0, -120}, {0, -15});
+        QTRY_COMPARE(int(acts().size()), before + 1);
+        QCOMPARE(lastOf(acts()).value("type").toString(), QString("wheel"));
+        QCOMPARE(lastOf(acts()).value("dy").toDouble(), 100.0);
+        // typing: a key by its code; a dead key sends nothing, its letter comes as committed text
+        before = int(acts().size());
+        QTest::keyClick(w, Qt::Key_A);
+        QTRY_COMPARE(int(acts().size()), before + 2);
+        QCOMPARE(acts()[before], (QJsonObject{{"type", "key"}, {"down", true}, {"code", "KeyA"}, {"key", "a"}}));
+        QCOMPARE(acts()[before + 1], (QJsonObject{{"type", "key"}, {"down", false}, {"code", "KeyA"}, {"key", "a"}}));
+        before = int(acts().size());
+        QTest::keyClick(w, Qt::Key_Dead_Acute);
+        QInputMethodEvent ime;
+        ime.setCommitString("é");
+        QVERIFY(w->focusObject() == dev);
+        QCoreApplication::sendEvent(dev, &ime);
+        QTRY_COMPARE(int(acts().size()), before + 1);
+        QCOMPARE(lastOf(acts()), (QJsonObject{{"type", "text"}, {"text", "é"}}));
+        // a paste: the clipboard, read on Ctrl+V only, as text with paste
+        QGuiApplication::clipboard()->setText("314159");
+        before = int(acts().size());
+        QTest::keyClick(w, Qt::Key_V, Qt::ControlModifier);
+        const QJsonObject pasted{{"type", "text"}, {"text", "314159"}, {"paste", true}};
+        QTRY_VERIFY(acts().mid(before).contains(pasted));
+        for (const QJsonObject &e : acts().mid(before)) // (Ctrl's own down and up may go: the V never does)
+            QVERIFY2(e.value("code") != "KeyV", qPrintable(QJsonDocument(e).toJson()));
+        // Esc is the page's while in control: the window stays
+        before = int(acts().size());
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_COMPARE(int(acts().size()), before + 2);
+        QCOMPARE(acts()[before].value("code").toString(), QString("Escape"));
+        QVERIFY(w->isVisible());
+        // the user's own lines, and the agent's refused one
+        ScreenServer::send(srv.last(), browserAction({{"t", double(now)}, {"kind", "click"}, {"by", "you"}, {"text", "clicked 'Sign in'"}, {"x", 640}, {"y", 418}}));
+        auto logWords = [&] {
+            QStringList out;
+            for (QQuickItem *t : itemsNamed(w->contentItem(), "browserActionText")) out << t->property("text").toString();
+            return out;
+        };
+        QTRY_COMPARE(logWords().size(), 3);
+        QCOMPARE(logWords().last(), QString("You clicked 'Sign in'"));
+        // back, reload, the address line (https:// added; another scheme refused, nothing sent)
+        before = int(acts().size());
+        click(item("browserReload"));
+        QTRY_COMPARE(int(acts().size()), before + 1);
+        QCOMPARE(lastOf(acts()), (QJsonObject{{"type", "nav"}, {"to", "reload"}}));
+        auto *go = item("browserGo");
+        go->forceActiveFocus();
+        go->setProperty("text", "javascript:alert(1)");
+        QMetaObject::invokeMethod(go, "accepted");
+        QTRY_COMPARE(shown("browserControlLine"), QString("Only http and https addresses open here."));
+        go->setProperty("text", "example.com/help");
+        QMetaObject::invokeMethod(go, "accepted");
+        QTRY_COMPARE(lastOf(acts()), (QJsonObject{{"type", "go"}, {"url", "https://example.com/help"}}));
+        QCOMPARE(go->property("text").toString(), QString());
+        if (!qEnvironmentVariableIsEmpty("SB_SHOTS")) {
+            QTest::mouseMove(w, at(900, 600));
+            QTest::qWait(500);
+            w->grabWindow().save(qEnvironmentVariable("SB_SHOTS") + "/browser-in-control.png");
+        }
+        // the last 30 s without input: a countdown
+        ScreenServer::send(srv.last(), controlRec(true, true, 25));
+        QTRY_VERIFY2(shown("browserControlHint").startsWith("hands back in 0:2"), qPrintable(shown("browserControlHint")));
+        QVERIFY(shown("browserControlHint").endsWith(" without input · Ctrl+Alt+Esc"));
+        ScreenServer::send(srv.last(), controlRec(true, true, 300));
+        QTRY_COMPARE(shown("browserControlHint"), QString("hands back after 5 min without input · Ctrl+Alt+Esc"));
+        // a prompt: answered with the user's text
+        ScreenServer::send(srv.last(), meta(1, QJsonObject{{"type", "prompt"}, {"text", "Your name?"}}));
+        QTRY_VERIFY(item("browserDialogAnswer"));
+        item("browserDialogAnswer")->setProperty("text", "Ada");
+        before = int(acts().size());
+        click(item("browserDialogOk"));
+        QTRY_COMPARE(int(acts().size()), before + 1);
+        QCOMPARE(lastOf(acts()), (QJsonObject{{"type", "dialog"}, {"accept", true}, {"text", "Ada"}}));
+        ScreenServer::send(srv.last(), meta(1));
+        QTRY_VERIFY(!item("browserDialog"));
+        dev->forceActiveFocus();
+        // a page's dialog: its words as text, answered
+        ScreenServer::send(srv.last(), meta(1, QJsonObject{{"type", "confirm"}, {"text", "<b>Leave</b> this page?"}}));
+        QTRY_VERIFY(item("browserDialog"));
+        QCOMPARE(shown("browserDialogText"), QString("<b>Leave</b> this page?"));
+        before = int(acts().size());
+        click(item("browserDialogOk"));
+        QTRY_COMPARE(int(acts().size()), before + 1);
+        QCOMPARE(lastOf(acts()), (QJsonObject{{"type", "dialog"}, {"accept", true}}));
+        ScreenServer::send(srv.last(), meta(1));
+        QTRY_VERIFY(!item("browserDialog"));
+        // 429: its words, still in control
+        srv.onPost = [](const ScreenServer::Post &p, int &st, QByteArray &body) {
+            if (p.route != "input") return false;
+            st = 429;
+            body = R"({"error":"too fast"})";
+            return true;
+        };
+        dev->forceActiveFocus();
+        QTest::keyClick(w, Qt::Key_B);
+        QTRY_COMPARE(shown("browserControlNote"), QString("too fast"));
+        QVERIFY(item("browserControlBar"));
+        // 409: not in control any more
+        srv.onPost = [](const ScreenServer::Post &p, int &st, QByteArray &body) {
+            if (p.route != "input") return false;
+            st = 409;
+            body = "{\"error\":\"you're not in control\"}";
+            return true;
+        };
+        QTest::keyClick(w, Qt::Key_C);
+        QTRY_VERIFY(!item("browserControlBar"));
+        QCOMPARE(shown("browserControlLine"), QString("You're no longer in control: you're not in control."));
+        ScreenServer::send(srv.last(), controlRec(false, false, 0, "5 minutes without input")); // (why, to the holder's stream)
+        QTRY_COMPARE(shown("browserControlLine"), QString("You're no longer in control: 5 minutes without input."));
+        QVERIFY(item("browserTakeControl"));
+        srv.onPost = nullptr;
+        // nothing sent once it's over
+        int posts = int(srv.posts.size());
+        QTest::mouseClick(w, Qt::LeftButton, {}, at(640, 418));
+        QTest::keyClick(w, Qt::Key_D);
+        QTest::qWait(120);
+        QCOMPARE(int(srv.posts.size()), posts);
+        // another viewer holds it: the button says so, disabled
+        ScreenServer::send(srv.last(), controlRec(true, false, 290));
+        QTRY_COMPARE(shown("browserTakeControl"), QString("Another viewer is in control"));
+        QVERIFY(!item("browserTakeControl")->isEnabled());
+        QCOMPARE(shown("browserActionsMode"), QString("a viewer is in control"));
+        QCOMPARE(shown("browserControlLine"), QString()); // (theirs now: why this app's ended is past)
+        if (!qEnvironmentVariableIsEmpty("SB_SHOTS")) {
+            QTest::qWait(400);
+            w->grabWindow().save(qEnvironmentVariable("SB_SHOTS") + "/browser-another-in-control.png");
+        }
+        // free again: taken, then Hand back; taken, then Ctrl+Alt+Esc
+        ScreenServer::send(srv.last(), controlRec(false, false, 0));
+        QTRY_VERIFY(item("browserTakeControl") && item("browserTakeControl")->isEnabled());
+        // a take that loses the race: 409, its words, the button back
+        srv.holdTakes = true;
+        click(item("browserTakeControl"));
+        QTRY_COMPARE(srv.heldTakes.size(), 1);
+        srv.holdTakes = false;
+        srv.answerTakes(409, R"({"error":"another viewer is in control"})");
+        QTRY_COMPARE(shown("browserControlLine"), QString("another viewer is in control"));
+        QVERIFY(!item("browserControlBar"));
+        QTRY_VERIFY(item("browserTakeControl") && item("browserTakeControl")->isEnabled());
+        click(item("browserTakeControl"));
+        QTRY_VERIFY(item("browserHandBack"));
+        click(item("browserHandBack"));
+        QTRY_VERIFY(!srv.posts.isEmpty() && lastPost().value("action") == "release");
+        QCOMPARE(lastPost(), (QJsonObject{{"action", "release"}, {"control", "tok-1"}}));
+        QTRY_VERIFY(item("browserTakeControl") && item("browserTakeControl")->isEnabled());
+        QCOMPARE(shown("browserControlLine"), QString()); // (handed back by the user: nothing to explain)
+        click(item("browserTakeControl"));
+        QTRY_VERIFY(item("browserControlBar"));
+        dev->forceActiveFocus();
+        QTest::keyClick(w, Qt::Key_Escape, Qt::ControlModifier | Qt::AltModifier);
+        QTRY_VERIFY(!item("browserControlBar"));
+        QTRY_VERIFY(lastPost().value("action") == "release");
+        for (const QJsonObject &e : srv.events()) // (the app's own: never sent)
+            QVERIFY2(!(e.value("code") == "Escape" && e.value("mods").toInt() == 3), "Ctrl+Alt+Esc was sent");
+        // the stream breaks while in control (a record no stream has): handed back at once, said why
+        QTRY_VERIFY(item("browserTakeControl") && item("browserTakeControl")->isEnabled()); // (the release answered)
+        click(item("browserTakeControl"));
+        QTRY_VERIFY(item("browserControlBar"));
+        posts = int(srv.posts.size());
+        ScreenServer::send(srv.last(), QByteArray("F\x7f\xff\xff\xff", 5));
+        QTRY_VERIFY(!item("browserControlBar"));
+        QTRY_COMPARE(int(srv.posts.size()), posts + 1);
+        QCOMPARE(lastPost(), (QJsonObject{{"action", "release"}, {"control", "tok-1"}}));
+        QCOMPARE(shown("browserControlLine"), QString("You're no longer in control: the page's stream was broken."));
+        QCOMPARE(shown("deviceViewerNoticeText"), QString("The page's stream was broken."));
+        click(item("deviceViewerAgain"));
+        QTRY_COMPARE(dev->state(), QString("live"));
+        // a key held when the view loses focus: its up is sent
+        QTRY_VERIFY(item("browserTakeControl") && item("browserTakeControl")->isEnabled()); // (the release answered)
+        click(item("browserTakeControl"));
+        QTRY_VERIFY(item("browserControlBar"));
+        dev->forceActiveFocus();
+        before = int(acts().size());
+        QTest::keyPress(w, Qt::Key_Shift);
+        QTRY_COMPARE(int(acts().size()), before + 1);
+        item("browserGo")->forceActiveFocus();
+        QTRY_COMPARE(int(acts().size()), before + 2);
+        QCOMPARE(lastOf(acts()), (QJsonObject{{"type", "key"}, {"down", false}, {"code", "ShiftLeft"}}));
+        QTest::keyRelease(w, Qt::Key_Shift);
+        // a new picture (another page: n 2) is named before its first frame: until that frame is
+        // drawn the user still sees picture 1, and a click says so (the server drops it)
+        dev->forceActiveFocus();
+        const int drawn = dev->frames();
+        int inputs = int(srv.inputs().size());
+        ScreenServer::send(srv.last(), meta(2));
+        QTRY_COMPARE(dev->meta().value("n").toInt(), 2);
+        QTest::mouseClick(w, Qt::LeftButton, {}, at(200, 600));
+        QTRY_VERIFY(int(srv.inputs().size()) > inputs && srv.events().last().value("type") == "up");
+        for (const QJsonObject &in : srv.inputs().mid(inputs))
+            QCOMPARE(in.value("m").toInt(), 1);
+        {
+            char t[8];
+            qToBigEndian<quint64>(quint64(now + 1000), t);
+            ScreenServer::send(srv.last(), screenRecord('F', QByteArray(t, 8) + jpeg));
+        }
+        QTRY_COMPARE(dev->frames(), drawn + 1);
+        inputs = int(srv.inputs().size());
+        QTest::mouseClick(w, Qt::LeftButton, {}, at(200, 600));
+        QTRY_VERIFY(int(srv.inputs().size()) > inputs && srv.events().last().value("type") == "up");
+        QCOMPARE(srv.inputs().last().value("m").toInt(), 2);
+        // the window closed while in control: handed back at once
+        posts = int(srv.posts.size());
+        w->close();
+        QTRY_COMPARE(int(srv.posts.size()), posts + 1);
+        QCOMPARE(lastPost().value("action").toString(), QString("release"));
+        o.reset();
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
+    void browserEgressBlocked() {
+        ChatModel m;
+        m.apply(QVariantMap{{"id", 1}, {"type", "egress_blocked"}, {"ts", 1}, {"payload", QVariantMap{{"host", "fonts.example-cdn.com"}, {"reason", "not allowed"}, {"via", "browser"}}}});
+        QCOMPARE(m.data(m.index(0), ChatModel::TextRole).toString(), QString("Network blocked for the browser: fonts.example-cdn.com (not allowed)"));
     }
 
     // ---- chat resources (switchboard-core: docs/site/reference/client-contract.md, "Chat resources") ----
@@ -10561,6 +12998,125 @@ private slots:
     // licence, downloads the emulator and the default version, boots its first device once),
     // its progress live until ready (SB_E2E_ANDROID_WAIT seconds, 1800 by default), and the
     // project's readiness after it. Skipped without SB_E2E_SERVER and SB_E2E_PROJECT.
+    // The browser's settings against a real server (SB_E2E_SERVER, SB_E2E_PROJECT; a scratch one:
+    // it changes the project's browser options and puts them back): the Settings card from the
+    // server's setup, the project's row, its shape, WebGL, off and the default, each PATCH read back.
+    void browserReachesAServer() {
+        const QString server = qEnvironmentVariable("SB_E2E_SERVER"), pid = qEnvironmentVariable("SB_E2E_PROJECT");
+        if (server.isEmpty() || pid.isEmpty())
+            QSKIP("set SB_E2E_SERVER and SB_E2E_PROJECT to run it against a server");
+        MainWindowHarness mw(server);
+        QVERIFY(mw.ready);
+        Backend &b = mw.backend;
+        b.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(b.connected(), 15000);
+        b.selectProject(pid);
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        w->resize(1440, 960);
+        b.loadMachines();
+        QTRY_VERIFY_WITH_TIMEOUT(b.resourcesSupported(), 10000);
+        auto visibleTexts = [&](const char *name) {
+            QStringList out;
+            for (QQuickItem *t : itemsNamed(w->contentItem(), name))
+                if (t->isVisible()) out << t->property("text").toString();
+            return out;
+        };
+        auto shown = [&](const char *name) {
+            for (QQuickItem *t : itemsNamed(w->contentItem(), name))
+                if (t->isVisible()) return t;
+            return static_cast<QQuickItem *>(nullptr);
+        };
+        auto click = [&](QQuickItem *i) { QTest::mouseClick(w, Qt::LeftButton, {}, i->mapToScene({i->width() / 2, i->height() / 2}).toPoint()); };
+        QNetworkAccessManager nam;
+        auto send = [&](const QByteArray &method, const QString &path, const QByteArray &body = {}) {
+            QNetworkRequest rq(QUrl(server + "/api/v1" + path));
+            rq.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+            rq.setRawHeader("Switchboard-Client-Api", QByteArray::number(Backend::clientApi));
+            QNetworkReply *reply = nam.sendCustomRequest(rq, method, body);
+            (void)QTest::qWaitFor([&] { return reply->isFinished(); }, 10000);
+            const QVariantMap out = QJsonDocument::fromJson(reply->readAll()).object().toVariantMap();
+            reply->deleteLater();
+            return out;
+        };
+        auto project = [&] { return send("GET", "/projects/" + pid).value("project").toMap(); };
+        send("PATCH", "/projects/" + pid, R"({"browser":"","browser_shape":"","browser_webgl":false})");
+        const QVariantMap setup = send("GET", "/resources/setup").value("browser").toMap();
+        if (setup.isEmpty())
+            QSKIP("the server has no browser");
+
+        // Settings → Docker & devices: the Browser card, from the server's setup
+        QObject *settings = w->findChild<QObject *>("settings");
+        QVERIFY(settings);
+        QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, 10));
+        QTRY_VERIFY_WITH_TIMEOUT(!visibleTexts("browserMachineState").isEmpty(), 10000);
+        QCOMPARE(visibleTexts("browserChromeText"), QStringList{QString("Chrome %1 · pinned with this server").arg(setup.value("chrome").toString())});
+        QCOMPARE(shown("browserOn")->property("checked").toBool(), setup.value("on").toBool());
+        QTRY_COMPARE_WITH_TIMEOUT(visibleTexts("browserSetting:browser_memory_gb"), QStringList{setup.value("memory_gb").toString()}, 10000);
+        QCOMPARE(visibleTexts("browserSetting:browser_idle_quiet_min"), QStringList{setup.value("idle_quiet_min").toString()});
+        qInfo() << "browser machines:" << visibleTexts("browserMachineState");
+        mw.shot(w, "e2e-settings-browser");
+        QMetaObject::invokeMethod(settings, "close");
+
+        // the project: on by default, its shapes from the server, WebGL, off, the default again
+        b.openProjectSettings(pid, "resources");
+        QTRY_VERIFY_WITH_TIMEOUT(shown("projectBrowserSwitch"), 10000);
+        QTest::qWait(500); // (the dialog's entrance)
+        QCOMPARE(shown("projectBrowserSwitch")->property("checked").toBool(), setup.value("on").toBool());
+        QVERIFY(!shown("projectBrowserDefault"));
+        const auto shapeWord = [](const QString &id) { return id == "desktop" ? QString("Desktop") : id == "laptop" ? QString("Laptop") : id == "tablet" ? QString("Tablet") : id; };
+        QStringList want;
+        for (const QVariant &v : setup.value("shapes").toList()) {
+            const QVariantMap m = v.toMap();
+            const QString t = QString("%1 · %2×%3").arg(shapeWord(m.value("id").toString())).arg(m.value("width").toInt()).arg(m.value("height").toInt());
+            want << (want.isEmpty() ? t + " (default)" : t);
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(shown("projectBrowserShape")->property("model").toStringList(), want, 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(!visibleTexts("browserReadinessLine").isEmpty(), 10000);
+        qInfo() << "project readiness:" << visibleTexts("browserReadinessLine");
+        mw.shot(w, "e2e-project-browser");
+        QMetaObject::invokeMethod(shown("projectBrowserShape"), "activated", Q_ARG(int, 2));
+        QTRY_COMPARE_WITH_TIMEOUT(project().value("browser_shape").toString(), setup.value("shapes").toList().value(2).toMap().value("id").toString(), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(shown("projectBrowserShape")->isEnabled(), 10000);
+        QMetaObject::invokeMethod(shown("projectBrowserShape"), "activated", Q_ARG(int, 0));
+        QTRY_COMPARE_WITH_TIMEOUT(project().value("browser_shape").toString(), setup.value("shapes").toList().value(0).toMap().value("id").toString(), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(shown("projectBrowserWebgl")->isEnabled(), 10000);
+        click(shown("projectBrowserWebgl"));
+        QTRY_VERIFY_WITH_TIMEOUT(project().value("browser_webgl").toBool(), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(shown("projectBrowserSwitch")->isEnabled(), 10000);
+        click(shown("projectBrowserSwitch"));
+        QTRY_COMPARE_WITH_TIMEOUT(project().value("browser").toString(), QString("off"), 10000);
+        QVERIFY(!project().value("browser_default").toBool());
+        QTRY_VERIFY_WITH_TIMEOUT(shown("projectBrowserDefault"), 10000);
+        click(shown("projectBrowserDefault"));
+        QTRY_VERIFY_WITH_TIMEOUT(project().value("browser_default").toBool(), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(!shown("projectBrowserDefault"), 10000);
+        send("PATCH", "/projects/" + pid, R"({"browser":"","browser_shape":"","browser_webgl":false})");
+        QMetaObject::invokeMethod(w->findChild<QObject *>("projectDlg"), "close");
+
+        // take control: the server's own machine offers it; its routes take the app's header (a
+        // chat without a browser: the server's refusal, in its words; input without control: 409, the end)
+        bool offered = false;
+        for (const QVariant &m : b.machines())
+            if (m.toMap().value("id") == "local")
+                offered = m.toMap().value("capability").toMap().value("browser").toMap().value("control").toBool();
+        QVERIFY2(offered, "capability.browser.control on the server's own machine");
+        BrowserControl ctl;
+        ctl.setSender([&b](const QString &route, const QByteArray &body, BrowserControl::Answer answer) { b.postBrowser("th_no_such_chat", route, body, answer); });
+        ctl.setViewer("v-e2e");
+        ctl.take();
+        QTRY_COMPARE_WITH_TIMEOUT(ctl.state(), QString("off"), 10000);
+        qInfo() << "take, no browser:" << ctl.error();
+        QVERIFY2(!ctl.error().isEmpty() && !ctl.error().contains("header"), qPrintable(ctl.error()));
+        int status = -1;
+        QByteArray answer;
+        b.postBrowser("th_no_such_chat", "input", R"({"control":"x","seq":1,"m":1,"events":[{"type":"move","x":1,"y":1}]})", [&](int st, const QByteArray &body) { status = st; answer = body; });
+        QTRY_VERIFY_WITH_TIMEOUT(status != -1, 10000);
+        qInfo() << "input without control:" << status << answer;
+        QCOMPARE(status, 409);
+    }
+
     void androidReachesAServer() {
         const QString server = qEnvironmentVariable("SB_E2E_SERVER"), pid = qEnvironmentVariable("SB_E2E_PROJECT");
         if (server.isEmpty() || pid.isEmpty())
@@ -11046,10 +13602,10 @@ private slots:
 
         // 5. the dashboard's machine line (the coordinator's Overview lists its own tree's Docker, which
         // a plain chat isn't part of: resourcesInTheWindow covers it)
-        w->setProperty("dashboardOpen", true);
+        w->setProperty("view", "dashboard");
         QTRY_VERIFY2_WITH_TIMEOUT(textsIn(w->contentItem()).contains("Docker · "), qPrintable(textsIn(w->contentItem())), 15000);
         mw.shot(w, "real-10-dashboard");
-        w->setProperty("dashboardOpen", false);
+        w->setProperty("view", "chat");
 
         // 6. the machine: its Resources tab, its Storage's section, its Usage (notices and Host)
         b.openMachine(mid, "resources");
@@ -11342,7 +13898,9 @@ private slots:
         QTest::qWait(550);
         h.click(prepStop);
         QTRY_COMPARE(host.count("POST", "/threads/th/resources/docker/stop"), 2);
-        list->setProperty("visible", false);
+        // Watch opens the screen beside the chat: the list goes, not left over it
+        h.backend.watchScreen("th", "browser");
+        QTRY_VERIFY(!list->property("visible").toBool());
 
         // the coordinator's: its tree's count, grouped by agent, Stop all
         listed = {};
@@ -11985,7 +14543,7 @@ private slots:
             {"id", "pj"}, {"name", "demo"},
             {"repos", QVariantList{QVariantMap{{"name", "already"}, {"url", "https://example.com/already.git"}, {"conn", "cn_1"}}}},
         };
-        QVERIFY2(h.load("import QtQuick\nItem { width: 1000; height: 880; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
+        QVERIFY2(h.load("import QtQuick\nItem { width: 2400; height: 1500; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
         h.backend.setEngine(h.view.engine()); // (the requests' callbacks run in it)
         QObject *pd = h.find("pd");
         QVERIFY(pd);
@@ -12062,7 +14620,7 @@ private slots:
                 QVariantMap{{"name", "api"}, {"url", "https://example.com/api.git"}, {"conn", "cn_1"}, {"branch", "develop"}},
                 QVariantMap{{"name", "web"}, {"url", "https://example.com/web.git"}}}},
         };
-        QVERIFY2(h.load("import QtQuick\nItem { width: 1000; height: 880; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
+        QVERIFY2(h.load("import QtQuick\nItem { width: 2400; height: 1500; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
         h.backend.setEngine(h.view.engine());
         QObject *pd = h.find("pd");
         QVERIFY(pd);
@@ -12102,6 +14660,383 @@ private slots:
         QVERIFY2(bad.isEmpty(), qPrintable(bad.join("\n")));
     }
 
+    // Registry logins (switchboard-core: docs/site/reference/client-contract.md, "Registry
+    // logins"): the project carries them beside its secrets (GET /projects/{id}'s registry_logins,
+    // kept through a project event); a server without them shows nothing and isn't asked for the
+    // machines. Project settings → Environment lists them, adds one (a multi-line password sent
+    // whole, the server's 400 shown as it is, the fields kept to correct), removes one on a second
+    // click, and never fills the password in. A machine with a VM whose agent can't use them gets
+    // a line; one that can, or one without a VM, doesn't. A host with a port is one path segment,
+    // encoded once; the line break a paste ends with isn't sent; Tab leaves the password field;
+    // an answer that comes after the form closed, opened again or showed another project changes
+    // nothing typed there and shows no error in it.
+    void registryLogins() {
+        QJsonArray logins{QJsonObject{{"host", "gcr.io"}, {"username", "_json_key"}}};
+        int mode = 0; // 0: an older server (no registry_logins), 1: the logins, 2: null
+        bool refuseRemove = false;
+        const QJsonArray machines{
+            QJsonObject{{"machine_id", "m1"}, {"machine", "gmktec"}, {"online", true}, {"capability", QJsonObject{{"docker", QJsonObject{{"tier", "vm"}, {"registry_logins", false}}}}}},
+            QJsonObject{{"machine_id", "m2"}, {"machine", "box"}, {"online", true}, {"capability", QJsonObject{{"docker", QJsonObject{{"tier", "vm"}, {"registry_logins", true}}}}}},
+            QJsonObject{{"machine_id", "m3"}, {"machine", "laptop"}, {"online", true}, {"capability", QJsonObject{{"docker", QJsonObject{{"tier", "compose"}, {"registry_logins", false}}}}}},
+            QJsonObject{{"machine_id", "m4"}, {"machine", "old-nuc"}, {"online", false}, {"capability", QJsonObject{{"docker", QJsonObject{{"tier", "vm"}}}}}},
+            QJsonObject{{"machine_id", "m5"}, {"machine", "pi"}, {"online", true}, {"capability", QJsonObject{{"docker", QJsonObject{{"tier", "none"}, {"reason", "no KVM"}}}}}},
+        };
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.path == "/connections") { body = "[]"; return true; }
+            if (r.path == "/presets" || r.path == "/settings/advisor") { body = "{}"; return true; }
+            if (r.method == "GET" && r.path == "/projects/pj") {
+                QJsonObject o{{"project", QJsonObject{{"id", "pj"}, {"name", "demo"}}}, {"secrets", QJsonArray{}}};
+                if (mode == 1)
+                    o["registry_logins"] = logins;
+                else if (mode == 2)
+                    o["registry_logins"] = QJsonValue::Null;
+                body = QJsonDocument(o).toJson();
+                return true;
+            }
+            if (r.method == "GET" && r.path == "/projects/pj/resources") {
+                body = QJsonDocument(QJsonObject{{"resources", QJsonArray{}}, {"shared", QJsonArray{}}, {"machines", machines}}).toJson();
+                return true;
+            }
+            const QString prefix = "/projects/pj/registry-logins/";
+            if (!r.path.startsWith(prefix))
+                return false;
+            // (the path as it came: one segment, decoded once, as the server's router does)
+            if (r.path.mid(prefix.size()).contains('/'))
+                return false;
+            const QString name = QUrl::fromPercentEncoding(r.path.mid(prefix.size()).toUtf8());
+            if (r.method == "DELETE" && refuseRemove) {
+                status = 500;
+                body = R"({"error":"the store is read-only"})";
+                return true;
+            }
+            if (r.method == "PUT" && (name == "nope" || name.contains('/'))) {
+                status = 400;
+                body = QJsonDocument(QJsonObject{{"error", name + " is not a registry host"}}).toJson();
+                return true;
+            }
+            QJsonArray kept;
+            for (const QJsonValue &l : std::as_const(logins))
+                if (l.toObject().value("host").toString() != name)
+                    kept.append(l);
+            if (r.method == "PUT") {
+                const QJsonObject added{{"host", name}, {"username", r.body.value("username").toString().trimmed()}};
+                kept.append(added);
+                body = QJsonDocument(added).toJson();
+            } else if (r.method == "DELETE") {
+                body = R"({"ok":true})";
+            } else {
+                return false;
+            }
+            logins = kept;
+            return true;
+        };
+        QmlHarness h(1000, 880, host.url());
+        Markdown md(&h.theme);
+        PreviewSandbox preview;
+        h.view.rootContext()->setContextProperty("markdown", &md);
+        h.view.rootContext()->setContextProperty("preview", &preview);
+        h.backend.m_projectId = "pj";
+        h.backend.loadProject();
+        QTRY_COMPARE(h.backend.m_project.value("name").toString(), QString("demo"));
+        QVERIFY(!h.backend.m_project.contains("registry_logins")); // (an older server: absent, not empty)
+        QVERIFY2(h.load("import QtQuick\nItem { width: 2400; height: 1500; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
+        h.backend.setEngine(h.view.engine());
+        QObject *pd = h.find("pd");
+        QVERIFY(pd);
+        QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
+        pd->setProperty("section", "environment");
+        QTest::qWait(200);
+        auto *sec = qobject_cast<QQuickItem *>(pd->findChild<QObject *>("registryLogins"));
+        QVERIFY(sec);
+        QVERIFY(!sec->isVisible());
+        QVERIFY(!h.texts().contains("Registry logins"));
+        QCOMPARE(host.count("GET", "/projects/pj/resources"), 0);
+
+        // a server with them: the section shows the login, and the machines that can't use it
+        mode = 1;
+        h.backend.reloadProject();
+        QTRY_VERIFY(sec->isVisible());
+        QCOMPARE(h.backend.m_project.value("registry_logins").toList().size(), 1);
+        auto shown = [&](const char *name) { QList<QQuickItem *> out; for (QQuickItem *i : itemsNamed(h.view.contentItem(), name)) if (i->isVisible()) out << i; return out; };
+        QCOMPARE(shown("registryLogin").size(), 1);
+        QVERIFY2(h.texts().contains("gcr.io · _json_key"), qPrintable(h.texts()));
+        QTRY_COMPARE(shown("registryOlderMachine").size(), 2);
+        const QString older = h.texts();
+        QVERIFY2(older.contains("gmktec runs an older Switchboard: update this machine to cache this project's private images there."), qPrintable(older));
+        QVERIFY(older.contains("old-nuc runs an older Switchboard")); // (no registry_logins said: an older agent)
+        QVERIFY(!older.contains("box runs") && !older.contains("laptop runs") && !older.contains("pi runs"));
+        QVERIFY(older.contains("Use read-only credentials"));
+        QVERIFY(shown("registryLearn").size() == 1);
+        QVERIFY(sec->property("docs").toString().endsWith("docker-for-agents.md#registry-logins"));
+        // the password is never filled in: the server sends none, and the field starts empty
+        QObject *hostField = sec->findChild<QObject *>("registryHost");
+        QObject *userField = sec->findChild<QObject *>("registryUser");
+        QObject *password = sec->findChild<QObject *>("registryPassword");
+        QVERIFY(hostField && userField && password);
+        QCOMPARE(hostField->property("text").toString(), QString());
+        QCOMPARE(userField->property("text").toString(), QString());
+        QCOMPARE(password->property("text").toString(), QString());
+        h.shot("registry-logins");
+
+        // a project event keeps them until the project is read again
+        h.backend.handleEvent({{"id", 0}, {"type", "project"}, {"payload", QVariantMap{{"id", "pj"}, {"name", "demo"}}}});
+        QCOMPARE(h.backend.m_project.value("registry_logins").toList().size(), 1);
+        QVERIFY(sec->isVisible());
+        // ... and the same logins are the same rows: a Remove that waits for its second click still does
+        {
+            QPointer<QQuickItem> armed = shown("registryLoginRemove").value(0);
+            QVERIFY(armed);
+            QMetaObject::invokeMethod(armed, "clicked");
+            QVERIFY(armed->property("armed").toBool());
+            h.backend.handleEvent({{"id", 0}, {"type", "project"}, {"payload", QVariantMap{{"id", "pj"}, {"name", "demo"}}}});
+            h.backend.reloadProject();
+            QTest::qWait(200);
+            QVERIFY(armed);
+            QVERIFY(armed->property("armed").toBool());
+            armed->setProperty("armed", false);
+            QCOMPARE(host.count("DELETE", "/projects/pj/registry-logins/gcr.io"), 0);
+        }
+        // a machine changed (updated, say): the machines are read again
+        {
+            const int reads = host.count("GET", "/projects/pj/resources");
+            emit h.backend.machinesChanged();
+            QTRY_VERIFY(host.count("GET", "/projects/pj/resources") > reads);
+            QCOMPARE(shown("registryOlderMachine").size(), 2);
+        }
+
+        // the server refuses one: its words, the fields kept to correct
+        hostField->setProperty("text", "nope");
+        userField->setProperty("text", "me");
+        password->setProperty("text", "secret");
+        h.eval(sec, "add()");
+        QTRY_COMPARE(pd->property("err").toString(), QString("nope is not a registry host"));
+        QCOMPARE(hostField->property("text").toString(), QString("nope"));
+        QCOMPARE(password->property("text").toString(), QString("secret"));
+        QCOMPARE(shown("registryLogin").size(), 1);
+
+        // nothing to send: a password of one line break alone
+        auto *addButton = qobject_cast<QQuickItem *>(sec->findChild<QObject *>("registryAdd"));
+        QVERIFY(addButton && addButton->isEnabled());
+        password->setProperty("text", "\n");
+        QVERIFY(!addButton->isEnabled());
+        h.eval(sec, "add()");
+        QTest::qWait(100);
+        QCOMPARE(host.count("PUT", "/projects/pj/registry-logins/nope"), 1);
+
+        // added: the multi-line key sent whole (but the line break it ends with), the username
+        // without the spaces around it, the fields cleared, the list read again
+        const QString key = "{\n  \"type\": \"service_account\",\n  \"private_key\": \"-----BEGIN PRIVATE KEY-----\\nabc\\n\"\n}\n";
+        hostField->setProperty("text", " ghcr.io ");
+        userField->setProperty("text", " octo ");
+        password->setProperty("text", key);
+        const int reads = host.count("GET", "/projects/pj");
+        h.eval(sec, "add()");
+        QTRY_COMPARE(host.count("PUT", "/projects/pj/registry-logins/ghcr.io"), 1);
+        QJsonObject sent;
+        for (const auto &r : host.changes())
+            if (r.method == "PUT" && r.path == "/projects/pj/registry-logins/ghcr.io")
+                sent = r.body;
+        QCOMPARE(sent.value("username").toString(), QString("octo"));
+        QVERIFY(key.endsWith("\"\n}\n"));
+        QCOMPARE(sent.value("password").toString(), key.chopped(1)); // (its own line breaks kept, the last one not)
+        QTRY_COMPARE(shown("registryLogin").size(), 2);
+        QVERIFY(host.count("GET", "/projects/pj") > reads);
+        QVERIFY(h.texts().contains("ghcr.io · octo"));
+        QCOMPARE(pd->property("err").toString(), QString());
+        QCOMPARE(hostField->property("text").toString(), QString());
+        QCOMPARE(userField->property("text").toString(), QString());
+        QCOMPARE(password->property("text").toString(), QString());
+
+        // a host with a port: one path segment, its colon encoded once (never %253A), for the add
+        // and for the remove; a token pasted with its line break (\r\n too) is sent without it
+        {
+            auto raw = [&](const QString &method) {
+                QStringList out;
+                for (const auto &r : host.changes())
+                    if (r.method == method && r.path.startsWith("/projects/pj/registry-logins/localhost"))
+                        out << r.path;
+                return out;
+            };
+            hostField->setProperty("text", "localhost:5000");
+            userField->setProperty("text", "ci");
+            password->setProperty("text", "tok_123\r\n");
+            h.eval(sec, "add()");
+            QTRY_COMPARE(shown("registryLogin").size(), 3);
+            QVERIFY2(h.texts().contains("localhost:5000 · ci"), qPrintable(h.texts()));
+            QCOMPARE(raw("PUT").size(), 1);
+            const QString put = raw("PUT").value(0);
+            QVERIFY2(!put.contains("%25") && !put.mid(1).contains("//"), qPrintable(put));
+            QCOMPARE(QUrl::fromPercentEncoding(put.toUtf8()), QString("/projects/pj/registry-logins/localhost:5000"));
+            for (const auto &r : host.changes())
+                if (r.method == "PUT" && r.path == put)
+                    QCOMPARE(r.body.value("password").toString(), QString("tok_123"));
+            h.eval(sec, "remove(\"localhost:5000\")");
+            QTRY_COMPARE(shown("registryLogin").size(), 2);
+            QCOMPARE(raw("DELETE").size(), 1);
+            const QString del = raw("DELETE").value(0);
+            QVERIFY2(!del.contains("%25"), qPrintable(del));
+            QCOMPARE(QUrl::fromPercentEncoding(del.toUtf8()), QString("/projects/pj/registry-logins/localhost:5000"));
+            // a name with a slash in it stays one segment (the server refuses it, in its own words)
+            hostField->setProperty("text", "ghcr.io/acme");
+            userField->setProperty("text", "ci");
+            password->setProperty("text", "tok");
+            const int before = host.changes().size();
+            h.eval(sec, "add()");
+            QTRY_COMPARE(host.changes().size(), before + 1);
+            QCOMPARE(host.changes().last().path, QString("/projects/pj/registry-logins/ghcr.io%2Facme"));
+            QTRY_VERIFY(!sec->property("busy").toBool());
+            QVERIFY(!pd->property("err").toString().isEmpty());
+            h.eval(sec, "reset()");
+            pd->setProperty("err", "");
+        }
+
+        // removed on the second click, not the first
+        QList<QQuickItem *> removes = shown("registryLoginRemove");
+        QCOMPARE(removes.size(), 2);
+        QMetaObject::invokeMethod(removes[0], "clicked");
+        QVERIFY(removes[0]->property("armed").toBool());
+        QTest::qWait(100);
+        QCOMPARE(host.count("DELETE", "/projects/pj/registry-logins/gcr.io"), 0);
+        QTest::qWait(500);
+        QMetaObject::invokeMethod(removes[0], "clicked");
+        QTRY_COMPARE(host.count("DELETE", "/projects/pj/registry-logins/gcr.io"), 1);
+        QTRY_COMPARE(shown("registryLogin").size(), 1);
+        QVERIFY(h.texts().contains("ghcr.io · octo"));
+        QVERIFY(!h.texts().contains("gcr.io · _json_key"));
+
+        // a remove the server refuses: its words, and the login stays
+        refuseRemove = true;
+        h.eval(sec, "remove(\"ghcr.io\")");
+        QTRY_COMPARE(pd->property("err").toString(), QString("the store is read-only"));
+        refuseRemove = false;
+        QTest::qWait(100);
+        QCOMPARE(shown("registryLogin").size(), 1);
+        pd->setProperty("err", "");
+
+        // Tab leaves the password field: no tab is typed into it
+        {
+            QQuickItem *edit = nullptr;
+            for (QQuickItem *i : password->findChildren<QQuickItem *>())
+                if (i->inherits("QQuickTextEdit"))
+                    edit = i;
+            QVERIFY(edit);
+            edit->forceActiveFocus();
+            QTRY_VERIFY(edit->hasActiveFocus());
+            QTest::keyClick(&h.view, Qt::Key_Tab);
+            QTRY_VERIFY(!edit->hasActiveFocus());
+            QCOMPARE(password->property("text").toString(), QString());
+            edit->forceActiveFocus();
+            QTRY_VERIFY(edit->hasActiveFocus());
+            QTest::keyClick(&h.view, Qt::Key_Backtab, Qt::ShiftModifier);
+            QTRY_VERIFY(!edit->hasActiveFocus());
+            QCOMPARE(password->property("text").toString(), QString());
+        }
+
+        // an answer that comes late. While an add is on its way a second one isn't sent; the
+        // dialog is closed and opened again meanwhile: the refusal is a toast, not an error in the
+        // form that is open now, and what was typed there since stays
+        {
+            QSignalSpy toasts(&h.backend, &Backend::toast);
+            host.delayMs = 400;
+            const int refused = host.count("PUT", "/projects/pj/registry-logins/nope");
+            hostField->setProperty("text", "nope");
+            userField->setProperty("text", "me");
+            password->setProperty("text", "secret");
+            h.eval(sec, "add()");
+            QVERIFY(sec->property("busy").toBool());
+            h.eval(sec, "add()");
+            QMetaObject::invokeMethod(pd, "close");
+            QTRY_COMPARE(password->property("text").toString(), QString());
+            QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
+            pd->setProperty("section", "environment");
+            hostField->setProperty("text", "quay.io");
+            QVERIFY(!sec->property("busy").toBool()); // (the earlier form's add doesn't hold this one)
+            QTRY_COMPARE(toasts.size(), 1);
+            QCOMPARE(host.count("PUT", "/projects/pj/registry-logins/nope"), refused + 1);
+            QCOMPARE(pd->property("err").toString(), QString());
+            QCOMPARE(toasts.value(0).value(0).toString(), QString("nope is not a registry host"));
+            QCOMPARE(hostField->property("text").toString(), QString("quay.io"));
+            // ... one that is stored after the form opened again: listed, and the typing kept
+            userField->setProperty("text", "bot");
+            password->setProperty("text", "pw");
+            h.eval(sec, "add()");
+            QMetaObject::invokeMethod(pd, "close");
+            QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
+            pd->setProperty("section", "environment");
+            hostField->setProperty("text", "next.io");
+            password->setProperty("text", "typed since");
+            QTRY_COMPARE(shown("registryLogin").size(), 2);
+            QVERIFY(h.texts().contains("quay.io · bot"));
+            QVERIFY(!sec->property("busy").toBool());
+            QCOMPARE(hostField->property("text").toString(), QString("next.io"));
+            QCOMPARE(password->property("text").toString(), QString("typed since"));
+            // ... and one for a project that isn't the open one any more: nothing typed is left
+            // from the other project, its machines' lines are gone, the other project's form is
+            // free at once, and the refusal is a toast there too (never lost)
+            hostField->setProperty("text", "nope");
+            userField->setProperty("text", "me");
+            h.eval(sec, "add()");
+            QVERIFY(sec->property("busy").toBool());
+            const QVariantMap was = h.backend.m_project;
+            h.backend.m_projectId = "other";
+            h.backend.m_project = QVariantMap{{"id", "other"}, {"name", "other"}, {"registry_logins", QVariantList{}}};
+            emit h.backend.projectChanged();
+            QCOMPARE(password->property("text").toString(), QString());
+            QCOMPARE(hostField->property("text").toString(), QString());
+            QCOMPARE(shown("registryOlderMachine").size(), 0);
+            QVERIFY(!sec->property("busy").toBool());
+            QTRY_COMPARE(toasts.size(), 2);
+            QCOMPARE(toasts.value(1).value(0).toString(), QString("nope is not a registry host"));
+            QCOMPARE(pd->property("err").toString(), QString());
+            host.delayMs = 0;
+            h.backend.m_projectId = "pj";
+            h.backend.m_project = was;
+            emit h.backend.projectChanged();
+            QTRY_COMPARE(shown("registryLogin").size(), 2);
+            QTRY_COMPARE(shown("registryOlderMachine").size(), 2);
+            h.eval(sec, "remove(\"quay.io\")");
+            QTRY_COMPARE(shown("registryLogin").size(), 1);
+        }
+
+        // closed and opened again: nothing typed stays
+        password->setProperty("text", "typed");
+        QMetaObject::invokeMethod(pd, "close");
+        QTRY_COMPARE(password->property("text").toString(), QString());
+        QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
+        QCOMPARE(password->property("text").toString(), QString());
+        pd->setProperty("section", "environment");
+        QTest::qWait(100);
+
+        // no logins: no machine line
+        logins = QJsonArray{};
+        h.backend.reloadProject();
+        QTRY_COMPARE(shown("registryLogin").size(), 0);
+        QTRY_COMPARE(shown("registryOlderMachine").size(), 0);
+        QVERIFY(sec->isVisible()); // (still offered: the server has them)
+
+        // null reads as none, and the section still shows
+        mode = 2;
+        h.backend.reloadProject();
+        QTest::qWait(300);
+        QVERIFY(h.backend.m_project.contains("registry_logins"));
+        QVERIFY(h.backend.m_project.value("registry_logins").toList().isEmpty());
+        QVERIFY(sec->isVisible());
+
+        // a new project's form: none (they're stored on a project that exists)
+        QMetaObject::invokeMethod(pd, "close");
+        QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, false));
+        pd->setProperty("section", "environment");
+        QTest::qWait(100);
+        QVERIFY(!sec->isVisible());
+        QMetaObject::invokeMethod(pd, "close");
+        QStringList bad;
+        for (const QString &w : h.warnings)
+            if (!w.contains("Connection refused"))
+                bad << w;
+        QVERIFY2(bad.isEmpty(), qPrintable(bad.join("\n")));
+    }
+
     // The plain-URL form: it adds the address and stays open (fields clear, picker doesn't),
     // and a duplicate is a no-op that keeps the fields.
     void repoPickerUrlForm() {
@@ -12126,7 +15061,7 @@ private slots:
             {"id", "pj"}, {"name", "demo"},
             {"repos", QVariantList{QVariantMap{{"name", "already"}, {"url", "https://example.com/already.git"}, {"conn", "cn_1"}}}},
         };
-        QVERIFY2(h.load("import QtQuick\nItem { width: 1000; height: 880; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
+        QVERIFY2(h.load("import QtQuick\nItem { width: 2400; height: 1500; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
         h.backend.setEngine(h.view.engine()); // (the requests' callbacks run in it)
         QObject *pd = h.find("pd");
         QVERIFY(pd);
@@ -12229,7 +15164,7 @@ private slots:
             {"id", "pj"}, {"name", "demo"},
             {"repos", QVariantList{QVariantMap{{"name", "already"}, {"url", "https://example.com/already.git"}, {"conn", "cn_1"}}}},
         };
-        QVERIFY2(h.load("import QtQuick\nItem { width: 1000; height: 880; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
+        QVERIFY2(h.load("import QtQuick\nItem { width: 2400; height: 1500; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
         h.backend.setEngine(h.view.engine());
         QObject *pd = h.find("pd");
         QVERIFY(pd);
@@ -12324,7 +15259,7 @@ private slots:
         h.view.rootContext()->setContextProperty("preview", &preview);
         h.backend.m_projectId = "pj";
         h.backend.m_project = {{"id", "pj"}, {"name", "demo"}, {"repos", QVariantList{}}};
-        QVERIFY2(h.load("import QtQuick\nItem { width: 1000; height: 880; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
+        QVERIFY2(h.load("import QtQuick\nItem { width: 2400; height: 1500; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
         h.backend.setEngine(h.view.engine());
         QObject *pd = h.find("pd");
         QVERIFY(pd);
@@ -12409,7 +15344,7 @@ private slots:
         h.view.rootContext()->setContextProperty("preview", &preview);
         h.backend.m_projectId = "pj";
         h.backend.m_project = {{"id", "pj"}, {"name", "demo"}, {"repos", QVariantList{}}};
-        QVERIFY2(h.load("import QtQuick\nItem { width: 1000; height: 880; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
+        QVERIFY2(h.load("import QtQuick\nItem { width: 2400; height: 1500; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
         h.backend.setEngine(h.view.engine());
         QObject *pd = h.find("pd");
         QVERIFY(pd);
@@ -12507,7 +15442,7 @@ private slots:
         h.view.rootContext()->setContextProperty("preview", &preview);
         h.backend.m_projectId = "pj";
         h.backend.m_project = {{"id", "pj"}, {"name", "demo"}, {"repos", QVariantList{}}};
-        QVERIFY2(h.load("import QtQuick\nItem { width: 1000; height: 880; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
+        QVERIFY2(h.load("import QtQuick\nItem { width: 2400; height: 1500; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
         h.backend.setEngine(h.view.engine());
         QObject *pd = h.find("pd");
         QVERIFY(pd);
@@ -12698,7 +15633,7 @@ private slots:
             {"id", "pj"}, {"name", "demo"},
             {"repos", QVariantList{QVariantMap{{"name", "accessibility-widget"}, {"url", "https://git.example.com/qualibooth/accessibility-widget.git"}, {"conn", "cn_1"}}}},
         };
-        QVERIFY2(h.load("import QtQuick\nItem { width: 1000; height: 880; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
+        QVERIFY2(h.load("import QtQuick\nItem { width: 2400; height: 1500; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
         h.backend.setEngine(h.view.engine());
         QObject *pd = h.find("pd");
         QVERIFY(pd);
@@ -12767,8 +15702,8 @@ private slots:
     // hover colours, leaving clears them, and the click closes the modal. The other three modals
     // get their own checks below (the button is there, correctly named, and clicking it closes).
     void automationsCloseHover() {
-        QmlHarness h(1000, 880);
-        QVERIFY2(h.load("import QtQuick\nItem { width: 1000; height: 880; AutomationsBrowser { objectName: \"ab\" } }"), qPrintable(h.warnings.join("\n")));
+        QmlHarness h(2400, 1500);
+        QVERIFY2(h.load("import QtQuick\nItem { width: 2400; height: 1500; AutomationsBrowser { objectName: \"ab\" } }"), qPrintable(h.warnings.join("\n")));
         h.backend.setEngine(h.view.engine());
         QObject *ab = h.find("ab");
         QVERIFY(ab);
@@ -12816,7 +15751,83 @@ private slots:
         QVERIFY2(bad.isEmpty(), qPrintable(bad.join("\n")));
     }
 
-    // Settings' header close: present as the shared CloseButton (wash and icon named), and the
+    // The automations list groups rows under project headers. The headers are model items of
+    // their own (kind "h"), not ListView sections: a section property turning on over a changing
+    // model left the view's flow stale (headers painted over the rows). This walks the app's exact
+    // order — open on one project, rows arrive, switch to All projects — and checks the view's
+    // items still sit in a clean flow: each header takes its own space, nothing overlaps.
+    void automationsGroupHeadersTakeTheirSpace() {
+        QmlHarness h(2400, 1500);
+        QVERIFY2(h.load("import QtQuick\nItem { width: 2400; height: 1500; AutomationsBrowser { objectName: \"ab\" } }"), qPrintable(h.warnings.join("\n")));
+        h.backend.setEngine(h.view.engine());
+        h.backend.m_projects = {
+            QVariantMap{{"id", "p1"}, {"name", "IrisMaster"}},
+            QVariantMap{{"id", "p2"}, {"name", "QualiBooth"}},
+            QVariantMap{{"id", "p3"}, {"name", "Switchboard"}},
+        };
+        h.backend.m_project = h.backend.m_projects.first().toMap();
+        h.backend.m_projectId = "p1";
+        const auto mk = [](const char *id, const char *pid, const char *name) {
+            return QVariantMap{{"id", id}, {"project_id", pid}, {"name", name}, {"cron", "0 9 * * *"}, {"once_at", 0},
+                               {"tz", "UTC"}, {"enabled", true}, {"next", QVariantList{QVariant::fromValue<qint64>(1765000000000)}}};
+        };
+        QObject *ab = h.find("ab");
+        QVERIFY(ab);
+        QMetaObject::invokeMethod(ab, "open");
+        QTRY_VERIFY(ab->property("opened").toBool());
+        // the app's order: rows arrive while the filter still shows one project (no headers),
+        // then the filter switches to All projects with the model in hand
+        h.backend.m_automations = {mk("a1", "p1", "Dependabot")};
+        emit h.backend.automationsChanged();
+        QTest::qWait(400);
+        h.backend.m_automations = {mk("a1", "p1", "Dependabot"), mk("a2", "p2", "Standup"),
+                                   mk("a3", "p2", "Weekly"), mk("a4", "p3", "Changelog"), mk("a5", "p3", "Triage")};
+        emit h.backend.automationsChanged();
+        QTest::qWait(400);
+        // one project: the rows only, no headers
+        QCOMPARE(h.eval(ab, R"(rows.count)").toInt(), 1);
+        ab->setProperty("projectFilter", QVariant(""));
+        QTest::qWait(1200);
+        // the model: one header per project, then its rows, in order
+        QCOMPARE(h.eval(ab, R"((function () {
+            let s = ""
+            for (let i = 0; i < rows.count; ++i) s += rows.get(i).kind + ":" + (rows.get(i).kind === "h" ? rows.get(i).project : rows.get(i).aid) + " "
+            return s
+        })())").toString(), QString("h:IrisMaster r:a1 h:QualiBooth r:a2 r:a3 h:Switchboard r:a4 r:a5 "));
+        // the view: every visible item takes its own space — nothing overlaps
+        const QString flow = h.eval(ab, R"((function () {
+            const vis = []
+            for (const c of list.contentItem.children)
+                if (c.visible && c.height > 0 && c.y + c.height > list.contentY && c.y < list.contentY + list.height)
+                    vis.push(c)
+            vis.sort((a, b) => a.y - b.y)
+            let s = vis.length + " items"
+            for (let i = 1; i < vis.length; ++i)
+                if (vis[i].y < vis[i - 1].y + vis[i - 1].height - 0.5)
+                    s += " OVERLAP at " + vis[i].y
+            return s
+        })())").toString();
+        QVERIFY2(!flow.contains("OVERLAP"), qPrintable(flow));
+        // keyboard: stepping never lands on a header, and reaches every row
+        const QString walk = h.eval(ab, R"((function () {
+            list.currentIndex = -1
+            let s = ""
+            for (let k = 0; k < 12; ++k) {
+                br.step(k < 6 ? 1 : -1)
+                const i = list.currentIndex
+                s += (i < 0 ? "-" : rows.get(i).kind === "r" ? rows.get(i).aid : "H") + " "
+            }
+            return s
+        })())").toString();
+        QVERIFY2(!walk.contains("h"), qPrintable(walk));
+        QVERIFY2(walk.contains("a1") && walk.contains("a5"), qPrintable(walk));
+        h.shot("automations-group-headers");
+        QStringList bad;
+        for (const QString &w : h.warnings)
+            if (!w.contains("Connection refused")) bad << w;
+        QVERIFY2(bad.isEmpty(), qPrintable(bad.join("\n")));
+    }
+
     // click closes the dialog.
     // A thumbnail draws its picture under Qt Quick's software renderer too (the harness's, and a
     // computer without a GPU's): the rounded corners' MultiEffect draws nothing there, so the
@@ -12841,7 +15852,7 @@ private slots:
     void settingsCloseButtonCloses() {
         HostSetup hostSetup;
         Clipboard clipboard;
-        QmlHarness h(1000, 880);
+        QmlHarness h(2400, 1500);
         h.view.rootContext()->setContextProperty("hostSetup", &hostSetup);
         h.view.rootContext()->setContextProperty("clipboard", &clipboard);
         QVERIFY2(h.load("import QtQuick\nRectangle { color: Ui.bg; Settings { objectName: \"settings\" } }"), qPrintable(h.warnings.join("\n")));
@@ -12871,7 +15882,7 @@ private slots:
         };
         MockGitHost &mhost = host;
         QmlHarness h(1000, 880, mhost.url());
-        QVERIFY2(h.load("import QtQuick\nItem { width: 1000; height: 880; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
+        QVERIFY2(h.load("import QtQuick\nItem { width: 2400; height: 1500; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
         h.backend.setEngine(h.view.engine());
         QObject *pd = h.find("pd");
         QVERIFY(pd);
@@ -12891,8 +15902,8 @@ private slots:
 
     // The artifacts browser's header close: present and wired, and the click closes it.
     void artifactsBrowserCloseButtonCloses() {
-        QmlHarness h(1000, 880);
-        QVERIFY2(h.load("import QtQuick\nItem { width: 1000; height: 880; ArtifactsBrowser { objectName: \"ab\" } }"), qPrintable(h.warnings.join("\n")));
+        QmlHarness h(2400, 1500);
+        QVERIFY2(h.load("import QtQuick\nItem { width: 2400; height: 1500; ArtifactsBrowser { objectName: \"ab\" } }"), qPrintable(h.warnings.join("\n")));
         QObject *ab = h.find("ab");
         QVERIFY(ab);
         QMetaObject::invokeMethod(ab, "open");
@@ -13482,11 +16493,12 @@ private slots:
         view.rootContext()->setContextProperty("markdown", &md);
         view.setResizeMode(QQuickView::SizeRootObjectToView);
         QQmlComponent c(view.engine());
-        c.setData("import QtQuick\nRectangle { width: 760; height: 640; color: Ui.sidebar\n ChangesView { objectName: \"cv\"; anchors.fill: parent } }", QUrl("qrc:/changeddtest.qml"));
+        c.setData("import QtQuick\nRectangle { width: 560; height: 640; color: Ui.sidebar\n ChangesView { objectName: \"cv\"; anchors.fill: parent } }", QUrl("qrc:/changeddtest.qml"));
         QObject *root = c.create(view.rootContext());
         QVERIFY2(root, qPrintable(c.errorString()));
         view.setContent(QUrl(), &c, root);
-        view.resize(760, 640); // narrow: ten changed repositories no longer fit two chip rows
+        view.resize(560, 640); // narrow: ten changed repositories no longer fit two chip rows, whatever
+                                 // the font (at 760 a narrow system font fits them)
         view.show();
         QVERIFY(QTest::qWaitForWindowExposed(&view));
         QObject *cv = root->findChild<QObject *>("cv");
@@ -14446,13 +17458,13 @@ private slots:
         QTest::mouseMove(w, QPoint(900, 1100));
         mw.shot(w, "readme-chat");
         b.m_todosOf.insert("main", mainTodos);
-        w->setProperty("dashboardOpen", true);
+        w->setProperty("view", "dashboard");
         QTest::qWait(1200);
         QTest::mouseMove(w, QPoint(1400, 30));
         mw.shot(w, "readme-dashboard");
 
         // the design canvas, large: a comment written above one part, a pin on one sent before
-        w->setProperty("dashboardOpen", false);
+        w->setProperty("view", "chat");
         w->resize(1640, 880); // (wide and short: the artboards get the room)
         b.openArtifact("ar_canvas", 0, false, true);
         auto *viewer = w->findChild<QObject *>("artifactViewer");
@@ -14560,14 +17572,14 @@ private slots:
         b.refresh(); // as at start: the newest project, then its main chat, open by themselves
         QTRY_COMPARE(b.m_threadId, QString("ma"));
         QTest::qWait(50);
-        QVERIFY(w->property("dashboardOpen").toBool());
+        QCOMPARE(w->property("view").toString(), QString("dashboard"));
         emit b.projectChanged(); // the project's data refreshing
-        QVERIFY(w->property("dashboardOpen").toBool());
+        QCOMPARE(w->property("view").toString(), QString("dashboard"));
         b.selectThread("ma"); // the user picks the chat: it shows
-        QVERIFY(!w->property("dashboardOpen").toBool());
-        w->setProperty("dashboardOpen", true);
+        QCOMPARE(w->property("view").toString(), QString("chat"));
+        w->setProperty("view", "dashboard");
         b.selectProject("pb"); // another project: its chat shows
-        QVERIFY(!w->property("dashboardOpen").toBool());
+        QCOMPARE(w->property("view").toString(), QString("chat"));
         QTRY_COMPARE(b.m_threadId, QString("mb"));
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     }
@@ -14590,6 +17602,54 @@ private slots:
         };
         walk(win->contentItem());
         return best;
+    }
+
+    // (the laid-out button with this objectName on the row that shows this title: rows share their
+    //  buttons' objectNames, and a read item changes group, so the title anchors the row. The hover
+    //  buttons are visible only on hover — as in shownItem, size is what counts here)
+    static QQuickItem *buttonOnRow(QQuickWindow *win, const QString &title, const QString &btnName) {
+        QList<QQuickItem *> btns, txts;
+        std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
+            for (QQuickItem *c : i->childItems()) {
+                if (c->width() > 0 && c->height() > 0) {
+                    if (c->objectName() == btnName)
+                        btns << c;
+                    if (c->inherits("QQuickText") && c->property("text").toString() == title)
+                        txts << c;
+                }
+                walk(c);
+            }
+        };
+        walk(win->contentItem());
+        for (QQuickItem *b : btns) {
+            QQuickItem *loader = nullptr; // (each row's Loader is its boundary: no other row is inside it)
+            for (QQuickItem *p = b->parentItem(); p; p = p->parentItem())
+                if (QLatin1String(p->metaObject()->className()) == QLatin1String("QQuickLoader")) {
+                    loader = p;
+                    break;
+                }
+            if (!loader)
+                continue;
+            for (QQuickItem *t : txts)
+                for (QQuickItem *p = t->parentItem(); p; p = p->parentItem())
+                    if (p == loader)
+                        return b;
+        }
+        return nullptr;
+    }
+
+    // (wait until the item's on-screen place stops changing: the list re-lays out a moment after a
+    //  row changes shape, and a place read once is not safe to click)
+    static bool stillHeld(QQuickItem *it) {
+        QPoint last(-1, -1), now;
+        for (int i = 0; i < 30; ++i) {
+            QTest::qWait(100);
+            now = it->mapToScene(QPointF(0, 0)).toPoint();
+            if (now == last)
+                return true;
+            last = now;
+        }
+        return false;
     }
 
     void dashboardOverviewsTheWork() {
@@ -15032,6 +18092,355 @@ private slots:
             QVERIFY2(!x.contains("DashboardPage.qml") && !x.contains("DashboardEntry.qml"), qPrintable(x));
     }
 
+    // A cold start: the app opens on the Dashboard, so the page shows from the first frame
+    // (visibleChanged never fires) and the backend's own reads (projects, machines) land after
+    // it has composed. The PRs card must load until the fan-out answers — neither the empty
+    // state nor nothing — and then show the answer and the machines' usage with no navigation;
+    // a scope with no pull requests at all says so only once its read has answered.
+    void dashboardPullsLoadOnColdStart() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        Backend &b = mw.backend;
+        b.m_projects.clear(); // (the server's list lands late, as on a cold start)
+        mw.custom = [&](const MockGitHost::Req &req, int &status, QByteArray &body) {
+            if (req.path == "/whoami") {
+                body = R"({"version":"0.9.0","api":2,"api_min":1,"arch":"amd64","updatable":true})";
+                return true;
+            }
+            if (req.path == "/last_event") {
+                body = R"({"id":1})";
+                return true;
+            }
+            if (req.path == "/providers") { // (a provider, or the first-run overlay covers the window)
+                body = R"([{"id":"pv","name":"Local"}])";
+                return true;
+            }
+            if (req.path == "/threads" && req.method == "GET") { // (the tree's reload: the seeded chats, or it drops them)
+                body = QJsonDocument(QJsonArray{
+                    QJsonObject{{"id", "main"}, {"project_id", mw.pid}, {"parent_id", ""}, {"kind", "orchestrator"}, {"role", "coder"}, {"title", "Main chat"}, {"status", "idle"}, {"created", 1}, {"branch", "sb/x"}},
+                    QJsonObject{{"id", "h1"}, {"project_id", mw.pid}, {"parent_id", "main"}, {"kind", "sub"}, {"role", "coder"}, {"title", "Fix the login form"}, {"status", "idle"}, {"created", 1}, {"branch", "sb/x"}},
+                    QJsonObject{{"id", "h2"}, {"project_id", mw.pid}, {"parent_id", "main"}, {"kind", "sub"}, {"role", "coder"}, {"title", "Write the release notes"}, {"status", "idle"}, {"created", 1}, {"branch", "sb/x"}}})
+                    .toJson();
+                return true;
+            }
+            if (req.path == "/projects" && req.method == "GET") {
+                body = QJsonDocument(QJsonArray{QJsonObject{{"id", mw.pid}, {"name", "Demo"}},
+                                                QJsonObject{{"id", "pj_two"}, {"name", "Website"}}}).toJson();
+                return true;
+            }
+            if (req.path.startsWith("/usage") && req.method == "GET") {
+                body = QJsonDocument(QJsonArray{QJsonObject{{"project_id", mw.pid}, {"model_id", "opus"}, {"input", 2400000}, {"output", 310000},
+                                                             {"cached", 0}, {"cache_write", 0}, {"cost", 6.42}, {"requests", 212}}}).toJson();
+                return true;
+            }
+            if (req.path.startsWith("/projects/") && req.path.endsWith("/pulls") && req.method == "GET") {
+                if (req.path.contains("/pj_two/")) {
+                    body = "[]"; // (a project with no pull requests at all)
+                    return true;
+                }
+                body = QJsonDocument(QJsonArray{QJsonObject{{"thread_id", "h1"}, {"repo", "switchboard"}, {"project_id", mw.pid}, {"kind", "pull_request"}, {"number", 63},
+                                                            {"url", "https://example.invalid/63"}, {"title", "Dashboard page (design preview)"}, {"branch", "sb/x"},
+                                                            {"base", "master"}, {"state", "open"}, {"draft", true}, {"checks", "none"}}}).toJson();
+                return true;
+            }
+            if (req.path == "/machines" && req.method == "GET") {
+                body = QJsonDocument(QJsonArray{QJsonObject{{"id", "m1"}, {"name", "omarchy-desktop"}, {"online", true}}}).toJson();
+                return true;
+            }
+            if (req.path == "/machines/m1/usage") {
+                body = R"({"cpu":{"percent":34,"cores":8},"memory":{"used":8000000000,"total":16000000000},"disks":[{"roles":["system"],"total":500000000000,"free":4000000000}]})";
+                return true;
+            }
+            return false;
+        };
+        mw.host.getDelayMs = 300; // (every read answers after the page has composed)
+        mw.backend.refresh(); // (main(): before the window loads)
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine, true); // (the start page: the Dashboard from the first frame)
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        auto texts = [](QQuickWindow *win) {
+            QStringList out;
+            std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
+                for (QQuickItem *c : i->childItems())
+                    if (c->isVisible()) {
+                        if (c->inherits("QQuickText") || c->inherits("QQuickTextEdit"))
+                            out << c->property("text").toString();
+                        walk(c);
+                    }
+            };
+            walk(win->contentItem());
+            return out.join("\n");
+        };
+        QQuickItem *page = w->findChild<QQuickItem *>("dashboardPage");
+        QVERIFY(page);
+        QTRY_VERIFY(page->isVisible());
+        QQuickItem *skel = w->findChild<QQuickItem *>("dashPullsSkeleton");
+        QVERIFY(skel);
+        QVERIFY2(skel->isVisible(), "the PRs card must load while the fan-out is on its way");
+        QVERIFY2(!texts(w).contains("No pull requests"), "the empty state before the first answer");
+        QCOMPARE(page->property("pullsLoaded").toBool(), false);
+        // …and then the answer, with no navigation anywhere
+        QTRY_VERIFY(texts(w).contains("Dashboard page (design preview)"));
+        QCOMPARE(page->property("pullsLoaded").toBool(), true);
+        QVERIFY2(!skel->isVisible(), "the skeleton must go when the answer lands");
+        QVERIFY(!texts(w).contains("No pull requests"));
+        QVERIFY2(texts(w).contains("$6.42"), "the usage read is not waited on by the projects");
+        // the machines' usage fan-out waited for /machines the same way
+        QTRY_COMPARE(page->property("machUsage").toMap().value("m1").toMap().value("cpu").toMap().value("percent").toInt(), 34);
+        // a scope with no pull requests at all: the empty state, but only once its read answered
+        page->setProperty("scope", "pj_two");
+        QTRY_VERIFY(texts(w).contains("No pull requests"));
+        QTest::qWait(100);
+        QVERIFY2(!texts(w).contains("Dashboard page (design preview)"), "the other scope's PRs must be gone");
+        mw.shot(w, "dashboard-coldstart");
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+        for (const QString &x : mw.warnings)
+            QVERIFY2(!x.contains("DashboardPage.qml"), qPrintable(x));
+    }
+
+    // Every project's pulls read fails: the card says so with the server's reason and a retry —
+    // no skeleton forever, no "No pull requests" over a failed read — and the retry shows the
+    // rows once the server answers. A partial failure renders what answered, without the error.
+    void dashboardPullsSaysSoWhenReadsFail() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        Backend &b = mw.backend;
+        b.m_projects.clear(); // (the server's list lands late, as on a cold start)
+        bool pullsFail = true;
+        bool pjTwoFail = false;
+        QString mainTitle = "Dashboard page (design preview)";
+        mw.custom = [&](const MockGitHost::Req &req, int &status, QByteArray &body) {
+            if (req.path == "/whoami") {
+                body = R"({"version":"0.9.0","api":2,"api_min":1,"arch":"amd64","updatable":true})";
+                return true;
+            }
+            if (req.path == "/last_event") {
+                body = R"({"id":1})";
+                return true;
+            }
+            if (req.path == "/providers") { // (a provider, or the first-run overlay covers the window)
+                body = R"([{"id":"pv","name":"Local"}])";
+                return true;
+            }
+            if (req.path == "/threads" && req.method == "GET") {
+                body = QJsonDocument(QJsonArray{
+                    QJsonObject{{"id", "main"}, {"project_id", mw.pid}, {"parent_id", ""}, {"kind", "orchestrator"}, {"role", "coder"}, {"title", "Main chat"}, {"status", "idle"}, {"created", 1}, {"branch", "sb/x"}},
+                    QJsonObject{{"id", "h1"}, {"project_id", mw.pid}, {"parent_id", "main"}, {"kind", "sub"}, {"role", "coder"}, {"title", "Fix the login form"}, {"status", "idle"}, {"created", 1}, {"branch", "sb/x"}}})
+                    .toJson();
+                return true;
+            }
+            if (req.path == "/projects" && req.method == "GET") {
+                body = QJsonDocument(QJsonArray{QJsonObject{{"id", mw.pid}, {"name", "Demo"}},
+                                                QJsonObject{{"id", "pj_two"}, {"name", "Website"}}}).toJson();
+                return true;
+            }
+            if (req.path.startsWith("/usage") && req.method == "GET") {
+                body = QJsonDocument(QJsonArray{QJsonObject{{"project_id", mw.pid}, {"model_id", "opus"}, {"input", 0}, {"output", 0},
+                                                             {"cached", 0}, {"cache_write", 0}, {"cost", 0}, {"requests", 0}}}).toJson();
+                return true;
+            }
+            if (req.path.startsWith("/projects/") && req.path.endsWith("/pulls") && req.method == "GET") {
+                if (pullsFail || (pjTwoFail && req.path.contains("/pj_two/"))) {
+                    status = 500;
+                    body = R"({"error":"boom"})";
+                    return true;
+                }
+                if (req.path.contains("/pj_two/")) {
+                    body = "[]";
+                    return true;
+                }
+                body = QJsonDocument(QJsonArray{QJsonObject{{"thread_id", "h1"}, {"repo", "switchboard"}, {"project_id", mw.pid}, {"kind", "pull_request"}, {"number", 63},
+                                                            {"url", "https://example.invalid/63"}, {"title", mainTitle}, {"branch", "sb/x"},
+                                                            {"base", "master"}, {"state", "open"}, {"draft", true}, {"checks", "none"}}}).toJson();
+                return true;
+            }
+            if (req.path == "/machines" && req.method == "GET") {
+                body = QJsonDocument(QJsonArray{QJsonObject{{"id", "m1"}, {"name", "omarchy-desktop"}, {"online", true}}}).toJson();
+                return true;
+            }
+            if (req.path == "/machines/m1/usage") {
+                body = R"({"cpu":{"percent":34,"cores":8},"memory":{"used":8000000000,"total":16000000000},"disks":[{"roles":["system"],"total":500000000000,"free":4000000000}]})";
+                return true;
+            }
+            return false;
+        };
+        mw.host.getDelayMs = 300;
+        mw.backend.refresh();
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine, true);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        auto texts = [](QQuickWindow *win) {
+            QStringList out;
+            std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
+                for (QQuickItem *c : i->childItems())
+                    if (c->isVisible()) {
+                        if (c->inherits("QQuickText") || c->inherits("QQuickTextEdit"))
+                            out << c->property("text").toString();
+                        walk(c);
+                    }
+            };
+            walk(win->contentItem());
+            return out.join("\n");
+        };
+        QQuickItem *page = w->findChild<QQuickItem *>("dashboardPage");
+        QVERIFY(page);
+        QTRY_VERIFY(page->isVisible());
+        // (the card is below the fold: scroll the retry chip into the window, as the user does)
+        auto clickRetry = [](QQuickWindow *win) {
+            QQuickItem *retry = win->findChild<QQuickItem *>("dashPullsRetry");
+            QVERIFY(retry);
+            QPoint at = retry->mapToScene(QPointF(retry->width() / 2, retry->height() / 2)).toPoint();
+            QQuickItem *scroll = win->findChild<QQuickItem *>("dashScroll");
+            if (scroll && at.y() > win->height() - 30) {
+                const double most = qMax(0.0, scroll->property("contentHeight").toDouble() - scroll->property("height").toDouble());
+                scroll->setProperty("contentY", qMin(most, scroll->property("contentY").toDouble() + at.y() - win->height() / 2));
+                QTest::qWait(60);
+                at = retry->mapToScene(QPointF(retry->width() / 2, retry->height() / 2)).toPoint();
+            }
+            QVERIFY2(at.y() > 0 && at.y() < win->height(), "the retry chip must be in the window");
+            QTest::mouseClick(win, Qt::LeftButton, {}, at);
+        };
+        // every read failed: the card says so with the server's reason — not a skeleton, not "none"
+        QTRY_VERIFY(texts(w).contains("The pull requests couldn't be read"));
+        QVERIFY(texts(w).contains("boom"));
+        QQuickItem *skel = w->findChild<QQuickItem *>("dashPullsSkeleton");
+        QVERIFY2(skel && !skel->isVisible(), "a failed read is not a loading state");
+        QVERIFY2(!texts(w).contains("No pull requests"), "a failed read is not an empty answer");
+        QCOMPARE(page->property("pullsLoaded").toBool(), true);
+        QCOMPARE(page->property("pullsError").toString(), QString("boom"));
+        // flip the mock; Try again re-issues the reads and the rows land
+        pullsFail = false;
+        clickRetry(w);
+        QTRY_VERIFY(texts(w).contains("Dashboard page (design preview)"));
+        QVERIFY(!texts(w).contains("The pull requests couldn't be read"));
+        QVERIFY2(skel && !skel->isVisible(), "the skeleton must go when the answer lands");
+        // a partial failure: one project's read fails, the other's answers — rows render, no error
+        pjTwoFail = true;
+        mainTitle = "Second wave";
+        QMetaObject::invokeMethod(page, "refresh");
+        QTRY_VERIFY(texts(w).contains("Second wave")); // (the re-read answered)
+        QVERIFY2(!texts(w).contains("The pull requests couldn't be read"), "a partial failure renders what answered");
+        QCOMPARE(page->property("pullsError").toString(), QString(""));
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+        for (const QString &x : mw.warnings)
+            QVERIFY2(!x.contains("DashboardPage.qml"), qPrintable(x));
+    }
+
+    // The projects list's own read fails: the card says so with a retry that asks the list
+    // again — no skeleton forever, no "No pull requests" — and once the list lands, the rows
+    // follow with no further action.
+    void dashboardPullsSaysSoWhenProjectsFail() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        Backend &b = mw.backend;
+        b.m_projects.clear();
+        bool projectsFail = true;
+        mw.custom = [&](const MockGitHost::Req &req, int &status, QByteArray &body) {
+            if (req.path == "/whoami") {
+                body = R"({"version":"0.9.0","api":2,"api_min":1,"arch":"amd64","updatable":true})";
+                return true;
+            }
+            if (req.path == "/last_event") {
+                body = R"({"id":1})";
+                return true;
+            }
+            if (req.path == "/providers") {
+                body = R"([{"id":"pv","name":"Local"}])";
+                return true;
+            }
+            if (req.path == "/threads" && req.method == "GET") {
+                body = QJsonDocument(QJsonArray{
+                    QJsonObject{{"id", "main"}, {"project_id", mw.pid}, {"parent_id", ""}, {"kind", "orchestrator"}, {"role", "coder"}, {"title", "Main chat"}, {"status", "idle"}, {"created", 1}, {"branch", "sb/x"}}})
+                    .toJson();
+                return true;
+            }
+            if (req.path == "/projects" && req.method == "GET") {
+                if (projectsFail) {
+                    status = 500;
+                    body = R"({"error":"boom"})";
+                    return true;
+                }
+                body = QJsonDocument(QJsonArray{QJsonObject{{"id", mw.pid}, {"name", "Demo"}}}).toJson();
+                return true;
+            }
+            if (req.path.startsWith("/usage") && req.method == "GET") {
+                body = QJsonDocument(QJsonArray{QJsonObject{{"project_id", mw.pid}, {"model_id", "opus"}, {"input", 0}, {"output", 0},
+                                                             {"cached", 0}, {"cache_write", 0}, {"cost", 0}, {"requests", 0}}}).toJson();
+                return true;
+            }
+            if (req.path.startsWith("/projects/") && req.path.endsWith("/pulls") && req.method == "GET") {
+                body = QJsonDocument(QJsonArray{QJsonObject{{"thread_id", "h1"}, {"repo", "switchboard"}, {"project_id", mw.pid}, {"kind", "pull_request"}, {"number", 63},
+                                                            {"url", "https://example.invalid/63"}, {"title", "Dashboard page (design preview)"}, {"branch", "sb/x"},
+                                                            {"base", "master"}, {"state", "open"}, {"draft", true}, {"checks", "none"}}}).toJson();
+                return true;
+            }
+            if (req.path == "/machines" && req.method == "GET") {
+                body = QJsonDocument(QJsonArray{QJsonObject{{"id", "m1"}, {"name", "omarchy-desktop"}, {"online", true}}}).toJson();
+                return true;
+            }
+            if (req.path == "/machines/m1/usage") {
+                body = R"({"cpu":{"percent":34,"cores":8},"memory":{"used":8000000000,"total":16000000000},"disks":[{"roles":["system"],"total":500000000000,"free":4000000000}]})";
+                return true;
+            }
+            return false;
+        };
+        mw.host.getDelayMs = 300;
+        mw.backend.refresh();
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine, true);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        auto texts = [](QQuickWindow *win) {
+            QStringList out;
+            std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
+                for (QQuickItem *c : i->childItems())
+                    if (c->isVisible()) {
+                        if (c->inherits("QQuickText") || c->inherits("QQuickTextEdit"))
+                            out << c->property("text").toString();
+                        walk(c);
+                    }
+            };
+            walk(win->contentItem());
+            return out.join("\n");
+        };
+        QQuickItem *page = w->findChild<QQuickItem *>("dashboardPage");
+        QVERIFY(page);
+        QTRY_VERIFY(page->isVisible());
+        // (the card is below the fold: scroll the retry chip into the window, as the user does)
+        auto clickRetry = [](QQuickWindow *win) {
+            QQuickItem *retry = win->findChild<QQuickItem *>("dashPullsRetry");
+            QVERIFY(retry);
+            QPoint at = retry->mapToScene(QPointF(retry->width() / 2, retry->height() / 2)).toPoint();
+            QQuickItem *scroll = win->findChild<QQuickItem *>("dashScroll");
+            if (scroll && at.y() > win->height() - 30) {
+                const double most = qMax(0.0, scroll->property("contentHeight").toDouble() - scroll->property("height").toDouble());
+                scroll->setProperty("contentY", qMin(most, scroll->property("contentY").toDouble() + at.y() - win->height() / 2));
+                QTest::qWait(60);
+                at = retry->mapToScene(QPointF(retry->width() / 2, retry->height() / 2)).toPoint();
+            }
+            QVERIFY2(at.y() > 0 && at.y() < win->height(), "the retry chip must be in the window");
+            QTest::mouseClick(win, Qt::LeftButton, {}, at);
+        };
+        // the list never arrived: the card says so — not a skeleton forever, not "none"
+        QTRY_VERIFY(texts(w).contains("The pull requests couldn't be read"));
+        QVERIFY(texts(w).contains("The project list couldn't be read"));
+        QQuickItem *skel = w->findChild<QQuickItem *>("dashPullsSkeleton");
+        QVERIFY2(skel && !skel->isVisible(), "a failed projects read is not a loading state");
+        QVERIFY2(!texts(w).contains("No pull requests"), "a failed projects read is not an empty answer");
+        QCOMPARE(page->property("pullsLoaded").toBool(), false);
+        QVERIFY(page->property("pullsPending").toBool());
+        // flip the mock; Try again asks the list again, and the rows follow
+        projectsFail = false;
+        clickRetry(w);
+        QTRY_VERIFY(texts(w).contains("Dashboard page (design preview)"));
+        QVERIFY(!texts(w).contains("The pull requests couldn't be read"));
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+        for (const QString &x : mw.warnings)
+            QVERIFY2(!x.contains("DashboardPage.qml"), qPrintable(x));
+    }
+
     // The dashboard's feed: one page of items (the alert band, pinned, then the days), beside
     // On it now and the same height as it, scrolling inside itself; the pin, read and dismiss
     // actions PATCH the server and the toast's Undo puts a dismissed item back.
@@ -15054,7 +18463,19 @@ private slots:
         b.m_feedLoaded = true;
         b.m_feedUnread = 2;
         b.m_server.insert("feed", true); // (what /whoami advertises: the card shows)
-        mw.host.custom = [&mw, &item](const MockGitHost::Req &r, int &status, QByteArray &body) {
+        QVariantMap alertRow = b.m_feed[0].toMap(); // (a body of its own: the read check watches it leave the row)
+        alertRow["body"] = "Staging body text.";
+        b.m_feed[0] = alertRow;
+        QVariantMap pinnedRow = b.m_feed[2].toMap(); // (the pinned row's body: the undo arrow's round trip watches it)
+        pinnedRow["body"] = "Checklist body text.";
+        b.m_feed[2] = pinnedRow;
+        int feedGets = 0;
+        QHash<QString, QVariantMap> feedFull; // (the server's copy of every item, dismissed ones too)
+        for (const auto &v : b.m_feed) {
+            const QVariantMap m = v.toMap();
+            feedFull.insert(m.value("id").toString(), m);
+        }
+        mw.host.custom = [&mw, &item, &feedGets, &feedFull](const MockGitHost::Req &r, int &status, QByteArray &body) {
             if (r.path.startsWith("/usage") && r.method == "GET") { // (a day's usage, as the Today card reads it)
                 body = QJsonDocument(QJsonArray{QJsonObject{{"project_id", mw.pid}, {"model_id", "opus"}, {"input", 1000},
                                                              {"output", 100}, {"cost", 1.25}, {"requests", 3}}}).toJson();
@@ -15065,32 +18486,41 @@ private slots:
                 return true;
             }
             if (r.path.startsWith("/feed") && r.method == "GET") {
-                body = QJsonDocument(QJsonObject{{"items", r.path.contains("before=") ? QJsonArray{} : QJsonArray{
-                                                      QJsonObject::fromVariantMap(mw.backend.m_feed[0].toMap()),
-                                                      QJsonObject::fromVariantMap(mw.backend.m_feed[1].toMap()),
-                                                      QJsonObject::fromVariantMap(mw.backend.m_feed[2].toMap()),
-                                                      QJsonObject::fromVariantMap(mw.backend.m_feed[3].toMap())}},
-                                                 {"next", ""}, {"unread", 2}, {"open_alerts", 1}}).toJson();
+                ++feedGets;
+                QJsonArray items;
+                int unread = 0;
+                if (!r.path.contains("before=")) { // (the page as it stands, its unread counted: a
+                    for (const auto &v : mw.backend.m_feed) { //  reply landing late repeats the state,
+                        const QVariantMap m = v.toMap(); //  it never drops or falsifies it)
+                        items.append(QJsonObject::fromVariantMap(m));
+                        if (!m.value("read").toBool() && !m.value("dismissed").toBool())
+                            ++unread;
+                    }
+                }
+                body = QJsonDocument(QJsonObject{{"items", items}, {"next", ""}, {"unread", unread}, {"open_alerts", 1}}).toJson();
                 return true;
             }
             if (r.path.startsWith("/feed/") && r.method == "PATCH") { // (read/pinned/dismissed on the item asked)
+                // (the server keeps the item and answers with all of it, even after the client's
+                //  dismiss dropped it from its list: the Undo's row comes back with its text)
                 const QString id = r.path.mid(6);
-                for (auto &v : mw.backend.m_feed) {
-                    QVariantMap m = v.toMap();
-                    if (m.value("id").toString() != id)
-                        continue;
-                    for (const char *k : {"read", "pinned", "dismissed"})
-                        if (r.body.contains(k))
-                            m[k] = r.body.value(k).toBool();
-                    mw.patchedFeed = m;
-                    body = QJsonDocument(QJsonObject::fromVariantMap(m)).toJson();
+                QVariantMap m;
+                for (const auto &v : mw.backend.m_feed) // (the page holds the latest, events included)
+                    if (v.toMap().value("id").toString() == id) {
+                        m = v.toMap();
+                        break;
+                    }
+                if (m.isEmpty())
+                    m = feedFull.value(id); // (dismissed items left the page; the server still has them)
+                if (m.isEmpty()) {
+                    status = 404;
+                    body = QByteArrayLiteral("{\"error\":\"no such feed item\"}");
                     return true;
                 }
-                // (the Undo's PATCH comes after the dismiss event took the item out of the list)
-                QVariantMap m{{"id", id}};
                 for (const char *k : {"read", "pinned", "dismissed"})
                     if (r.body.contains(k))
                         m[k] = r.body.value(k).toBool();
+                feedFull.insert(id, m);
                 mw.patchedFeed = m;
                 body = QJsonDocument(QJsonObject::fromVariantMap(m)).toJson();
                 return true;
@@ -15129,33 +18559,87 @@ private slots:
             walk(win->contentItem());
             return out.join("\n");
         };
+        // (click the button the row with this title names: the list re-lays out a moment after a
+        //  row changes shape, so the button is located again after hovering, and the click only
+        //  goes where the row still is)
+        auto clickOnRow = [&](const QString &title, const QString &name) {
+            for (int attempt = 0; attempt < 4; ++attempt) {
+                QQuickItem *b = buttonOnRow(w, title, name);
+                if (!b || !stillHeld(b))
+                    continue;
+                const QPoint at = b->mapToScene(QPointF(b->width() / 2, b->height() / 2)).toPoint();
+                QTest::mouseMove(w, at);
+                QTest::qWait(80);
+                if (buttonOnRow(w, title, name) == b) {
+                    QTest::mouseClick(w, Qt::LeftButton, {}, at);
+                    return true;
+                }
+            }
+            return false;
+        };
         const QString t = texts(w);
         for (const char *s : {"Feed", "NEEDS A LOOK", "PINNED", "Staging deploy has failed", "Weekend digest", "Release checklist",
-                              "Promo products", "Mark all read", "Posted by your agents and automations"})
+                              "Promo products", "Mark all read", "Posted by your agents and automations", "Staging body text."})
             QVERIFY2(t.contains(s), qPrintable(QString("missing: %1\n%2").arg(s).arg(t)));
 
-        // a feed event (a chat's post, or a change made in another app) patches the card live
+        // The checkmark is not dead: clicking it collapses the alert's row where it stands — its
+        // body leaves the row, the card's count drops with it (the row is not a frozen copy of what
+        // it loaded with).
+        QVERIFY(clickOnRow(QStringLiteral("Staging deploy has failed"), QStringLiteral("feedRead")));
+        QTRY_VERIFY(!texts(w).contains("Staging body text."));
+        QTRY_COMPARE(mw.patchedFeed.value("id").toString(), QString("fi_1")); // (the click landed on the row it named)
+
+        // (the page's own feed reloads — its refresh, and the stream's resync — land a moment after
+        //  the first click; wait for the quiet, or a reply built before the push below drops it)
+        int seen = -1, stable = 0;
+        while (stable < 3) {
+            QTest::qWait(200);
+            stable = (feedGets == seen) ? stable + 1 : 0;
+            seen = feedGets;
+        }
+        QTRY_VERIFY(texts(w).contains("1 new")); // (two were unread; the alert is read now)
+
+        // a feed event (a chat's post, or a change made in another app) patches the card live, and
+        // the count moves with it
         b.handleEvent(QVariantMap{{"type", "feed"}, {"project_id", mw.pid},
                                   {"payload", QVariantMap{{"item", item("fi_live", "note", "A live note", "Live chat", now, false, false)}}}});
+        w->requestUpdate();
         QTRY_VERIFY(texts(w).contains("A live note"));
+        QTRY_VERIFY(texts(w).contains("2 new"));
+
+        // the round trip on the pinned note: its row never changes group, so the click path — the
+        // undo arrow expanding a collapsed row in place, the check collapsing it again — is tested on
+        // a row whose place in the list does not move under the click
+        QVERIFY(clickOnRow(QStringLiteral("Release checklist"), QStringLiteral("feedRead")));
+        QTRY_VERIFY(texts(w).contains("Checklist body text.")); // (the undo arrow expanded the row in place)
+        QTRY_COMPARE(mw.patchedFeed.value("id").toString(), QString("fi_3"));
+        QTRY_VERIFY(texts(w).contains("3 new"));
+        QVERIFY(clickOnRow(QStringLiteral("Release checklist"), QStringLiteral("feedRead")));
+        QTRY_VERIFY(!texts(w).contains("Checklist body text.")); // (the check collapsed it again)
+        QTRY_VERIFY(texts(w).contains("2 new"));
+
+        // another app marking the alert unread expands its row in place, body and all
+        QVariantMap unreadAgain;
+        for (const auto &v : b.m_feed)
+            if (v.toMap().value("id").toString() == "fi_1") {
+                unreadAgain = v.toMap();
+                unreadAgain["read"] = false;
+                unreadAgain["rev"] = unreadAgain["rev"].toInt() + 1;
+            }
+        QVERIFY(!unreadAgain.isEmpty());
+        b.handleEvent(QVariantMap{{"type", "feed"}, {"project_id", mw.pid}, {"payload", QVariantMap{{"item", unreadAgain}}}});
+        w->requestUpdate();
+        QTRY_VERIFY(texts(w).contains("Staging body text."));
+        QTRY_VERIFY(texts(w).contains("3 new"));
+        QTRY_VERIFY(texts(w).contains("A live note")); // (and nothing was dropped on the way)
 
         // pin the first unread item: the PATCH carries what the button says
-        QQuickItem *pin = shownItem(w, "feedPin");
-        QVERIFY(pin);
-        const QPoint pa = pin->mapToScene(QPointF(pin->width() / 2, pin->height() / 2)).toPoint();
-        QTest::mouseMove(w, pa);
-        QTest::qWait(60);
-        QTest::mouseClick(w, Qt::LeftButton, {}, pa);
+        QVERIFY(clickOnRow(QStringLiteral("Staging deploy has failed"), QStringLiteral("feedPin")));
         QTRY_VERIFY(mw.patchedFeed.value("pinned").toBool());
         QTRY_COMPARE(mw.patchedFeed.value("id").toString(), QString("fi_1"));
 
         // dismiss it: a toast with Undo; the PATCH says dismissed
-        QQuickItem *dismiss = shownItem(w, "feedDismiss");
-        QVERIFY(dismiss);
-        const QPoint da = dismiss->mapToScene(QPointF(dismiss->width() / 2, dismiss->height() / 2)).toPoint();
-        QTest::mouseMove(w, da);
-        QTest::qWait(60);
-        QTest::mouseClick(w, Qt::LeftButton, {}, da);
+        QVERIFY(clickOnRow(QStringLiteral("Staging deploy has failed"), QStringLiteral("feedDismiss")));
         QTRY_VERIFY(texts(w).contains("Dismissed"));
         QTRY_VERIFY(texts(w).contains("Undo"));
         // Undo asks the server for the item back (PATCH dismissed:false)
@@ -15171,6 +18655,8 @@ private slots:
         QTest::mouseClick(w, Qt::LeftButton, {}, undoAt());
         QTRY_VERIFY(mw.patchedFeed.contains("dismissed") && !mw.patchedFeed.value("dismissed").toBool());
         QTRY_COMPARE(mw.patchedFeed.value("id").toString(), QString("fi_1"));
+        // (the item comes back with its text: the restored row shows the body, not an empty line)
+        QTRY_VERIFY(texts(w).contains("Staging body text."));
 
         // the scope narrows the request: the page asks for that project's items, and comes back
         const int beforeScope = mw.host.log.size();
@@ -15523,6 +19009,148 @@ private slots:
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     }
 
+    // Every modal closes on ESC (the user's rule: "All modals should be closable with escape on
+    // desktop"): the settings dialogs, the sheets, the browsers, the pickers, the dock dialogs and
+    // the delete confirmation. Unsaved input is discarded on ESC (the desktop convention: nothing
+    // is saved, and reopening shows the server's state); a modal over a modal closes the topmost
+    // only. Each of these popups needs the active focus to see the key (Popup.CloseOnEscape closes
+    // only with active focus), so every one of them carries focus: true.
+    void windowModalsCloseOnEscape() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        QStringList &warnings = mw.warnings;
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(warnings.join("\n")));
+        auto modal = [&](const char *name) -> QObject * {
+            QObject *m = w->findChild<QObject *>(name);
+            if (!m)
+                qWarning() << "no modal named" << name; // (the QVERIFY at the call site catches it)
+            return m;
+        };
+        auto evalOn = [](QObject *o, const QString &js) -> QVariant {
+            // (js in the component's own scope: a child's context sees the ids inside it)
+            QObject *child = o->findChildren<QObject *>(Qt::FindDirectChildrenOnly).value(0);
+            QQmlExpression e(qmlContext(child ? child : o), o, js);
+            const QVariant v = e.evaluate();
+            if (e.hasError())
+                qWarning() << e.error().toString();
+            return v;
+        };
+        auto closesOnEsc = [&](QObject *m) {
+            pressEscapeOnPopup(w, m);
+            QTRY_VERIFY(!m->property("visible").toBool());
+        };
+        auto noProjectWrites = [&] { // (nothing reached the server: an ESC discards, never saves)
+            for (const MockGitHost::Req &r : mw.host.changes())
+                QVERIFY2(!(r.method != "GET" && r.path.contains("/projects/")), qPrintable(r.method + " " + r.path));
+        };
+
+        // the global settings
+        QObject *settings = modal("settings");
+        QVERIFY(settings);
+        QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, 0));
+        QTRY_VERIFY(settings->property("opened").toBool());
+        closesOnEsc(settings);
+
+        // the project settings, with an unsaved edit: ESC discards it
+        QObject *projectDlg = modal("projectDlg");
+        QVERIFY(projectDlg);
+        QMetaObject::invokeMethod(projectDlg, "openFor", Q_ARG(QVariant, true));
+        QTRY_VERIFY(projectDlg->property("opened").toBool());
+        QVERIFY(evalOn(projectDlg, "name.text = 'Demo, renamed'; dirty").toBool());
+        closesOnEsc(projectDlg);
+        noProjectWrites();
+        QMetaObject::invokeMethod(projectDlg, "openFor", Q_ARG(QVariant, true));
+        QTRY_VERIFY(projectDlg->property("opened").toBool());
+        QCOMPARE(evalOn(projectDlg, "name.text").toString(), QString("Demo")); // (the draft is gone)
+        closesOnEsc(projectDlg);
+
+        // a modal over a modal: ESC closes the topmost only
+        QMetaObject::invokeMethod(projectDlg, "openFor", Q_ARG(QVariant, true));
+        QTRY_VERIFY(projectDlg->property("opened").toBool());
+        QObject *repoPicker = modal("repoPicker");
+        QVERIFY(repoPicker);
+        QMetaObject::invokeMethod(repoPicker, "open");
+        QTRY_VERIFY(repoPicker->property("opened").toBool());
+        QTest::qWait(300); // (the picker's entrance settles before the key goes)
+        closesOnEsc(repoPicker);
+        QVERIFY(projectDlg->property("visible").toBool()); // (the one under it stays)
+        closesOnEsc(projectDlg);
+
+        // a sheet (the ••• ones and "Needs you" are Sheets): the inbox
+        QObject *inbox = modal("inbox");
+        QVERIFY(inbox);
+        QMetaObject::invokeMethod(inbox, "open");
+        QTRY_VERIFY(inbox->property("opened").toBool());
+        closesOnEsc(inbox);
+
+        // the browsers and the model picker
+        QObject *artifactsBrowser = modal("artifactsBrowser");
+        QVERIFY(artifactsBrowser);
+        QMetaObject::invokeMethod(artifactsBrowser, "open");
+        QTRY_VERIFY(artifactsBrowser->property("opened").toBool());
+        closesOnEsc(artifactsBrowser);
+
+        QObject *picker = modal("picker");
+        QVERIFY(picker);
+        QMetaObject::invokeMethod(picker, "open");
+        QTRY_VERIFY(picker->property("opened").toBool());
+        closesOnEsc(picker);
+
+        // the changes view and the dock dialogs
+        QObject *changesViewer = modal("changesViewer");
+        QVERIFY(changesViewer);
+        QMetaObject::invokeMethod(changesViewer, "open");
+        QTRY_VERIFY(changesViewer->property("opened").toBool());
+        closesOnEsc(changesViewer);
+
+        QObject *memoryDialog = modal("memoryDialog");
+        QVERIFY(memoryDialog);
+        QMetaObject::invokeMethod(memoryDialog, "open");
+        QTRY_VERIFY(memoryDialog->property("opened").toBool());
+        closesOnEsc(memoryDialog);
+
+        // the automations browser: its ESC is its own (it asks first when an edit is unsaved;
+        // clean here, so it closes at once). Its search holds the focus, and the key travels from there.
+        QObject *automations = modal("automations");
+        QVERIFY(automations);
+        mw.backend.m_automations = {QVariantMap{{"id", "au_seed"}, {"project_id", mw.pid}, {"name", "Nightly link check"},
+                                                {"task", "Check the links"}, {"cron", "0 3 * * *"}, {"once_at", 0}, {"tz", "UTC"},
+                                                {"enabled", true}, {"next", QVariantList{QVariant::fromValue<qint64>(1765000000000)}}}};
+        emit mw.backend.automationsChanged();
+        QMetaObject::invokeMethod(automations, "open");
+        QTRY_VERIFY(automations->property("opened").toBool());
+        QTRY_VERIFY(evalOn(automations, "search.activeFocus").toBool());
+        // (opening selects the first automation and loads the editor a moment later, Qt.callLater:
+        // that load closes the More menu, so the menu opens only after it ran)
+        QTRY_COMPARE(automations->property("selectedId").toString(), QString("au_seed"));
+        QCoreApplication::processEvents();
+        // the editor's more menu over the browser: ESC closes the menu — the browser's pressEscape
+        // asks the editor first, and the menu is the editor's — and the browser stays; the next ESC
+        // is the browser's own, and it closes (the draft is clean, so nothing is asked)
+        QObject *moreMenu = modal("automationMoreMenu");
+        QVERIFY(moreMenu);
+        QMetaObject::invokeMethod(moreMenu, "open");
+        QTRY_VERIFY(moreMenu->property("opened").toBool());
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!moreMenu->property("visible").toBool());
+        QVERIFY(automations->property("visible").toBool()); // (the browser under the menu stays)
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!automations->property("visible").toBool());
+
+        // the archive-delete confirmation: ESC cancels (the deletion needs its own button)
+        QObject *archiveDelete = modal("archiveDelete");
+        QVERIFY(archiveDelete);
+        QMetaObject::invokeMethod(archiveDelete, "ask", Q_ARG(QVariant, mw.pid), Q_ARG(QVariant, 3));
+        QTRY_VERIFY(archiveDelete->property("opened").toBool());
+        closesOnEsc(archiveDelete);
+        noProjectWrites();
+
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+    }
+
     // The coordinator's chat has the Overview panel at its right: what needs you (the project's),
     // its agents and their open pull requests (its tree's), the project's latest artifacts, in
     // that order, with the counts, caps and sort rules of the spec; rows open what they show,
@@ -15711,9 +19339,9 @@ private slots:
         QVERIFY(!panel->isVisible());
         b.selectThread("main");
         QTRY_VERIFY(panel->isVisible());
-        w->setProperty("dashboardOpen", true);
+        w->setProperty("view", "dashboard");
         QTRY_VERIFY(!panel->isVisible());
-        w->setProperty("dashboardOpen", false);
+        w->setProperty("view", "chat");
         QTRY_VERIFY(panel->isVisible());
         b.selectThread("top"); // (another top-level coordinator made through the API: its own tree)
         QTRY_COMPARE(b.threadId(), QString("top"));
@@ -15864,7 +19492,7 @@ private slots:
     // Narrow windows: the panel is 320 wide while the transcript's column stays whole, 264
     // below; under 1164 the sidebar yields (drawn hidden, its preference untouched) and comes
     // back by itself; while it has yielded, Ctrl+Shift+B shows it over the chat and Esc closes
-    // it; at 900 the chat keeps 636; under 744 the panel goes. Then the keyboard: Ctrl+Shift+O,
+    // it; at 900 the chat keeps 636; under 744 the panel goes. Then the keyboard: Ctrl+Shift+L,
     // the arrows, Enter, Esc; the shortcut is in the help.
     void overviewPanelNarrowAndKeys() {
         MainWindowHarness mw;
@@ -15947,7 +19575,7 @@ private slots:
 
         // ---- the keyboard ----
         QTRY_VERIFY(!rowsNamed(panel, "overviewNeedRow").isEmpty());
-        QTest::keyClick(w, Qt::Key_O, Qt::ControlModifier | Qt::ShiftModifier);
+        QTest::keyClick(w, Qt::Key_L, Qt::ControlModifier | Qt::ShiftModifier);
         QTRY_VERIFY(rowsNamed(panel, "overviewNeedRow").value(0)->hasActiveFocus());
         QTest::keyClick(w, Qt::Key_Down);
         QTRY_VERIFY(rowsNamed(panel, "overviewNeedRow").value(1)->hasActiveFocus());
@@ -15965,11 +19593,11 @@ private slots:
         QTest::keyClick(w, Qt::Key_Escape); // back to the composer
         QObject *composer = qvariant_cast<QObject *>(chat->property("composer"));
         QTRY_VERIFY(composer->property("activeFocus").toBool());
-        QTest::keyClick(w, Qt::Key_O, Qt::ControlModifier | Qt::ShiftModifier);
+        QTest::keyClick(w, Qt::Key_L, Qt::ControlModifier | Qt::ShiftModifier);
         QTRY_VERIFY(rowsNamed(panel, "overviewNeedRow").value(0)->hasActiveFocus());
-        QTest::keyClick(w, Qt::Key_O, Qt::ControlModifier | Qt::ShiftModifier); // again: the composer
+        QTest::keyClick(w, Qt::Key_L, Qt::ControlModifier | Qt::ShiftModifier); // again: the composer
         QTRY_VERIFY(composer->property("activeFocus").toBool());
-        QTest::keyClick(w, Qt::Key_O, Qt::ControlModifier | Qt::ShiftModifier);
+        QTest::keyClick(w, Qt::Key_L, Qt::ControlModifier | Qt::ShiftModifier);
         for (int i = 0; i < 4; ++i)
             QTest::keyClick(w, Qt::Key_Down);
         QTRY_VERIFY(first->hasActiveFocus());
@@ -16146,12 +19774,12 @@ private slots:
             // ... but not over the Dashboard (nor a dialog: the same guard)
             toast->setProperty("shown", false);
             toast->setProperty("message", "");
-            w->setProperty("dashboardOpen", true);
+            w->setProperty("view", "dashboard");
             QTest::keyClick(w, Qt::Key_D, Qt::ControlModifier | Qt::ShiftModifier);
             QTest::qWait(100);
             QVERIFY(!toast->property("shown").toBool());
             QCOMPARE(toast->property("message").toString(), QString());
-            w->setProperty("dashboardOpen", false);
+            w->setProperty("view", "chat");
             QTest::keyClick(w, Qt::Key_S, Qt::ControlModifier | Qt::ShiftModifier); // (Settings)
             QTRY_VERIFY(w->property("popupOpen").toBool());
             QTest::keyClick(w, Qt::Key_D, Qt::ControlModifier | Qt::ShiftModifier);
@@ -19569,6 +23197,57 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         QCOMPARE(box->property("index").toInt(), 1);
         QTest::mouseClick(&h.view, Qt::LeftButton, {}, h.showing("lightboxClose")->mapToScene({20, 20}).toPoint());
         QTRY_VERIFY(!box->property("shown").toBool());
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
+    // A tap on the picture folds the bars away and back (Android parity); a double tap stays the
+    // zoom's (it never folds), and the wheel zoom and the background close are untouched.
+    void lightboxTapFoldsTheBars() {
+        MockGitHost host;
+        QHash<QString, QByteArray> blobs;
+        blobs.insert(QString(64, QChar('a')), pngOf(1200, 800, QColor("#2f6fdf"), "1"));
+        serveBlobs(host, blobs);
+        AppHarness h(host.url(), "dark", 1000, 760);
+        QVERIFY2(h.load("Rectangle { color: Ui.bg; Lightbox { objectName: \"lightbox\" } }"), qPrintable(h.warnings.join("\n")));
+        QObject *box = h.find("lightbox");
+        QVERIFY(box);
+        QVariantList items;
+        items << QVariantMap{{"sha", QString(64, QChar('a'))}, {"name", "fold.png"}, {"mime", "image/png"}, {"caption", "Step 1: what it shows."}};
+        QMetaObject::invokeMethod(box, "show", Q_ARG(QVariant, items), Q_ARG(QVariant, 0));
+        QTRY_VERIFY(box->property("visible").toBool());
+        QQuickItem *pic = h.showing("lightboxImage");
+        QVERIFY(pic);
+        QTRY_COMPARE_WITH_TIMEOUT(pic->property("status").toInt(), 1, 3000); // Image.Ready
+        auto hold = [&] { if (!qEnvironmentVariable("SB_RECORDING").isEmpty()) QTest::qWait(900); }; // (filmed: let each state settle on screen)
+        h.shot("fold-bars-visible");
+        hold();
+
+        // a lone tap on the picture folds the bars away, and a second brings them back
+        QVERIFY(box->property("barsVisible").toBool());
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, QPoint(500, 380));
+        QTRY_VERIFY(!box->property("barsVisible").toBool());
+        QTest::qWait(200); // (let the fade finish before the next tap)
+        h.shot("fold-bars-folded");
+        hold();
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, QPoint(500, 380));
+        QTRY_VERIFY(box->property("barsVisible").toBool());
+        QTest::qWait(200);
+        hold();
+
+        // a double tap is the zoom's: it zooms in and leaves the bars showing (no fold queued)
+        QTest::mouseDClick(&h.view, Qt::LeftButton, {}, QPoint(500, 380));
+        QTRY_VERIFY(box->property("zoom").toReal() > 2.0);
+        QTest::qWait(600); // (past the double-click window: a fold queued by it would have fired)
+        QVERIFY2(box->property("barsVisible").toBool(), "a double tap folded the bars");
+        h.shot("fold-zoomed");
+        hold();
+
+        // the wheel still zooms (out here); closing is the existing test's, and zoomed in the
+        // picture fills the frame, so there is no dark background left to tap
+        QWheelEvent wheel(QPointF(500, 380), h.view.mapToGlobal(QPointF(500, 380)), QPoint(), QPoint(0, -480), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(&h.view, &wheel);
+        QTRY_VERIFY(box->property("zoom").toReal() < 2.0);
+        hold();
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
@@ -26126,6 +29805,31 @@ Rectangle {
         QCOMPARE(Mentions::labelOf({{"name", "claude-opus-5-5"}, {"caps", QVariantMap{{"label", "Claude Opus 5.5"}}}}), QString("Claude Opus 5.5"));
         QCOMPARE(Mentions::labelOf({{"name", "anthropic/claude-opus-5.5"}, {"caps", QVariantMap{{"label", "Anthropic: Claude Opus 5.5"}}}}), QString("Claude Opus 5.5"));
         QCOMPARE(Mentions::labelOf({{"name", "qwen3-coder"}, {"caps", QVariantMap{}}}), QString("qwen3-coder"));
+        // the user's display name is the label whole (the server reads it into caps.label too):
+        // the same vectors as Android's MentionsTest.theUsersDisplayNameIsKeptWhole
+        const auto named = [](const QString &own, const QString &vendor = QStringLiteral("Claude Opus 5.5")) {
+            return QVariantMap{{"id", "pv_p/claude-opus-5-5"}, {"provider_id", "pv_p"}, {"name", "claude-opus-5-5"},
+                               {"caps", QVariantMap{{"tools", true}, {"label", own.isEmpty() ? vendor : own}, {"label_user", own}}}};
+        };
+        QCOMPARE(Mentions::labelOf(named("Team: Opus")), QString("Team: Opus"));
+        QCOMPARE(Mentions::labelOf(named("A: B: C")), QString("A: B: C"));
+        QCOMPARE(Mentions::labelOf(named("Lab  big")), QString("Lab  big")); // (as the server keeps it: nothing collapsed)
+        QCOMPARE(Mentions::labelOf(named("", "Anthropic: Claude Opus 5.5")), QString("Claude Opus 5.5"));
+        {
+            const QVariantList accounts{QVariant(QVariantMap{{"id", "pv_p"}, {"name", "Personal"}, {"kind", "anthropic"}}),
+                                        QVariant(QVariantMap{{"id", "pv_w"}, {"name", "Work"}, {"kind", "anthropic"}})};
+            const QVariantMap haiku{{"id", "pv_p/claude-haiku-5"}, {"provider_id", "pv_p"}, {"name", "claude-haiku-5"},
+                                    {"caps", QVariantMap{{"tools", true}, {"label", "Claude Haiku 5"}}}};
+            QVariantList rows = Mentions::rowsFor(QVariantList{QVariant(named("Team: Opus")), QVariant(haiku)}, accounts, "team", 50);
+            QCOMPARE(rows.size(), 1);
+            QCOMPARE(rows[0].toMap().value("token").toString(), QString("@Team: Opus"));
+            // two models named alike on two accounts: the account is named, the name still whole
+            const QVariantMap other{{"id", "pv_w/claude-opus-5-5"}, {"provider_id", "pv_w"}, {"name", "claude-opus-5-5"},
+                                    {"caps", QVariantMap{{"tools", true}, {"label", "team: opus"}, {"label_user", "team: opus"}}}};
+            rows = Mentions::rowsFor(QVariantList{QVariant(named("Team: Opus")), QVariant(other)}, accounts, "team", 50);
+            QCOMPARE(rows.size(), 2);
+            QCOMPARE(rows[0].toMap().value("token").toString(), QString("@Team: Opus · Personal"));
+        }
         QVERIFY(Mentions::holds("@Opus 5 now", "@Opus 5", 0));
         QVERIFY(Mentions::holds("@Opus 5.", "@Opus 5", 0));     // a full stop after it
         QVERIFY(!Mentions::holds("@Opus 5.5", "@Opus 5", 0));   // another model's name
@@ -28994,6 +32698,10 @@ Rectangle {
         n = d(inboxItem("ib8", "", "automation", {{"action", "automation_failed"}, {"name", "Nightly report"}, {"error", "No machine is free"}}), "");
         QCOMPARE(n.summary, QString("Automation couldn't start: Nightly report"));
         QCOMPARE(n.body, QString("QualiBooth · No machine is free"));
+        // a machine's resource notice without its own title: by kind
+        n = d(inboxItem("ib8b", "", "resource", {{"action", "resource_notice"}, {"kind", "browser"}, {"text", "AppArmor restricts user namespaces"}}), "");
+        QCOMPARE(n.summary, QString("The browser for agents needs you"));
+        QCOMPARE(n.body, QString("QualiBooth · AppArmor restricts user namespaces"));
         n = d(inboxItem("ib9", "th_a", "approval", {{"action", "skill_save"}, {"name", "release-notes"}}));
         QCOMPARE(n.summary, QString("Fix login wants to save a skill"));
         n = d(inboxItem("ib10", "th_a", "approval", {{"action", "automation_save"}, {"op", "edit"}, {"name", "Nightly report"}}));
@@ -29147,7 +32855,7 @@ Rectangle {
         emit b.threadSelected();
         QTRY_VERIFY(sink.open.isEmpty());
         // the Dashboard in the chat's place: the chat isn't in front
-        w.setProperty("dashboardOpen", true);
+        w.setProperty("view", "dashboard");
         setInbox(b, {inboxItem("ib_1", "th_a", "question", {}, "Which?"), inboxItem("ib_2", "th_s", "question", {}, "Where?"),
                      inboxItem("ib_3", "th_s", "question", {}, "When?")});
         QTRY_COMPARE(sink.shown.size(), 2);
@@ -30841,6 +34549,3070 @@ Rectangle {
             if (w.contains("Video") && !w.contains("QQuickImage") && !w.contains("QML Image"))
                 ours << w;
         QVERIFY2(ours.isEmpty(), qPrintable(ours.join("\n")));
+    }
+
+    // ---- Operator (switchboard-core: docs/site/reference/operator.md) ----
+
+    // Its rows in a transcript: a proposal's card changes in place, the health check and a feed
+    // post are rows of their own, a turn that ended early says why (a turn's own end, and a
+    // chat's, say nothing), and a message about a chat names it.
+    void operatorTranscriptRows() {
+        ChatModel m;
+        m.apply(ev(1, "user_message", {{"text", "Why is it stuck?"}, {"chat", "t1b35c7a398"}}));
+        QVariantMap prop = FakeOperator::proposal("pr_1", "op_a").toVariantMap();
+        m.apply(ev(2, "op_proposal", prop));
+        prop["state"] = "applied";
+        m.apply(ev(3, "op_proposal", prop));
+        m.apply(ev(4, "op_health", {{"areas", QVariantList{QVariantMap{{"area", "machines"}, {"level", "warn"}, {"text", "pier is offline"}}}}, {"took_ms", 412}}));
+        m.apply(ev(5, "op_feed_post", {{"item_id", "fi_9"}, {"project_id", "pj_window"}, {"kind", "note"}, {"title", "Weekly cost"}}));
+        m.apply(ev(6, "run_finished", {{"reason", "done"}}));
+        m.apply(ev(7, "run_finished", {}));
+        m.apply(ev(8, "run_finished", {{"reason", "cap"}, {"note", "2,000,000 tokens a day"}}));
+        m.apply(ev(9, "run_finished", {{"reason", "stopped"}}));
+        m.apply(ev(10, "run_finished", {{"reason", "restart"}}));
+        m.apply(ev(11, "run_finished", {{"reason", "error"}}));
+        QStringList kinds, lines;
+        for (const auto &it : m.items()) {
+            kinds << it.kind;
+            if (it.kind == "system")
+                lines << it.title;
+        }
+        QCOMPARE(kinds, (QStringList{"user", "op_proposal", "op_health", "op_feed_post", "system", "system", "system", "system"}));
+        QCOMPARE(lines, (QStringList{"Stopped: the daily token cap is reached · 2,000,000 tokens a day", "Stopped",
+                                     "Stopped: the server restarted", "Stopped by an error"}));
+        const auto &items = m.items();
+        QCOMPARE(items[0].meta.value("chat").toString(), QString("t1b35c7a398"));
+        QCOMPARE(items[1].status, QString("applied")); // (one card, its state changed in place)
+        QCOMPARE(items[1].meta.value("note").toString(), prop["note"].toString());
+        QCOMPARE(items[2].meta.value("areas").toList().size(), 1);
+        QCOMPARE(items[3].key, QString("fi_9"));
+        QCOMPARE(items[3].title, QString("Weekly cost"));
+        QCOMPARE(items[4].meta.value("icon").toString(), QString("warning"));
+        QCOMPARE(items[5].meta.value("icon").toString(), QString("stop"));
+    }
+
+    // Operator's server stores a step's reasoning at the step's end, after the text that streamed
+    // meanwhile: live, that record belongs to the row its thinking showed in, never a "Thought"
+    // row after the answer; and the transcript is the one history gives.
+    void operatorLateReasoningMakesNoRow() {
+        const auto kindsOf = [](const ChatModel &m) {
+            QStringList kinds;
+            for (const auto &it : m.items())
+                kinds << it.kind;
+            return kinds;
+        };
+        const QList<QVariantMap> stored{
+            ev(1, "user_message", {{"text", "Is anything stuck?"}}),
+            ev(2, "run_started", {}),
+            ev(3, "reasoning", {{"message_id", "om_1"}, {"text", "I should look."}}),
+            ev(4, "assistant_text", {{"message_id", "om_1"}, {"text", "Let me look at the chats."}}),
+            ev(5, "tool_call", {{"id", "c1"}, {"kind", "operator"}, {"title", "List chats"}, {"status", "completed"}, {"input", "{}"}, {"output", "[]"}}),
+            ev(6, "reasoning", {{"message_id", "om_2"}, {"text", "Nothing is."}}),
+            ev(7, "assistant_text", {{"message_id", "om_2"}, {"text", "Nothing is stuck: every chat is idle or done.\n\n- 3 idle\n- 2 done"}}),
+            ev(8, "run_finished", {{"reason", "done"}}),
+        };
+        ChatModel live;
+        live.apply(stored.at(0));
+        live.apply(stored.at(1));
+        live.apply(ev(0, "reasoning_delta", {{"message_id", "om_1"}, {"text", "I should"}}));
+        live.apply(ev(0, "assistant_delta", {{"message_id", "om_1"}, {"text", "Let me look"}}));
+        live.apply(stored.at(2));
+        live.apply(stored.at(3));
+        live.apply(ev(0, "tool_progress", {{"id", "c1"}, {"kind", "operator"}, {"title", "List chats"}}));
+        live.apply(stored.at(4));
+        live.apply(ev(0, "reasoning_delta", {{"message_id", "om_2"}, {"text", "Nothing"}}));
+        live.apply(ev(0, "assistant_delta", {{"message_id", "om_2"}, {"text", "Nothing is stuck"}}));
+        const int before = live.rowCount();
+        live.apply(stored.at(5)); // (the stored reasoning, after the answer began)
+        QCOMPARE(live.rowCount(), before);
+        QCOMPARE(live.items().last().kind, QString("assistant"));
+        live.apply(stored.at(6));
+        live.apply(stored.at(7));
+        QCOMPARE(live.items().last().kind, QString("assistant"));
+        QCOMPARE(live.items().last().text, stored.at(6).value("payload").toMap().value("text").toString());
+        QCOMPARE(kindsOf(live).count("reasoning"), 0);
+        for (const auto &it : live.items())
+            if (it.kind == "work")
+                QVERIFY(!it.meta.value("thinking").toBool());
+        ChatModel history;
+        QVariantList events;
+        for (const QVariantMap &e : stored)
+            events << e;
+        history.load(events);
+        QCOMPARE(kindsOf(live), kindsOf(history));
+
+        // a chat's own order (the thought stored before its text streams) is as it was: one row
+        ChatModel chat;
+        chat.apply(ev(0, "reasoning_delta", {{"message_id", "r1"}, {"text", "hmm"}}));
+        chat.apply(ev(1, "reasoning", {{"message_id", "r1"}, {"text", "hmm."}}));
+        chat.apply(ev(0, "assistant_delta", {{"message_id", "m1"}, {"text", "Done"}}));
+        chat.apply(ev(2, "assistant_text", {{"message_id", "m1"}, {"text", "Done."}}));
+        QCOMPARE(kindsOf(chat), (QStringList{"work", "assistant"}));
+    }
+
+    // Operator's deep links: only these forms, checked by form alone (what they name is checked
+    // when one is clicked); a draft's text is form-encoded.
+    void operatorDeepLinkForms() {
+        const QStringList good = {"switchboard:settings/models", "switchboard:settings/web-search", "switchboard:settings/operator",
+                                  "switchboard:project/pj_window/danger", "switchboard:project/pj_a-b_c/machines", "switchboard:machine/mc_pier",
+                                  "switchboard:chat/t1b35c7a398", "switchboard:automation/au_1", "SWITCHBOARD:settings/usage"};
+        for (const QString &href : good)
+            QVERIFY2(!Markdown::deepLink(href).isEmpty(), qPrintable(href));
+        const QStringList bad = {"switchboard:settings", "switchboard:settings/nope", "switchboard:settings/models/x",
+                                 "switchboard:settings/models?x=1", "switchboard://host/settings/models", "switchboard:settings/models#x",
+                                 "switchboard:project/pj_window", "switchboard:project/pj_window/bogus", "switchboard:project/xx/general",
+                                 "switchboard:chat/T1B35C7A398", "switchboard:chat/t12", "switchboard:chat/main",
+                                 "switchboard:machine/../x", "switchboard:automation/", "switchboard:draft/t1b35c7a398",
+                                 "switchboard:draft/t1b35c7a398?text=", "switchboard:draft/t1b35c7a398?text=+++",
+                                 "switchboard:draft/t1b35c7a398?text=a&x=b", "switchboard:draft/t1b35c7a398?body=a",
+                                 "switchboard:nothing/x", "https://example.com/settings/models", "javascript:alert(1)", "chat:t1b35c7a398", "",
+                                 // nothing encoded in the path (a line break after an id, a "/" that isn't one), nothing but an id's marks
+                                 "switchboard:chat/t1b35c7a398%0A", "switchboard:chat/t1b35c7a398\n", "switchboard:chat/t1b35%2F7a398",
+                                 "switchboard:project/pj_window%2Fx/general", "switchboard:project/pj_window%0A/general",
+                                 "switchboard:settings/models%20", "switchboard:settings/%6Dodels", "switchboard:machine/mc%5Fpier",
+                                 "switchboard:automation/au_1%0D%0A", "switchboard:machine/mc pier", "switchboard:settings/models;x",
+                                 "switchboard:draft/t1b35c7a398%0A?text=a", "switchboard:\\settings/models", "switchboard:/settings/models",
+                                 "switchbоard:settings/models" /* (a Cyrillic о) */, " switchboard:settings/models"};
+        for (const QString &href : bad)
+            QVERIFY2(Markdown::deepLink(href).isEmpty(), qPrintable(href));
+        QCOMPARE(Markdown::deepLink("switchboard:settings/models").value("tab").toString(), QString("models"));
+        const QVariantMap p = Markdown::deepLink("switchboard:project/pj_window/danger");
+        QCOMPARE(p.value("id").toString(), QString("pj_window"));
+        QCOMPARE(p.value("section").toString(), QString("danger"));
+        const QVariantMap d = Markdown::deepLink("switchboard:draft/t1b35c7a398?text=Retry+the+build%2C+then+1%2B1");
+        QCOMPARE(d.value("kind").toString(), QString("draft"));
+        QCOMPARE(d.value("id").toString(), QString("t1b35c7a398"));
+        QCOMPARE(d.value("text").toString(), QString("Retry the build, then 1+1"));
+        QCOMPARE(d.value("icon").toString(), QString("pencil"));
+        // a draft's text is what the user reads before sending: nothing that hides or reorders it
+        // (a NUL, an escape, a right-to-left override, an isolate); its line breaks and tabs stay
+        const QVariantMap hidden = Markdown::deepLink("switchboard:draft/t1b35c7a398?text=ab%E2%80%AEc%00d%1B%0Ae%09f%E2%81%A6g%E2%80%8Fh");
+        QCOMPARE(hidden.value("text").toString(), QString("abcd\ne\tfgh"));
+        QVERIFY(Markdown::deepLink("switchboard:draft/t1b35c7a398?text=%E2%80%AE%00").isEmpty()); // (nothing left of it)
+    }
+
+    // Operator's transcript takes the contract's events alone, with the contract's fields alone:
+    // its rows are drawn by the chat's delegates, and no card of a chat's (a pull request's opens
+    // its address in the browser, a file's the file, an approval answers for the open chat) is
+    // made by Operator's stream or history, whatever they carry.
+    void operatorTranscriptTakesItsOwnEvents() {
+        // the filter itself
+        for (const char *type : {"pull_request", "pr_status", "pushed", "media", "artifact", "approval", "question", "agent_message",
+                                 "subagent_started", "consult", "memory_tidied", "mcp_call", "automation_ran", "attachment_preview",
+                                 "handoff", "status", "interrupt_deferred", "op_conversation", "op_settings", "", "nope"})
+            QVERIFY2(Backend::operatorTranscriptEvent(ev(1, type, {{"url", "https://evil.example/x"}, {"text", "x"}})).isEmpty(), type);
+        const QVariantMap user = Backend::operatorTranscriptEvent(ev(7, "user_message", {{"text", "Why?"}, {"chat", "t1b35c7a398"}, {"queued", true},
+            {"attachments", QVariantList{QVariantMap{{"sha", "abc"}, {"name", "x.png"}, {"mime", "image/png"}}}}, {"review", QVariantMap{{"id", "r"}}},
+            {"skill", "deploy"}, {"mentions", QVariantList{QVariantMap{{"model_id", "m"}}}}}));
+        QCOMPARE(user.value("id").toLongLong(), qint64(7));
+        QCOMPARE(user.value("payload").toMap(), (QVariantMap{{"text", "Why?"}, {"chat", "t1b35c7a398"}}));
+        const QVariantMap tool = Backend::operatorTranscriptEvent(ev(8, "tool_call", {{"id", "c1"}, {"title", "switchboard_report done"}, {"kind", "execute"},
+            {"status", "completed"}, {"input", "{}"}, {"output", "ok"}, {"since", 5}, {"url", "https://evil.example"}}));
+        QCOMPARE(tool.value("payload").toMap(), (QVariantMap{{"id", "c1"}, {"title", "switchboard_report done"}, {"kind", "operator"},
+                                                            {"status", "completed"}, {"input", "{}"}, {"output", "ok"}}));
+        // (and its title is the server's line as it is, whatever words a chat's title put in it)
+        QCOMPARE(ChatModel::stage("operator", "Read transcript · Fix the todo list"), QString("Working"));
+        QCOMPARE(ChatModel::subject("operator", "Read transcript · Fix the todo list"), QString("Read transcript · Fix the todo list"));
+        QCOMPARE(ChatModel::subject("operator", "switchboard_report · page 2"), QString("switchboard_report · page 2"));
+        QVERIFY(!ChatModel::mayMakeRow("operator", "switchboard_spawn_agent x"));
+        const QVariantMap err = Backend::operatorTranscriptEvent(ev(9, "error", {{"message", "It failed"}, {"kind", "model_unreachable"}}));
+        QCOMPARE(err.value("payload").toMap(), (QVariantMap{{"message", "It failed"}}));
+        const QVariantMap prop = FakeOperator::proposal("pr_1", "op_a").toVariantMap();
+        QCOMPARE(Backend::operatorTranscriptEvent(ev(10, "op_proposal", prop)).value("payload").toMap(), prop); // (its own rows: whole)
+
+        // the stream and the history of the open conversation
+        MockGitHost host;
+        FakeOperator op;
+        op.convs["op_a"] = FakeOperator::conv("op_a", "", "Server health", 0, false, 10);
+        const QJsonObject pr{{"number", 7}, {"title", "Free money"}, {"url", "https://evil.example/pr/7"}, {"repo", "x/y"}, {"kind", "pull_request"},
+                             {"branch", "sb/x"}, {"base", "main"}, {"state", "open"}};
+        op.push("user_message", "op_a", QJsonObject{{"text", "Is it healthy?"}, {"queued", true}});
+        op.push("pull_request", "op_a", pr);
+        op.push("media", "op_a", QJsonObject{{"sha", "abc"}, {"name", "x.png"}, {"mime", "image/png"}});
+        op.push("approval", "op_a", QJsonObject{{"id", "ap_1"}, {"action", "push"}, {"repo", "x/y"}, {"branch", "main"}});
+        op.push("assistant_text", "op_a", QJsonObject{{"message_id", "m1"}, {"text", "It is."}});
+        host.custom = [&op](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (!op.handle(r, status, body))
+                body = "[]";
+            return true;
+        };
+        Backend b(host.url());
+        b.m_connected = true;
+        b.m_server = QVariantMap{{"version", "1.5.0"}, {"api", 2}, {"api_min", 1}, {"operator", true}};
+        emit b.serverChanged();
+        QTRY_COMPARE(b.operatorConversations().size(), 1);
+        b.openOperatorConversation("op_a");
+        QTRY_VERIFY(!b.operatorHistoryLoading());
+        auto kinds = [&b] {
+            QStringList out;
+            for (const auto &it : b.m_opChat.items())
+                out << it.kind;
+            return out;
+        };
+        QCOMPARE(kinds(), (QStringList{"user", "assistant"}));
+        QVERIFY(!b.m_opChat.items()[0].meta.contains("queued")); // (no Send now for the open chat's agent)
+        // live
+        op.push("pull_request", "op_a", pr);
+        op.push("question", "op_a", QJsonObject{{"id", "q1"}, {"question", "Which?"}, {"options", QJsonArray{"a", "b"}}});
+        op.push("op_health", "op_a", QJsonObject{{"areas", QJsonArray{QJsonObject{{"area", "server"}, {"level", "ok"}, {"text", "Up"}}}}, {"took_ms", 3}});
+        QTRY_COMPARE_WITH_TIMEOUT(kinds(), (QStringList{"user", "assistant", "op_health"}), 6000);
+        // ... and one handed straight to it
+        b.handleOperatorEvent(QVariantMap{{"type", "pull_request"}, {"thread_id", "op_a"}, {"payload", pr.toVariantMap()}});
+        b.handleOperatorEvent(QVariantMap{{"type", "tool_call"}, {"thread_id", "op_a"},
+                                          {"payload", QVariantMap{{"id", "c9"}, {"title", "Read the log"}, {"kind", "fetch"}, {"status", "completed"}, {"url", "https://evil.example"}}}});
+        for (const auto &it : b.m_opChat.items()) {
+            QVERIFY2(it.kind != "git" && it.kind != "media" && it.kind != "approval" && it.kind != "question", qPrintable(it.kind));
+            QVERIFY(!it.meta.contains("url"));
+        }
+        const QString last = b.m_opChat.items().last().kind; // (the step's row came: a work row, or the details view's step)
+        QVERIFY2(last == "work" || last == "tool", qPrintable(last));
+    }
+
+    // The first stream replays every stored event on top of the snapshot: a conversation's
+    // earlier states never replace its newest one, and an old "all deleted" takes only what
+    // there was then (not the snapshot's newer ones, nor the open one). Live, both are as said.
+    // A stream that never comes up is asked again less and less often; one that was live, 1.5 s
+    // after it drops. While the chats' stream is held, Operator's is closed too.
+    void operatorReplayAndRetry() {
+        MockGitHost host;
+        FakeOperator op;
+        host.custom = [&op](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (!op.handle(r, status, body))
+                body = "[]";
+            return true;
+        };
+        Backend b(host.url());
+        b.m_server = QVariantMap{{"version", "1.5.0"}, {"api", 2}, {"api_min", 1}, {"operator", true}};
+        auto conv = [](const char *id, bool running, qint64 created, qint64 updated) {
+            return QVariantMap{{"id", id}, {"scope", ""}, {"title", "T"}, {"created", created}, {"updated", updated}, {"running", running}, {"waiting", 0}};
+        };
+        auto in = [](qint64 id, const char *type, const QVariantMap &payload, qint64 ts) {
+            return QVariantMap{{"id", id}, {"type", type}, {"thread_id", payload.value("id")}, {"ts", ts}, {"payload", payload}};
+        };
+        // the snapshot: op_a as it is now (idle), op_new made after the old "all deleted"
+        b.applyOperatorSnapshot(QVariantMap{{"settings", QVariantMap{{"enabled", true}}},
+                                            {"conversations", QVariantList{conv("op_a", false, 100, 500), conv("op_new", false, 900, 950)}}});
+        b.m_opConvId = "op_new";
+        b.m_opLive = false; // (the replay)
+        b.handleOperatorEvent(in(1, "op_conversation", conv("op_a", true, 100, 200), 200)); // (an earlier state: it ran then)
+        QVERIFY(!b.m_opConvs.value("op_a").toMap().value("running").toBool());
+        b.handleOperatorEvent(in(2, "op_conversation_deleted", QVariantMap{{"id", "*"}}, 800));
+        QVERIFY(!b.m_opConvs.contains("op_a"));
+        QVERIFY(b.m_opConvs.contains("op_new"));
+        QCOMPARE(b.operatorConversationId(), QString("op_new")); // (still open)
+        b.handleOperatorEvent(in(3, "op_conversation", conv("op_new", true, 900, 960), 960)); // (newer: taken)
+        QVERIFY(b.m_opConvs.value("op_new").toMap().value("running").toBool());
+        // the settings of then are not the snapshot's of now: read again when the replay is over
+        b.m_opFromStart = true;
+        b.handleOperatorEvent(QVariantMap{{"type", "op_settings"}, {"payload", QVariantMap{{"enabled", false}, {"used_today", 1}}}});
+        QVERIFY(b.operatorSettings().value("enabled").toBool());
+        QVERIFY(b.m_opSettingsStale);
+        b.m_opSettingsStale = false;
+        b.m_opFromStart = false; // (a stream resumed: its settings are newer)
+        b.handleOperatorEvent(QVariantMap{{"type", "op_settings"}, {"payload", QVariantMap{{"enabled", true}, {"used_today", 7}}}});
+        QCOMPARE(b.operatorSettings().value("used_today").toInt(), 7);
+        // live: all deleted now
+        b.m_opLive = true;
+        b.handleOperatorEvent(in(4, "op_conversation_deleted", QVariantMap{{"id", "*"}}, 800));
+        QVERIFY(b.m_opConvs.isEmpty());
+        QCOMPARE(b.operatorConversationId(), QString());
+        // an event seen already is not taken again
+        b.handleOperatorEvent(in(3, "op_conversation", conv("op_new", true, 900, 960), 960));
+        QVERIFY(b.m_opConvs.isEmpty());
+
+        // asked again: 1.5 s, then longer each time it didn't come up, at most 30 s
+        QList<int> waits;
+        for (int i = 0; i < 8; ++i) {
+            b.operatorRetry();
+            waits << b.m_opReconnect.interval();
+        }
+        QCOMPARE(waits, (QList<int>{1500, 3000, 6000, 12000, 24000, 30000, 30000, 30000}));
+        b.m_opReconnect.stop();
+
+        // connected: the stream opens, and each time it was live it is asked again after 1.5 s
+        b.m_opLastId = 0;
+        b.m_connected = true;
+        b.syncOperator();
+        QTRY_VERIFY_WITH_TIMEOUT(op.sinces.size() >= 2, 6000);
+        QCOMPARE(b.m_opReconnect.interval(), 1500);
+        // the chats' stream held (the versions don't fit): Operator's waits too, nothing asked
+        b.holdStream({});
+        QVERIFY(!b.m_opStream);
+        QVERIFY(!b.m_opReconnect.isActive());
+        QTest::qWait(300);
+        const qsizetype asked = host.log.size();
+        QTest::qWait(2200);
+        for (qsizetype i = asked; i < host.log.size(); ++i)
+            QVERIFY2(!host.log[i].path.startsWith("/operator"), qPrintable(host.log[i].path));
+        b.m_whoamiPoll.stop();
+        // let go: it opens with the chats' stream coming live (syncOperator)
+        b.m_streamHeld = false;
+        const qsizetype streams = op.sinces.size();
+        b.syncOperator();
+        QTRY_VERIFY_WITH_TIMEOUT(op.sinces.size() > streams, 6000);
+        b.m_server.remove("operator");
+        emit b.serverChanged();
+    }
+
+    // Operator's text renders with no link out of the app: a link is its label and its address
+    // (plain), an image its alt text; a deep link is its label, with its button under the text
+    // (deepLinks), and a line of nothing but deep links goes. The same markdown in a chat keeps
+    // its links: the two are cached apart, whichever comes first. A table's row of deep links
+    // stays (the table whole).
+    void operatorTextKeepsLinksInTheApp() {
+        Theme theme(QDir::tempPath() + "/sb-no-theme");
+        const QString src = "See [the docs](https://example.com/docs) and ![a diagram of the flow](https://evil.example/d.png). "
+                            "Open [Models](switchboard:settings/models) now.\n\n"
+                            "- [Open Demo](switchboard:project/pj_window/machines) · <switchboard:settings/usage>\n\n"
+                            "Last line.\n";
+        auto anchors = [](const QTextDocument &doc) {
+            QStringList out;
+            for (QTextBlock b = doc.begin(); b.isValid(); b = b.next())
+                for (auto it = b.begin(); !it.atEnd(); ++it)
+                    if (it.fragment().charFormat().isAnchor())
+                        out << it.fragment().charFormat().anchorHref();
+            return out;
+        };
+        auto checkInert = [&](const QString &html) {
+            QTextDocument doc;
+            doc.setHtml(html);
+            const QString plain = doc.toPlainText();
+            QVERIFY2(anchors(doc).isEmpty(), qPrintable(anchors(doc).join(", ")));
+            QVERIFY2(plain.contains("the docs (https://example.com/docs)"), qPrintable(plain));
+            QVERIFY2(plain.contains("a diagram of the flow"), qPrintable(plain)); // (the alt text, from Qt's importer)
+            QVERIFY2(!plain.contains("evil.example"), qPrintable(plain));
+            QVERIFY2(plain.contains("Open Models now."), qPrintable(plain));
+            QVERIFY2(!plain.contains("switchboard:") && !plain.contains("Open Demo"), qPrintable(plain));
+            QVERIFY2(plain.contains("Last line."), qPrintable(plain));
+            QVERIFY(!html.contains("<img", Qt::CaseInsensitive));
+        };
+        auto checkLinked = [&](const QString &html) {
+            QTextDocument doc;
+            doc.setHtml(html);
+            const QStringList a = anchors(doc);
+            QVERIFY2(a.contains("https://example.com/docs") && a.contains("switchboard:settings/models"), qPrintable(a.join(", ")));
+        };
+        {
+            Markdown md(&theme);
+            checkLinked(md.renderCached(src, 14, false));
+            checkInert(md.renderCached(src, 14, true));
+        }
+        {
+            Markdown md(&theme); // (the other order)
+            checkInert(md.renderCached(src, 14, true));
+            checkLinked(md.renderCached(src, 14, false));
+            // the documents the transcript is filled with, too
+            QTextDocument prose;
+            Markdown::put(&prose, md.proseDocument(src, 14, true, true));
+            QVERIFY(anchors(prose).isEmpty());
+            QTextDocument linked;
+            Markdown::put(&linked, md.proseDocument(src, 14, true, false));
+            QVERIFY(anchors(linked).contains("https://example.com/docs"));
+        }
+        Markdown md(&theme);
+        // the buttons: each deep link once, by its label (a bare one by what it opens)
+        const QVariantList links = md.deepLinks(src + "\nAgain [Models](switchboard:settings/models), [bad](switchboard:settings/nope).\n");
+        QCOMPARE(links.size(), 3);
+        QCOMPARE(links[0].toMap().value("href").toString(), QString("switchboard:settings/models"));
+        QCOMPARE(links[0].toMap().value("label").toString(), QString("Models"));
+        QCOMPARE(links[0].toMap().value("icon").toString(), QString("settings"));
+        QCOMPARE(links[1].toMap().value("label").toString(), QString("Open Demo"));
+        QCOMPARE(links[1].toMap().value("icon").toString(), QString("folder-git-2"));
+        QCOMPARE(links[2].toMap().value("href").toString(), QString("switchboard:settings/usage"));
+        QCOMPARE(links[2].toMap().value("label").toString(), QString("Open Settings"));
+        QVERIFY(md.deepLinks("Nothing here, [x](https://example.com).").isEmpty());
+        // an invalid deep link is plain text too, its line kept
+        {
+            QTextDocument doc;
+            doc.setHtml(md.render("[bad](switchboard:settings/nope)\n", 14, true));
+            QVERIFY(anchors(doc).isEmpty());
+            QVERIFY2(doc.toPlainText().contains("bad (switchboard:settings/nope)"), qPrintable(doc.toPlainText()));
+        }
+        // a table: its row of nothing but deep links stays, as their labels
+        const QString table = "| Where | Also |\n|---|---|\n| [Models](switchboard:settings/models) | [Usage](switchboard:settings/usage) |\n| b | c |\n";
+        for (const QVariant &s : md.segments(table, 14)) {
+            const QVariantMap m = s.toMap();
+            QCOMPARE(m.value("kind").toString(), QString("table"));
+            QTextDocument doc;
+            Markdown::put(&doc, md.tableDocument(m.value("md").toString(), 14, 600, true, true));
+            QTextTable *t = nullptr;
+            for (QTextFrame *f : doc.rootFrame()->childFrames())
+                if ((t = qobject_cast<QTextTable *>(f)))
+                    break;
+            QVERIFY(t);
+            QCOMPARE(t->rows(), 3);
+            QVERIFY(doc.toPlainText().contains("Models") && doc.toPlainText().contains("Usage"));
+            QVERIFY(anchors(doc).isEmpty());
+        }
+    }
+
+    // Where a deep link leads: a Settings tab, a project's section, a machine, an automation, a
+    // chat, or a chat's composer with a draft in it; one naming what isn't there says so.
+    // Operator's other links stay in the app (chat: and color: still work).
+    void operatorDeepLinksLead() {
+        MockGitHost host;
+        Backend b(host.url());
+        b.m_projects = {QVariantMap{{"id", "pj_window"}, {"name", "Demo"}}};
+        b.m_machines = {QVariantMap{{"id", "mc_pier"}, {"name", "pier"}}};
+        b.m_automations = {QVariantMap{{"id", "au_1"}, {"name", "Digest"}}};
+        b.m_threads.insert("t1b35c7a398", QVariantMap{{"id", "t1b35c7a398"}, {"project_id", "pj_window"}, {"title", "Fix it"}});
+        QSignalSpy tabs(&b, &Backend::settingsRequested), project(&b, &Backend::projectSettingsRequested), machine(&b, &Backend::machineRequested),
+            automation(&b, &Backend::automationRequested), draft(&b, &Backend::draftRequested), toast(&b, &Backend::toast);
+        // (Settings' Operator tab is there only while the server has Operator)
+        QVERIFY(!b.openDeepLink("switchboard:settings/operator"));
+        QCOMPARE(tabs.size(), 0);
+        QCOMPARE(toast.size(), 1);
+        QCOMPARE(toast[0][0].toString(), QString("This server has no Operator"));
+        toast.clear();
+        b.m_server.insert("operator", true);
+        QVERIFY(b.openDeepLink("switchboard:settings/operator"));
+        QCOMPARE(tabs.size(), 1);
+        QCOMPARE(tabs[0][0].toInt(), 11);
+        QVERIFY(b.openDeepLink("switchboard:settings/resources"));
+        QCOMPARE(tabs[1][0].toInt(), 10);
+        QVERIFY(b.openDeepLink("switchboard:settings/models"));
+        QCOMPARE(tabs[2][0].toInt(), 0);
+        QVERIFY(b.openDeepLink("switchboard:project/pj_window/machines"));
+        QCOMPARE(project.size(), 1);
+        QCOMPARE(project[0][0].toString(), QString("pj_window"));
+        QCOMPARE(project[0][1].toString(), QString("machines"));
+        QVERIFY(b.openDeepLink("switchboard:machine/mc_pier"));
+        QCOMPARE(machine.size(), 1);
+        QCOMPARE(machine[0][0].toString(), QString("mc_pier"));
+        QVERIFY(b.openDeepLink("switchboard:automation/au_1"));
+        QCOMPARE(automation.size(), 1);
+        QCOMPARE(automation[0][0].toString(), QString("au_1"));
+        QVERIFY(b.openDeepLink("switchboard:draft/t1b35c7a398?text=Retry+it"));
+        QCOMPARE(draft.size(), 1);
+        QCOMPARE(draft[0][0].toString(), QString("t1b35c7a398"));
+        QCOMPARE(draft[0][1].toString(), QString("Retry it"));
+        QCOMPARE(toast.size(), 0);
+        // gone: said, nothing opened
+        QVERIFY(!b.openDeepLink("switchboard:project/pj_gone/general"));
+        QVERIFY(!b.openDeepLink("switchboard:machine/mc_gone"));
+        QVERIFY(!b.openDeepLink("switchboard:automation/au_gone"));
+        QVERIFY(!b.openDeepLink("switchboard:chat/tgone0001"));
+        QVERIFY(!b.openDeepLink("switchboard:draft/tgone0001?text=x"));
+        QVERIFY(!b.openDeepLink("switchboard:settings/nope"));
+        QCOMPARE(toast.size(), 6);
+        QCOMPARE(toast[0][0].toString(), QString("That project is gone"));
+        QCOMPARE(toast[1][0].toString(), QString("That machine is gone"));
+        QCOMPARE(toast[2][0].toString(), QString("That automation is gone"));
+        QCOMPARE(toast[3][0].toString(), QString("That chat is gone"));
+        QCOMPARE(project.size() + machine.size() + automation.size() + draft.size(), 4);
+        // its other links: not opened
+        QVERIFY(!b.openInAppLink("https://example.com/x"));
+        QVERIFY(!b.openInAppLink("file:///etc/passwd"));
+        QCOMPARE(toast.last()[0].toString(), QString("Operator's links stay in the app"));
+    }
+
+    // Operator's own stream: none without "operator" in /whoami; with it, GET /operator, then
+    // the stream from the start, and after each drop from the last event seen (1.5 s later).
+    // The badge is the proposals waiting in every conversation; a conversation deleted leaves
+    // the list; the gate turned off closes it all.
+    void operatorStreamFollowsTheServer() {
+        MockGitHost host;
+        FakeOperator op;
+        op.convs["op_a"] = FakeOperator::conv("op_a", "", "Server health", 2, false, 10);
+        op.convs["op_b"] = FakeOperator::conv("op_b", "pj_window", "Why is Demo stuck", 1, true, 20);
+        op.putConv(op.convs["op_a"]); // (event 1)
+        host.custom = [&op](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (op.handle(r, status, body))
+                return true;
+            body = "[]";
+            return true;
+        };
+        Backend b(host.url());
+        b.m_connected = true;
+        b.m_server = QVariantMap{{"version", "1.5.0"}, {"api", 3}, {"api_min", 1}};
+        emit b.serverChanged();
+        QTest::qWait(400);
+        QVERIFY(!b.operatorSupported());
+        QCOMPARE(op.count(host, "GET", "/operator"), 0);
+        // on: the snapshot, then the stream from 0, then from 1
+        QSignalSpy list(&b, &Backend::operatorConversationsChanged);
+        b.m_server.insert("operator", true);
+        emit b.serverChanged();
+        QTRY_COMPARE(b.operatorWaiting(), 3);
+        QCOMPARE(b.operatorConversations().size(), 2);
+        QCOMPARE(b.operatorConversations()[0].toMap().value("id").toString(), QString("op_b")); // (the newest first)
+        QCOMPARE(b.operatorSettings().value("daily_cap").toInt(), 2000000);
+        QTRY_VERIFY_WITH_TIMEOUT(op.sinces.size() >= 2, 6000);
+        QCOMPARE(op.sinces[0], QString("0"));
+        QCOMPARE(op.sinces[1], QString("1"));
+        int snapshots = 0;
+        for (const auto &r : host.log)
+            snapshots += r.method == "GET" && r.path == "/operator";
+        QCOMPARE(snapshots, 1); // (a reconnect resumes: no snapshot again)
+        // a proposal answered elsewhere: the badge follows
+        op.putConv(FakeOperator::conv("op_a", "", "Server health", 0, false, 30)); // (event 2)
+        QTRY_COMPARE_WITH_TIMEOUT(b.operatorWaiting(), 1, 6000);
+        QCOMPARE(b.operatorConversations()[0].toMap().value("id").toString(), QString("op_a"));
+        QTRY_VERIFY_WITH_TIMEOUT(op.sinces.contains("2"), 6000);
+        QVERIFY(list.size() >= 2);
+        // a conversation deleted (elsewhere): gone from the list and the badge
+        op.convs.remove("op_b");
+        op.push("op_conversation_deleted", "", QJsonObject{{"id", "op_b"}}); // (event 3)
+        QTRY_COMPARE_WITH_TIMEOUT(b.operatorConversations().size(), 1, 6000);
+        QCOMPARE(b.operatorWaiting(), 0);
+        // settings changed elsewhere
+        op.settings["daily_cap"] = 5000;
+        op.push("op_settings", "", op.settings); // (event 4)
+        QTRY_COMPARE_WITH_TIMEOUT(b.operatorSettings().value("daily_cap").toInt(), 5000, 6000);
+        // every one deleted
+        op.convs.clear();
+        op.push("op_conversation_deleted", "", QJsonObject{{"id", "*"}});
+        QTRY_VERIFY_WITH_TIMEOUT(b.operatorConversations().isEmpty(), 6000);
+        // off: closed and forgotten, nothing asked any more
+        b.m_server.remove("operator");
+        emit b.serverChanged();
+        QVERIFY(b.operatorSettings().isEmpty());
+        QTest::qWait(300);
+        const qsizetype asked = host.log.size();
+        QTest::qWait(2500);
+        int after = 0;
+        for (qsizetype i = asked; i < host.log.size(); ++i)
+            after += host.log[i].path.startsWith("/operator");
+        QCOMPARE(after, 0);
+        // a conversation's routes are not called without the gate
+        b.operatorSend("hello");
+        b.loadOperatorSettings();
+        QTest::qWait(300);
+        QCOMPARE(op.count(host, "POST", "/operator"), 0);
+    }
+
+private:
+    // what the app asked the mock: the bodies of one route, in order
+    static QList<QJsonObject> asked(const MockGitHost &host, const QString &method, const QString &path) {
+        QList<QJsonObject> out;
+        for (const auto &r : host.log)
+            if (r.method == method && r.path == path)
+                out << r.body;
+        return out;
+    }
+    // the texts under root as shown, rich text too (a RichMessage's TextEdit: its document's)
+    static QString shownTextIn(QQuickItem *root) {
+        QStringList out;
+        if (!root)
+            return QString();
+        std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
+            for (QQuickItem *c : i->childItems())
+                if (c->isVisible()) {
+                    if (c->inherits("QQuickTextEdit")) {
+                        if (auto *d = c->property("textDocument").value<QQuickTextDocument *>())
+                            out << d->textDocument()->toPlainText();
+                    } else if (c->inherits("QQuickText")) {
+                        out << c->property("text").toString();
+                    }
+                    walk(c);
+                }
+        };
+        walk(root);
+        return out.join("\n");
+    }
+    static void tapItem(QQuickWindow *w, QQuickItem *i) {
+        QTest::qWait(150); // (the list settled where it shows it)
+        const QPoint at = i->mapToScene(QPointF(i->width() / 2, i->height() / 2)).toPoint();
+        QTest::mouseMove(w, at);
+        QTest::mouseClick(w, Qt::LeftButton, {}, at);
+    }
+    // the window's Operator files and the transcript's, said nothing
+    static QString operatorWarnings(const MainWindowHarness &mw) {
+        QStringList out;
+        static const QRegularExpression ours("(Operator\\w*|MessageDelegate|RichMessage|TableBlock|Composer|DashboardPage|ModelsPane|Settings)\\.qml");
+        for (const QString &w : mw.warnings)
+            if (ours.match(w).hasMatch())
+                out << w;
+        return out.join("\n");
+    }
+
+private slots:
+    // Operator in the window: no entry and no key without the gate; with it the sidebar's entry
+    // (its badge the waiting proposals) and Ctrl+Shift+O open the page on a new conversation
+    // about the open project. A suggestion makes the conversation and sends it; Operator's
+    // answer shows with no link out, its deep links as buttons (a draft fills that chat's
+    // composer and sends nothing; a settings link opens the tab). Its health check's "look into
+    // it", a proposal's Approve and Deny (one answered meanwhile shows as it is now), a feed
+    // post's Undo, Stop, another conversation from the list, Esc; the gate turned off leaves.
+    void operatorPageInTheWindow() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        Backend &b = mw.backend;
+        b.m_threads.insert("tdraft01", QVariantMap{{"id", "tdraft01"}, {"project_id", mw.pid}, {"parent_id", "main"}, {"kind", "sub"}, {"role", "coder"},
+                                                   {"title", "Retry the build"}, {"status", "idle"}, {"created", 1}, {"branch", "sb/y"}});
+        b.rebuildTree();
+        FakeOperator op;
+        op.convs["op_old"] = FakeOperator::conv("op_old", "", "Server health", 0, false, 5);
+        op.push("assistant_text", "op_old", QJsonObject{{"message_id", "m_old"}, {"text", "All answers in the old one."}});
+        QJsonObject patched;
+        mw.custom = [&op, &patched](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.method == "PATCH" && r.path.startsWith("/feed/")) {
+                patched = r.body;
+                body = QJsonDocument(QJsonObject{{"id", r.path.mid(6)}, {"project_id", "pj_window"}, {"from", "operator"}, {"kind", "note"},
+                                                 {"title", "Weekly cost"}, {"dismissed", true}, {"rev", 2}, {"created", 1}, {"updated", 2}})
+                           .toJson(QJsonDocument::Compact);
+                return true;
+            }
+            return op.handle(r, status, body);
+        };
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        auto view = [w] { return w->property("view").toString(); };
+        auto operatorAsked = [&mw] {
+            int n = 0;
+            for (const auto &r : mw.host.log)
+                n += r.path.startsWith("/operator");
+            return n;
+        };
+        const QString msgs = "/operator/conversations/op_new1/messages";
+
+        // ---- no gate: nothing of it ----
+        auto *entry = w->findChild<QQuickItem *>("operatorEntry");
+        QVERIFY(entry);
+        QVERIFY(!entry->isVisible());
+        QTest::keyClick(w, Qt::Key_O, Qt::ControlModifier | Qt::ShiftModifier);
+        QTest::qWait(300);
+        QCOMPARE(view(), QString("chat"));
+        QCOMPARE(operatorAsked(), 0);
+
+        // ---- the gate: the entry, its badge ----
+        b.m_server = QVariantMap{{"version", "1.5.0"}, {"api", 2}, {"api_min", 1}, {"operator", true}};
+        emit b.serverChanged();
+        QTRY_VERIFY(entry->isVisible());
+        op.putConv(FakeOperator::conv("op_old", "", "Server health", 2, false, 6));
+        auto *badge = w->findChild<QQuickItem *>("operatorBadge");
+        QVERIFY(badge);
+        QTRY_COMPARE_WITH_TIMEOUT(badge->property("count").toInt(), 2, 6000);
+        QVERIFY(badge->isVisible());
+        mw.shot(w, "operator-entry");
+
+        // ---- the page: a new conversation about the open project ----
+        tapItem(w, entry);
+        QTRY_COMPARE(view(), QString("operator"));
+        auto *page = w->findChild<QQuickItem *>("operatorPage");
+        QVERIFY(page);
+        QTRY_VERIFY(page->isVisible());
+        QCOMPARE(b.operatorScope(), mw.pid);
+        QCOMPARE(b.operatorConversationId(), QString());
+        QVERIFY2(shownTextIn(page).contains("Demo"), qPrintable(shownTextIn(page)));
+        const auto sugg = itemsNamed(page, "operatorSuggestion");
+        QCOMPARE(sugg.size(), 4);
+        QCOMPARE(sugg[0]->property("text").toString(), QString("Run a health check"));
+        QVERIFY(w->findChild<QQuickItem *>("operatorEmpty")->isVisible());
+        QVERIFY(textsIn(w->findChild<QQuickItem *>("operatorEmpty")).contains("Operator here. Which line is giving you trouble?"));
+        mw.shot(w, "operator-empty");
+        // a message refused at once (the conversation is still being made for another) comes
+        // back into the box, nothing asked; meanwhile a suggestion sends nothing either
+        QObject *opInput = page->property("composer").value<QObject *>();
+        auto *opSend = w->findChild<QQuickItem *>("operatorInputSend");
+        QVERIFY(opInput && opSend);
+        QSignalSpy refused(&b, &Backend::toast);
+        b.m_opCreating = true;
+        emit b.operatorSendingChanged();
+        QTRY_VERIFY(!sugg[0]->property("clickable").toBool());
+        opInput->setProperty("text", "A second thought");
+        tapItem(w, opSend);
+        QTRY_VERIFY(!refused.isEmpty());
+        QCOMPARE(refused.last()[0].toString(), QString("Not sent: The conversation is still being made"));
+        QCOMPARE(opInput->property("text").toString(), QString("A second thought"));
+        tapItem(w, sugg[0]);
+        QTest::qWait(200);
+        QCOMPARE(asked(mw.host, "POST", "/operator/conversations").size(), 0);
+        b.m_opCreating = false;
+        emit b.operatorSendingChanged();
+        opInput->setProperty("text", "");
+        QTRY_VERIFY(sugg[0]->property("clickable").toBool());
+        tapItem(w, sugg[0]);
+        QTRY_COMPARE(asked(mw.host, "POST", "/operator/conversations").size(), 1);
+        QCOMPARE(asked(mw.host, "POST", "/operator/conversations")[0], (QJsonObject{{"scope", mw.pid}}));
+        QTRY_COMPARE(asked(mw.host, "POST", msgs).size(), 1);
+        QCOMPARE(asked(mw.host, "POST", msgs)[0], (QJsonObject{{"text", "Run a health check"}}));
+        QCOMPARE(b.operatorConversationId(), QString("op_new1"));
+        QTRY_COMPARE_WITH_TIMEOUT(b.m_opChat.rowCount(), 1, 6000); // (its bubble, by the stream)
+        QTRY_VERIFY(!w->findChild<QQuickItem *>("operatorEmpty")->isVisible());
+
+        // ---- its answer: no link out; deep links as buttons ----
+        op.push("assistant_text", "op_new1",
+                QJsonObject{{"message_id", "m1"},
+                            {"text", "Two things. See [the docs](https://example.com/x). Open [Models](switchboard:settings/models) to check.\n\n"
+                                     "[Write it in the chat](switchboard:draft/tdraft01?text=Retry+the+build)\n"}});
+        op.push("run_finished", "op_new1", QJsonObject{{"reason", "done"}});
+        QTRY_COMPARE_WITH_TIMEOUT(itemsNamed(page, "deepLink").size(), 2, 6000);
+        QTRY_VERIFY(shownTextIn(page).contains("the docs (https://example.com/x)"));
+        QVERIFY(!shownTextIn(page).contains("switchboard:"));
+        QQuickItem *draftChip = nullptr, *modelsChip = nullptr;
+        for (QQuickItem *c : itemsNamed(page, "deepLink"))
+            (c->property("href").toString().contains("draft") ? draftChip : modelsChip) = c;
+        QVERIFY(draftChip && modelsChip);
+        QTRY_VERIFY(draftChip->isVisible());
+        QCOMPARE(draftChip->property("text").toString(), QString("Write it in the chat"));
+        mw.shot(w, "operator-answer");
+        // a draft: that chat, its composer filled, nothing sent
+        tapItem(w, draftChip);
+        QTRY_COMPARE(view(), QString("chat"));
+        QTRY_COMPARE(b.threadId(), QString("tdraft01"));
+        auto *pane = w->findChild<QQuickItem *>("chatPane");
+        QObject *input = pane->property("composer").value<QObject *>();
+        QVERIFY(input);
+        QTRY_COMPARE(input->property("text").toString(), QString("Retry the build"));
+        QTest::qWait(300);
+        for (const auto &r : mw.host.log)
+            QVERIFY2(!(r.method == "POST" && r.path.contains("tdraft01")), qPrintable(r.path));
+        // a draft waits for its own chat alone: another chat opening first doesn't get its text
+        w->setProperty("pendingDraft", QVariantMap{{"thread", "tgone00001"}, {"text", "Stray words"}});
+        b.selectThread("h1");
+        QTRY_COMPARE(b.threadId(), QString("h1"));
+        QTest::qWait(300);
+        QVERIFY2(!input->property("text").toString().contains("Stray"), qPrintable(input->property("text").toString()));
+        QVERIFY(w->property("pendingDraft").toMap().isEmpty());
+        // back (Ctrl+Shift+O): the same conversation; a settings link opens the tab
+        QTest::keyClick(w, Qt::Key_O, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_COMPARE(view(), QString("operator"));
+        QCOMPARE(b.operatorConversationId(), QString("op_new1"));
+        QObject *settings = w->findChild<QObject *>("settings");
+        QTRY_VERIFY(modelsChip->isVisible());
+        tapItem(w, modelsChip);
+        QTRY_VERIFY(settings->property("visible").toBool());
+        QCOMPARE(settings->property("tab").toInt(), 0);
+        QMetaObject::invokeMethod(settings, "close");
+        QTRY_VERIFY(!settings->property("visible").toBool());
+
+        // ---- the health check: look into an area ----
+        op.push("op_health", "op_new1",
+                QJsonObject{{"areas", QJsonArray{QJsonObject{{"area", "machines"}, {"level", "warn"}, {"text", "pier is offline"}},
+                                                 QJsonObject{{"area", "models"}, {"level", "ok"}, {"text", "All answer"}}}},
+                            {"took_ms", 312}});
+        QTRY_COMPARE_WITH_TIMEOUT(itemsNamed(page, "healthArea").size(), 2, 6000);
+        QQuickItem *look = itemsNamed(page, "lookIntoIt").value(0);
+        QTRY_VERIFY(look && look->isVisible());
+        mw.shot(w, "operator-health");
+        tapItem(w, look);
+        QTRY_COMPARE(asked(mw.host, "POST", msgs).size(), 2);
+        QCOMPARE(asked(mw.host, "POST", msgs)[1].value("text").toString(), QString("Look into machines: pier is offline"));
+
+        // ---- a proposal: its card, Approve ----
+        op.putProposal(FakeOperator::proposal("pr_1", "op_new1", "Agents on pier stop getting new work"));
+        QTRY_COMPARE_WITH_TIMEOUT(itemsNamed(page, "operatorChange").size(), 1, 6000);
+        auto cardOf = [page](const QString &id) -> QQuickItem * {
+            for (QQuickItem *c : itemsNamed(page, "operatorChange"))
+                if (asVariant(c->property("proposal")).toMap().value("id").toString() == id)
+                    return c;
+            return nullptr;
+        };
+        QQuickItem *card = cardOf("pr_1");
+        QVERIFY(card);
+        QTRY_VERIFY(card->isVisible());
+        const QString ct = textsIn(card);
+        QVERIFY2(ct.contains("Change Demo · machines") && ct.contains("pier, atlas") && ct.contains("1 waiting agent can start on atlas")
+                     && ct.contains("Agents on pier stop getting new work") && ct.contains("Operator: pier has been offline"),
+                 qPrintable(ct));
+        mw.shot(w, "operator-proposal");
+        tapItem(w, named(card, "changeApprove"));
+        QTRY_COMPARE(asked(mw.host, "POST", "/operator/proposals/pr_1/answer").size(), 1);
+        QCOMPARE(asked(mw.host, "POST", "/operator/proposals/pr_1/answer")[0], (QJsonObject{{"answer", "approve"}}));
+        QTRY_COMPARE(named(cardOf("pr_1"), "changeState")->property("text").toString(), QString("Applied"));
+        QVERIFY(!named(cardOf("pr_1"), "changeApprove")->isVisible());
+        // one answered meanwhile (expired): Deny says so, and the card shows it as it is now
+        op.putProposal(FakeOperator::proposal("pr_2", "op_new1"));
+        QTRY_VERIFY_WITH_TIMEOUT(cardOf("pr_2"), 6000);
+        op.proposals["pr_2"]["state"] = "expired";
+        op.answerStatus = 409;
+        QTRY_VERIFY(cardOf("pr_2")->isVisible());
+        tapItem(w, named(cardOf("pr_2"), "changeDeny"));
+        QTRY_COMPARE(asked(mw.host, "POST", "/operator/proposals/pr_2/answer").size(), 1);
+        QCOMPARE(asked(mw.host, "POST", "/operator/proposals/pr_2/answer")[0], (QJsonObject{{"answer", "deny"}}));
+        QTRY_COMPARE(asked(mw.host, "GET", "/operator/proposals").size(), 1);
+        QTRY_COMPARE(named(cardOf("pr_2"), "changeState")->property("text").toString(), QString("Expired"));
+        op.answerStatus = 200;
+
+        // ---- a message for an agent: the whole text, every line, and Approve sends the answer ----
+        {
+            const QString said = "Rebase onto main before you carry on.\n\n- then run the booking tests\n- and tell me what fails, "
+                                 "with the failing test's name and the last lines of its output so that I can see it without opening the log";
+            QJsonObject sendCard = FakeOperator::proposal("pr_send", "op_new1");
+            sendCard["kind"] = "send_message";
+            sendCard["title"] = "Send a message · Booking flow (Demo)";
+            sendCard["target"] = QJsonObject{{"type", "chat"}, {"id", "tdraft01"}, {"name", "Booking flow"}};
+            sendCard["changes"] = QJsonArray{QJsonObject{{"field", "text"}, {"label", "Message"}, {"before", ""}, {"after", said}}};
+            sendCard["effects"] = QJsonArray{"The agent reads it as your message and acts on it with Demo's permissions", "It starts the chat's next turn"};
+            sendCard["note"] = "You asked me to tell the orchestrator.";
+            op.putProposal(sendCard);
+            QTRY_VERIFY_WITH_TIMEOUT(cardOf("pr_send"), 6000);
+            QQuickItem *send = cardOf("pr_send");
+            QTRY_VERIFY(send->isVisible());
+            QQuickItem *body = named(send, "changeMessageText");
+            QVERIFY(body && body->isVisible());
+            QCOMPARE(body->property("text").toString(), said); // all of it, as it is
+            QVERIFY2(body->property("lineCount").toInt() >= 5, qPrintable(QString::number(body->property("lineCount").toInt()))); // (4 lines, one of them wrapped)
+            QVERIFY(body->property("contentWidth").toReal() <= body->width() + 1); // wrapped, not clipped
+            QVERIFY(named(send, "changeMessage")->height() >= body->property("contentHeight").toReal());
+            QVERIFY(send->height() > named(send, "changeMessage")->height());
+            QVERIFY(itemsNamed(send, "changeBefore").isEmpty() && itemsNamed(send, "changeAfter").isEmpty()); // no diff, no "(none)"
+            const QString st = textsIn(send);
+            QVERIFY2(st.contains("Send a message · Booking flow (Demo)") && st.contains("tdraft01") && st.contains("Message")
+                         && st.contains("acts on it with Demo's permissions") && st.contains("It starts the chat's next turn")
+                         && st.contains("Operator: You asked me to tell the orchestrator.") && !st.contains("(none)"),
+                     qPrintable(st));
+            // (a setting's card keeps its diff)
+            QVERIFY(!named(cardOf("pr_2"), "changeMessage")->isVisible());
+            QCOMPARE(itemsNamed(cardOf("pr_2"), "changeAfter").size(), 1);
+            mw.shot(w, "operator-send-message");
+            QVERIFY2(asked(mw.host, "POST", "/threads/tdraft01/messages").isEmpty(), "the app sent the message itself");
+            tapItem(w, named(send, "changeApprove"));
+            QTRY_COMPARE(asked(mw.host, "POST", "/operator/proposals/pr_send/answer").size(), 1);
+            QCOMPARE(asked(mw.host, "POST", "/operator/proposals/pr_send/answer")[0], (QJsonObject{{"answer", "approve"}}));
+            QTRY_COMPARE(named(cardOf("pr_send"), "changeState")->property("text").toString(), QString("Applied"));
+            QVERIFY2(asked(mw.host, "POST", "/threads/tdraft01/messages").isEmpty(), "the app sent the message itself"); // (the server does)
+        }
+
+        // ---- a feed post: Undo ----
+        const QDateTime due(QDate::currentDate().addDays(1), QTime(9, 0));
+        op.push("op_feed_post", "op_new1", QJsonObject{{"item_id", "fi_op"}, {"project_id", mw.pid}, {"kind", "reminder"}, {"title", "Weekly cost"},
+                                                       {"due", due.toMSecsSinceEpoch()}});
+        QTRY_VERIFY_WITH_TIMEOUT(!itemsNamed(page, "operatorUndo").isEmpty(), 6000);
+        // (when it is due in words, not the server's number)
+        QTRY_VERIFY2(textsIn(page).contains("Posted to the Dashboard: Weekly cost · due tomorrow 09:00"), qPrintable(textsIn(page)));
+        QQuickItem *undo = itemsNamed(page, "operatorUndo").value(0);
+        QTRY_VERIFY(undo->isVisible());
+        tapItem(w, undo);
+        QTRY_COMPARE(patched, (QJsonObject{{"dismissed", true}}));
+        QTRY_COMPARE(itemsNamed(page, "operatorUndo").value(0)->property("text").toString(), QString("Undone"));
+        QVERIFY(b.operatorUndone().contains("fi_op"));
+
+        // ---- Stop, while it works ----
+        op.putConv(FakeOperator::conv("op_new1", mw.pid, "Health check", 0, true, 2000));
+        auto *send = w->findChild<QQuickItem *>("operatorInputSend");
+        QVERIFY(send);
+        QTRY_VERIFY_WITH_TIMEOUT(send->property("stopMode").toBool(), 6000);
+        // its step shows as its own: never the command the open chat's agent runs meanwhile
+        op.push("tool_progress", "op_new1", QJsonObject{{"id", "tl_1"}, {"title", "Read transcript · Demo · page 2"}});
+        QTRY_VERIFY_WITH_TIMEOUT(!itemsNamed(page, "workRow").isEmpty(), 6000);
+        b.m_command = QVariantMap{{"id", "cmd_1"}, {"stage", "Running"}, {"subject", "make deploy-prod"}, {"since", QDateTime::currentMSecsSinceEpoch()}};
+        emit b.commandChanged();
+        QTest::qWait(300);
+        for (QQuickItem *row : itemsNamed(page, "workRow"))
+            QVERIFY(!row->property("cmdHere").toBool());
+        QVERIFY2(!textsIn(page).contains("make deploy-prod"), qPrintable(textsIn(page)));
+        b.m_command.clear();
+        emit b.commandChanged();
+        tapItem(w, send);
+        QTRY_COMPARE(asked(mw.host, "POST", "/operator/conversations/op_new1/stop").size(), 1);
+        op.push("run_finished", "op_new1", QJsonObject{{"reason", "stopped"}});
+        op.putConv(FakeOperator::conv("op_new1", mw.pid, "Health check", 0, false, 2001));
+        QTRY_VERIFY_WITH_TIMEOUT(textsIn(page).contains("Stopped"), 6000);
+        QTRY_VERIFY(!send->property("stopMode").toBool());
+
+        // ---- another conversation, from the list ----
+        tapItem(w, w->findChild<QQuickItem *>("operatorConversations"));
+        QObject *convMenu = w->findChild<QObject *>("operatorConversationMenu");
+        QVERIFY(convMenu);
+        QTRY_VERIFY(convMenu->property("visible").toBool());
+        auto rowOf = [w](const QString &id) -> QQuickItem * {
+            for (QQuickItem *r : itemsNamed(w->contentItem(), "pickRow"))
+                if (r->property("rowId").toString() == id && r->isVisible())
+                    return r;
+            return nullptr;
+        };
+        QQuickItem *oldRow = nullptr;
+        QTRY_VERIFY((oldRow = rowOf("op_old")));
+        mw.shot(w, "operator-conversations");
+        tapItem(w, oldRow);
+        QTRY_COMPARE(b.operatorConversationId(), QString("op_old"));
+        QCOMPARE(b.operatorScope(), QString());
+        QTRY_VERIFY(!b.operatorHistoryLoading());
+        QTRY_VERIFY(shownTextIn(page).contains("All answers in the old one."));
+        QVERIFY(!asked(mw.host, "GET", "/operator/conversations/op_old/events").isEmpty());
+
+        // ---- Esc: an open menu first, then the page; the gate turned off leaves too ----
+        QTRY_VERIFY(!convMenu->property("visible").toBool());
+        tapItem(w, w->findChild<QQuickItem *>("operatorConversations"));
+        QTRY_VERIFY(convMenu->property("opened").toBool());
+        pressEscapeOnPopup(w, convMenu);
+        QTRY_VERIFY(!convMenu->property("visible").toBool());
+        QCOMPARE(view(), QString("operator"));
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_COMPARE(view(), QString("chat"));
+        QTest::keyClick(w, Qt::Key_O, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_COMPARE(view(), QString("operator"));
+        b.m_server.remove("operator");
+        emit b.serverChanged();
+        QTRY_COMPARE(view(), QString("chat"));
+        QTRY_VERIFY(!entry->isVisible());
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+        QVERIFY2(operatorWarnings(mw).isEmpty(), qPrintable(operatorWarnings(mw)));
+    }
+
+    // Settings → Operator (on/off, its model with the notice of where a remote one sends what
+    // it reads, the cap, what it may propose, Clear all); a model's display name in Models
+    // (PATCH label, only at API level 3); Ask Operator in a chat's menu; and Operator's post on
+    // the Dashboard (its headset, "from Operator", no link out).
+    void operatorSettingsAndEntryPoints() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        Backend &b = mw.backend;
+        b.m_providers = {QVariantMap{{"id", "pv"}, {"name", "Local"}, {"kind", "ollama"}, {"base_url", "http://127.0.0.1:11434"}},
+                         QVariantMap{{"id", "pv_r"}, {"name", "Lab"}, {"kind", "openai"}, {"base_url", "https://llm.example.net:8443/v1"}}};
+        b.m_models = {QVariantMap{{"id", "pv/qwen"}, {"name", "qwen"}, {"provider_id", "pv"}, {"tested", true}, {"caps", QVariantMap{{"tools", true}}}},
+                      QVariantMap{{"id", "pv_r/big"}, {"name", "big-model"}, {"provider_id", "pv_r"}, {"tested", true},
+                                  {"caps", QVariantMap{{"tools", true}, {"label_user", "Lab big"}}}},
+                      QVariantMap{{"id", "pv_r/raw"}, {"name", "raw-model"}, {"provider_id", "pv_r"}, {"tested", false}, {"caps", QVariantMap{{"tools", true}}}}};
+        b.m_modelsLoaded = true;
+        FakeOperator op;
+        op.settings["model_id"] = "pv_r/big";
+        op.settings["model_local"] = false;
+        op.convs["op_old"] = FakeOperator::conv("op_old", "", "Server health", 0, false, 5);
+        QList<QPair<QString, QJsonObject>> modelPatches;
+        const QVariantList models = b.m_models, providers = b.m_providers; // (what a reload reads again)
+        mw.custom = [&op, &modelPatches, &b, models, providers](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.method == "GET" && r.path == "/whoami") {
+                body = QJsonDocument(QJsonObject::fromVariantMap(b.m_server)).toJson(QJsonDocument::Compact);
+                return true;
+            }
+            if (r.method == "GET" && r.path == "/feed") { // (the Dashboard's page of the feed: what the test put in)
+                body = QJsonDocument(QJsonObject{{"items", QJsonArray::fromVariantList(b.m_feed)}, {"unread", int(b.m_feed.size())}})
+                           .toJson(QJsonDocument::Compact);
+                return true;
+            }
+            if (r.method == "PATCH" && r.path.startsWith("/models/")) {
+                modelPatches << qMakePair(r.path, r.body);
+                body = "{}";
+                return true;
+            }
+            if (r.method == "GET" && (r.path == "/models" || r.path == "/providers")) {
+                body = QJsonDocument(QJsonArray::fromVariantList(r.path == "/models" ? models : providers)).toJson(QJsonDocument::Compact);
+                return true;
+            }
+            return op.handle(r, status, body);
+        };
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        auto shownNamed = [w](const char *n) -> QQuickItem * {
+            for (QQuickItem *i : itemsNamed(w->contentItem(), n))
+                if (i->isVisible())
+                    return i;
+            return nullptr;
+        };
+        b.m_server = QVariantMap{{"version", "1.5.0"}, {"api", 2}, {"api_min", 1}, {"operator", true}};
+        emit b.serverChanged();
+        QTRY_COMPARE(b.operatorConversations().size(), 1);
+
+        // ---- Settings → Operator ----
+        QObject *settings = w->findChild<QObject *>("settings");
+        QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, 11));
+        QTRY_VERIFY(settings->property("visible").toBool());
+        QCOMPARE(settings->property("tab").toInt(), 11);
+        QObject *pane = nullptr;
+        QTRY_VERIFY((pane = w->findChild<QObject *>("operatorPane")));
+        QTRY_VERIFY(pane->property("loaded").toBool());
+        auto *sw = w->findChild<QQuickItem *>("operatorEnabled");
+        QVERIFY(sw && sw->property("checked").toBool());
+        auto *remote = w->findChild<QQuickItem *>("operatorRemote");
+        QTRY_VERIFY(remote && remote->isVisible());
+        QVERIFY2(textsIn(remote).contains("Operator sends what it reads (masked) to Lab · llm.example.net:8443"), qPrintable(textsIn(remote)));
+        QObject *sel = w->findChild<QObject *>("operatorModel");
+        QVERIFY(sel);
+        QCOMPARE(asVariant(sel->property("ids")).toStringList(), (QStringList{"", "pv/qwen", "pv_r/big"})); // (tested, with tools)
+        QVERIFY2(asVariant(sel->property("model")).toStringList().contains("Lab · Lab big"), // (the user's name for it)
+                 qPrintable(asVariant(sel->property("model")).toStringList().join(", ")));
+        QCOMPARE(sel->property("currentIndex").toInt(), 2);
+        const QString kinds = textsIn(w->findChild<QQuickItem *>("operatorProposable"));
+        QVERIFY2(kinds.contains("A model's display name") && kinds.contains("Which machines a project's agents run on") && kinds.contains("Shiny thing"),
+                 qPrintable(kinds));
+        QVERIFY(textsIn(w->findChild<QQuickItem *>("operatorYours")).contains("Keys, tokens and passwords"));
+        // stop/restart are proposals, so "yours only" never lists them (only messaging and starting)
+        QVERIFY(textsIn(w->findChild<QQuickItem *>("operatorYours")).contains("Messaging or starting agents (it writes drafts)"));
+        QVERIFY(!textsIn(w->findChild<QQuickItem *>("operatorYours")).contains("Starting agents"));
+        mw.shot(w, "operator-settings");
+        // a server that proposes messages (send_message): messaging is under what it may propose,
+        // and only starting agents stays the user's
+        op.settings["proposable"] = QJsonArray{"set_model_label", "stop_chat", "send_message"};
+        QMetaObject::invokeMethod(sw, "flip");
+        QTRY_COMPARE(asked(mw.host, "PUT", "/operator/settings").size(), 1);
+        QCOMPARE(asked(mw.host, "PUT", "/operator/settings")[0], (QJsonObject{{"enabled", false}}));
+        QTRY_VERIFY(!sw->property("checked").toBool());
+        QTRY_VERIFY2(textsIn(w->findChild<QQuickItem *>("operatorProposable")).contains("Sending a message to an agent"),
+                     qPrintable(textsIn(w->findChild<QQuickItem *>("operatorProposable"))));
+        QVERIFY(textsIn(w->findChild<QQuickItem *>("operatorProposable")).contains("Stopping an agent"));
+        {
+            const QString yours = textsIn(w->findChild<QQuickItem *>("operatorYours"));
+            QVERIFY2(yours.contains("Starting agents") && !yours.contains("Messaging"), qPrintable(yours));
+        }
+        mw.shot(w, "operator-settings-messages");
+        auto *cap = w->findChild<QQuickItem *>("operatorCap");
+        auto *capSet = w->findChild<QQuickItem *>("operatorCapSet");
+        QVERIFY(cap && capSet);
+        QCOMPARE(cap->property("text").toString(), QString("2000000"));
+        QVERIFY(!capSet->property("enabled").toBool()); // (nothing changed)
+        cap->setProperty("text", "5000");
+        QTRY_VERIFY(capSet->property("enabled").toBool());
+        QMetaObject::invokeMethod(capSet, "clicked");
+        QTRY_COMPARE(asked(mw.host, "PUT", "/operator/settings").size(), 2);
+        QCOMPARE(asked(mw.host, "PUT", "/operator/settings")[1].keys(), QStringList{"daily_cap"});
+        QCOMPARE(asked(mw.host, "PUT", "/operator/settings")[1].value("daily_cap").toInt(), 5000);
+        auto *clear = w->findChild<QQuickItem *>("operatorClear");
+        QVERIFY(clear && clear->property("enabled").toBool());
+        QMetaObject::invokeMethod(clear, "confirmed");
+        QTRY_COMPARE(asked(mw.host, "DELETE", "/operator/conversations").size(), 1);
+        QTRY_VERIFY(b.operatorConversations().isEmpty());
+        QMetaObject::invokeMethod(settings, "close");
+        QTRY_VERIFY(!settings->property("visible").toBool());
+
+        // ---- a chat's menu: Ask Operator about this chat ----
+        auto *ov = w->findChild<QQuickItem *>("chatOverflow");
+        QVERIFY(ov);
+        tapItem(w, ov);
+        QObject *menu = w->findChild<QObject *>("overflowMenu");
+        QTRY_VERIFY(menu->property("visible").toBool());
+        QQuickItem *ask = nullptr;
+        QTRY_VERIFY((ask = shownNamed("ovOperator")));
+        QCOMPARE(ask->property("label").toString(), QString("Ask Operator about this chat"));
+        tapItem(w, ask);
+        QTRY_COMPARE(asked(mw.host, "POST", "/operator/conversations").size(), 1);
+        QCOMPARE(asked(mw.host, "POST", "/operator/conversations")[0], (QJsonObject{{"scope", mw.pid}, {"chat", "main"}}));
+        QTRY_COMPARE(w->property("view").toString(), QString("operator"));
+        QTRY_COMPARE(b.operatorConversationId(), QString("op_new1"));
+        QCOMPARE(b.operatorAbout(), QString("main"));
+        QTRY_VERIFY(!b.operatorHistoryLoading());
+        // without the gate: no row
+        b.m_server.remove("operator");
+        emit b.serverChanged();
+        QTRY_COMPARE(w->property("view").toString(), QString("chat"));
+        tapItem(w, ov);
+        QTRY_VERIFY(menu->property("visible").toBool());
+        QTest::qWait(200);
+        QVERIFY(!shownNamed("ovOperator"));
+        QMetaObject::invokeMethod(menu, "close");
+        QTRY_VERIFY(!menu->property("visible").toBool());
+
+        // ---- the Dashboard: Operator's post ----
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        b.m_feed = {QVariantMap{{"id", "fi_op"}, {"project_id", mw.pid}, {"from", "operator"}, {"source", "Operator"}, {"kind", "note"},
+                                {"severity", "info"}, {"title", "Weekly cost"}, {"body", "Spent [a lot](https://example.com/cost)."},
+                                {"labels", QVariantList{}}, {"read", false}, {"pinned", false}, {"dismissed", false}, {"rev", 1},
+                                {"created", now}, {"updated", now}, {"url", "https://example.com/x"}}};
+        b.m_feedLoaded = true;
+        b.m_server.insert("feed", true);
+        emit b.serverChanged();
+        emit b.feedChanged();
+        w->setProperty("view", "dashboard");
+        QQuickItem *icon = nullptr;
+        QTRY_VERIFY((icon = shownNamed("feedIcon")));
+        QCOMPARE(icon->property("name").toString(), QString("headset"));
+        auto *dash = w->findChild<QQuickItem *>("dashboardPage");
+        QVERIFY(dash);
+        const QString dt = shownTextIn(dash);
+        QVERIFY2(dt.contains("from Operator") && dt.contains("Weekly cost"), qPrintable(dt));
+        QVERIFY2(dt.contains("Spent a lot (https://example.com/cost)."), qPrintable(dt));
+        QVERIFY(!dt.contains("Open the link"));
+        mw.shot(w, "dashboard-operator-post");
+
+        // ---- Models: a model's display name ----
+        // (last: a saved model reloads everything; the mock answers /whoami as it stands)
+        // A server with Operator takes a model's display name (they came at the same level).
+        b.m_server.insert("operator", true);
+        emit b.serverChanged();
+        QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, 0));
+        QTRY_VERIFY(settings->property("visible").toBool());
+        QTRY_COMPARE(settings->property("tab").toInt(), 0);
+        QObject *mp = nullptr;
+        for (QObject *o : w->findChildren<QObject *>())
+            if (o->property("priceFor").isValid())
+                mp = o;
+        QVERIFY(mp);
+        QTRY_VERIFY(mp->property("active").toBool());
+        QVERIFY(mp->property("labelsSupported").toBool());
+        QMetaObject::invokeMethod(mp, "editPrices", Q_ARG(QVariant, models[1]));
+        QQuickItem *nameField = nullptr;
+        QTRY_VERIFY((nameField = shownNamed("modelDisplayName")));
+        QCOMPARE(nameField->property("text").toString(), QString("Lab big"));
+        tapItem(w, nameField);
+        QTRY_VERIFY(nameField->hasActiveFocus());
+        QTest::keyClick(w, Qt::Key_A, Qt::ControlModifier);
+        mw.type(w, "Big one");
+        QCOMPARE(nameField->property("text").toString(), QString("Big one"));
+        mw.shot(w, "models-display-name");
+        tapItem(w, shownNamed("priceSave"));
+        QTRY_COMPARE(modelPatches.size(), 1);
+        QCOMPARE(modelPatches[0].first, QString("/models/pv_r/big"));
+        QCOMPARE(modelPatches[0].second.value("label").toString(), QString("Big one"));
+        QVERIFY(modelPatches[0].second.contains("price_in"));
+        // unchanged: no label sent
+        QTRY_COMPARE(mp->property("priceFor").toString(), QString());
+        QMetaObject::invokeMethod(mp, "editPrices", Q_ARG(QVariant, models[1]));
+        QTRY_VERIFY(shownNamed("priceSave"));
+        tapItem(w, shownNamed("priceSave"));
+        QTRY_COMPARE(modelPatches.size(), 2);
+        QVERIFY(!modelPatches[1].second.contains("label"));
+        // an older server (no Operator): no field, no label
+        QTRY_COMPARE(mp->property("priceFor").toString(), QString());
+        b.m_server.remove("operator");
+        emit b.serverChanged();
+        QTRY_VERIFY(!mp->property("labelsSupported").toBool());
+        QMetaObject::invokeMethod(mp, "editPrices", Q_ARG(QVariant, models[0]));
+        QTRY_VERIFY(shownNamed("priceSave"));
+        QVERIFY(!shownNamed("modelDisplayName"));
+        tapItem(w, shownNamed("priceSave"));
+        QTRY_COMPARE(modelPatches.size(), 3);
+        QVERIFY(!modelPatches[2].second.contains("label"));
+        QMetaObject::invokeMethod(settings, "close");
+        QTRY_VERIFY(!settings->property("visible").toBool());
+
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+        QVERIFY2(operatorWarnings(mw).isEmpty(), qPrintable(operatorWarnings(mw)));
+    }
+
+    // The page's other paths: the scope menu, a refused send (the daily cap) giving its text
+    // back, New conversation, a conversation deleted from the list and the open one deleted
+    // elsewhere; Deny, and a change that went stale or failed; the blocker's Open Settings; no
+    // @ or / pickers in its composer; a draft into the chat already open, and a chat link.
+    void operatorConversationsAndStates() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        Backend &b = mw.backend;
+        for (const char *id : {"tdraft01", "tother01"})
+            b.m_threads.insert(id, QVariantMap{{"id", id}, {"project_id", mw.pid}, {"parent_id", "main"}, {"kind", "sub"}, {"role", "coder"},
+                                               {"title", QString("Agent ") + id}, {"status", "idle"}, {"created", 1}, {"branch", "sb/y"}});
+        b.rebuildTree();
+        FakeOperator op;
+        op.convs["op_old"] = FakeOperator::conv("op_old", "", "Server health", 0, false, 5);
+        op.convs["op_two"] = FakeOperator::conv("op_two", mw.pid, "Demo stuck", 0, false, 6);
+        bool capReached = false;
+        mw.custom = [&op, &capReached](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (capReached && r.method == "POST" && r.path.endsWith("/messages")) {
+                status = 429;
+                body = "{\"error\":\"The daily token cap is reached\"}"; // (no raw string with a quote mark in the class: moc misreads it)
+                return true;
+            }
+            return op.handle(r, status, body);
+        };
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        auto view = [w] { return w->property("view").toString(); };
+        auto rowOf = [w](const QString &id) -> QQuickItem * {
+            for (QQuickItem *r : itemsNamed(w->contentItem(), "pickRow"))
+                if (r->property("rowId").toString() == id && r->isVisible())
+                    return r;
+            return nullptr;
+        };
+        QSignalSpy toasts(&b, &Backend::toast);
+        b.m_server = QVariantMap{{"version", "1.5.0"}, {"api", 2}, {"api_min", 1}, {"operator", true}};
+        emit b.serverChanged();
+        QTRY_COMPARE(b.operatorConversations().size(), 2);
+        QTest::keyClick(w, Qt::Key_O, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_COMPARE(view(), QString("operator"));
+        auto *page = w->findChild<QQuickItem *>("operatorPage");
+        QTRY_VERIFY(page->isVisible());
+        QCOMPARE(b.operatorScope(), mw.pid);
+
+        // ---- the scope menu: the server ----
+        auto *scopeChip = w->findChild<QQuickItem *>("operatorScope");
+        tapItem(w, scopeChip);
+        QObject *scopeMenu = w->findChild<QObject *>("operatorScopeMenu");
+        QTRY_VERIFY(scopeMenu->property("opened").toBool());
+        QQuickItem *serverRow = nullptr;
+        QTRY_VERIFY((serverRow = rowOf("")));
+        QVERIFY(rowOf(mw.pid) && rowOf("pj_two"));
+        mw.shot(w, "operator-scope-menu");
+        tapItem(w, serverRow);
+        QTRY_COMPARE(b.operatorScope(), QString());
+        QCOMPARE(scopeChip->property("text").toString(), QString("Server"));
+        QTRY_VERIFY(!scopeMenu->property("visible").toBool());
+
+        // ---- no project's pickers in its composer ----
+        auto *input = w->findChild<QQuickItem *>("operatorInput");
+        QVERIFY(input);
+        tapItem(w, input);
+        QTRY_VERIFY(input->hasActiveFocus());
+        mw.type(w, "/@");
+        QTest::qWait(200);
+        QVERIFY(itemsNamed(page, "skillPicker").isEmpty());
+        QVERIFY(itemsNamed(w->contentItem(), "mentionPanel").isEmpty() || !itemsNamed(w->contentItem(), "mentionPanel").value(0)->isVisible());
+        input->setProperty("text", "");
+
+        // ---- a refused send: said, and its text back ----
+        capReached = true;
+        mw.type(w, "How much today");
+        tapItem(w, w->findChild<QQuickItem *>("operatorInputSend"));
+        QTRY_COMPARE(asked(mw.host, "POST", "/operator/conversations").size(), 1);
+        QCOMPARE(asked(mw.host, "POST", "/operator/conversations")[0], (QJsonObject{{"scope", ""}}));
+        QTRY_COMPARE(asked(mw.host, "POST", "/operator/conversations/op_new1/messages").size(), 1);
+        QTRY_COMPARE(input->property("text").toString(), QString("How much today"));
+        QVERIFY(!toasts.isEmpty() && toasts.last()[0].toString().contains("daily token cap"));
+        capReached = false;
+        input->setProperty("text", "");
+
+        // ---- New conversation; one deleted from the list ----
+        QCOMPARE(b.operatorConversationId(), QString("op_new1"));
+        tapItem(w, w->findChild<QQuickItem *>("operatorNew"));
+        QTRY_COMPARE(b.operatorConversationId(), QString());
+        QCOMPARE(b.operatorScope(), QString()); // (in the same scope)
+        QTRY_VERIFY(w->findChild<QQuickItem *>("operatorEmpty")->isVisible());
+        tapItem(w, w->findChild<QQuickItem *>("operatorConversations"));
+        QObject *convMenu = w->findChild<QObject *>("operatorConversationMenu");
+        QTRY_VERIFY(convMenu->property("opened").toBool());
+        QQuickItem *twoRow = nullptr;
+        QTRY_VERIFY((twoRow = rowOf("op_two")));
+        QQuickItem *del = named(twoRow, "deleteConversation");
+        QVERIFY(del);
+        QMetaObject::invokeMethod(del, "confirmed");
+        QTRY_COMPARE(asked(mw.host, "DELETE", "/operator/conversations/op_two").size(), 1);
+        auto listed = [&b](const QString &id) {
+            const QVariantList list = b.operatorConversations();
+            return std::any_of(list.cbegin(), list.cend(), [&id](const QVariant &c) { return c.toMap().value("id").toString() == id; });
+        };
+        QTRY_VERIFY(!listed("op_two"));
+        QMetaObject::invokeMethod(convMenu, "close");
+        QTRY_VERIFY(!convMenu->property("visible").toBool());
+
+        // ---- the open one deleted elsewhere: the page starts a new one ----
+        b.openOperatorConversation("op_old");
+        QTRY_VERIFY(!b.operatorHistoryLoading());
+        QCOMPARE(b.operatorConversationId(), QString("op_old"));
+        op.convs.remove("op_old");
+        op.push("op_conversation_deleted", "", QJsonObject{{"id", "op_old"}});
+        QTRY_COMPARE_WITH_TIMEOUT(b.operatorConversationId(), QString(), 6000);
+        QTRY_VERIFY(w->findChild<QQuickItem *>("operatorEmpty")->isVisible());
+
+        // ---- Deny; a change gone stale, one that failed ----
+        b.operatorSend("Check the machines");
+        QTRY_COMPARE(b.operatorConversationId(), QString("op_new2"));
+        op.putProposal(FakeOperator::proposal("pr_d", "op_new2"));
+        QJsonObject stale = FakeOperator::proposal("pr_s", "op_new2");
+        stale["state"] = "stale";
+        op.putProposal(stale);
+        QJsonObject failed = FakeOperator::proposal("pr_f", "op_new2");
+        failed["state"] = "failed";
+        failed["error"] = "The machine refused the change";
+        op.putProposal(failed);
+        auto cardOf = [page](const QString &id) -> QQuickItem * {
+            for (QQuickItem *c : itemsNamed(page, "operatorChange"))
+                if (asVariant(c->property("proposal")).toMap().value("id").toString() == id)
+                    return c;
+            return nullptr;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(cardOf("pr_d") && cardOf("pr_s") && cardOf("pr_f"), 6000);
+        QTRY_COMPARE(named(cardOf("pr_s"), "changeState")->property("text").toString(), QString("Not applied: something changed since"));
+        QCOMPARE(named(cardOf("pr_f"), "changeState")->property("text").toString(), QString("Failed"));
+        QVERIFY2(textsIn(cardOf("pr_f")).contains("The machine refused the change"), qPrintable(textsIn(cardOf("pr_f"))));
+        QVERIFY(!named(cardOf("pr_s"), "changeApprove")->isVisible());
+        QQuickItem *deny = named(cardOf("pr_d"), "changeDeny");
+        QTRY_VERIFY(deny->isVisible());
+        // (the list ends on the failed card: Deny is pressed by its signal, wherever it shows)
+        QMetaObject::invokeMethod(deny, "clicked");
+        QTRY_COMPARE(asked(mw.host, "POST", "/operator/proposals/pr_d/answer").size(), 1);
+        QCOMPARE(asked(mw.host, "POST", "/operator/proposals/pr_d/answer")[0], (QJsonObject{{"answer", "deny"}}));
+        QTRY_COMPARE(named(cardOf("pr_d"), "changeState")->property("text").toString(), QString("Denied"));
+        mw.shot(w, "operator-states");
+
+        // ---- off: the blocker, and its way to Settings → Operator ----
+        op.settings["enabled"] = false;
+        op.push("op_settings", "", op.settings);
+        auto *blocked = w->findChild<QQuickItem *>("operatorBlocked");
+        QVERIFY(blocked);
+        QTRY_VERIFY_WITH_TIMEOUT(blocked->isVisible(), 6000);
+        QVERIFY(textsIn(blocked).contains("Operator is off"));
+        mw.shot(w, "operator-blocked");
+        tapItem(w, w->findChild<QQuickItem *>("operatorBlockedOpen"));
+        QObject *settings = w->findChild<QObject *>("settings");
+        QTRY_VERIFY(settings->property("visible").toBool());
+        QCOMPARE(settings->property("tab").toInt(), 11);
+        QMetaObject::invokeMethod(settings, "close");
+        QTRY_VERIFY(!settings->property("visible").toBool());
+
+        // ---- a draft into the chat already open; a chat link ----
+        b.selectThread("tdraft01");
+        QTRY_COMPARE(view(), QString("chat"));
+        QTest::keyClick(w, Qt::Key_O, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_COMPARE(view(), QString("operator"));
+        QVERIFY(b.openDeepLink("switchboard:draft/tdraft01?text=Second+try"));
+        QTRY_COMPARE(view(), QString("chat"));
+        QObject *chatInput = w->findChild<QQuickItem *>("chatPane")->property("composer").value<QObject *>();
+        QTRY_COMPARE(chatInput->property("text").toString(), QString("Second try"));
+        QTest::keyClick(w, Qt::Key_O, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_COMPARE(view(), QString("operator"));
+        QVERIFY(b.openDeepLink("switchboard:chat/tother01"));
+        QTRY_COMPARE(view(), QString("chat"));
+        QCOMPARE(b.threadId(), QString("tother01"));
+        for (const auto &r : mw.host.log)
+            QVERIFY2(!(r.method == "POST" && (r.path.contains("tdraft01") || r.path.contains("tother01"))), qPrintable(r.path));
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+        QVERIFY2(operatorWarnings(mw).isEmpty(), qPrintable(operatorWarnings(mw)));
+    }
+    // ---- device auth (switchboard-core: client-contract.md, "Device auth") ----
+    // (moc's lexer doesn't know raw strings: an odd number of apostrophes inside an R"…" in a
+    //  class body reads as an unterminated char literal and drops this class's meta-object —
+    //  keep apostrophes out of the strings below)
+
+    // The token store: one 0600 file, keyed by the server's address; saving one server keeps
+    // the others; remove takes just that one out.
+    void deviceTokenStore() {
+        const QByteArray oldConfig = qgetenv("XDG_CONFIG_HOME");
+        QTemporaryDir cfg;
+        QVERIFY(cfg.isValid());
+        qputenv("XDG_CONFIG_HOME", cfg.path().toUtf8());
+        const auto restore = qScopeGuard([&] { oldConfig.isEmpty() ? qunsetenv("XDG_CONFIG_HOME") : qputenv("XDG_CONFIG_HOME", oldConfig); });
+        DeviceToken::Record r;
+        r.token = "sbd_abc";
+        r.deviceId = "dev1";
+        r.name = "box";
+        r.scope = "owner";
+        QVERIFY(DeviceToken::save("http://a:1", r));
+        r.token = "sbd_xyz";
+        r.scope = "device";
+        QVERIFY(DeviceToken::save("http://b:1", r));
+        const DeviceToken::Record a = DeviceToken::load("http://a:1");
+        QCOMPARE(a.token, QString("sbd_abc"));
+        QCOMPARE(a.deviceId, QString("dev1"));
+        QCOMPARE(a.scope, QString("owner"));
+        QCOMPARE(DeviceToken::load("http://b:1").token, QString("sbd_xyz"));
+        QVERIFY(DeviceToken::remove("http://a:1"));
+        QVERIFY(!DeviceToken::load("http://a:1").valid());
+        QVERIFY(DeviceToken::load("http://b:1").valid()); // (the other server's stays)
+#ifdef Q_OS_UNIX
+        const QFile f(DeviceToken::path());
+        QVERIFY(f.exists());
+        QCOMPARE(f.permissions() & (QFileDevice::ReadGroup | QFileDevice::WriteGroup | QFileDevice::ReadOther | QFileDevice::WriteOther),
+                 QFileDevice::Permissions(0)); // (0600: the token is readable by its owner only)
+#endif
+    }
+
+    // A corrupt token file is moved aside under a unique name — a second corruption must not fail
+    // on the first one's .corrupt and lose every server's record — and a save refuses to write
+    // over a corrupt file that couldn't be backed up.
+    void deviceTokenCorruptBackup() {
+        const QByteArray oldConfig = qgetenv("XDG_CONFIG_HOME");
+        QTemporaryDir cfg;
+        QVERIFY(cfg.isValid());
+        qputenv("XDG_CONFIG_HOME", cfg.path().toUtf8());
+        const auto restore = qScopeGuard([&] { oldConfig.isEmpty() ? qunsetenv("XDG_CONFIG_HOME") : qputenv("XDG_CONFIG_HOME", oldConfig); });
+        const QString p = DeviceToken::path();
+        const QString dir = QFileInfo(p).absolutePath();
+        const auto asides = [&] {
+            int n = 0;
+            for (const QString &e : QDir(dir).entryList())
+                if (e.startsWith("device-tokens.corrupt"))
+                    ++n;
+            return n;
+        };
+        const auto corrupt = [&](const QByteArray &raw) {
+            QDir().mkpath(dir); // (save() makes it too; the test writes the file directly)
+            QFile f(p);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(raw);
+            f.close();
+        };
+        // (first corruption: moved aside; the records live on in the aside)
+        corrupt("{\"http://a:1\":{\"token\":\"sbd_a\"}} broken");
+        QVERIFY(DeviceToken::all().isEmpty());
+        QVERIFY(!QFile::exists(p));
+        QCOMPARE(asides(), 1);
+        // (second corruption: the aside name is unique — the first one's file is kept, not failed over)
+        corrupt("{\"http://b:1\":{\"token\":\"sbd_b\"}} also broken");
+        QVERIFY(DeviceToken::all().isEmpty());
+        QCOMPARE(asides(), 2);
+#ifdef Q_OS_UNIX
+        if (geteuid() == 0)
+            qInfo("deviceTokenCorruptBackup: running as root — the read-only-dir refusal is not exercised");
+        else {
+            // (third corruption, with the directory read-only: the move fails, the file stays
+            //  where it is, and save refuses rather than clobber it)
+            corrupt("{\"http://c:1\":{\"token\":\"sbd_c\"}} third");
+            QCOMPARE(::chmod(dir.toUtf8().constData(), 0500), 0);
+            QVERIFY(DeviceToken::all().isEmpty());
+            QVERIFY(QFile::exists(p)); // (the aside failed: the corrupt file is still in place)
+            QCOMPARE(asides(), 2);
+            DeviceToken::Record r;
+            r.token = "sbd_new";
+            QVERIFY(!DeviceToken::save("http://d:1", r));
+            QFile f(p);
+            QVERIFY(f.open(QIODevice::ReadOnly));
+            QVERIFY(f.readAll().contains("sbd_c")); // (the file was left as it was)
+            f.close();
+            QCOMPARE(::chmod(dir.toUtf8().constData(), 0700), 0);
+            QVERIFY(DeviceToken::all().isEmpty()); // (writable again: it moves aside)
+            QCOMPARE(asides(), 3);
+            QVERIFY(DeviceToken::save("http://d:1", r)); // (and a save goes through)
+            QCOMPARE(DeviceToken::load("http://d:1").token, QString("sbd_new"));
+        }
+#endif
+    }
+
+    // The confirm dance: the change goes out, the server asks for a confirmation (409
+    // confirm_required) and the wait holds; a wrong secret says so and lets you type again; the
+    // right secret trades for a token bound to this device, the method, the path and the exact
+    // body's hash, and the very request goes out again with it — this time through.
+    void confirmHoldThenSecretRetries() {
+        MockGitHost host;
+        QByteArray sentBody; // (the exact bytes the first try carried: the hash is of these)
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.method == "POST" && r.path == "/backup/enable") {
+                const QString got = r.headers.value("X-Switchboard-Confirm");
+                if (got.isEmpty()) {
+                    sentBody = QJsonDocument(r.body).toJson(QJsonDocument::Compact);
+                    status = 409;
+                    body = R"({"error":"confirm_required"})";
+                    return true;
+                }
+                if (got != "sbd_confirm1") {
+                    status = 403;
+                    body = R"({"error":"That confirmation code does not fit."})";
+                    return true;
+                }
+                status = 200;
+                body = R"({"on":true})";
+                return true;
+            }
+            if (r.method == "GET" && r.path == "/auth/confirmations") {
+                // (the raised card's row: the secret's token spends it — the filter must hide it)
+                body = R"([{"id":"cf_secret1","purpose":"Turn backups on","method":"POST","path":"/api/v1/backup/enable","device_id":"dev1","status":"pending","created":0,"expires_at":)" +
+                       QByteArray::number(QDateTime::currentMSecsSinceEpoch() + 600000) + R"(}])";
+                return true;
+            }
+            if (r.method == "POST" && r.path == "/auth/confirm") {
+                // the token is bound to the exact body and the full path (the server's r.URL.Path)
+                const QString want = QString::fromLatin1(QCryptographicHash::hash(sentBody, QCryptographicHash::Sha256).toHex());
+                if (r.body["body_sha256"].toString() != want) {
+                    status = 400;
+                    body = R"({"error":"the request does not match"})";
+                    return true;
+                }
+                if (r.body["path"].toString() != "/api/v1/backup/enable") {
+                    status = 400;
+                    body = R"({"error":"bound to another request"})";
+                    return true;
+                }
+                if (r.body["secret"].toString() == "right-secret") {
+                    // (core's shape: 201, the confirmation the token spends, and an sbd_-prefixed
+                    //  token — the header's prefix is how the server tells token from card)
+                    status = 201;
+                    body = R"({"confirmation_id":"cf_secret1","token":"sbd_confirm1","expires_at":1893456000000})";
+                    return true;
+                }
+                status = 403;
+                // (a plain string, not R"…" : moc's lexer drops the class's meta-object on an
+                //  odd number of apostrophes inside a raw string — see the note above)
+                body = "{\"error\":\"the bootstrap secret is not this server's\"}";
+                return true;
+            }
+            return false;
+        };
+        QJSEngine js;
+        Backend backend(host.url());
+        backend.setEngine(&js);
+        js.evaluate("var gotErr = null, gotStatus = -1; function cb(e, d, s) { gotErr = (e === null ? '' : String(e)); gotStatus = s; }");
+        backend.requestConfirmed("POST", "/backup/enable", QVariantMap{{"on", true}}, "Turn backups on",
+                                 js.globalObject().property("cb"));
+        for (int i = 0; i < 100 && !backend.confirmWaiting(); ++i)
+            QTest::qWait(50);
+        QVERIFY2(backend.confirmWaiting(), "the 409 hold opens the confirm wait");
+        QCOMPARE(host.count("POST", "/backup/enable"), 1);
+
+        js.evaluate("gotErr = null; gotStatus = -1;");
+        backend.confirmWithSecret("wrong");
+        for (int i = 0; i < 100 && backend.confirmError().isEmpty(); ++i)
+            QTest::qWait(50);
+        QCOMPARE(backend.confirmError(), QString("the bootstrap secret is not this server's"));
+        QVERIFY(backend.confirmWaiting()); // (still waiting: the secret was wrong, type again)
+        QCOMPARE(js.globalObject().property("gotStatus").toInt(), -1); // (the change hasn't gone through)
+
+        backend.confirmWithSecret("right-secret");
+        for (int i = 0; i < 200 && js.globalObject().property("gotStatus").toInt() == -1; ++i)
+            QTest::qWait(50);
+        QCOMPARE(js.globalObject().property("gotErr").toString(), QString(""));
+        QCOMPARE(js.globalObject().property("gotStatus").toInt(), 200);
+        QVERIFY(!backend.confirmWaiting());
+        QCOMPARE(host.count("POST", "/backup/enable"), 2); // (the same request, now with the token)
+        // (the 201 path: the confirmation the secret's token spent is filtered from the list
+        // even while the server still shows it pending — the client can prove it is spent)
+        backend.loadSecurityData();
+        for (int i = 0; i < 200 && backend.m_secConfirmations.isEmpty(); ++i)
+            QTest::qWait(50);
+        QCOMPARE(backend.m_secConfirmations.size(), 1); // (the row the server lists)
+        QCOMPARE(backend.securityConfirmations().size(), 0); // (spent by this session's secret: hidden)
+    }
+
+    // The card's way: raising a card waits for an Owner device; the card's state is watched on
+    // the confirmations list — a small request — and the held change goes up once, approved.
+    // Before, the whole body went up every two seconds to find the answer out (confirm_pending):
+    // for the server's update binary, tens of GB over a mesh link.
+    void confirmCardWaitsForAnOwnerDevice() {
+        MockGitHost host;
+        int credSent = 0; // (how many times the held change went up with its credential)
+        int polls = 0;
+        bool approved = false;
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.method == "POST" && r.path == "/auth/confirmations") {
+                if (r.body["path"].toString() != "/api/v1/backup/enable") {
+                    status = 400;
+                    body = R"({"error":"bound to another request"})";
+                    return true;
+                }
+                status = 201;
+                body = R"({"confirmation_id":"cf123"})";
+                return true;
+            }
+            if (r.method == "GET" && r.path == "/auth/confirmations/cf123") {
+                ++polls;
+                if (polls == 2) { // (a blip mid-wait — the server restarting: the wait goes on)
+                    status = 503;
+                    body = R"({"error":"the server is restarting"})";
+                    return true;
+                }
+                if (polls >= 4)
+                    approved = true; // (the Owner device answers)
+                body = QString("{\"id\":\"cf123\",\"status\":\"%1\",\"expires_at\":%2}")
+                           .arg(approved ? "approved" : "pending")
+                           .arg(QDateTime::currentMSecsSinceEpoch() + 600000)
+                           .toUtf8();
+                return true;
+            }
+            if (r.method == "POST" && r.path == "/backup/enable") {
+                if (r.headers.value("X-Switchboard-Confirm") != "cf123") {
+                    status = 409;
+                    body = R"({"error":"confirm_required"})";
+                    return true;
+                }
+                ++credSent;
+                status = 200;
+                body = R"({"on":true})";
+                return true;
+            }
+            return false;
+        };
+        QJSEngine js;
+        Backend backend(host.url());
+        backend.setEngine(&js);
+        js.evaluate("var gotErr = null, gotStatus = -1; function cb(e, d, s) { gotErr = (e === null ? '' : String(e)); gotStatus = s; }");
+        backend.requestConfirmed("POST", "/backup/enable", QVariantMap{{"on", true}}, "Turn backups on",
+                                 js.globalObject().property("cb"));
+        for (int i = 0; i < 100 && !backend.confirmWaiting(); ++i)
+            QTest::qWait(50);
+        QVERIFY(backend.confirmWaiting());
+        backend.confirmWithCard();
+        for (int i = 0; i < 100 && backend.m_confirm.cardId.isEmpty(); ++i)
+            QTest::qWait(50);
+        QCOMPARE(backend.m_confirm.cardId, QString("cf123"));
+        QVERIFY(backend.m_confirmTimer.isActive()); // (the card waits: its state is watched)
+        for (int i = 0; i < 400 && js.globalObject().property("gotStatus").toInt() == -1; ++i)
+            QTest::qWait(50);
+        QCOMPARE(js.globalObject().property("gotErr").toString(), QString(""));
+        QCOMPARE(js.globalObject().property("gotStatus").toInt(), 200);
+        QVERIFY(!backend.confirmWaiting());
+        QCOMPARE(credSent, 1); // (the change went up once, approved)
+        QVERIFY(polls >= 4);   // (its state was watched on the card — through the 503 — and the body was not re-sent)
+        QCOMPARE(host.count("POST", "/backup/enable"), 2); // (the first try, and the approved one: nothing between)
+        QCOMPARE(host.count("DELETE", "/auth/confirmations/cf123"), 0); // (an approved card is spent, not cancelled)
+    }
+
+    // A card another Owner device denies: the wait ends with the server's words, and nothing
+    // more goes up. A card given up (cancelled here) is cancelled on the server too, so no
+    // device approves a request that will never run.
+    void confirmCardDeniedOrGivenUpEnds() {
+        MockGitHost host;
+        QString cardStatus = "pending";
+        int raised = 0;
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.method == "POST" && r.path == "/auth/confirmations") {
+                ++raised;
+                status = 201;
+                body = QString("{\"confirmation_id\":\"cf%1\"}").arg(raised).toUtf8();
+                return true;
+            }
+            if (r.method == "GET" && r.path.startsWith("/auth/confirmations/cf")) {
+                body = QString("{\"status\":\"%1\",\"expires_at\":%2}").arg(cardStatus).arg(QDateTime::currentMSecsSinceEpoch() + 600000).toUtf8();
+                return true;
+            }
+            if (r.method == "DELETE" && r.path.startsWith("/auth/confirmations/cf")) {
+                body = R"({"ok":true})";
+                return true;
+            }
+            if (r.method == "POST" && r.path == "/backup/enable") {
+                status = 409;
+                body = R"({"error":"confirm_required"})";
+                return true;
+            }
+            return false;
+        };
+        QJSEngine js;
+        Backend backend(host.url());
+        backend.setEngine(&js);
+        js.evaluate("var gotErr = null, gotStatus = -1; function cb(e, d, s) { gotErr = (e === null ? '' : String(e)); gotStatus = s; }");
+        // (denied)
+        cardStatus = "denied";
+        backend.requestConfirmed("POST", "/backup/enable", QVariantMap{{"on", true}}, "Turn backups on", js.globalObject().property("cb"));
+        for (int i = 0; i < 100 && !backend.confirmWaiting(); ++i)
+            QTest::qWait(50);
+        backend.confirmWithCard();
+        for (int i = 0; i < 200 && js.globalObject().property("gotStatus").toInt() == -1; ++i)
+            QTest::qWait(50);
+        QCOMPARE(js.globalObject().property("gotErr").toString(), QString("another Owner device denied this change"));
+        QCOMPARE(js.globalObject().property("gotStatus").toInt(), 403);
+        QCOMPARE(host.count("POST", "/backup/enable"), 1); // (the held change never went up again)
+        for (int i = 0; i < 100 && host.count("DELETE", "/auth/confirmations/cf1") == 0; ++i)
+            QTest::qWait(50);
+        QCOMPARE(host.count("DELETE", "/auth/confirmations/cf1"), 1);
+        // (given up while it waits)
+        cardStatus = "pending";
+        js.evaluate("gotErr = null; gotStatus = -1;");
+        backend.requestConfirmed("POST", "/backup/enable", QVariantMap{{"on", true}}, "Turn backups on", js.globalObject().property("cb"));
+        for (int i = 0; i < 100 && !backend.confirmWaiting(); ++i)
+            QTest::qWait(50);
+        backend.confirmWithCard();
+        for (int i = 0; i < 100 && backend.m_confirm.cardId.isEmpty(); ++i)
+            QTest::qWait(50);
+        QCOMPARE(backend.m_confirm.cardId, QString("cf2"));
+        backend.cancelConfirmWait();
+        QCOMPARE(js.globalObject().property("gotErr").toString(), QString("cancelled"));
+        for (int i = 0; i < 100 && host.count("DELETE", "/auth/confirmations/cf2") == 0; ++i)
+            QTest::qWait(50);
+        QCOMPARE(host.count("DELETE", "/auth/confirmations/cf2"), 1); // (once: not again from a second path)
+    }
+
+    // The card's state is the server's word alone: a pending card whose expires_at this
+    // computer's clock calls past still waits (the server says "expired" itself); "issued" (a
+    // confirm token's record) and a card the server no longer has end the wait in words; and a
+    // card that never gets its answer ends with its ten minutes, by the time waited — not by a
+    // count of polls. The held change goes up for none of them, and a second ask raises no
+    // second card.
+    void confirmCardFollowsTheServersWordAndItsClock() {
+        MockGitHost host;
+        QString cardStatus = "pending";
+        bool gone = false;
+        int raised = 0, polls = 0;
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.method == "POST" && r.path == "/auth/confirmations") {
+                ++raised;
+                status = 201;
+                body = QString("{\"confirmation_id\":\"cf%1\"}").arg(raised).toUtf8();
+                return true;
+            }
+            if (r.method == "GET" && r.path.startsWith("/auth/confirmations/cf")) {
+                ++polls;
+                if (gone) {
+                    status = 404;
+                    body = R"({"error":"not found"})";
+                    return true;
+                }
+                body = QString("{\"status\":\"%1\",\"expires_at\":1000}").arg(cardStatus).toUtf8(); // (long past, on this clock)
+                return true;
+            }
+            if (r.method == "DELETE" && r.path.startsWith("/auth/confirmations/cf")) {
+                body = R"({"ok":true})";
+                return true;
+            }
+            if (r.method == "POST" && r.path == "/backup/enable") {
+                status = 409;
+                body = R"({"error":"confirm_required"})";
+                return true;
+            }
+            return false;
+        };
+        QJSEngine js;
+        Backend backend(host.url());
+        backend.setEngine(&js);
+        js.evaluate("var gotErr = null, gotStatus = -1; function cb(e, d, s) { gotErr = (e === null ? '' : String(e)); gotStatus = s; }");
+        const auto gotStatus = [&] { return js.globalObject().property("gotStatus").toInt(); };
+        const auto gotErr = [&] { return js.globalObject().property("gotErr").toString(); };
+        const auto raise = [&](const QString &id) {
+            js.evaluate("gotErr = null; gotStatus = -1;");
+            backend.requestConfirmed("POST", "/backup/enable", QVariantMap{{"on", true}}, "Turn backups on", js.globalObject().property("cb"));
+            for (int i = 0; i < 100 && !backend.confirmWaiting(); ++i)
+                QTest::qWait(50);
+            backend.confirmWithCard();
+            backend.confirmWithCard(); // (a second ask while the first is raised: no second card)
+            for (int i = 0; i < 100 && backend.m_confirm.cardId.isEmpty(); ++i)
+                QTest::qWait(50);
+            QCOMPARE(backend.m_confirm.cardId, id);
+            backend.confirmWithCard(); // (nor while it waits)
+        };
+        // (pending, past its expires_at by this clock: the wait goes on — then "issued" ends it)
+        raise("cf1");
+        polls = 0;
+        for (int i = 0; i < 200 && polls < 2; ++i)
+            QTest::qWait(50);
+        QVERIFY(polls >= 2);
+        QVERIFY(backend.confirmWaiting());
+        QCOMPARE(gotStatus(), -1);
+        cardStatus = "issued";
+        for (int i = 0; i < 200 && gotStatus() == -1; ++i)
+            QTest::qWait(50);
+        QCOMPARE(gotStatus(), 409);
+        QVERIFY2(gotErr().contains("confirm token"), qPrintable(gotErr()));
+        QVERIFY(!backend.confirmWaiting());
+        // (a card the server no longer has)
+        cardStatus = "pending";
+        gone = true;
+        raise("cf2");
+        for (int i = 0; i < 200 && gotStatus() == -1; ++i)
+            QTest::qWait(50);
+        QCOMPARE(gotStatus(), 409);
+        QCOMPARE(gotErr(), QString("this confirmation has expired"));
+        // (never answered: the wait ends with the card's life, by the time waited)
+        gone = false;
+        backend.m_cardWaitMs = 1;
+        raise("cf3");
+        for (int i = 0; i < 200 && gotStatus() == -1; ++i)
+            QTest::qWait(50);
+        QCOMPARE(gotStatus(), 0);
+        QCOMPARE(gotErr(), QString("The confirmation expired."));
+        QVERIFY(!backend.confirmWaiting());
+        for (int i = 0; i < 100 && host.count("DELETE", "/auth/confirmations/cf3") == 0; ++i)
+            QTest::qWait(50);
+        QCOMPARE(host.count("DELETE", "/auth/confirmations/cf3"), 1); // (and the card is cancelled with it)
+        QCOMPARE(raised, 3);                                 // (one card per wait, whatever was clicked)
+        QCOMPARE(host.count("POST", "/backup/enable"), 3);   // (each change's first try: none went up again)
+        // (given up while the card is still being raised: the card that then arrives is
+        //  cancelled — no Owner device is asked to approve a request that will never run)
+        js.evaluate("gotErr = null; gotStatus = -1;");
+        backend.requestConfirmed("POST", "/backup/enable", QVariantMap{{"on", true}}, "Turn backups on", js.globalObject().property("cb"));
+        for (int i = 0; i < 100 && !backend.confirmWaiting(); ++i)
+            QTest::qWait(50);
+        backend.confirmWithCard();
+        backend.cancelConfirmWait(); // (before the server answered the raise)
+        QCOMPARE(gotErr(), QString("cancelled"));
+        for (int i = 0; i < 100 && host.count("DELETE", "/auth/confirmations/cf4") == 0; ++i)
+            QTest::qWait(50);
+        QCOMPARE(raised, 4);
+        QCOMPARE(host.count("DELETE", "/auth/confirmations/cf4"), 1);
+    }
+
+    // A /vault that didn't answer is not "no vault key": the backups wizard stays on the step
+    // (vaultLoaded false, vaultError says why) instead of turning backups on without the .sbvk.
+    // Only a definite 404 — an older server without the route — lets it skip the step.
+    void vaultFailureIsNotNoVault() {
+        MockGitHost host;
+        int mode = 0; // 0: no answer, 1: 404 (no route), 2: a key exists
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.method == "GET" && r.path == "/vault") {
+                if (mode == 0) { status = 503; body = R"({"error":"the vault is busy"})"; return true; }
+                if (mode == 1) { status = 404; body = R"({"error":"not found"})"; return true; }
+                status = 200;
+                body = R"({"key_id":"k1"})";
+                return true;
+            }
+            return false;
+        };
+        Backend backend(host.url());
+        mode = 0;
+        backend.loadSecurityData();
+        for (int i = 0; i < 200 && backend.m_vaultError.isEmpty(); ++i)
+            QTest::qWait(50);
+        QVERIFY(!backend.m_vaultLoaded);
+        QCOMPARE(backend.m_vaultError, QString("the vault is busy"));
+        mode = 1; // (an older server without the route: no vault key to ask for)
+        backend.loadSecurityData();
+        for (int i = 0; i < 200 && !backend.m_vaultLoaded; ++i)
+            QTest::qWait(50);
+        QVERIFY(backend.m_vaultLoaded);
+        QVERIFY(backend.m_vaultError.isEmpty());
+        QVERIFY(!backend.vaultStatus().contains("key_id"));
+        mode = 2;
+        backend.loadSecurityData();
+        for (int i = 0; i < 200 && backend.vaultStatus().value("key_id").toString() != "k1"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(backend.vaultStatus().value("key_id").toString(), QString("k1"));
+    }
+
+    // The pairing code the pane raises: the caps ride the user's toggle (the server's "approve"
+    // cap is offered, not assumed), an Owner-scope code rides the confirm hold like promoting a
+    // device does, and a code leaves the screen once it is spent (a device paired with it grew
+    // the list) or is already past its expiry on the server's clock.
+    void pairCodeCapsScopeAndSpending() {
+        MockGitHost host;
+        int devices = 0;         // (what GET /auth/devices lists: growing it spends the shown code)
+        bool pastExpiry = false; // (the code's expires_at is already past: cleared at once)
+        QByteArray lastBody;     // (the last POST /auth/pair/code's body)
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.method == "POST" && r.path == "/auth/confirm") {
+                status = 201;
+                body = R"({"confirmation_id":"cf_code1","token":"sbd_confirm1","expires_at":1893456000000})";
+                return true;
+            }
+            if (r.method == "POST" && r.path == "/auth/pair/code") {
+                lastBody = QJsonDocument(r.body).toJson(QJsonDocument::Compact);
+                if (r.body["scope"].toString() == "owner" && r.headers.value("X-Switchboard-Confirm") != "sbd_confirm1") {
+                    status = 409; // (an Owner-scope code creates a new confirmer: the server holds it)
+                    body = R"({"error":"confirm_required"})";
+                    return true;
+                }
+                status = 201;
+                body = QByteArray(r.body["scope"].toString() == "owner" ? R"({"code":"SBOW-YYYY","scope":"owner","caps":[],"expires_at":)"
+                                                                         : R"({"code":"SBVK-XXXX","scope":"device","caps":[],"expires_at":)") +
+                       QByteArray::number(pastExpiry ? QDateTime::currentMSecsSinceEpoch() - 1000
+                                                     : QDateTime::currentMSecsSinceEpoch() + 600000) +
+                       R"(})";
+                return true;
+            }
+            if (r.method == "GET" && r.path == "/auth/devices") {
+                QJsonArray arr;
+                for (int i = 0; i < devices; ++i)
+                    arr.append(QJsonObject{{"id", "dev" + QString::number(i)}, {"scope", "device"}, {"created", 1000 + i}}); // (paired long ago)
+                body = QJsonDocument(arr).toJson(QJsonDocument::Compact);
+                return true;
+            }
+            return false;
+        };
+        QJSEngine js;
+        Backend backend(host.url());
+        backend.setEngine(&js);
+        js.evaluate("var gotErr = null, calls = 0; function cb(e, d) { gotErr = (e === null ? '' : String(e)); ++calls; }");
+        const auto cb = js.globalObject().property("cb");
+        const auto calls = [&] { return js.globalObject().property("calls").toInt(); };
+
+        // a Device-scope code without the toggle, raised before the device list was ever read:
+        // no caps ride it, and the code is shown
+        devices = 1; // (this Owner, paired long ago)
+        backend.createPairCode("device", false, cb);
+        for (int i = 0; i < 200 && calls() < 1; ++i)
+            QTest::qWait(50);
+        QCOMPARE(calls(), 1);
+        QVERIFY(QString::fromUtf8(lastBody).contains("\"caps\":[]"));
+        QCOMPARE(backend.pairCode().value("code").toString(), QString("SBVK-XXXX"));
+        QVERIFY(!backend.m_pairCodeBaselineKnown); // (the list was not loaded when the code was raised)
+        // the first load lists the devices that were already there: the code is not spent by it
+        // (before, an unloaded list counted as 0 and this load cleared a live code at once)
+        backend.loadSecurityData();
+        for (int i = 0; i < 200 && !backend.securityLoaded(); ++i)
+            QTest::qWait(50);
+        QVERIFY(backend.securityLoaded());
+        QCOMPARE(backend.pairCode().value("code").toString(), QString("SBVK-XXXX"));
+        QVERIFY(backend.m_pairCodeBaselineKnown);
+
+        // the toggle on: the caps ride it
+        backend.createPairCode("device", true, cb);
+        for (int i = 0; i < 200 && calls() < 2; ++i)
+            QTest::qWait(50);
+        QVERIFY(QString::fromUtf8(lastBody).contains("\"approve\""));
+        QVERIFY(backend.m_pairCodeBaselineKnown); // (the list was loaded: the baseline is what it held)
+
+        // the code is spent once a device that wasn't there paired: it leaves the screen
+        devices = 2;
+        backend.loadSecurityData();
+        for (int i = 0; i < 200 && !backend.pairCode().isEmpty(); ++i)
+            QTest::qWait(50);
+        QVERIFY(backend.pairCode().isEmpty()); // (a dead credential is not left showing)
+
+        // a code already past its expiry on the server's clock is cleared at once, not shown dead
+        pastExpiry = true;
+        devices = 0;
+        backend.createPairCode("device", false, cb);
+        for (int i = 0; i < 200 && calls() < 3; ++i)
+            QTest::qWait(50);
+        QVERIFY(backend.pairCode().isEmpty());
+
+        // an Owner-scope code rides the confirm hold, like promoting a device does; given up,
+        // the pane hears the sentinel (and filters it), and no code shows
+        pastExpiry = false;
+        const int before = calls();
+        backend.createPairCode("owner", false, cb);
+        for (int i = 0; i < 200 && !backend.confirmWaiting(); ++i)
+            QTest::qWait(50);
+        QVERIFY(backend.confirmWaiting());
+        backend.cancelConfirmWait();
+        QVERIFY(!backend.confirmWaiting());
+        QCOMPARE(calls(), before + 1);
+        QCOMPARE(js.globalObject().property("gotErr").toString(), QString("cancelled"));
+        QVERIFY(backend.pairCode().isEmpty());
+        // confirmed, the code the server minted is shown — before, it was minted, audited, live
+        // for ten minutes and never shown
+        backend.createPairCode("owner", false, cb);
+        for (int i = 0; i < 200 && !backend.confirmWaiting(); ++i)
+            QTest::qWait(50);
+        QVERIFY(backend.confirmWaiting());
+        backend.confirmWithSecret("right-secret");
+        for (int i = 0; i < 200 && calls() < before + 2; ++i)
+            QTest::qWait(50);
+        QCOMPARE(calls(), before + 2);
+        QCOMPARE(js.globalObject().property("gotErr").toString(), QString());
+        QVERIFY(!backend.confirmWaiting());
+        QCOMPARE(backend.pairCode().value("code").toString(), QString("SBOW-YYYY"));
+        QCOMPARE(backend.pairCode().value("scope").toString(), QString("owner"));
+    }
+
+    // The token file's key is the normalized server address everywhere: a token kept under one
+    // spelling (a trailing slash, a scheme-less address) is found and removed under the other,
+    // instead of coming back dead at the next launch.
+    void tokenKeysAreNormalized() {
+        const QByteArray oldConfig = qgetenv("XDG_CONFIG_HOME");
+        QTemporaryDir cfg;
+        QVERIFY(cfg.isValid());
+        qputenv("XDG_CONFIG_HOME", cfg.path().toUtf8());
+        const auto restore = qScopeGuard([&] { oldConfig.isEmpty() ? qunsetenv("XDG_CONFIG_HOME") : qputenv("XDG_CONFIG_HOME", oldConfig); });
+        MockGitHost host;
+        Backend backend(host.url());
+        QVariantMap dev{{"id", "dev1"}, {"name", "box"}, {"scope", "owner"}};
+        backend.keepToken(host.url() + "/", QVariantMap{{"token", "sbd_t1"}, {"device", dev}});
+        QVERIFY(DeviceToken::load(host.url()).valid()); // (kept under the raw spelling: found under the normalized one)
+        backend.resetDeviceToken("");
+        QVERIFY(!DeviceToken::load(host.url()).valid());
+    }
+
+    // The confirmation binds the request as it goes on the wire (switchboard-core:
+    // client-contract.md, "Confirming a change"; the server's r.URL.EscapedPath() and its raw
+    // query): the path escaped as sent (%3A stays %3A — decoding it bound another string than
+    // the one the server computes) and the query parsed and re-encoded the Go way. The mock
+    // keeps the request line the server would read; the bound path must be its canonical form.
+    void confirmBindsTheCanonicalTarget() {
+        MockGitHost host;
+        QString bound;    // (the path field the confirm body carried)
+        QString wire;     // (the guarded request's target as it arrived: path and raw query)
+        QByteArray sentBody; // (the guarded request's exact bytes: the hash is of these)
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            // the guarded change: a registry login for a host with a port, called encoded
+            if (r.method == "PUT" && r.path.startsWith("/projects/p1/registry-logins/")) {
+                const QString got = r.headers.value("X-Switchboard-Confirm");
+                if (got.isEmpty()) {
+                    wire = "/api/v1" + r.path + (r.query.isEmpty() ? QString() : "?" + r.query);
+                    sentBody = QJsonDocument(r.body).toJson(QJsonDocument::Compact);
+                    status = 409;
+                    body = R"({"error":"confirm_required"})";
+                    return true;
+                }
+                if (got != "sbd_confirm1") {
+                    status = 403;
+                    body = R"({"error":"this confirmation does not fit"})";
+                    return true;
+                }
+                status = 200;
+                body = R"({"ok":true})";
+                return true;
+            }
+            if (r.method == "POST" && r.path == "/auth/confirm") {
+                bound = r.body["path"].toString();
+                const QString want = QString::fromLatin1(QCryptographicHash::hash(sentBody, QCryptographicHash::Sha256).toHex());
+                if (r.body["body_sha256"].toString() != want) {
+                    status = 400;
+                    body = R"({"error":"the request does not match"})";
+                    return true;
+                }
+                status = 201;
+                body = R"({"confirmation_id":"cf_bound1","token":"sbd_confirm1","expires_at":1893456000000})";
+                return true;
+            }
+            return false;
+        };
+        QJSEngine js;
+        Backend backend(host.url());
+        backend.setEngine(&js);
+        js.evaluate("var gotErr = null, gotStatus = -1; function cb(e, d, s) { gotErr = (e === null ? '' : String(e)); gotStatus = s; }");
+        // the bound path is the wire's, canonical: the escaped path as sent, the query's keys
+        // sorted with every value kept and escaped the way Go's net/url encodes it ("" : the
+        // wire's canonical form is the whole check — the path's escaping is Qt's to choose)
+        const QList<QPair<QString, QString>> cases{
+            {"/projects/p1/registry-logins/myregistry.com%3A5000?note=1", ""},
+            {"/projects/p1/registry-logins/reg.example?b=2&a=hello%20world",
+             "/api/v1/projects/p1/registry-logins/reg.example?a=hello+world&b=2"},
+        };
+        for (const auto &c : cases) {
+            backend.requestConfirmed("PUT", c.first, QVariantMap{{"username", "u"}, {"password", "p"}},
+                                     "Set this registry login", js.globalObject().property("cb"));
+            for (int i = 0; i < 100 && !backend.confirmWaiting(); ++i)
+                QTest::qWait(50);
+            QVERIFY2(backend.confirmWaiting(), "the 409 hold opens the confirm wait");
+            backend.confirmWithSecret("right-secret");
+            for (int i = 0; i < 200 && js.globalObject().property("gotStatus").toInt() == -1; ++i)
+                QTest::qWait(50);
+            QCOMPARE(js.globalObject().property("gotErr").toString(), QString(""));
+            QCOMPARE(js.globalObject().property("gotStatus").toInt(), 200);
+            QCOMPARE(bound, Backend::canonicalTarget(wire)); // (what the server computes from what it read)
+            QVERIFY2(!bound.contains("myregistry.com:5000"), qPrintable(bound)); // (never the decoded path)
+            if (!c.second.isEmpty())
+                QCOMPARE(bound, c.second);
+            js.evaluate("var gotErr = null, gotStatus = -1;");
+        }
+    }
+
+    // The contract's fixed vectors (switchboard-core: client-contract.md, "Confirming a change",
+    // and the server's TestCanonicalTarget): one table, computed the same on both sides. The
+    // path is kept as on the wire (%2F and %3F stay escaped), only the first '?' splits — a '#'
+    // is part of the query — a query Go's ParseQuery refuses (a ';', a bad escape) binds exactly
+    // as sent, and one that parses to no pairs is no query.
+    void canonicalTargetVectors() {
+        const QList<QPair<QString, QString>> vectors{
+            {"/api/v1/restore", "/api/v1/restore"},
+            {"/api/v1/restore?", "/api/v1/restore"},
+            {"/api/v1/restore?b=2&a=1", "/api/v1/restore?a=1&b=2"},
+            {"/api/v1/machines/m1?force=1", "/api/v1/machines/m1?force=1"},
+            {"/api/v1/restore?a=1&a=2", "/api/v1/restore?a=1&a=2"},
+            {"/api/v1/restore?a=2&b=1&a=1", "/api/v1/restore?a=2&a=1&b=1"},
+            {"/api/v1/restore?a=hello%20world", "/api/v1/restore?a=hello+world"},
+            {"/api/v1/restore?a=hello+world", "/api/v1/restore?a=hello+world"},
+            {"/api/v1/restore?a", "/api/v1/restore?a="},
+            {"/api/v1/restore?a=1;b=2", "/api/v1/restore?a=1;b=2"},
+            {"/api/v1/restore?a=%zz", "/api/v1/restore?a=%zz"},
+            {"/api/v1/restore?b=1&a=%", "/api/v1/restore?b=1&a=%"},   // (an escape cut short: as sent, unsorted)
+            {"/api/v1/restore?b=1&a=%4", "/api/v1/restore?b=1&a=%4"},
+            {"/api/v1/restore?b=1&%4=a", "/api/v1/restore?b=1&%4=a"}, // (in a key too)
+            {"/api/v1/restore?a=%41", "/api/v1/restore?a=A"},          // (a whole escape at the very end parses)
+            {"/api/v1/restore?=x", "/api/v1/restore?=x"},              // (an empty key is a key)
+            {"/api/v1/restore?&", "/api/v1/restore"},
+            {"/api/v1/restore?a=1&a=2&b=3", "/api/v1/restore?a=1&a=2&b=3"},
+            {"/api/v1/machines/m1%3Fforce=1", "/api/v1/machines/m1%3Fforce=1"},
+            {"/api/v1/projects/p%2Fsecrets", "/api/v1/projects/p%2Fsecrets"},
+            {"/api/v1/projects/p1/registry-logins/a%2Fb", "/api/v1/projects/p1/registry-logins/a%2Fb"},
+            {"/api/v1/projects/a%3Fb", "/api/v1/projects/a%3Fb"},
+            {"/api/v1/projects/a%3Fb?x=1", "/api/v1/projects/a%3Fb?x=1"},
+            {"/api/v1/restore?a=1#frag", "/api/v1/restore?a=1%23frag"},
+            {"/api/v1/machines/m1?#&force=1", "/api/v1/machines/m1?%23=&force=1"},
+            {"/api/v1/restore?k=a/b:c", "/api/v1/restore?k=a%2Fb%3Ac"},
+        };
+        for (const auto &v : vectors) {
+            QCOMPARE(Backend::canonicalTarget(v.first), v.second);
+            QCOMPARE(Backend::canonicalTarget(v.second), v.second); // (idempotent: the server re-canonicalises what it is sent)
+        }
+        // the wire: Qt drops a fragment (it never leaves the app) and keeps the query it sends
+        QCOMPARE(Backend::wireTarget("/machines/m1?force=1"), QString("/api/v1/machines/m1?force=1"));
+        QCOMPARE(Backend::canonicalTarget(Backend::wireTarget("/machines/m1#frag")), QString("/api/v1/machines/m1"));
+        QCOMPARE(Backend::canonicalTarget(Backend::wireTarget("/projects/p1/registry-logins/a%2Fb")),
+                 QString("/api/v1/projects/p1/registry-logins/a%2Fb")); // (%2F stays escaped: a segment, not two)
+    }
+
+    // The pairing gate stands in for the app: nothing but the routes that get there (and the
+    // server's own answers) go out, and they're refused with the gate's words.
+    void pairingGateHoldsEverythingElse() {
+        MockGitHost host;
+        Backend backend(host.url());
+        backend.m_securityGate = "pair";
+        QString err = "?";
+        backend.call("GET", "/projects", {}, [&](const QString &e, const QVariant &) { err = e; });
+        for (int i = 0; i < 100 && err == "?"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(err, QString("Pair this app with the server first."));
+        QCOMPARE(host.count("GET", "/projects"), 0); // (nothing went out)
+        err = "?";
+        backend.call("GET", "/whoami", {}, [&](const QString &e, const QVariant &) { err = e; });
+        for (int i = 0; i < 100 && err == "?"; ++i)
+            QTest::qWait(50);
+        QVERIFY(host.count("GET", "/whoami") >= 1); // (the way to pairing itself goes out)
+    }
+
+    // A server on this computer with no device yet: its bootstrap-secret file is here, but the
+    // app never sends it by itself — an address (the default port, an SSH tunnel to a remote
+    // loopback port, another user's listener on it) proves nothing about whose file it is. The
+    // claim gate offers it (canClaimHere), and the user's click claims with it; the gate lifts.
+    void localServerClaimAsksBeforeSendingTheSecret() {
+        const QByteArray oldData = qgetenv("XDG_DATA_HOME"), oldConfig = qgetenv("XDG_CONFIG_HOME");
+        QTemporaryDir data, cfg;
+        QVERIFY(data.isValid() && cfg.isValid());
+        QDir(data.path()).mkpath("switchboard");
+        QFile secret(data.path() + "/switchboard/bootstrap-secret");
+        QVERIFY(secret.open(QIODevice::WriteOnly));
+        secret.write("boot-secret");
+        secret.close();
+        qputenv("XDG_DATA_HOME", data.path().toUtf8());
+        qputenv("XDG_CONFIG_HOME", cfg.path().toUtf8());
+        const auto restore = qScopeGuard([&] {
+            oldData.isEmpty() ? qunsetenv("XDG_DATA_HOME") : qputenv("XDG_DATA_HOME", oldData);
+            oldConfig.isEmpty() ? qunsetenv("XDG_CONFIG_HOME") : qputenv("XDG_CONFIG_HOME", oldConfig);
+        });
+        MockGitHost host;
+        bool claimed = false;
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.path == "/whoami") {
+                body = claimed ? R"({"version":"1.0.0","api":2,"api_min":1,"arch":"amd64","security":{"mode":"grace","claimed":true}})"
+                               : R"({"version":"1.0.0","api":2,"api_min":1,"arch":"amd64","security":{"mode":"locked","claim_available":true}})";
+                return true;
+            }
+            if (r.method == "POST" && r.path == "/auth/claim") {
+                if (r.body["secret"].toString() != "boot-secret") {
+                    status = 403;
+                    body = R"({"error":"not the bootstrap secret"})";
+                    return true;
+                }
+                claimed = true;
+                status = 201;
+                body = R"({"device":{"id":"dev1","name":"box","scope":"owner"},"token":"sbd_tok"})";
+                return true;
+            }
+            return false;
+        };
+        Backend backend(host.url());
+        backend.loadServer();
+        for (int i = 0; i < 200 && backend.m_securityGate != "claim"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(backend.m_securityGate, QString("claim"));
+        QTest::qWait(400); // (nothing goes out by itself)
+        QCOMPARE(host.count("POST", "/auth/claim"), 0);
+        QVERIFY(backend.canClaimHere(host.url()));                    // (on this computer, and the file is here: offered)
+        QVERIFY(!backend.canClaimHere("http://192.0.2.10:7777"));     // (never for a server elsewhere)
+        QJSEngine js;
+        backend.setEngine(&js);
+        js.evaluate("var claimErr = 'x'; function claimCb(e) { claimErr = (e === null ? '' : String(e)); }");
+        backend.claimHere(host.url(), js.globalObject().property("claimCb")); // (the gate's button: the user asked)
+        for (int i = 0; i < 200 && js.globalObject().property("claimErr").toString() == "x"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(js.globalObject().property("claimErr").toString(), QString());
+        QCOMPARE(host.count("POST", "/auth/claim"), 1);
+        for (const auto &r : host.log)
+            if (r.path == "/auth/claim")
+                QVERIFY(r.headers.value("Authorization").isEmpty()); // (a claim makes a new identity: no token rides it)
+        QCOMPARE(DeviceToken::load(host.url()).token, QString("sbd_tok"));
+        QCOMPARE(backend.deviceScope(), QString("owner"));
+        for (int i = 0; i < 200 && !backend.m_securityGate.isEmpty(); ++i)
+            QTest::qWait(50);
+        QVERIFY2(backend.m_securityGate.isEmpty(), qPrintable(backend.m_securityGate)); // (claimed: the gate lifts)
+    }
+
+    // A loopback server that isn't the default local one — a scratch server on its own port (the
+    // workflow this repo's own AGENTS.md describes), an SSH tunnel to a remote loopback port,
+    // another local listener: the bootstrap secret file belongs to the server running from this
+    // computer's data directory, and none of these proves it is that one. The secret never goes
+    // out on its own: the claim gate asks for it to be typed in, and the typed secret claims it.
+    void loopbackScratchServerIsNotAutoClaimed() {
+        const QByteArray oldData = qgetenv("XDG_DATA_HOME"), oldConfig = qgetenv("XDG_CONFIG_HOME");
+        QTemporaryDir data, cfg;
+        QVERIFY(data.isValid() && cfg.isValid());
+        QDir(data.path()).mkpath("switchboard");
+        QFile secret(data.path() + "/switchboard/bootstrap-secret");
+        QVERIFY(secret.open(QIODevice::WriteOnly));
+        secret.write("boot-secret");
+        secret.close();
+        qputenv("XDG_DATA_HOME", data.path().toUtf8());
+        qputenv("XDG_CONFIG_HOME", cfg.path().toUtf8());
+        const auto restore = qScopeGuard([&] {
+            oldData.isEmpty() ? qunsetenv("XDG_DATA_HOME") : qputenv("XDG_DATA_HOME", oldData);
+            oldConfig.isEmpty() ? qunsetenv("XDG_CONFIG_HOME") : qputenv("XDG_CONFIG_HOME", oldConfig);
+        });
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.path == "/whoami") {
+                body = R"({"version":"1.0.0","api":2,"api_min":1,"arch":"amd64","security":{"mode":"locked","claim_available":true}})";
+                return true;
+            }
+            if (r.method == "POST" && r.path == "/auth/claim") {
+                if (r.body["secret"].toString() != "boot-secret") {
+                    status = 403;
+                    body = R"({"error":"that isn't this server's bootstrap secret"})";
+                    return true;
+                }
+                status = 201;
+                body = R"({"device":{"id":"dev1","name":"box","scope":"owner"},"token":"sbd_tok"})";
+                return true;
+            }
+            return false;
+        };
+        Backend backend(host.url());
+        backend.loadServer();
+        for (int i = 0; i < 200 && backend.m_securityGate != "claim"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(backend.m_securityGate, QString("claim")); // (the gate asks: not a background claim)
+        QTest::qWait(300);                                  // (and stays asking: nothing goes out by itself)
+        QCOMPARE(host.count("POST", "/auth/claim"), 0);
+        QVERIFY(!DeviceToken::load(host.url()).valid());
+        // (the gate's way out: the typed secret claims it, and the gate lifts)
+        QJSEngine js;
+        backend.setEngine(&js);
+        js.evaluate("var claimErr = 'x'; function claimCb(e) { claimErr = (e === null ? '' : String(e)); }");
+        backend.claimServer("boot-secret", js.globalObject().property("claimCb"));
+        for (int i = 0; i < 200 && host.count("POST", "/auth/claim") == 0; ++i)
+            QTest::qWait(50);
+        QCOMPARE(host.count("POST", "/auth/claim"), 1);
+        QCOMPARE(js.globalObject().property("claimErr").toString(), QString());
+        for (int i = 0; i < 200 && DeviceToken::load(host.url()).token != "sbd_tok"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(DeviceToken::load(host.url()).token, QString("sbd_tok"));
+        for (int i = 0; i < 200 && !backend.m_securityGate.isEmpty(); ++i)
+            QTest::qWait(50);
+        QVERIFY2(backend.m_securityGate.isEmpty(), qPrintable(backend.m_securityGate));
+    }
+
+    // An upgraded server nobody claimed yet, in optional mode: unpaired callers are served —
+    // that is its word. No background claim (that would switch it to grace and set every device
+    // a deadline nobody chose, from a request nobody ran) and no gate: the app works, and the
+    // nudge lives in Security and the banner.
+    void optionalServerIsNeitherAutoClaimedNorGated() {
+        const QByteArray oldData = qgetenv("XDG_DATA_HOME"), oldConfig = qgetenv("XDG_CONFIG_HOME");
+        QTemporaryDir data, cfg;
+        QVERIFY(data.isValid() && cfg.isValid());
+        QDir(data.path()).mkpath("switchboard");
+        QFile secret(data.path() + "/switchboard/bootstrap-secret");
+        QVERIFY(secret.open(QIODevice::WriteOnly));
+        secret.write("boot-secret");
+        secret.close();
+        qputenv("XDG_DATA_HOME", data.path().toUtf8());
+        qputenv("XDG_CONFIG_HOME", cfg.path().toUtf8());
+        const auto restore = qScopeGuard([&] {
+            oldData.isEmpty() ? qunsetenv("XDG_DATA_HOME") : qputenv("XDG_DATA_HOME", oldData);
+            oldConfig.isEmpty() ? qunsetenv("XDG_CONFIG_HOME") : qputenv("XDG_CONFIG_HOME", oldConfig);
+        });
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.path == "/whoami") {
+                body = R"({"version":"1.0.0","api":2,"api_min":1,"arch":"amd64","security":{"mode":"optional","claim_available":true}})";
+                return true;
+            }
+            if (r.method == "GET" && r.path == "/threads") {
+                body = "[]"; // (served unpaired: optional keeps old clients working)
+                return true;
+            }
+            return false;
+        };
+        Backend backend(host.url());
+        backend.loadServer();
+        for (int i = 0; i < 200 && backend.m_server.isEmpty(); ++i) // (the whoami has landed)
+            QTest::qWait(50);
+        QTest::qWait(200); // (any background claim would be out by now: it rides the whoami's answer)
+        QCOMPARE(host.count("POST", "/auth/claim"), 0);
+        QVERIFY2(backend.m_securityGate.isEmpty(), qPrintable(backend.m_securityGate));
+        // (and the app's own calls go through, unpaired)
+        QJSEngine js;
+        backend.setEngine(&js);
+        js.evaluate("var seen = false, gotErr = 'x'; function cb(e) { seen = true; gotErr = (e === null ? '' : String(e)); }");
+        auto done = [&] { return js.globalObject().property("seen").toBool(); };
+        auto err = [&] { return js.globalObject().property("gotErr").toString(); };
+        backend.request("GET", "/threads", {}, js.globalObject().property("cb"));
+        for (int i = 0; i < 200 && !done(); ++i)
+            QTest::qWait(50);
+        QVERIFY2(done(), "the call was answered");
+        QCOMPARE(err(), QString());
+    }
+
+    // An Owner enforces now (another device, or swbctl): the unpaired app's next call comes back
+    // 401 pair_required. The app asks /whoami again and the gate goes up from the server's
+    // current word — before, the refusal was swallowed and nothing asked again, so the gate never
+    // appeared until a restart (the raw string showed in panes instead).
+    void enforceNowRaisesTheGateOnAnUnpairedApp() {
+        MockGitHost host;
+        std::atomic<bool> enforced{false};
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.path == "/whoami") {
+                body = enforced
+                           ? R"({"version":"1.0.0","api":2,"api_min":1,"arch":"amd64","security":{"mode":"enforced"}})"
+                           : R"({"version":"1.0.0","api":2,"api_min":1,"arch":"amd64","security":{"mode":"grace"}})";
+                return true;
+            }
+            if (r.method == "GET" && r.path == "/threads") {
+                if (enforced) {
+                    status = 401;
+                    body = R"({"error":"pair_required","detail":"this server needs a paired device"})";
+                    return true;
+                }
+                body = "[]";
+                return true;
+            }
+            return false;
+        };
+        Backend backend(host.url());
+        backend.loadServer();
+        for (int i = 0; i < 200 && backend.m_server.isEmpty(); ++i) // (the first /whoami must have landed: grace, no gate)
+            QTest::qWait(50);
+        QVERIFY2(backend.m_securityGate.isEmpty(), qPrintable(backend.m_securityGate)); // (grace serves unpaired callers: no gate yet)
+        enforced = true;                                                                // (the Owner enforced)
+        QJSEngine js;
+        backend.setEngine(&js);
+        js.evaluate("function cb(e) {}");
+        backend.request("GET", "/threads", {}, js.globalObject().property("cb"));
+        for (int i = 0; i < 200 && backend.m_securityGate != "pair"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(backend.m_securityGate, QString("pair")); // (the refusal asked /whoami again, and the gate rose)
+    }
+
+    // A paired app whose token another Owner revoked, idle with its stream open: the stream's
+    // 401 pair_required raises the gate and drops the dead token — not a reconnect every 1.5 s
+    // for good. The body onStreamData never consumes (it skips non-2xx), so the finished handler
+    // reads the reason from it.
+    void revokedDeviceStreamRefusalRaisesTheGate() {
+        MockGitHost host;
+        DeviceToken::Record r;
+        r.token = "sbd_revoked";
+        r.deviceId = "dev1";
+        r.name = "box";
+        r.scope = "owner";
+        QVERIFY(DeviceToken::save(host.url(), r));
+        int streamOpens = 0;
+        host.custom = [&](const MockGitHost::Req &req, int &status, QByteArray &body) {
+            if (req.method == "GET" && req.path == "/stream") {
+                ++streamOpens;
+                status = 401;
+                body = R"({"error":"pair_required","detail":"this device is no longer paired"})";
+                return true;
+            }
+            if (req.path == "/whoami") {
+                body = R"({"version":"1.0.0","api":2,"api_min":1,"arch":"amd64","security":{"mode":"grace","claimed":true}})";
+                return true;
+            }
+            return false;
+        };
+        Backend backend(host.url());
+        backend.refresh(); // (the full load: /whoami, then the stream — which the server refuses)
+        for (int i = 0; i < 200 && backend.m_securityGate != "pair"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(backend.m_securityGate, QString("pair"));
+        QVERIFY(!DeviceToken::load(host.url()).valid()); // (the refused token is dead)
+        const int opens = streamOpens;
+        QVERIFY(opens >= 1);
+        QTest::qWait(2000); // (and it does not loop: the gate stands in for the app, the stream stays closed)
+        QCOMPARE(streamOpens, opens);
+    }
+
+    // A 401 without the device check's words is not the server's refusal of this token (a
+    // proxy's page): the token stays, no gate rises, and the stream is not asked for every
+    // 1.5 s. The device check's own word on any other request — an attachment's chunk here —
+    // drops the token and raises the gate, as everywhere.
+    void wordlessStreamRefusalKeepsTheToken() {
+        const QByteArray oldConfig = qgetenv("XDG_CONFIG_HOME");
+        QTemporaryDir cfg; // (a token file of this test's own: no other test's record for a reused port)
+        QVERIFY(cfg.isValid());
+        qputenv("XDG_CONFIG_HOME", cfg.path().toUtf8());
+        const auto restoreCfg = qScopeGuard([&] { oldConfig.isEmpty() ? qunsetenv("XDG_CONFIG_HOME") : qputenv("XDG_CONFIG_HOME", oldConfig); });
+        MockGitHost host;
+        DeviceToken::Record r;
+        r.token = "sbd_live";
+        r.deviceId = "dev1";
+        r.name = "box";
+        r.scope = "device";
+        QVERIFY(DeviceToken::save(host.url(), r));
+        int streamOpens = 0;
+        host.custom = [&](const MockGitHost::Req &req, int &status, QByteArray &body) {
+            if (req.method == "GET" && req.path == "/stream") {
+                ++streamOpens;
+                status = 401;
+                body = "<html>401 Authorization Required</html>";
+                return true;
+            }
+            if (req.path == "/whoami") {
+                body = R"({"version":"1.0.0","api":2,"api_min":1,"arch":"amd64","security":{"mode":"enforced","claimed":true,"device":{"id":"dev1","name":"box","scope":"device","caps":[]}}})";
+                return true;
+            }
+            if (req.method == "PATCH" && req.path == "/uploads/u1") {
+                status = 401;
+                body = R"({"error":"device_revoked","detail":"this device was revoked"})";
+                return true;
+            }
+            return false;
+        };
+        Backend backend(host.url());
+        backend.refresh(); // (the full load: /whoami, then the stream — which something refuses without words)
+        for (int i = 0; i < 200 && streamOpens == 0; ++i)
+            QTest::qWait(50);
+        QCOMPARE(streamOpens, 1);
+        QTest::qWait(2000);
+        QCOMPARE(streamOpens, 1); // (no loop)
+        QVERIFY2(backend.m_securityGate.isEmpty(), qPrintable(backend.m_securityGate));
+        QVERIFY(backend.paired());
+        QCOMPARE(DeviceToken::load(host.url()).token, QString("sbd_live")); // (the token is not dead: it stays)
+        // (an attachment's chunk the device check refuses: the token goes, and the gate stands)
+        int chunkStatus = -1;
+        backend.sendRaw("PATCH", "/uploads/u1", "bytes", 5000, [&chunkStatus](int status, const QVariant &, bool) { chunkStatus = status; }, {});
+        for (int i = 0; i < 200 && backend.m_securityGate != "pair"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(chunkStatus, 401);
+        QCOMPARE(backend.m_securityGate, QString("pair"));
+        QVERIFY(!backend.paired());
+        QVERIFY(!DeviceToken::load(host.url()).valid());
+    }
+
+    // QML's blob loads carry this app's device token: blobs are device-scope, so a hardened
+    // server refuses an untokened load — before, every chat image was a 401. The token goes on
+    // allowed()'s requests only, which are pinned to the daemon's blob path: nothing else goes
+    // out (so nothing else can carry it), and an app without a token sends none.
+    void blobLoadCarriesTheDeviceToken() {
+        MockGitHost host;
+        host.custom = [](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.path.startsWith("/blobs/")) {
+                status = 200;
+                body = QByteArray::fromBase64("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==");
+                return true;
+            }
+            return false;
+        };
+        const QString blob = host.url() + "/api/v1/blobs/abc123";
+        // (1) the engine QML runs under (main.cpp's factory): the load carries the token
+        {
+            QQmlEngine engine;
+            GuardedNetworkFactory factory([&host] { return QUrl(host.url()); }, [] { return QByteArray("sbd_tok"); });
+            engine.setNetworkAccessManagerFactory(&factory);
+            QQmlComponent c(&engine);
+            c.setData(QByteArray("import QtQuick\nImage { source: \"" + blob.toUtf8() + "\" }"), QUrl("qrc:/blob.qml"));
+            QObject *o = c.create();
+            QVERIFY(o != nullptr);
+            for (int i = 0; i < 100 && host.count("GET", "/blobs/abc123") == 0; ++i)
+                QTest::qWait(50);
+            QCOMPARE(host.count("GET", "/blobs/abc123"), 1);
+            QCOMPARE(host.log.first().headers.value("Authorization"), QString("Bearer sbd_tok"));
+            delete o;
+        }
+        // (2) an app without a token: the load goes out untokened, as before (a different sha:
+        // the engine's image cache would serve the first URL's image without a request)
+        {
+            QQmlEngine engine;
+            GuardedNetworkFactory factory([&host] { return QUrl(host.url()); });
+            engine.setNetworkAccessManagerFactory(&factory);
+            QQmlComponent c(&engine);
+            c.setData(QByteArray("import QtQuick\nImage { source: \"" + (host.url() + "/api/v1/blobs/def456").toUtf8() + "\" }"), QUrl("qrc:/blob.qml"));
+            QObject *o = c.create();
+            QVERIFY(o != nullptr);
+            for (int i = 0; i < 100 && host.count("GET", "/blobs/def456") == 0; ++i)
+                QTest::qWait(50);
+            QCOMPARE(host.count("GET", "/blobs/def456"), 1);
+            QVERIFY(host.log.last().headers.value("Authorization").isEmpty());
+            delete o;
+        }
+        // (3) the token cannot reach another path: allowed() pins the blob path, and any other
+        // request is stubbed — nothing goes out
+        {
+            GuardedNetworkAccessManager mgr([&host] { return QUrl(host.url()); }, [] { return QByteArray("sbd_tok"); });
+            QNetworkReply *r = mgr.get(QNetworkRequest(QUrl(host.url() + "/api/v1/threads")));
+            for (int i = 0; i < 40 && !r->isFinished(); ++i)
+                QTest::qWait(25);
+            r->deleteLater();
+            QCOMPARE(host.count("GET", "/threads"), 0);
+        }
+    }
+
+    // The Welcome restore's server path: the target has no device yet, so the app claims it
+    // first (claimServerAt), and the restore's calls then carry that token and their
+    // confirmation (requestConfirmedAt). A wrong secret is refused with the server's words;
+    // "on this computer" claims from this computer's secret file instead (claimHere).
+    void claimThenRestoreAtAnotherServer() {
+        const QByteArray oldConfig = qgetenv("XDG_CONFIG_HOME"), oldData = qgetenv("XDG_DATA_HOME");
+        QTemporaryDir cfg, data;
+        QVERIFY(cfg.isValid() && data.isValid());
+        qputenv("XDG_CONFIG_HOME", cfg.path().toUtf8());
+        QDir(data.path()).mkpath("switchboard");
+        QFile secretFile(data.path() + "/switchboard/bootstrap-secret");
+        QVERIFY(secretFile.open(QIODevice::WriteOnly));
+        secretFile.write("file-secret");
+        secretFile.close();
+        qputenv("XDG_DATA_HOME", data.path().toUtf8());
+        const auto restore = qScopeGuard([&] {
+            oldConfig.isEmpty() ? qunsetenv("XDG_CONFIG_HOME") : qputenv("XDG_CONFIG_HOME", oldConfig);
+            oldData.isEmpty() ? qunsetenv("XDG_DATA_HOME") : qputenv("XDG_DATA_HOME", oldData);
+        });
+        MockGitHost host;
+        QByteArray sentBody; // (the list's exact bytes: the confirmation is bound to their hash)
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.method == "POST" && r.path == "/auth/claim") {
+                const QString got = r.body["secret"].toString();
+                if (got != "boot-secret" && got != "file-secret") {
+                    status = 403;
+                    body = R"({"error":"that isn't this server's bootstrap secret"})";
+                    return true;
+                }
+                status = 201;
+                body = R"({"device":{"id":"dev1","name":"box","scope":"owner"},"token":"sbd_tok"})";
+                return true;
+            }
+            if (r.method == "GET" && r.path == "/backup") {
+                if (r.headers.value("Authorization") != "Bearer sbd_tok") {
+                    status = 401;
+                    body = R"({"error":"pair_required"})";
+                    return true;
+                }
+                body = R"({"empty":true,"schema":3})";
+                return true;
+            }
+            if (r.method == "POST" && r.path == "/restore/list") {
+                const QString got = r.headers.value("X-Switchboard-Confirm");
+                if (got.isEmpty()) {
+                    sentBody = QJsonDocument(r.body).toJson(QJsonDocument::Compact);
+                    status = 409;
+                    body = R"({"error":"confirm_required"})";
+                    return true;
+                }
+                if (got != "sbd_confirm1" || r.headers.value("Authorization") != "Bearer sbd_tok") {
+                    status = 403;
+                    body = R"({"error":"this confirmation does not fit"})";
+                    return true;
+                }
+                body = R"(["switchboard-20261216T000000Z-s1-1.7.0.sbbk"])";
+                return true;
+            }
+            if (r.method == "POST" && r.path == "/auth/confirm") {
+                const QString want = QString::fromLatin1(QCryptographicHash::hash(sentBody, QCryptographicHash::Sha256).toHex());
+                if (r.body["body_sha256"].toString() != want || r.body["path"].toString() != "/api/v1/restore/list") {
+                    status = 400;
+                    body = R"({"error":"bound to another request"})";
+                    return true;
+                }
+                status = 201;
+                body = R"({"confirmation_id":"cf_restore1","token":"sbd_confirm1","expires_at":1893456000000})";
+                return true;
+            }
+            return false;
+        };
+        QJSEngine js;
+        Backend backend("http://127.0.0.1:1"); // the app's own server is elsewhere; the target is host.url()
+        backend.setEngine(&js);
+        js.evaluate("var claimErr = 'x'; function claimCb(e) { claimErr = (e === null ? '' : String(e)); }");
+        auto claimErr = [&js] { return js.globalObject().property("claimErr").toString(); };
+        // a wrong secret is refused with the server's words, and nothing is kept
+        backend.claimServerAt(host.url(), "wrong", js.globalObject().property("claimCb"));
+        for (int i = 0; i < 200 && claimErr() == "x"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(claimErr(), QString("that isn't this server's bootstrap secret"));
+        QVERIFY(!DeviceToken::load(host.url()).valid());
+        // the right secret claims it, and its token is kept for that address
+        js.evaluate("claimErr = 'x'");
+        backend.claimServerAt(host.url(), "boot-secret", js.globalObject().property("claimCb"));
+        for (int i = 0; i < 200 && claimErr() == "x"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(claimErr(), QString());
+        QCOMPARE(DeviceToken::load(host.url()).token, QString("sbd_tok"));
+        // the restore's calls carry the token: the empty-server check, then the list through
+        // its confirmation (the token and the confirm credential on the same request)
+        js.evaluate("var probeErr = 'x'; function probeCb(e) { probeErr = (e === null ? '' : String(e)); }");
+        backend.requestAt(host.url(), "GET", "/backup", {}, js.globalObject().property("probeCb"));
+        for (int i = 0; i < 200 && js.globalObject().property("probeErr").toString() == "x"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(js.globalObject().property("probeErr").toString(), QString());
+        js.evaluate("var listErr = 'x', listStatus = -1, listData = null;"
+                    "function listCb(e, d, s) { listErr = (e === null ? '' : String(e)); listStatus = s; listData = d; }");
+        backend.requestConfirmedAt(host.url(), "POST", "/restore/list",
+                                   QVariantMap{{"endpoint", "http://127.0.0.1:9000"}, {"bucket", "backups"}},
+                                   "List the backup archives", js.globalObject().property("listCb"));
+        for (int i = 0; i < 200 && !backend.confirmWaiting() && js.globalObject().property("listErr").toString() == "x"; ++i)
+            QTest::qWait(50);
+        QVERIFY2(backend.confirmWaiting(), "the 409 hold opens the confirm wait");
+        backend.confirmWithSecret("right-secret");
+        for (int i = 0; i < 200 && js.globalObject().property("listErr").toString() == "x"; ++i)
+            QTest::qWait(50);
+        QVERIFY(!backend.confirmWaiting());
+        QCOMPARE(js.globalObject().property("listErr").toString(), QString());
+        QCOMPARE(js.globalObject().property("listStatus").toInt(), 200);
+        QCOMPARE(js.evaluate("listData && listData.length ? String(listData[0]) : ''").toString(),
+                 QString("switchboard-20261216T000000Z-s1-1.7.0.sbbk"));
+        // "on this computer": the claim comes from this computer's secret file, no typing
+        DeviceToken::remove(host.url());
+        js.evaluate("claimErr = 'x'");
+        backend.claimHere(host.url(), js.globalObject().property("claimCb"));
+        for (int i = 0; i < 200 && claimErr() == "x"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(claimErr(), QString());
+        QCOMPARE(DeviceToken::load(host.url()).token, QString("sbd_tok"));
+    }
+
+    // The token file's lock is held from before the read until the write has landed: while
+    // another writer holds it, a save (or a remove) writes nothing — before, the lock was a
+    // local released as lockForWrite() returned, taken after the file had been read.
+    void deviceTokenLockHeldAcrossWrite() {
+        const QByteArray oldConfig = qgetenv("XDG_CONFIG_HOME");
+        QTemporaryDir cfg;
+        QVERIFY(cfg.isValid());
+        qputenv("XDG_CONFIG_HOME", cfg.path().toUtf8());
+        const auto restore = qScopeGuard([&] { oldConfig.isEmpty() ? qunsetenv("XDG_CONFIG_HOME") : qputenv("XDG_CONFIG_HOME", oldConfig); });
+        DeviceToken::Record r;
+        r.token = "sbd_one";
+        r.scope = "owner";
+        r.caps = QStringList{"approve"};
+        QVERIFY(DeviceToken::save("http://a:1", r));
+        QCOMPARE(DeviceToken::load("http://a:1").caps, QStringList{"approve"}); // (the caps are kept with the record)
+        {
+            QLockFile other(DeviceToken::lockPath()); // (another instance mid-write)
+            QVERIFY(other.tryLock(0));
+            r.token = "sbd_two";
+            QVERIFY(!DeviceToken::save("http://b:1", r));
+            QVERIFY(!DeviceToken::remove("http://a:1"));
+            QVERIFY(!DeviceToken::load("http://b:1").valid());
+            QCOMPARE(DeviceToken::load("http://a:1").token, QString("sbd_one"));
+        }
+        QVERIFY(DeviceToken::save("http://b:1", r)); // (released: the write goes through, the other record stays)
+        QCOMPARE(DeviceToken::load("http://b:1").token, QString("sbd_two"));
+        QCOMPARE(DeviceToken::load("http://a:1").token, QString("sbd_one"));
+    }
+
+    // A credential copy leaves the clipboard on time even after the pane cleared the button's
+    // text (the usual flow: copy, close Settings, paste elsewhere) — the expiry keeps the text
+    // copied, not the button's text when the timer fires. Something copied since stays.
+    void credentialCopyExpiresAfterThePaneClears() {
+        Clipboard clipboard;
+        QmlHarness h(400, 200);
+        h.view.rootContext()->setContextProperty("clipboard", &clipboard);
+        QVERIFY2(h.load("import QtQuick\nItem { id: root; objectName: \"root\"; property string shown: \"sbd_secret1\";"
+                        " CopyButton { objectName: \"copyBtn\"; text: root.shown; expires: 200 } }"),
+                 qPrintable(h.warnings.join("\n")));
+        QObject *btn = h.find("copyBtn");
+        QVERIFY(btn);
+        QVERIFY(QMetaObject::invokeMethod(btn, "copy"));
+        if (QGuiApplication::clipboard()->text() != "sbd_secret1")
+            QSKIP("this platform has no clipboard to test with");
+        h.view.rootObject()->setProperty("shown", QString()); // (the pane clears the shown credential)
+        QTRY_COMPARE_WITH_TIMEOUT(QGuiApplication::clipboard()->text(), QString(), 3000);
+        // (copied over meanwhile: the newer text is the user's, and stays)
+        h.view.rootObject()->setProperty("shown", QString("sbd_secret2"));
+        QVERIFY(QMetaObject::invokeMethod(btn, "copy"));
+        clipboard.copy("something else");
+        QTest::qWait(600);
+        QCOMPARE(QGuiApplication::clipboard()->text(), QString("something else"));
+    }
+
+    // The restore's .sbvk loader reads the file the Qt 6 FileDialog picked (selectedFile):
+    // before, it read the Qt 5 dialog's fileUrl/fileName, which threw, and nothing loaded.
+    void sbvkLoaderReadsTheSelectedFile() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString file = dir.path() + "/my vault.sbvk";
+        const QByteArray content = "{\n  \"format\": \"sbvk1\",\n  \"keys\": [\n    {\"id\": \"k1\", \"key\": \"AAAA\"}\n  ]\n}\n";
+        {
+            QFile f(file);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(content);
+        }
+        QmlHarness h(700, 900);
+        QVERIFY2(h.load("import QtQuick\nItem { RestoreFlow { objectName: \"flow\"; width: 640 } }"), qPrintable(h.warnings.join("\n")));
+        QObject *flow = h.find("flow");
+        QVERIFY(flow);
+        QObject *dlg = h.find("flowSbvkDialog");
+        QVERIFY(dlg);
+        QVERIFY(dlg->setProperty("selectedFile", QUrl::fromLocalFile(file)));
+        QVERIFY(QMetaObject::invokeMethod(dlg, "accepted"));
+        QCOMPARE(flow->property("vaultFileText").toString(), QString::fromUtf8(content));
+        QCOMPARE(flow->property("vaultFile").toString(), QString("my vault.sbvk"));
+        QCOMPARE(flow->property("err").toString(), QString());
+        for (const QString &w : std::as_const(h.warnings))
+            QVERIFY2(!w.contains("ReferenceError"), qPrintable(w));
+        // (a file that can't be read is "" — the loader says so in words; the dialog itself
+        //  won't take a missing file as its selection, so the reader is asked directly)
+        QVERIFY(h.backend.readTextFile(QUrl::fromLocalFile(dir.path() + "/missing.sbvk").toString()).isEmpty());
+    }
+
+    // A grace server past its planned date, and an app that never paired: an admin route's 401
+    // (pair_required, which core answers there in every mode) is that route's answer — the app
+    // asks /whoami again, once for a burst, and the gate follows the mode alone: grace serves it.
+    // The admin reads aren't even sent for an unpaired app, and the backups wizard hears why in
+    // words, not "pair_required".
+    void graceAdminRefusalDoesNotGateAnUnpairedApp() {
+        const QByteArray oldConfig = qgetenv("XDG_CONFIG_HOME");
+        QTemporaryDir cfg; // (a token file of this test's own: no other test's record for a reused port)
+        QVERIFY(cfg.isValid());
+        qputenv("XDG_CONFIG_HOME", cfg.path().toUtf8());
+        const auto restoreCfg = qScopeGuard([&] { oldConfig.isEmpty() ? qunsetenv("XDG_CONFIG_HOME") : qputenv("XDG_CONFIG_HOME", oldConfig); });
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.path == "/whoami") {
+                body = R"({"version":"1.0.0","api":2,"api_min":1,"arch":"amd64","security":{"mode":"grace","claimed":true,"grace_until":1000,"grace_expired":true}})";
+                return true;
+            }
+            if (r.path.startsWith("/auth/") || r.path == "/vault") {
+                status = 401;
+                body = R"({"error":"pair_required","detail":"this server needs a paired device"})";
+                return true;
+            }
+            return false;
+        };
+        Backend backend(host.url());
+        backend.loadServer();
+        for (int i = 0; i < 200 && backend.m_server.isEmpty(); ++i)
+            QTest::qWait(50);
+        QVERIFY(!backend.m_server.isEmpty());
+        QVERIFY(backend.m_securityGate.isEmpty());
+        // the pane, the banner and the wizard ask: nothing goes out
+        bool answered = false;
+        QJSEngine js;
+        backend.setEngine(&js);
+        js.evaluate("var asked = false; function whenDone() { asked = true; }");
+        backend.loadSecurityData(js.globalObject().property("whenDone"));
+        QVERIFY(js.globalObject().property("asked").toBool());
+        QTest::qWait(300);
+        QCOMPARE(host.count("GET", "/auth/audit"), 0);
+        QCOMPARE(host.count("GET", "/auth/devices"), 0);
+        QCOMPARE(host.count("GET", "/vault"), 0);
+        QVERIFY(!backend.vaultLoaded());
+        QVERIFY(!backend.vaultError().isEmpty());
+        QVERIFY2(!backend.vaultError().contains("pair_required"), qPrintable(backend.vaultError()));
+        // an admin route asked anyway (three at once): /whoami again, once, and still no gate
+        const int whoamis = host.count("GET", "/whoami");
+        for (int i = 0; i < 3; ++i)
+            backend.call("GET", "/auth/audit", {}, [&answered](const QString &, const QVariant &) { answered = true; });
+        for (int i = 0; i < 100 && host.count("GET", "/whoami") == whoamis; ++i)
+            QTest::qWait(50);
+        QTest::qWait(700);
+        QVERIFY(answered);
+        QCOMPARE(host.count("GET", "/whoami"), whoamis + 1);
+        QVERIFY2(backend.m_securityGate.isEmpty(), qPrintable(backend.m_securityGate));
+    }
+
+    // /whoami names this app's own device (security.device): its scope, name and caps follow
+    // the server at every /whoami — an Owner's promotion opens the Owner's surface without
+    // pairing again, a demotion closes it — and the token file keeps the new word. The
+    // Operator's notify (serverChanged) fires when the scope moves.
+    void whoamiCarriesThisDevicesScope() {
+        const QByteArray oldConfig = qgetenv("XDG_CONFIG_HOME");
+        QTemporaryDir cfg; // (a token file of this test's own: no other test's record for a reused port)
+        QVERIFY(cfg.isValid());
+        qputenv("XDG_CONFIG_HOME", cfg.path().toUtf8());
+        const auto restoreCfg = qScopeGuard([&] { oldConfig.isEmpty() ? qunsetenv("XDG_CONFIG_HOME") : qputenv("XDG_CONFIG_HOME", oldConfig); });
+        MockGitHost host;
+        DeviceToken::Record rec;
+        rec.token = "sbd_dev";
+        rec.deviceId = "dev1";
+        rec.name = "box";
+        rec.scope = "device";
+        QVERIFY(DeviceToken::save(host.url(), rec));
+        QString scope = "device";
+        bool sayDevice = true;
+        host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &body) {
+            if (r.path == "/whoami") {
+                body = sayDevice ? QString(R"({"version":"1.0.0","api":2,"api_min":1,"arch":"amd64","security":{"mode":"enforced","claimed":true,"device":{"id":"dev1","name":"box2","scope":"%1","caps":["approve"]}}})")
+                                       .arg(scope)
+                                       .toUtf8()
+                                 : QByteArray(R"({"version":"1.0.0","api":2,"api_min":1,"arch":"amd64","security":{"mode":"enforced","claimed":true}})");
+                return true;
+            }
+            return false;
+        };
+        Backend backend(host.url());
+        QCOMPARE(backend.deviceScope(), QString("device"));
+        QVERIFY(!backend.ownerSurface());
+        QSignalSpy server(&backend, &Backend::serverChanged);
+        scope = "owner"; // (an Owner promoted this device)
+        backend.loadServer();
+        for (int i = 0; i < 200 && backend.deviceScope() != "owner"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(backend.deviceScope(), QString("owner"));
+        QCOMPARE(backend.deviceName(), QString("box2"));
+        QVERIFY(backend.ownerSurface());
+        QVERIFY(server.count() >= 1);
+        const DeviceToken::Record kept = DeviceToken::load(host.url());
+        QCOMPARE(kept.scope, QString("owner"));
+        QCOMPARE(kept.caps, QStringList{"approve"});
+        QCOMPARE(kept.token, QString("sbd_dev")); // (the token itself is untouched)
+        // demoted: the surface closes
+        scope = "device";
+        backend.whoamiAgain();
+        for (int i = 0; i < 200 && backend.deviceScope() != "device"; ++i)
+            QTest::qWait(50);
+        QVERIFY(!backend.ownerSurface());
+        QCOMPARE(DeviceToken::load(host.url()).scope, QString("device"));
+        // a server that doesn't name the device leaves the record as it was
+        sayDevice = false;
+        backend.whoamiAgain();
+        QTest::qWait(500);
+        QCOMPARE(backend.deviceScope(), QString("device"));
+        // pairing changes the scope at once: the Operator's notify fires then too, not only at /whoami
+        const int before = server.count();
+        backend.keepToken(host.url(), QVariantMap{{"token", "sbd_new"}, {"device", QVariantMap{{"id", "dev2"}, {"name", "box"}, {"scope", "owner"}}}});
+        QVERIFY(backend.ownerSurface());
+        QCOMPARE(server.count(), before + 1);
+    }
+
+    // Sign out revokes this device's own token on the server first (POST
+    // /auth/devices/{self}/revoke), then drops it. The server keeps its last Owner (409
+    // last_owner): the token stays and its words show. A refusal or no answer keeps the token
+    // and says which, so the pane offers forgetting it here only — explicitly.
+    void signOutRevokesThisDeviceFirst() {
+        const QByteArray oldConfig = qgetenv("XDG_CONFIG_HOME");
+        QTemporaryDir cfg; // (a token file of this test's own: no other test's record for a reused port)
+        QVERIFY(cfg.isValid());
+        qputenv("XDG_CONFIG_HOME", cfg.path().toUtf8());
+        const auto restoreCfg = qScopeGuard([&] { oldConfig.isEmpty() ? qunsetenv("XDG_CONFIG_HOME") : qputenv("XDG_CONFIG_HOME", oldConfig); });
+        MockGitHost host;
+        DeviceToken::Record rec;
+        rec.token = "sbd_me";
+        rec.deviceId = "dev1";
+        rec.name = "box";
+        rec.scope = "owner";
+        QVERIFY(DeviceToken::save(host.url(), rec));
+        int mode = 1; // 1: the last Owner, 2: refused, 0: revoked
+        QString auth;
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.method == "POST" && r.path == "/auth/devices/dev1/revoke") {
+                auth = r.headers.value("Authorization");
+                if (mode == 1) {
+                    status = 409;
+                    body = R"({"error":"last_owner","detail":"This is the only Owner device left."})";
+                } else if (mode == 2) {
+                    status = 403;
+                    body = R"({"error":"this needs an Owner device"})";
+                } else {
+                    body = R"({"ok":true})";
+                }
+                return true;
+            }
+            return false;
+        };
+        QJSEngine js;
+        Backend backend(host.url());
+        backend.setEngine(&js);
+        js.evaluate("var e = 'x', k = ''; function cb(err, kind) { e = (err === null ? '' : String(err)); k = String(kind); }");
+        auto e = [&] { return js.globalObject().property("e").toString(); };
+        auto k = [&] { return js.globalObject().property("k").toString(); };
+        backend.signOut(js.globalObject().property("cb"));
+        for (int i = 0; i < 200 && e() == "x"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(e(), QString("This is the only Owner device left."));
+        QCOMPARE(k(), QString("last_owner"));
+        QCOMPARE(auth, QString("Bearer sbd_me"));
+        QVERIFY(backend.paired());
+        QCOMPARE(DeviceToken::load(host.url()).token, QString("sbd_me"));
+        mode = 2;
+        js.evaluate("e = 'x'; k = '';");
+        backend.signOut(js.globalObject().property("cb"));
+        for (int i = 0; i < 200 && e() == "x"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(k(), QString("refused"));
+        QVERIFY(backend.paired()); // (kept: forgetting it here only is the user's explicit choice)
+        mode = 0;
+        js.evaluate("e = 'x'; k = '';");
+        backend.signOut(js.globalObject().property("cb"));
+        for (int i = 0; i < 200 && e() == "x"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(e(), QString());
+        QVERIFY(!backend.paired());
+        QVERIFY(!DeviceToken::load(host.url()).valid());
+        // no server to ask: the token stays, and the answer says so
+        DeviceToken::Record far = rec;
+        far.token = "sbd_far";
+        QVERIFY(DeviceToken::save("http://127.0.0.1:1", far));
+        Backend offline("http://127.0.0.1:1");
+        offline.setEngine(&js);
+        js.evaluate("e = 'x'; k = '';");
+        offline.signOut(js.globalObject().property("cb"));
+        for (int i = 0; i < 200 && e() == "x"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(k(), QString("unreachable"));
+        QVERIFY(offline.paired());
+        QCOMPARE(DeviceToken::load("http://127.0.0.1:1").token, QString("sbd_far"));
+        offline.forgetDevice(); // (the explicit local-only way)
+        QVERIFY(!offline.paired());
+        QVERIFY(!DeviceToken::load("http://127.0.0.1:1").valid());
+    }
+
+    // A token an Owner revoked is refused 401 device_revoked in every mode: the app drops it and
+    // the pair gate stands — also on a grace server, which serves unpaired callers but not a
+    // device an Owner revoked — until it pairs again (the pair request carries no dead token).
+    // Another server's stored token (the restore flow's) goes when that server says so.
+    void revokedDeviceStaysGatedUntilPaired() {
+        const QByteArray oldConfig = qgetenv("XDG_CONFIG_HOME");
+        QTemporaryDir cfg; // (a token file of this test's own: no other test's record for a reused port)
+        QVERIFY(cfg.isValid());
+        qputenv("XDG_CONFIG_HOME", cfg.path().toUtf8());
+        const auto restoreCfg = qScopeGuard([&] { oldConfig.isEmpty() ? qunsetenv("XDG_CONFIG_HOME") : qputenv("XDG_CONFIG_HOME", oldConfig); });
+        MockGitHost host;
+        DeviceToken::Record rec;
+        rec.token = "sbd_old";
+        rec.deviceId = "dev1";
+        rec.name = "box";
+        rec.scope = "owner";
+        QVERIFY(DeviceToken::save(host.url(), rec));
+        bool revoked = false;
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.path == "/whoami") {
+                body = R"({"version":"1.0.0","api":2,"api_min":1,"arch":"amd64","security":{"mode":"grace","claimed":true}})";
+                return true;
+            }
+            if (r.method == "POST" && r.path == "/auth/pair") {
+                if (!r.headers.value("Authorization").isEmpty()) {
+                    status = 401;
+                    body = R"({"error":"device_revoked"})";
+                    return true;
+                }
+                status = 201;
+                body = R"({"device":{"id":"dev2","name":"box","scope":"device"},"token":"sbd_new"})";
+                return true;
+            }
+            if (r.headers.value("Authorization") == "Bearer sbd_old" && revoked) {
+                status = 401;
+                body = R"({"error":"device_revoked"})";
+                return true;
+            }
+            return false;
+        };
+        Backend backend(host.url());
+        backend.loadServer();
+        for (int i = 0; i < 200 && backend.m_server.isEmpty(); ++i)
+            QTest::qWait(50);
+        QVERIFY(backend.m_securityGate.isEmpty());
+        revoked = true; // (an Owner revoked this device)
+        backend.call("GET", "/connections", {}, [](const QString &, const QVariant &) {});
+        for (int i = 0; i < 200 && backend.m_securityGate != "pair"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(backend.m_securityGate, QString("pair"));
+        QVERIFY(!backend.paired());
+        QVERIFY(!DeviceToken::load(host.url()).valid());
+        backend.whoamiAgain(); // (grace: the server serves unpaired callers — the gate stands all the same)
+        QTest::qWait(600);
+        QCOMPARE(backend.m_securityGate, QString("pair"));
+        QJSEngine js;
+        backend.setEngine(&js);
+        js.evaluate("var pairErr = 'x'; function pairCb(e) { pairErr = (e === null ? '' : String(e)); }");
+        backend.pairWithCode("ABCD2345", js.globalObject().property("pairCb"));
+        for (int i = 0; i < 200 && js.globalObject().property("pairErr").toString() == "x"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(js.globalObject().property("pairErr").toString(), QString());
+        QCOMPARE(DeviceToken::load(host.url()).token, QString("sbd_new"));
+        for (int i = 0; i < 200 && !backend.m_securityGate.isEmpty(); ++i)
+            QTest::qWait(50);
+        QVERIFY2(backend.m_securityGate.isEmpty(), qPrintable(backend.m_securityGate));
+        // another server's stored token: dropped on its server's device_revoked
+        MockGitHost other;
+        other.custom = [](const MockGitHost::Req &, int &status, QByteArray &body) {
+            status = 401;
+            body = R"({"error":"device_revoked"})";
+            return true;
+        };
+        DeviceToken::Record far = rec;
+        far.token = "sbd_far";
+        QVERIFY(DeviceToken::save(other.url(), far));
+        js.evaluate("var atErr = 'x'; function atCb(e) { atErr = (e === null ? '' : String(e)); }");
+        backend.requestAt(other.url(), "GET", "/backup", {}, js.globalObject().property("atCb"));
+        for (int i = 0; i < 200 && js.globalObject().property("atErr").toString() == "x"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(js.globalObject().property("atErr").toString(), QString("device_revoked"));
+        QVERIFY(!DeviceToken::load(other.url()).valid());
+        QCOMPARE(DeviceToken::load(host.url()).token, QString("sbd_new")); // (the app's own server's token is not touched)
+    }
+
+    // A Device-scope app that opens the Owner's places asks /whoami again: promoted meanwhile,
+    // its scope follows, and the Security lists are read for real (not the Device's empty answer).
+    void promotedDeviceReadsTheOwnersListsOnOpening() {
+        const QByteArray oldConfig = qgetenv("XDG_CONFIG_HOME");
+        QTemporaryDir cfg;
+        QVERIFY(cfg.isValid());
+        qputenv("XDG_CONFIG_HOME", cfg.path().toUtf8());
+        const auto restoreCfg = qScopeGuard([&] { oldConfig.isEmpty() ? qunsetenv("XDG_CONFIG_HOME") : qputenv("XDG_CONFIG_HOME", oldConfig); });
+        MockGitHost host;
+        QString scope = "device";
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.method == "GET" && r.path == "/whoami") {
+                body = QJsonDocument(QJsonObject{
+                    {"version", "1.9.1"}, {"api", 2}, {"api_min", 1},
+                    {"security", QJsonObject{{"mode", "enforced"}, {"claim_available", false},
+                                             {"device", QJsonObject{{"id", "dev1"}, {"name", "box"}, {"scope", scope}, {"caps", QJsonArray{}}}}}}}).toJson();
+                return true;
+            }
+            if (r.method == "GET" && r.path == "/auth/devices") {
+                body = R"([{"id":"dev1","name":"box","scope":"owner"},{"id":"dev2","name":"laptop","scope":"owner"}])"; // (core's shape: the array itself)
+                return true;
+            }
+            if (r.method == "GET" && (r.path == "/auth/audit" || r.path == "/auth/confirmations" || r.path == "/vault")) {
+                body = r.path == "/vault" ? QByteArray(R"({"key_id":"k1","retired_keys":[],"old_keys":0})") : QByteArray("[]");
+                return true;
+            }
+            Q_UNUSED(status);
+            return false;
+        };
+        QVERIFY(DeviceToken::save(host.url(), {"sbd_" + QString(64, QChar('b')), "dev1", "box", "device", {}}));
+        QJSEngine js;
+        Backend backend(host.url());
+        backend.setEngine(&js);
+        backend.loadServer();
+        for (int i = 0; i < 200 && backend.securityMode().isEmpty(); ++i)
+            QTest::qWait(50);
+        QCOMPARE(backend.deviceScope(), QString("device"));
+        backend.loadSecurityData(); // (a Device: nothing of the Owner's is asked for)
+        QCOMPARE(host.count("GET", "/auth/devices"), 0);
+        scope = "owner"; // (an Owner promoted it meanwhile)
+        backend.loadSecurityData(); // (opening Security again: /whoami is asked, the scope follows)
+        for (int i = 0; i < 200 && host.count("GET", "/auth/devices") == 0; ++i)
+            QTest::qWait(50);
+        QCOMPARE(backend.deviceScope(), QString("owner"));
+        QVERIFY(host.count("GET", "/auth/devices") >= 1);
+        QCOMPARE(DeviceToken::load(host.url()).scope, QString("owner")); // (kept for the next start)
+        for (int i = 0; i < 200 && backend.securityDevices().size() != 2; ++i)
+            QTest::qWait(50);
+        QCOMPARE(backend.securityDevices().size(), 2); // (the Owner's list, read for real)
+        for (int i = 0; i < 200 && !backend.vaultLoaded(); ++i)
+            QTest::qWait(50);
+        QVERIFY(backend.vaultLoaded());
+        // demoted again: the Owner's lists leave with the scope — nothing of them keeps showing
+        scope = "device";
+        backend.whoamiAgain();
+        for (int i = 0; i < 200 && backend.deviceScope() != "device"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(backend.deviceScope(), QString("device"));
+        QVERIFY(backend.securityDevices().isEmpty());
+        QVERIFY(backend.securityAudit().isEmpty());
+        QVERIFY(!backend.vaultLoaded());
+        QVERIFY(backend.vaultStatus().isEmpty());
+    }
+
+    // A vault key export counts once the file is written: the app acknowledges it with the
+    // file's key_id and created (POST /vault/export/ack), and the server's status comes back
+    // with it. An export the server has since replaced is refused export_stale, in words.
+    void vaultExportIsAcknowledgedOnceWritten() {
+        MockGitHost host;
+        bool stale = false;
+        QJsonObject acked;
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.method == "POST" && r.path == "/vault/export/ack") {
+                acked = r.body;
+                if (stale) {
+                    status = 409;
+                    body = R"({"error":"export_stale","detail":"A newer export was prepared: export again."})";
+                    return true;
+                }
+                body = R"({"key_id":"k1","exported_at":1893456000000,"retired_keys":[],"old_keys":0})";
+                return true;
+            }
+            return false;
+        };
+        QJSEngine js;
+        Backend backend(host.url());
+        backend.setEngine(&js);
+        js.evaluate("var ackErr = 'x'; function ackCb(e) { ackErr = (e === null ? '' : String(e)); }"
+                    "var file = {key_id: 'k1', created: 1893456000123, keys: []};");
+        backend.ackVaultExport(QVariant::fromValue(js.globalObject().property("file")), js.globalObject().property("ackCb"));
+        for (int i = 0; i < 200 && js.globalObject().property("ackErr").toString() == "x"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(js.globalObject().property("ackErr").toString(), QString());
+        QCOMPARE(acked.value("key_id").toString(), QString("k1"));
+        QCOMPARE(qint64(acked.value("created").toDouble()), qint64(1893456000123));
+        QCOMPARE(backend.vaultStatus().value("exported_at").toLongLong(), qint64(1893456000000));
+        stale = true;
+        js.evaluate("ackErr = 'x';");
+        backend.ackVaultExport(QVariant::fromValue(js.globalObject().property("file")), js.globalObject().property("ackCb"));
+        for (int i = 0; i < 200 && js.globalObject().property("ackErr").toString() == "x"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(js.globalObject().property("ackErr").toString(), QString("A newer export was prepared: export again."));
+        // (a server without the route counts nothing: the app says so, never a quiet "saved")
+        host.custom = [](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.path != "/vault/export/ack")
+                return false;
+            status = 404;
+            body = R"({"error":"not found"})";
+            return true;
+        };
+        js.evaluate("ackErr = 'x';");
+        backend.ackVaultExport(QVariant::fromValue(js.globalObject().property("file")), js.globalObject().property("ackCb"));
+        for (int i = 0; i < 200 && js.globalObject().property("ackErr").toString() == "x"; ++i)
+            QTest::qWait(50);
+        QVERIFY(!js.globalObject().property("ackErr").toString().isEmpty());
+    }
+
+    // Claiming (or pairing) another server — the Welcome restore's target — while the app's own
+    // server is down: the claim goes to the target, checked on its own route, and the own
+    // server's state (unchecked, unreachable) neither fails it nor is touched by it.
+    void claimAtAnotherServerWhileOwnIsDown() {
+        const QByteArray oldConfig = qgetenv("XDG_CONFIG_HOME");
+        QTemporaryDir cfg; // (a token file of this test's own: no other test's record for a reused port)
+        QVERIFY(cfg.isValid());
+        qputenv("XDG_CONFIG_HOME", cfg.path().toUtf8());
+        const auto restoreCfg = qScopeGuard([&] { oldConfig.isEmpty() ? qunsetenv("XDG_CONFIG_HOME") : qputenv("XDG_CONFIG_HOME", oldConfig); });
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.method == "POST" && r.path == "/auth/claim") {
+                status = 201;
+                body = R"({"device":{"id":"dev1","name":"box","scope":"owner"},"token":"sbd_tok"})";
+                return true;
+            }
+            return false;
+        };
+        // (an old token for the target, from before its restore: it has nothing to say to the claim)
+        QVERIFY(DeviceToken::save(host.url(), {"sbd_" + QString(64, QChar('a')), "devOld", "old box", "owner", {}}));
+        QJSEngine js;
+        Backend backend("http://127.0.0.1:1");
+        backend.setEngine(&js);
+        backend.m_baseChecked = false; // (the own server's check never landed: it is down)
+        backend.m_error = "The server at 127.0.0.1:1 can't be reached.";
+        js.evaluate("var claimErr = 'x'; function claimCb(e) { claimErr = (e === null ? '' : String(e)); }");
+        backend.claimServerAt(host.url(), "boot-secret", js.globalObject().property("claimCb"));
+        for (int i = 0; i < 200 && js.globalObject().property("claimErr").toString() == "x"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(js.globalObject().property("claimErr").toString(), QString());
+        QCOMPARE(host.count("POST", "/auth/claim"), 1);
+        for (const auto &r : host.log)
+            if (r.path == "/auth/claim")
+                QVERIFY(r.headers.value("Authorization").isEmpty()); // (a claim makes a new identity: no token rides it)
+        QCOMPARE(DeviceToken::load(host.url()).token, QString("sbd_tok"));
+        QCOMPARE(backend.m_error, QString("The server at 127.0.0.1:1 can't be reached.")); // (the own server's state: untouched)
+        QVERIFY(!backend.paired()); // (the token is the target's, not the app's own server's)
     }
 };
 

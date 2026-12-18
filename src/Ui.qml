@@ -54,9 +54,9 @@ QtObject {
         return qsTr("%1 bytes").arg(bytes)
     }
     // Images the app shows as pictures. SVG is shown as a file: it's markup, and may come
-    // from an agent.
+    // from an agent. The mime is matched however it is cased, as Android's Blobs match it.
     function isImage(mime) {
-        return ["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp"].indexOf(String(mime).split(";")[0].trim()) >= 0
+        return ["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp"].indexOf(String(mime).split(";")[0].trim().toLowerCase()) >= 0
     }
     // A limit as a sentence says it: "4 GB", "20 MB" (no ".0" for a whole one)
     function limitSize(bytes) {
@@ -95,7 +95,7 @@ QtObject {
     }
     // Videos the app plays in the chat (an agent's recording, a clip the user sent).
     function isVideo(mime) {
-        return ["video/mp4", "video/webm", "video/quicktime", "video/x-matroska"].indexOf(String(mime).split(";")[0].trim()) >= 0
+        return ["video/mp4", "video/webm", "video/quicktime", "video/x-matroska"].indexOf(String(mime).split(";")[0].trim().toLowerCase()) >= 0
     }
     // A Git connection as shown in chips and badges: its name, then the account. Connections
     // saved before names existed are called "GitHub"/"GitLab" (or have no name).

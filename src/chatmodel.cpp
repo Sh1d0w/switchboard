@@ -94,6 +94,16 @@ void ChatModel::setWorkOpen(int row, bool open) {
     emit dataChanged(index(row), index(row), {MetaRole});
 }
 
+void ChatModel::setAdviceOpen(int row, bool open) {
+    if (row < 0 || row >= m_items.size() || m_items[row].kind != "advice")
+        return;
+    const qint64 origin = m_items[row].origin; // the advice event's id: the same after a rebuild
+    if (origin > 0)
+        open ? (void)m_adviceOpen.insert(QString::number(origin)) : (void)m_adviceOpen.remove(QString::number(origin));
+    m_items[row].meta["open"] = open;
+    emit dataChanged(index(row), index(row), {MetaRole});
+}
+
 bool ChatModel::streamingTail() const {
     // (streaming too: once the chat stopped, endStreaming, a text that never got stored isn't
     // waited for: what comes next goes after it, and the text moves after it when it comes)
@@ -178,11 +188,13 @@ void ChatModel::load(const QVariantList &events) {
     m_previews.clear(); // (the replay brings its events again)
     for (const auto &e : events)
         applyInto(e.toMap(), false);
-    // Anything still marked streaming in stored history was interrupted. A work row the user
-    // opened stays open.
+    // Anything still marked streaming in stored history was interrupted. A work row or an advice
+    // card the user opened stays open.
     for (auto &it : m_items) {
         it.streaming = false;
         if (it.kind == "work" && !m_open.isEmpty() && m_open.contains(workId(it)))
+            it.meta["open"] = true;
+        if (it.kind == "advice" && m_adviceOpen.contains(QString::number(it.origin)))
             it.meta["open"] = true;
     }
     endResetModel();
@@ -578,8 +590,11 @@ static bool concreteKind(const QString &kind) {
     static const QSet<QString> kinds = {"read", "edit", "delete", "move", "search", "execute", "fetch"};
     return kinds.contains(kind);
 }
-static bool switchboardTool(const QString &kind, const QString &t) { return !concreteKind(kind) && t.startsWith(QLatin1String("switchboard_")); }
-static bool todoTool(const QString &kind, const QString &t) { return !concreteKind(kind) && t.contains(QLatin1String("todo"), Qt::CaseInsensitive); }
+// (Operator's steps, kind "operator": their title is a line the server wrote, with a chat's
+// title in it ("Read transcript · Fix the todo list"), never a tool's name to read into)
+static bool titledKind(const QString &kind) { return concreteKind(kind) || kind == QLatin1String("operator"); }
+static bool switchboardTool(const QString &kind, const QString &t) { return !titledKind(kind) && t.startsWith(QLatin1String("switchboard_")); }
+static bool todoTool(const QString &kind, const QString &t) { return !titledKind(kind) && t.contains(QLatin1String("todo"), Qt::CaseInsensitive); }
 
 namespace {
 QHash<QString, QString> &mcpNames() {
@@ -1240,6 +1255,17 @@ bool ChatModel::applyWork(const QString &type, const QVariantMap &p, qint64 ts, 
     // reasoning: only that it is thinking is shown, never the text
     const QString alias = "reasoning:" + p.value("message_id").toString();
     int row = m_index.value(alias, -1);
+    if (type == "reasoning" && row >= 0 && row < m_items.size() && m_items[row].kind == "work"
+        && (row != m_items.size() - 1 || m_items[row].status == "done")) {
+        // The stored record of thinking this row showed live, come after what followed it: a
+        // server that stores a step's reasoning at the step's end (Operator) sends it after the
+        // text that streamed meanwhile. It is that row's still, never a new one after the answer.
+        if (m_items[row].meta.value("thinking").toBool()) {
+            m_items[row].meta["thinking"] = false;
+            update(row, live);
+        }
+        return true;
+    }
     if (row < 0 || row != m_items.size() - 1 || m_items[row].status == "done") {
         row = openWorkRow(ts, live);
         Item &w = m_items[row];
@@ -1262,6 +1288,27 @@ bool ChatModel::applyWork(const QString &type, const QVariantMap &p, qint64 ts, 
     return true;
 }
 
+// Pictures and videos shown as media in the chat (the same sets as Ui.qml's isImage and
+// isVideo): only these group. A document or file chip is a row of its own and breaks a run.
+// The mime is matched however it is cased, as Android's Blobs match it.
+static bool tileableMedia(const QString &mime) {
+    const QString m = mime.split(';').first().trimmed().toLower();
+    static const QStringList kinds = {"image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp",
+                                      "video/mp4", "video/webm", "video/quicktime", "video/x-matroska"};
+    return kinds.contains(m);
+}
+
+// A media event as one of a group's tiles: the fields the tile and the viewer read.
+static QVariantMap mediaFile(const QVariantMap &p) {
+    QVariantMap file{{"sha", p.value("sha").toString()}, {"name", p.value("name").toString()},
+                    {"mime", p.value("mime").toString()}, {"size", p.value("size")},
+                    {"caption", p.value("caption").toString()}, {"w", p.value("w")}, {"h", p.value("h")}};
+    for (const char *k : {"path", "poster"}) // (a video: its poster; where the agent has the file)
+        if (p.contains(k))
+            file.insert(k, p.value(k));
+    return file;
+}
+
 bool ChatModel::applyInto(const QVariantMap &e, bool live) {
     const qint64 id = e.value("id").toLongLong();
     if (id > 0) {
@@ -1279,7 +1326,12 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
 
     // The runner closes its text before a step, thinking or another text: a text of the agent's
     // still not stored then never will be (blank: the runner stores none).
-    if (type == "tool_progress" || type == "tool_call" || type == "reasoning_delta" || type == "reasoning")
+    // (not for the stored record of thinking shown already, which Operator's server sends after
+    // the text that followed it: that text is alive, and still undecided)
+    const bool lateThought = type == "reasoning" && m_index.contains("reasoning:" + text("message_id"));
+    if (lateThought)
+        ;
+    else if (type == "tool_progress" || type == "tool_call" || type == "reasoning_delta" || type == "reasoning")
         dropDeadText(QString(), live);
     else if (type == "assistant_delta" || type == "assistant_text")
         dropDeadText(text("message_id"), live);
@@ -1336,6 +1388,25 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         }
         const bool open = m_tailWorking;
         closeWork(live);
+        // Operator's turns end with a reason (switchboard-core: docs/site/reference/operator.md):
+        // one that isn't the turn's own end says so in a line (a chat's run_finished has none)
+        if (type == "run_finished" && !text("reason").isEmpty()) {
+            const QString reason = text("reason");
+            QString line = reason == "stopped" ? tr("Stopped")
+                         : reason == "cap"     ? tr("Stopped: the daily token cap is reached")
+                         : reason == "restart" ? tr("Stopped: the server restarted")
+                         : reason == "error"   ? tr("Stopped by an error") : QString();
+            if (!line.isEmpty()) {
+                if (!text("note").isEmpty())
+                    line += QStringLiteral(" · ") + oneLine(text("note"), 300);
+                Item note;
+                note.kind = "system";
+                note.ts = ts;
+                note.title = line;
+                note.meta = {{"icon", reason == "stopped" ? "stop" : "warning"}, {"wrap", true}};
+                append(std::move(note), live);
+            }
+        }
         return open || settled || m_items.size() != rows;
     }
 
@@ -1493,6 +1564,10 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
             it.meta.insert("skill", text("skill"));
         if (!p.value("mentions").toList().isEmpty()) // [{model_id, text, label, provider_id, provider}]: its @model tokens
             it.meta.insert("mentions", p.value("mentions"));
+        if (text("via") == QLatin1String("operator")) // Operator proposed it and the user approved its card: a note under the bubble
+            it.meta.insert("via", QStringLiteral("operator"));
+        if (!text("chat").isEmpty()) // (Operator) the chat it was asked about: a link above the bubble
+            it.meta.insert("chat", text("chat"));
     } else if (type == "review_reply") { // the agent answered a review comment (ReviewCard)
         it.kind = "reviewreply";
         it.key = text("reply");
@@ -1703,6 +1778,29 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         it.text = text("advice");
         it.meta = p;
     } else if (type == "media") {
+        // A run of the agent's pictures and videos (two or more, nothing between) is one
+        // grouped block of tiles (meta "items", the events' fields each); a document or file
+        // chip is a row of its own and breaks a run. (The same merge the helper's files do:
+        // the newest stored row, a streamed text coming after it.)
+        const int newest = m_items.size() - (live && streamingTail() ? 2 : 1);
+        if (tileableMedia(p.value("mime").toString()) && newest >= 0) {
+            Item &prev = m_items[newest];
+            if (prev.kind == "mediaGroup") {
+                QVariantList files = prev.meta.value("items").toList();
+                files.append(mediaFile(p));
+                prev.meta.insert("items", files);
+                update(newest, live);
+                return true;
+            }
+            if (prev.kind == "media" && tileableMedia(prev.meta.value("mime").toString())) {
+                prev.kind = "mediaGroup";
+                prev.title.clear();
+                prev.text.clear();
+                prev.meta = {{"items", QVariantList{mediaFile(prev.meta), mediaFile(p)}}};
+                update(newest, live);
+                return true;
+            }
+        }
         it.kind = "media";
         it.title = text("name");
         it.text = text("caption");
@@ -1756,8 +1854,10 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
     } else if (type == "egress_blocked") {
         it.kind = "error";
         // (the chat's Android device asked: marked so; switchboard-core: client-contract.md, "Android devices")
-        it.text = text("via") == "device" ? tr("Network blocked for the Android device: %1 (%2)").arg(text("host"), text("reason"))
-                                          : tr("Network blocked: %1 (%2)").arg(text("host"), text("reason"));
+        // (the chat's browser asked: "via": "browser"; client-contract.md, "Agents' browser")
+        it.text = text("via") == "device"    ? tr("Network blocked for the Android device: %1 (%2)").arg(text("host"), text("reason"))
+                  : text("via") == "browser" ? tr("Network blocked for the browser: %1 (%2)").arg(text("host"), text("reason"))
+                                             : tr("Network blocked: %1 (%2)").arg(text("host"), text("reason"));
     } else if (type == "context_compacted") {
         it.kind = "compaction";
         it.key = QString::number(id);
@@ -1872,6 +1972,28 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         }
         update(row, live);
         return true;
+    } else if (type == "op_proposal") {
+        // Operator proposes a change (OperatorChangeCard): one card per proposal, its state
+        // changing in place (waiting → applied, denied, stale…)
+        const int row = find("op_proposal", text("id"));
+        if (row >= 0) {
+            m_items[row].status = text("state");
+            m_items[row].meta = p;
+            update(row, live);
+            return true;
+        }
+        it.kind = "op_proposal";
+        it.key = text("id");
+        it.status = text("state");
+        it.meta = p;
+    } else if (type == "op_health") { // Operator's health check: one line per area (server data)
+        it.kind = "op_health";
+        it.meta = p;
+    } else if (type == "op_feed_post") { // Operator posted to the Dashboard's feed (Undo takes it off)
+        it.kind = "op_feed_post";
+        it.key = text("item_id");
+        it.title = text("title");
+        it.meta = p;
     } else if (type == "pushed") {
         it.kind = "git";
         it.title = tr("Pushed %1 to %2").arg(text("branch"), text("repo"));

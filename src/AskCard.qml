@@ -17,6 +17,10 @@ ColumnLayout {
     readonly property string kind: ask && ask.kind ? ask.kind : "text"
     readonly property var options: ask && ask.options ? ask.options : []
     readonly property bool otherAllowed: kind === "text" || !ask || ask.allow_other !== false
+    // A network request (switchboard-core: internal/core/netask.go): the server's card asking
+    // the user to let this chat reach one host the project's allowlist refused. The host line
+    // is the card's anchor; the question and the fixed options are the server's.
+    readonly property var network: ask && ask.network ? ask.network : null
     readonly property var chosen: answer === "" ? [] : answer.split("; ")
     property var picked: [] // multi: labels ticked so far
     property bool writing: kind === "text" // the free answer field is open
@@ -49,6 +53,25 @@ ColumnLayout {
     onWritingChanged: saveDraft()
     Timer { running: card.sent && card.pending; interval: 6000; onTriggered: card.sent = false } // it didn't go through
     spacing: 8
+
+    RowLayout { // the host a network request is about (switchboard-core: internal/core/netask.go)
+        visible: !!card.network
+        Layout.fillWidth: true
+        spacing: 8
+        Icon {
+            Layout.alignment: Qt.AlignVCenter
+            name: "globe"; size: 16; color: Ui.strong
+        }
+        Text {
+            textFormat: Text.PlainText
+            Layout.fillWidth: true
+            text: card.network ? card.network.host || "" : ""
+            color: Ui.strong
+            font.pixelSize: Ui.fontBody + 1
+            font.weight: Font.DemiBold
+            wrapMode: Text.Wrap
+        }
+    }
 
     Text {
         textFormat: Text.PlainText

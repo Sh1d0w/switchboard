@@ -20,11 +20,14 @@
 class GuardedNetworkAccessManager : public QNetworkAccessManager {
     Q_OBJECT
 public:
-    explicit GuardedNetworkAccessManager(const QUrl &origin, QObject *parent = nullptr)
-        : GuardedNetworkAccessManager([origin] { return origin; }, parent) {}
+    explicit GuardedNetworkAccessManager(const QUrl &origin, std::function<QByteArray()> token = {}, QObject *parent = nullptr)
+        : GuardedNetworkAccessManager([origin] { return origin; }, std::move(token), parent) {}
     // origin: the daemon's address as the app dials it now (a checked mesh IP for an http name)
-    explicit GuardedNetworkAccessManager(std::function<QUrl()> origin, QObject *parent = nullptr)
-        : QNetworkAccessManager(parent), m_origin(std::move(origin)) {
+    // token: this app's device token (any thread): blobs are device-scope, so a hardened server
+    // refuses an untokened load — it goes on allowed() requests only, which are pinned to the
+    // daemon's blob path
+    explicit GuardedNetworkAccessManager(std::function<QUrl()> origin, std::function<QByteArray()> token = {}, QObject *parent = nullptr)
+        : QNetworkAccessManager(parent), m_origin(std::move(origin)), m_token(std::move(token)) {
         setRedirectPolicy(QNetworkRequest::ManualRedirectPolicy); // the daemon only
         setProxy(QNetworkProxy::NoProxy);                          // straight to it
     }
@@ -51,11 +54,17 @@ protected:
             return QNetworkAccessManager::createRequest(op, QNetworkRequest(QUrl("data:,")), nullptr);
         QNetworkRequest r(request); // (the daemon reads the app's API level on every request)
         r.setRawHeader("Switchboard-Client-Api", QByteArray::number(Backend::clientApi));
+        if (m_token) {
+            const QByteArray t = m_token();
+            if (!t.isEmpty())
+                r.setRawHeader("Authorization", QByteArray("Bearer ") + t);
+        }
         return QNetworkAccessManager::createRequest(op, r, data);
     }
 
 private:
     std::function<QUrl()> m_origin;
+    std::function<QByteArray()> m_token;
 };
 
 // tells every manager QML made (each in the thread it lives in) to drop its connections
@@ -67,9 +76,10 @@ signals:
 
 class GuardedNetworkFactory : public QQmlNetworkAccessManagerFactory {
 public:
-    explicit GuardedNetworkFactory(std::function<QUrl()> origin) : m_origin(std::move(origin)) {}
+    explicit GuardedNetworkFactory(std::function<QUrl()> origin, std::function<QByteArray()> token = {})
+        : m_origin(std::move(origin)), m_token(std::move(token)) {}
     QNetworkAccessManager *create(QObject *parent) override {
-        auto *m = new GuardedNetworkAccessManager(m_origin, parent);
+        auto *m = new GuardedNetworkAccessManager(m_origin, m_token, parent);
         // queued into the manager's own thread; the connection goes with the manager
         QObject::connect(&m_dropper, &MeshDropper::drop, m, &GuardedNetworkAccessManager::drop, Qt::QueuedConnection);
         return m;
@@ -79,5 +89,6 @@ public:
 
 private:
     std::function<QUrl()> m_origin;
+    std::function<QByteArray()> m_token;
     MeshDropper m_dropper;
 };
