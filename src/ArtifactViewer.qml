@@ -78,6 +78,8 @@ Popup {
     readonly property bool scoped: backend.artifactScope !== ""
     property bool showAll: false
     readonly property bool narrowed: scoped && !showAll
+    // one open (or on its way) takes the room; until then the list does
+    readonly property bool reading: artifactOpen || opening !== ""
     readonly property var pool: narrowed ? backend.chatArtifacts : backend.artifacts
     readonly property int chatCount: backend.chatArtifactsTotal
     // the artifact showing was made in another chat
@@ -99,8 +101,10 @@ Popup {
         // ---- the list ----
         Rectangle {
             objectName: "artifactList"
-            visible: !viewer.fullWindow
-            Layout.preferredWidth: Math.min(320, viewer.width * 0.28)
+            // (with one open and nothing to list beside it, the list gives its column to the artifact)
+            visible: !viewer.fullWindow && (!viewer.artifactOpen || viewer.pool.length > 0)
+            Layout.preferredWidth: viewer.reading ? Math.min(320, viewer.width * 0.28) : -1
+            Layout.fillWidth: !viewer.reading
             Layout.fillHeight: true
             color: "transparent"
             radius: Ui.radius
@@ -128,6 +132,11 @@ Popup {
                         icon: "search"; iconSize: 14
                         tip: qsTr("Search contents and delete artifacts (Ctrl+Shift+F)")
                         onClicked: viewer.browseRequested()
+                    }
+                    CloseButton { // (the artifact's own header has one when one shows)
+                        objectName: "artifactViewerClose"
+                        visible: !viewer.reading
+                        onClicked: viewer.close()
                     }
                 }
                 // whose: this chat's (an agent's chat) or the whole project's
@@ -256,9 +265,10 @@ Popup {
                 }
             }
         }
-        Rectangle { visible: !viewer.fullWindow; Layout.fillHeight: true; Layout.preferredWidth: 1; color: Ui.line }
+        Rectangle { visible: !viewer.fullWindow && viewer.reading; Layout.fillHeight: true; Layout.preferredWidth: 1; color: Ui.line }
         // ---- the one picked ----
         Item {
+            visible: viewer.reading
             Layout.fillWidth: true
             Layout.fillHeight: true
             ArtifactPanel {
@@ -293,18 +303,10 @@ Popup {
                     wrapMode: Text.Wrap
                     textFormat: Text.PlainText
                     text: viewer.opening !== "" ? (viewer.openingRow && viewer.openingRow.title ? qsTr("Opening “%1”…").arg(viewer.openingRow.title) : qsTr("Opening…"))
-                        : viewer.pool.length ? qsTr("Pick an artifact on the left to read it here.") : qsTr("Nothing to show yet.")
+                        : qsTr("Nothing to show yet.")
                     color: Ui.muted
                     font.pixelSize: Ui.fontBody
                 }
-            }
-            CloseButton { // (the artifact's own header has one when one shows)
-                objectName: "artifactViewerClose"
-                visible: !viewer.artifactOpen
-                anchors.top: parent.top
-                anchors.right: parent.right
-                anchors.margins: 10
-                onClicked: viewer.close()
             }
         }
     }
