@@ -908,6 +908,7 @@ signals:
     void approvalReview(const QString &id);
     // a card the modal may be showing left the pending list: approved, denied, cancelled, used,
     // expired; answeredBy is the answering device's name when known
+    void approvalLeaving(const QString &id); // (before the list drops it: a modal showing it holds it for its ending)
     void approvalEnded(const QString &id, const QString &status, const QString &answeredBy);
     void operatorSettingsChanged();
     void operatorConversationsChanged();

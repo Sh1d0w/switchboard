@@ -1682,7 +1682,7 @@ void Backend::refreshApprovals() {
             const bool changed = next != m_approvals;
             // (the gone ones stay listed for endApproval, which says how each ended)
             for (const QString &id : std::as_const(gone))
-                endApproval(id, QStringLiteral("expired"), {});
+                endApproval(id, QStringLiteral("gone"), {});
             m_approvals = next;
             m_approvalSeq = seq; // (endApproval moved it on: this answer is still the newest)
             if (changed)
@@ -1705,15 +1705,14 @@ void Backend::refreshApprovals() {
 }
 
 void Backend::endApproval(const QString &id, const QString &status, const QString &answeredBy) {
-    bool had = false;
-    for (int i = 0; i < m_approvals.size(); ++i)
-        if (m_approvals.at(i).toMap().value("id").toString() == id) {
-            m_approvals.removeAt(i);
-            had = true;
-            break;
-        }
-    if (!had)
+    int at = -1;
+    for (int i = 0; i < m_approvals.size() && at < 0; ++i)
+        if (m_approvals.at(i).toMap().value("id").toString() == id)
+            at = i;
+    if (at < 0)
         return; // (not one this device showed: its own card, or one it never listed)
+    emit approvalLeaving(id);
+    m_approvals.removeAt(at);
     ++m_approvalSeq; // (a list read before this ended would bring it back)
     m_approvalsLater.remove(id);
     emit approvalsChanged();

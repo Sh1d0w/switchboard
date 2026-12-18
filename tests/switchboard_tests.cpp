@@ -36263,9 +36263,15 @@ private slots:
         QVERIFY(list.at(1).toMap().value("later").toBool());
 
         QSignalSpy ended(&backend, &Backend::approvalEnded);
+        int listedWhenLeaving = -1;
+        QObject::connect(&backend, &Backend::approvalLeaving, &backend, [&](const QString &id) {
+            QCOMPARE(id, QString("cf_late"));
+            listedWhenLeaving = backend.approvalRequests().size();
+        });
         answered = true;
         backend.handleEvent({{"type", "auth_confirmation"}, {"payload", QVariantMap{{"id", "cf_late"}, {"status", "approved"}}}});
         QCOMPARE(backend.approvalRequests().size(), 1); // (gone at once, not at the next read)
+        QCOMPARE(listedWhenLeaving, 2); // (told while still listed: a modal showing it holds it)
         QTRY_COMPARE(ended.size(), 1);
         QCOMPARE(ended.at(0).at(0).toString(), QString("cf_late"));
         QCOMPARE(ended.at(0).at(1).toString(), QString("approved"));
@@ -36329,6 +36335,13 @@ private slots:
         emit b.approvalsChanged();
         QCOMPARE(sink.shown.size(), 2);
         QCOMPARE(chime.plays, 2);
+        // notifications off: the shown ones go too
+        n.setApprovals(true);
+        b.m_approvals = {card("cf_d", clock + 200000)};
+        emit b.approvalsChanged();
+        QCOMPARE(sink.open.size(), 1);
+        n.setMode("off");
+        QVERIFY(sink.open.isEmpty());
     }
 
     void confirmCardWaitsForAnOwnerDevice() {

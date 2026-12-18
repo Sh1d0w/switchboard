@@ -334,6 +334,11 @@ void Notifier::setMode(const QString &mode) {
         closeShown(m_needs);
         closeShown(m_done);
     }
+    if (mode == "off") {
+        for (int key : std::as_const(m_cards))
+            m_sink->close(key);
+        m_cards.clear();
+    }
     emit settingsChanged();
 }
 

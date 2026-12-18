@@ -26,6 +26,8 @@ Popup {
     // a card that ended while on screen: its final state, for a moment
     property var ending: null
     property string endingText: ""
+    property bool holding: false
+    property string expiryAsked: ""
     property bool busy: false
     property bool armed: false
     property real nowMs: Date.now() + backend.clockOffset
@@ -48,8 +50,9 @@ Popup {
         if (status === "approved") return by ? qsTr("Approved on %1").arg(by) : qsTr("Approved on another device")
         if (status === "denied") return by ? qsTr("Denied on %1").arg(by) : qsTr("Denied on another device")
         if (status === "cancelled") return qsTr("%1 cancelled this request").arg(from)
-        if (status === "used") return qsTr("Already approved and run")
-        return qsTr("Expired")
+        if (status === "used") return qsTr("Already approved and used")
+        if (status === "expired") return qsTr("Expired")
+        return qsTr("No longer waiting")
     }
     function finish(c, text) {
         ending = c
@@ -80,24 +83,33 @@ Popup {
         armTimer.restart()
     }
     onQueueChanged: if (pos >= queue.length) pos = Math.max(0, queue.length - 1)
-    onVisibleChanged: if (visible) { armed = false; armTimer.restart() }
+    onVisibleChanged: if (visible) { nowMs = Date.now() + backend.clockOffset; armed = false; armTimer.restart() }
 
     Timer { id: armTimer; interval: 1500; onTriggered: dlg.armed = true }
-    Timer { id: endTimer; interval: 3000; onTriggered: { dlg.ending = null; dlg.endingText = "" } }
+    Timer { id: endTimer; interval: 3000; onTriggered: { dlg.ending = null; dlg.endingText = ""; dlg.holding = false } }
     Timer {
         interval: 1000; repeat: true; running: dlg.visible
         onTriggered: {
             dlg.nowMs = Date.now() + backend.clockOffset
             // 0:00: the server says how it ended (it decides, not this clock)
-            if (dlg.card && !dlg.ending && dlg.card.expires_at <= dlg.nowMs && dlg.card.expires_at > dlg.nowMs - 1000)
+            if (dlg.card && !dlg.ending && dlg.card.expires_at <= dlg.nowMs && dlg.expiryAsked !== dlg.card.id) {
+                dlg.expiryAsked = dlg.card.id
                 backend.refreshApprovals()
+            }
         }
     }
     Connections {
         target: backend
         function onApprovalReview(id) { dlg.review(id) }
-        function onApprovalEnded(id, status, by) {
+        function onApprovalLeaving(id) {
             if (dlg.answered.indexOf(id) >= 0 || !dlg.visible || !dlg.card || dlg.card.id !== id || dlg.ending) return
+            dlg.finish(dlg.card, qsTr("No longer waiting"))
+            dlg.holding = true // (until the server says how it ended)
+        }
+        function onApprovalEnded(id, status, by) {
+            if (dlg.reviewId === id) dlg.reviewId = ""
+            if (dlg.answered.indexOf(id) >= 0 || !dlg.visible || !dlg.card || dlg.card.id !== id || (dlg.ending && !dlg.holding)) return
+            dlg.holding = false
             dlg.finish(dlg.card, dlg.endText(status, by, dlg.card.device_name))
         }
     }
@@ -229,6 +241,7 @@ Popup {
             Layout.fillWidth: true
             Layout.leftMargin: 20
             Layout.rightMargin: 20
+            Layout.bottomMargin: 20
             visible: !!dlg.ending
             wrapMode: Text.Wrap
             color: Ui.strong
