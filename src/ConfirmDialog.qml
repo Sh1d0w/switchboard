@@ -7,7 +7,7 @@ import QtQuick.Layouts
 // or project change, …) the server holds until it is confirmed (switchboard-core:
 // docs/site/reference/client-contract.md, "Confirmations"). Two ways, as the server allows:
 // the bootstrap secret, entered here, issues a single-use token; or a card another Owner
-// device answers (Settings → Security on that device) — this device never answers its own.
+// device answers (it pops up there as an approval request) — this device never answers its own.
 // Until one of them happens the request waits (backend holds it, exact bytes); Cancel gives
 // it up — and cancels a raised card, so no device answers a dead request.
 Popup {
@@ -23,6 +23,13 @@ Popup {
     background: Rectangle { color: Ui.raised; radius: Math.max(Ui.radius, 10); border.color: Ui.line }
 
     property string secretText: ""
+    property real nowMs: Date.now() + backend.clockOffset
+    readonly property real leftMs: backend.confirmOnCard && backend.confirmExpiresAt > 0 ? backend.confirmExpiresAt - nowMs : 0
+    function fmtLeft(ms) {
+        const s = Math.max(0, Math.ceil(ms / 1000))
+        return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0")
+    }
+    Timer { interval: 1000; repeat: true; running: backend.confirmOnCard; onTriggered: dlg.nowMs = Date.now() + backend.clockOffset }
     property bool busy: false
     // (the secret leaves the field when the dialog closes, not just when it opens: a bootstrap
     // secret isn't left sitting in a hidden field until the next confirmation)
@@ -144,7 +151,7 @@ Popup {
                 wrapMode: Text.Wrap
                 color: Ui.muted
                 font.pixelSize: Ui.fontSmall
-                text: qsTr("Enter the bootstrap secret to confirm with it, or ask another Owner device — Settings → Security shows the card there. This device cannot confirm its own change.")
+                text: qsTr("Enter the bootstrap secret to confirm with it, or ask another Owner device — the request pops up there at once. This device cannot confirm its own change.")
             }
             Field {
                 id: secretField
@@ -181,7 +188,18 @@ Popup {
                 wrapMode: Text.Wrap
                 color: Ui.muted
                 font.pixelSize: Ui.fontSmall
-                text: qsTr("The card lives ten minutes. Until another device answers, or you cancel, this change waits.")
+                text: dlg.leftMs > 0 ? qsTr("It pops up on your other Owner devices. %1 left: until one of them answers, or you cancel, this change waits.").arg(dlg.fmtLeft(dlg.leftMs))
+                                     : qsTr("It pops up on your other Owner devices. Until one of them answers, or you cancel, this change waits.")
+            }
+            Text {
+                objectName: "confirmNoApprovers"
+                textFormat: Text.PlainText
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                visible: backend.confirmApprovers === 0
+                color: Ui.warn
+                font.pixelSize: Ui.fontSmall
+                text: qsTr("No other Owner device is online to see it now. Open Switchboard on one, or cancel and use the bootstrap secret.")
             }
         }
 

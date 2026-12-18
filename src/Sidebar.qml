@@ -183,7 +183,9 @@ Rectangle {
             }
             Rectangle { // what's waiting for the user (questions, approvals), only when there is some
                 id: needs
-                visible: backend.inbox.length > 0
+                // (approval requests put off with Later wait here too)
+                readonly property int n: backend.inbox.length + backend.approvalRequests.filter(c => c.later).length
+                visible: n > 0
                 implicitWidth: needsText.implicitWidth + 20
                 implicitHeight: 24
                 radius: 12
@@ -193,7 +195,7 @@ Rectangle {
                     id: needsText
                     textFormat: Text.PlainText
                     anchors.centerIn: parent
-                    text: backend.inbox.length === 1 ? qsTr("1 needs you") : qsTr("%1 need you").arg(backend.inbox.length)
+                    text: needs.n === 1 ? qsTr("1 needs you") : qsTr("%1 need you").arg(needs.n)
                     color: Ui.warn
                     font.pixelSize: Ui.fontSmall + 1
                     font.weight: Font.DemiBold

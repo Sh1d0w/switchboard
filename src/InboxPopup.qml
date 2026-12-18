@@ -7,7 +7,8 @@ import QtQuick.Layouts
 Sheet {
     id: dlg
     title: qsTr("Needs you")
-    subtitle: backend.inbox.length === 0 ? qsTr("Nothing is waiting for you.") : qsTr("Questions and approvals from your agents. They carry on with other work while they wait.")
+    readonly property var laterApprovals: backend.approvalRequests.filter(c => c.later)
+    subtitle: backend.inbox.length === 0 && laterApprovals.length === 0 ? qsTr("Nothing is waiting for you.") : qsTr("Questions and approvals from your agents. They carry on with other work while they wait.")
     // One item in view and marked for a moment (the coordinator's Overview panel: a click on
     // its row); everything is answered here, as always.
     property string markId: ""
@@ -26,6 +27,61 @@ Sheet {
     onOpened: if (markId !== "") revealMarked()
     onClosed: markId = ""
     Timer { id: unmark; interval: 1600; onTriggered: dlg.markId = "" }
+    // another Owner device's card, put off with Later: reviewed in the approval modal
+    property real nowMs: Date.now() + backend.clockOffset
+    Timer { interval: 1000; repeat: true; running: dlg.visible && dlg.laterApprovals.length > 0; onTriggered: dlg.nowMs = Date.now() + backend.clockOffset }
+    Repeater {
+        model: dlg.laterApprovals
+        delegate: Rectangle {
+            required property var modelData
+            objectName: "inboxApproval"
+            Layout.fillWidth: true
+            implicitHeight: apCol.implicitHeight + 24
+            radius: Ui.radius
+            color: Ui.surface
+            border.color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.4)
+            ColumnLayout {
+                id: apCol
+                x: 14; y: 12
+                width: parent.width - 28
+                spacing: 8
+                RowLayout {
+                    spacing: 8
+                    Text {
+                        textFormat: Text.PlainText
+                        text: qsTr("Approval request")
+                        color: Ui.warn; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.DemiBold
+                    }
+                    Text {
+                        textFormat: Text.PlainText
+                        Layout.fillWidth: true
+                        text: modelData.device_name
+                        elide: Text.ElideRight
+                        color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+                    }
+                    Text {
+                        objectName: "inboxApprovalLeft"
+                        textFormat: Text.PlainText
+                        readonly property int s: Math.max(0, Math.ceil((modelData.expires_at - dlg.nowMs) / 1000))
+                        text: qsTr("%1 left").arg(Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"))
+                        color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+                    }
+                }
+                Text {
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WrapAnywhere
+                    text: modelData.method + " " + modelData.path
+                    color: Ui.strong; font.pixelSize: Ui.fontBody; font.family: Ui.mono
+                }
+                PrimaryButton {
+                    objectName: "inboxApprovalReview"
+                    text: qsTr("Review")
+                    onClicked: { dlg.close(); backend.reviewApproval(modelData.id) }
+                }
+            }
+        }
+    }
     Repeater {
         id: cards
         model: backend.inbox

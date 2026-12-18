@@ -550,6 +550,7 @@ ApplicationWindow {
             inbox.openItem(item, req)
         }
         function onOpenInbox() { settings.close(); inbox.open() } // (several at once)
+        function onOpenApproval(id) { backend.reviewApproval(id) }
         function onOpenChat(projectId, threadId) { // a chat that finished its turn
             settings.close()
             inbox.close()
@@ -614,6 +615,8 @@ ApplicationWindow {
     // A high-risk change waiting for its confirmation (the bootstrap secret, or a card another
     // Owner device answers): the request behind it waits in the Backend
     ConfirmDialog { id: confirmDialog; objectName: "confirmDialog"; z: 1100 }
+    // Another Owner device's confirmation card, popped up here to approve or deny
+    ApprovalRequest { id: approvalRequest; objectName: "approvalRequest"; z: 1090 }
 
     // First launch: choose where the control plane runs; nothing else until that's done.
     Welcome {

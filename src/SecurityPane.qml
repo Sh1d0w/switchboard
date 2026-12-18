@@ -554,9 +554,9 @@ ColumnLayout {
 
     // ===== confirmations =====
     SettingsSection {
-        title: qsTr("Confirmations")
+        title: qsTr("Recent confirmations")
         visible: backend.deviceScope === "owner"
-        description: qsTr("The riskiest changes wait for a confirmation: the bootstrap secret, or a card another Owner device answers. This device never answers its own.")
+        description: qsTr("The riskiest changes wait for a confirmation: the bootstrap secret, or a card another Owner device answers. A card pops up on the other Owner devices at once; this device never answers its own.")
         SettingsCard {
             padding: 0
             spacing: 0
@@ -623,17 +623,12 @@ ColumnLayout {
                                 text: qsTr("Cancel")
                                 onClicked: { pane.err = ""; backend.cancelConfirmation(modelData.id, function (e) { if (e) pane.err = e }) }
                             }
+                            // (answered in the approval modal: what's run first, the countdown, the guard)
                             PrimaryButton {
+                                objectName: "confirmationReview"
                                 visible: modelData.device_id !== backend.deviceId && modelData.device_id !== ""
-                                text: qsTr("Approve")
-                                onClicked: { pane.err = ""; backend.answerConfirmation(modelData.id, true, function (e) { if (e) pane.err = e }) }
-                            }
-                            PrimaryButton {
-                                visible: modelData.device_id !== backend.deviceId && modelData.device_id !== ""
-                                quiet: true
-                                tone: Ui.bad
-                                text: qsTr("Deny")
-                                onClicked: { pane.err = ""; backend.answerConfirmation(modelData.id, false, function (e) { if (e) pane.err = e }) }
+                                text: qsTr("Review")
+                                onClicked: backend.reviewApproval(modelData.id)
                             }
                         }
                     }
@@ -648,7 +643,7 @@ ColumnLayout {
                 visible: backend.securityLoaded && backend.securityConfirmations.length === 0
                 color: Ui.muted
                 font.pixelSize: Ui.fontSmall
-                text: qsTr("No confirmations — the waiting ones show here, newest first.")
+                text: qsTr("No confirmations yet — they show here, newest first.")
             }
         }
     }

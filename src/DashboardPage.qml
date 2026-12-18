@@ -546,15 +546,51 @@ Rectangle {
 
     Card {
         Layout.fillWidth: true
+        id: needsCard
         title: qsTr("Needs you")
         icon: "inbox"
         accent: Ui.bad
-        count: String(page.inbox.length)
+        // (another Owner device's approval requests put off with Later wait here too)
+        readonly property var later: backend.approvalRequests.filter(c => c.later)
+        count: String(page.inbox.length + later.length)
         more: qsTr("Inbox (Ctrl+I)")
         onMoreClicked: page.openInbox()
-        empty: page.inbox.length === 0
+        empty: page.inbox.length === 0 && later.length === 0
         emptyText: qsTr("Nothing waiting on you")
         emptyIcon: "check-check"
+        Repeater {
+            model: needsCard.later
+            delegate: Row_ {
+                id: laterRow
+                required property var modelData
+                objectName: "dashApproval"
+                onTapped: backend.reviewApproval(modelData.id)
+                Rectangle {
+                    Layout.preferredWidth: 26; Layout.preferredHeight: 26
+                    radius: page.rs
+                    color: page.soft(Ui.warn, 0.14)
+                    Icon { anchors.centerIn: parent; name: "shield-check"; size: 14; color: Ui.ink(Ui.warn) }
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 2
+                    Text {
+                        Layout.fillWidth: true
+                        textFormat: Text.PlainText
+                        text: qsTr("Approval request from %1").arg(laterRow.modelData.device_name)
+                        color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.Medium
+                        elide: Text.ElideRight
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        textFormat: Text.PlainText
+                        text: laterRow.modelData.method + " " + laterRow.modelData.path
+                        color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono
+                        elide: Text.ElideRight
+                    }
+                }
+            }
+        }
         Repeater {
             model: KeyedModel { key: "id"; rows: page.inbox.slice(0, 4) }
             delegate: Row_ {

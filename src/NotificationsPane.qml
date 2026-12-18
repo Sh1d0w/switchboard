@@ -79,6 +79,18 @@ ColumnLayout {
                     onToggled: (on) => notifier.finished = on
                 }
             }
+            SettingRow {
+                divider: true
+                title: qsTr("Approval requests from your other devices")
+                description: qsTr("Another Owner device asks to confirm a risky change. Shown as a notification even with Sound only, until it's answered or expires.")
+                controlWidth: 60
+                MiniSwitch {
+                    objectName: "notifyApprovals"
+                    label: qsTr("Approval requests from your other devices")
+                    checked: notifier.approvals
+                    onToggled: (on) => notifier.approvals = on
+                }
+            }
         }
     }
 

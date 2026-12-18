@@ -84,6 +84,11 @@ Backend::Backend(const QString &baseUrl, QObject *parent)
     setDeviceRecord(DeviceToken::load(tokenKey())); // this app's token for this server, if it claimed or paired
     m_confirmTimer.setSingleShot(true);
     connect(&m_confirmTimer, &QTimer::timeout, this, [this] { sendConfirmed(m_confirm.cardId); });
+    // (the event is only a wake-up: a lagged buffer or a reconnect drops it, and an older server
+    //  sends none — switchboard-core: docs/site/reference/client-contract.md, "Confirming a change")
+    m_approvalPoll.setInterval(30000);
+    connect(&m_approvalPoll, &QTimer::timeout, this, &Backend::refreshApprovals);
+    m_approvalPoll.start();
     m_whoamiSoon.setSingleShot(true);
     m_whoamiSoon.setInterval(250);
     connect(&m_whoamiSoon, &QTimer::timeout, this, &Backend::whoamiAgain);
@@ -1107,6 +1112,10 @@ void Backend::adoptDevice(const DeviceToken::Record &r) {
         m_pairCodeBaseline.clear();
         m_pairCodeBaselineKnown = false;
         emit securityDataChanged();
+        if (!m_approvals.isEmpty()) {
+            m_approvals.clear();
+            emit approvalsChanged();
+        }
     }
     // (an unpaired app has the Owner's surface too — the server says what it serves — so a
     //  claim or an Owner pairing moves no surface, and still makes the Owner's reads answer)
@@ -1125,6 +1134,7 @@ void Backend::adoptDevice(const DeviceToken::Record &r) {
             // (promoted: the Security lists were the Device's empty answer — read them for real)
             m_securityLoaded = false;
             loadSecurityData();
+            refreshApprovals();
         }
         if (!m_connected)
             return;
@@ -1479,21 +1489,21 @@ void Backend::loadSecurityData(const QJSValue &whenDone) {
 }
 
 QVariantList Backend::securityConfirmations() const {
-    // (rows the client can prove are spent — a token this session's secret confirmation used,
-    // which the server lists as "issued" until the token expires — and rows past their expiry
-    // are noise, not work. A pending card another device may still answer is never hidden.)
+    // (a history: rows the client can prove are spent — a token this session's secret
+    // confirmation used, which the server lists as "issued" until the token expires — are left
+    // out, and a pending row past its expiry reads "expired", as a newer server lists it)
     QVariantList out;
     // (expires_at is the server's milliseconds: compared against the server's now — the
     // offset is its now minus this device's, 0 while the server's clock is unknown)
     const qint64 now = QDateTime::currentMSecsSinceEpoch() + clockOffset();
     for (const QVariant &v : m_secConfirmations) {
-        const QVariantMap c = v.toMap();
+        QVariantMap c = v.toMap();
         if (m_confirmedIds.contains(c.value("id").toString()))
             continue;
         const qint64 expires = c.value("expires_at").toLongLong();
-        if (expires > 0 && expires <= now)
-            continue;
-        out << v;
+        if (c.value("status").toString() == "pending" && expires > 0 && expires <= now)
+            c.insert("status", QStringLiteral("expired"));
+        out << c;
     }
     return out;
 }
@@ -1593,6 +1603,7 @@ void Backend::answerConfirmation(const QString &id, bool approve, const QJSValue
                [this, fn](int, const QString &err, const QVariant &) {
                    if (err.isEmpty())
                        loadSecurityData();
+                   refreshApprovals(); // (answered, or refused as answered elsewhere or expired)
                    if (fn.isCallable() && m_engine)
                        fn.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err)});
                });
@@ -1606,6 +1617,120 @@ void Backend::cancelConfirmation(const QString &id, const QJSValue &callback) {
         if (fn.isCallable() && m_engine)
             fn.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err)});
     });
+}
+
+QString Backend::deviceLabel(const QString &id) const {
+    for (const QVariant &v : m_secDevices) {
+        const QVariantMap d = v.toMap();
+        if (d.value("id").toString() == id && !d.value("name").toString().isEmpty())
+            return d.value("name").toString();
+    }
+    return {};
+}
+
+QVariantList Backend::approvalRequests() const {
+    QVariantList out;
+    for (const QVariant &v : m_approvals) {
+        QVariantMap c = v.toMap();
+        const QString name = deviceLabel(c.value("device_id").toString());
+        c.insert("device_name", name.isEmpty() ? tr("another device") : name);
+        c.insert("later", m_approvalsLater.contains(c.value("id").toString()));
+        out << c;
+    }
+    return out;
+}
+
+void Backend::refreshApprovals() {
+    if (!(m_device.valid() && m_device.scope == QLatin1String("owner"))) {
+        if (!m_approvals.isEmpty()) {
+            m_approvals.clear();
+            emit approvalsChanged();
+        }
+        return;
+    }
+    if (!m_connected || !m_securityGate.isEmpty())
+        return; // (what's shown stays until the server can be asked again)
+    const qint64 seq = ++m_approvalSeq;
+    call("GET", "/auth/confirmations?status=pending", {}, [this, seq](const QString &err, const QVariant &data) {
+        if (seq != m_approvalSeq || !err.isEmpty())
+            return;
+        // (an older server ignores ?status= and lists past-due cards as pending: both filtered)
+        const qint64 now = QDateTime::currentMSecsSinceEpoch() + clockOffset();
+        QVariantList next;
+        QSet<QString> ids;
+        for (const QVariant &v : data.toList()) {
+            const QVariantMap c = v.toMap();
+            const qint64 exp = c.value("expires_at").toLongLong();
+            const QString dev = c.value("device_id").toString();
+            // (a card with no device is the bootstrap secret's: no other device raised it)
+            if (c.value("status").toString() != "pending" || dev.isEmpty() || dev == m_device.deviceId || (exp > 0 && exp <= now))
+                continue;
+            next << c;
+            ids.insert(c.value("id").toString());
+        }
+        std::stable_sort(next.begin(), next.end(), [](const QVariant &a, const QVariant &b) {
+            return a.toMap().value("expires_at").toLongLong() < b.toMap().value("expires_at").toLongLong();
+        });
+        auto apply = [this, seq, next, ids] {
+            if (seq != m_approvalSeq)
+                return;
+            QStringList gone;
+            for (const QVariant &v : std::as_const(m_approvals))
+                if (const QString id = v.toMap().value("id").toString(); !ids.contains(id))
+                    gone << id;
+            m_approvalsLater.removeIf([&ids](const QString &id) { return !ids.contains(id); });
+            // (the gone ones stay listed for endApproval, which says how each ended)
+            for (const QString &id : std::as_const(gone))
+                endApproval(id, QStringLiteral("gone"), {});
+            const bool changed = next != m_approvals;
+            m_approvals = next;
+            m_approvalSeq = seq; // (endApproval moved it on: this answer is still the newest)
+            if (changed)
+                emit approvalsChanged();
+        };
+        if (next.isEmpty()) {
+            apply();
+            return;
+        }
+        // (the raising devices' names first — the modal and the notification say them — read
+        //  fresh, so a rename shows; without them the cards still show)
+        call("GET", "/auth/devices", {}, [this, apply](const QString &e, const QVariant &d) {
+            if (e.isEmpty() && d.toList() != m_secDevices) {
+                m_secDevices = d.toList();
+                emit securityDataChanged();
+            }
+            apply();
+        });
+    });
+}
+
+void Backend::endApproval(const QString &id, const QString &status, const QString &answeredBy) {
+    int at = -1;
+    for (int i = 0; i < m_approvals.size() && at < 0; ++i)
+        if (m_approvals.at(i).toMap().value("id").toString() == id)
+            at = i;
+    if (at < 0)
+        return; // (not one this device showed: its own card, or one it never listed)
+    emit approvalLeaving(id);
+    m_approvals.removeAt(at);
+    ++m_approvalSeq; // (a list read before this ended would bring it back)
+    m_approvalsLater.remove(id);
+    emit approvalsChanged();
+    // (how it ended is the card's own word: the event's status, or a poll's "gone", is a guess)
+    call("GET", "/auth/confirmations/" + QString::fromLatin1(QUrl::toPercentEncoding(id)), {},
+         [this, id, status, answeredBy](const QString &err, const QVariant &data) {
+             const QVariantMap c = data.toMap();
+             const QString st = err.isEmpty() && !c.value("status").toString().isEmpty() ? c.value("status").toString() : status;
+             const QString by = err.isEmpty() ? deviceLabel(c.value("answered_by").toString()) : answeredBy;
+             emit approvalEnded(id, st, by);
+         });
+}
+
+void Backend::deferApproval(const QString &id) {
+    if (m_approvalsLater.contains(id))
+        return;
+    m_approvalsLater.insert(id);
+    emit approvalsChanged();
 }
 
 void Backend::enforceSecurity(const QJSValue &callback) {
@@ -1941,6 +2066,8 @@ void Backend::confirmWithCard() {
                     return;
                 }
                 m_confirm.cardId = id;
+                m_confirm.expiresAt = data.toMap().value("expires_at").toLongLong();
+                m_confirm.approvers = data.toMap().contains("approvers_online") ? data.toMap().value("approvers_online").toInt() : -1;
                 m_confirm.waited.start(); // (the wait's own clock: a card lives ten minutes)
                 m_confirmTimer.start(2000); // the card waits for an Owner device: watch its state
                 emit confirmChanged();
@@ -5740,6 +5867,7 @@ void Backend::onStreamData() {
                 refreshCommand(); // (its progress isn't replayed)
             }
             m_streamReadyOnce = true;
+            refreshApprovals();
             // (Operator's stream with it: a held stream let go, or a reconnect, changes neither
             // `connected` nor /whoami, which are what else opens it)
             syncOperator();
@@ -5788,6 +5916,13 @@ void Backend::handleEvent(const QVariantMap &ev) {
     }
     if (type == "project_mcp") {
         emit projectMcpChanged(ev.value("project_id").toString());
+        return;
+    }
+    if (type == "auth_confirmation") {
+        const QString cid = p.value("id").toString(), st = p.value("status").toString();
+        if (!cid.isEmpty() && st != "pending")
+            endApproval(cid, st, {});
+        refreshApprovals();
         return;
     }
     if (type == "mcp_auth" || type == "inbox_resolved") {

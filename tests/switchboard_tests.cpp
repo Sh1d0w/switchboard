@@ -36205,6 +36205,187 @@ private slots:
     // the confirmations list — a small request — and the held change goes up once, approved.
     // Before, the whole body went up every two seconds to find the answer out (confirm_pending):
     // for the server's update binary, tens of GB over a mesh link.
+    // Another Owner device's cards pop up here: this device's own and past-due ones never, the
+    // soonest-expiring first, named by the raising device; Later keeps it listed (Needs you) but
+    // put off; an auth_confirmation event for its end says how it ended, from the card itself.
+    void approvalRequestsFromOtherDevices() {
+        MockGitHost host;
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        bool answered = false;
+        QString laptop = "Work laptop";
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.method == "GET" && r.path == "/auth/confirmations") {
+                QJsonArray rows;
+                auto row = [&](const char *id, const char *dev, qint64 exp, const char *st) {
+                    rows.append(QJsonObject{{"id", id}, {"device_id", dev}, {"purpose", "Turn backups on"}, {"method", "POST"},
+                                            {"path", "/api/v1/backup/enable"}, {"status", st}, {"created", now - 60000}, {"expires_at", exp}});
+                };
+                if (!answered)
+                    row("cf_late", "dev_pixel", now + 500000, "pending");
+                row("cf_soon", "dev_laptop", now + 120000, "pending");
+                row("cf_mine", "dev_me", now + 300000, "pending");    // (this device's own)
+                row("cf_old", "dev_pixel", now - 1000, "pending");    // (past due: an older server)
+                row("cf_done", "dev_pixel", now + 300000, "approved");
+                row("cf_secret", "", now + 300000, "pending");       // (the bootstrap secret's)
+                body = QJsonDocument(rows).toJson(QJsonDocument::Compact);
+                return true;
+            }
+            if (r.method == "GET" && r.path == "/auth/confirmations/cf_late") {
+                body = R"({"id":"cf_late","status":"approved","answered_by":"dev_laptop"})";
+                return true;
+            }
+            if (r.method == "GET" && r.path == "/auth/devices") {
+                body = QString(R"([{"id":"dev_pixel","name":"Pixel 9"},{"id":"dev_laptop","name":"%1"},{"id":"dev_me","name":"Desk"}])")
+                           .arg(laptop)
+                           .toUtf8();
+                return true;
+            }
+            return false;
+        };
+        Backend backend(host.url());
+        backend.m_connected = true;
+        backend.refreshApprovals();
+        QTest::qWait(100);
+        QVERIFY2(backend.approvalRequests().isEmpty(), "not an Owner device: nothing is asked");
+        DeviceToken::Record me;
+        me.token = "sbd_me";
+        me.deviceId = "dev_me";
+        me.scope = "owner";
+        backend.m_device = me;
+        QSignalSpy changed(&backend, &Backend::approvalsChanged);
+        backend.refreshApprovals();
+        QTRY_COMPARE(backend.approvalRequests().size(), 2); // (not this device's, the secret's or the spent)
+        QTRY_COMPARE(host.count("GET", "/auth/devices"), 1); // (the names, read fresh)
+        QVariantList list = backend.approvalRequests();
+        QTRY_COMPARE(backend.approvalRequests().at(0).toMap().value("device_name").toString(), QString("Work laptop"));
+        list = backend.approvalRequests();
+        QCOMPARE(list.at(0).toMap().value("id").toString(), QString("cf_soon"));
+        QCOMPARE(list.at(1).toMap().value("id").toString(), QString("cf_late"));
+        QCOMPARE(list.at(1).toMap().value("device_name").toString(), QString("Pixel 9"));
+        QVERIFY(!list.at(1).toMap().value("later").toBool());
+
+        backend.deferApproval("cf_late");
+        list = backend.approvalRequests();
+        QCOMPARE(list.size(), 2); // (put off, still listed)
+        QVERIFY(list.at(1).toMap().value("later").toBool());
+
+        QSignalSpy ended(&backend, &Backend::approvalEnded);
+        int listedWhenLeaving = -1;
+        QObject::connect(&backend, &Backend::approvalLeaving, &backend, [&](const QString &id) {
+            QCOMPARE(id, QString("cf_late"));
+            listedWhenLeaving = backend.approvalRequests().size();
+        });
+        answered = true;
+        laptop = "Studio laptop";
+        backend.handleEvent({{"type", "auth_confirmation"}, {"payload", QVariantMap{{"id", "cf_late"}, {"status", "approved"}}}});
+        QCOMPARE(backend.approvalRequests().size(), 1); // (gone at once, not at the next read)
+        QCOMPARE(listedWhenLeaving, 2); // (told while still listed: a modal showing it holds it)
+        QTRY_COMPARE(ended.size(), 1);
+        QCOMPARE(ended.at(0).at(0).toString(), QString("cf_late"));
+        QCOMPARE(ended.at(0).at(1).toString(), QString("approved"));
+        QCOMPARE(ended.at(0).at(2).toString(), QString("Work laptop"));
+        QTRY_COMPARE(host.count("GET", "/auth/confirmations"), 2);
+        QTRY_COMPARE(backend.approvalRequests().at(0).toMap().value("device_name").toString(), QString("Studio laptop")); // (renamed)
+        QCOMPARE(backend.approvalRequests().size(), 1);
+        QVERIFY(!backend.m_approvalsLater.contains("cf_late")); // (pruned with its card)
+
+        // losing Owner (or the token) empties it
+        backend.m_device = DeviceToken::Record{};
+        backend.refreshApprovals();
+        QVERIFY(backend.approvalRequests().isEmpty());
+    }
+
+    // A card that ends elsewhere while its modal is up stays on screen with how it ended (the
+    // card's own record), its buttons gone, then the modal closes.
+    void approvalModalShowsHowARemoteEndEnded() {
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &body) {
+            if (r.method == "GET" && r.path == "/auth/confirmations/cf_1") {
+                body = R"({"id":"cf_1","status":"cancelled"})";
+                return true;
+            }
+            return false;
+        };
+        QmlHarness h(720, 640, host.url());
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        h.backend.m_secDevices = {QVariantMap{{"id", "dev_pixel"}, {"name", "Pixel 9"}}};
+        h.backend.m_approvals = {QVariantMap{{"id", "cf_1"}, {"device_id", "dev_pixel"}, {"device_name", "Pixel 9"}, {"method", "POST"},
+                                             {"path", "/api/v1/backup/restore"}, {"purpose", "Restore last night's backup"},
+                                             {"status", "pending"}, {"created", now - 60000}, {"expires_at", now + 540000}}};
+        QVERIFY2(h.load("import QtQuick\nItem { ApprovalRequest { objectName: \"ar\" } }"), qPrintable(h.warnings.join("\n")));
+        QObject *ar = h.find("ar");
+        QVERIFY(ar);
+        QTRY_VERIFY(ar->property("visible").toBool());
+        QVERIFY(h.find("approvalLater")->property("visible").toBool());
+        h.backend.endApproval("cf_1", "gone", {});
+        QVERIFY(h.backend.approvalRequests().isEmpty());
+        QVERIFY2(ar->property("visible").toBool(), "held while the server is asked how it ended");
+        QTRY_COMPARE(ar->property("endingText").toString(), QString("Pixel 9 cancelled this request"));
+        QVERIFY(!h.find("approvalLater")->property("visible").toBool());
+        QTRY_VERIFY_WITH_TIMEOUT(!ar->property("visible").toBool(), 5000);
+    }
+
+    // An approval request is told as a notification of its own: once per card, keyed by it,
+    // naming only the device, living as long as the card, even with "Sound only"; it closes
+    // when the card goes, and the setting's own switch silences it.
+    void notifyApprovalRequests() {
+        TempPrefs prefs;
+        Backend b("http://127.0.0.1:1");
+        FakeSink sink;
+        FakeChime chime;
+        Notifier n(&b, &sink, &chime);
+        qint64 clock = 1000000;
+        n.now = [&clock] { return clock; };
+        QVERIFY(n.approvals()); // (on by default)
+        b.m_secDevices = {QVariantMap{{"id", "dev_pixel"}, {"name", "Pixel 9"}}};
+        auto card = [](const char *id, qint64 exp) {
+            return QVariantMap{{"id", id}, {"device_id", "dev_pixel"}, {"method", "POST"}, {"path", "/api/v1/backup/enable"},
+                               {"purpose", "secret words"}, {"status", "pending"}, {"expires_at", exp}};
+        };
+        n.setMode("sound");
+        b.m_approvals = {card("cf_a", clock + 90000)};
+        emit b.approvalsChanged();
+        QCOMPARE(sink.shown.size(), 1);
+        const Note note = sink.shown[0].second;
+        QCOMPARE(note.summary, QString("Approve a change from Pixel 9?"));
+        QVERIFY(!note.body.contains("secret words") && !note.body.contains("backup"));
+        QVERIFY(note.sticky);
+        QCOMPARE(note.timeoutMs, 90000);
+        QCOMPARE(chime.plays, 1);
+        const int keyA = sink.shown[0].first;
+        // the same card again: not told twice; a second card: its own notification
+        emit b.approvalsChanged();
+        clock += 5000;
+        b.m_approvals = {card("cf_a", clock + 90000), card("cf_b", clock + 200000)};
+        emit b.approvalsChanged();
+        QCOMPARE(sink.shown.size(), 2);
+        QVERIFY(sink.shown[1].first != keyA);
+        QCOMPARE(chime.plays, 2);
+        // answered elsewhere: its notification goes
+        b.m_approvals = {card("cf_b", clock + 200000)};
+        emit b.approvalsChanged();
+        QVERIFY(sink.closedKeys.contains(keyA));
+        QVERIFY(!sink.open.contains(keyA));
+        // the switch off: what's on screen goes, nothing new is told
+        n.setApprovals(false);
+        QVERIFY(sink.open.isEmpty());
+        b.m_approvals = {card("cf_b", clock + 200000), card("cf_c", clock + 200000)};
+        emit b.approvalsChanged();
+        QCOMPARE(sink.shown.size(), 2);
+        QCOMPARE(chime.plays, 2);
+        // back on: what came while silenced isn't told late
+        n.setApprovals(true);
+        emit b.approvalsChanged();
+        QCOMPARE(sink.shown.size(), 2);
+        QCOMPARE(chime.plays, 2);
+        // notifications off: the shown ones go too
+        b.m_approvals = {card("cf_d", clock + 200000)};
+        emit b.approvalsChanged();
+        QCOMPARE(sink.open.size(), 1);
+        n.setMode("off");
+        QVERIFY(sink.open.isEmpty());
+    }
+
     void confirmCardWaitsForAnOwnerDevice() {
         MockGitHost host;
         int credSent = 0; // (how many times the held change went up with its credential)

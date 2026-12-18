@@ -119,7 +119,7 @@ QVariantList DBusNotifications::notifyArgs(const Note &note, uint replaces, bool
     // (agents write what's in the body: with markup on, every character shows as itself)
     const QString body = markup ? note.body.toHtmlEscaped() : note.body;
     return {QStringLiteral("Switchboard"), QVariant::fromValue<uint>(replaces), icon, note.summary, body,
-            acts, hints, QVariant::fromValue<int>(-1)};
+            acts, hints, QVariant::fromValue<int>(note.timeoutMs)};
 }
 
 void DBusNotifications::show(int key, const Note &note) {
@@ -302,10 +302,12 @@ Notifier::Notifier(Backend *backend, NotificationSink *sink, Chime *chime, QObje
         m_mode = "both";
     m_needsYou = s.value("notifications/needsYou", true).toBool();
     m_finished = s.value("notifications/finished", false).toBool();
+    m_approvals = s.value("notifications/approvals", true).toBool();
     m_flush.setSingleShot(true);
     m_flush.setInterval(1000);
     connect(&m_flush, &QTimer::timeout, this, &Notifier::flush);
     connect(backend, &Backend::inboxChanged, this, &Notifier::inboxChanged);
+    connect(backend, &Backend::approvalsChanged, this, &Notifier::approvalsChanged);
     connect(backend, &Backend::eventReceived, this, &Notifier::streamEvent);
     connect(backend, &Backend::modelWaitEnded, this, &Notifier::modelWaitEnded);
     connect(backend, &Backend::threadSelected, this, &Notifier::seen);
@@ -319,6 +321,7 @@ Notifier::Notifier(Backend *backend, NotificationSink *sink, Chime *chime, QObje
             m_done = {};
         if (key == m_testKey)
             m_testKey = 0;
+        m_cards.removeIf([key](auto it) { return it.value() == key; });
     });
 }
 
@@ -330,6 +333,11 @@ void Notifier::setMode(const QString &mode) {
     if (mode != "both") { // (what's on screen goes with it)
         closeShown(m_needs);
         closeShown(m_done);
+    }
+    if (mode == "off") {
+        for (int key : std::as_const(m_cards))
+            m_sink->close(key);
+        m_cards.clear();
     }
     emit settingsChanged();
 }
@@ -351,6 +359,19 @@ void Notifier::setFinished(bool on) {
     QSettings().setValue("notifications/finished", on);
     if (!on)
         closeShown(m_done);
+    emit settingsChanged();
+}
+
+void Notifier::setApprovals(bool on) {
+    if (on == m_approvals)
+        return;
+    m_approvals = on;
+    QSettings().setValue("notifications/approvals", on);
+    if (!on) {
+        for (int key : std::as_const(m_cards))
+            m_sink->close(key);
+        m_cards.clear();
+    }
     emit settingsChanged();
 }
 
@@ -461,6 +482,57 @@ Note Notifier::describe(const QVariantMap &item, const QString &chat, const QStr
     const bool named = !project.isEmpty() && project != chat;
     n.body = !named ? detail : detail.isEmpty() ? project : project + QStringLiteral(" · ") + detail;
     return n;
+}
+
+Note Notifier::approvalNote(const QVariantMap &card, qint64 now) {
+    Note n;
+    n.summary = tr("Approve a change from %1?").arg(card.value("device_name").toString());
+    n.body = tr("Open Switchboard to review it before it expires.");
+    n.sticky = true;
+    const qint64 left = card.value("expires_at").toLongLong() - now;
+    n.timeoutMs = left > 0 ? int(std::min<qint64>(left, INT_MAX)) : -1;
+    return n;
+}
+
+// Another Owner device's cards: each new one is told once, while the window isn't in front (the
+// modal is on screen there), and leaves the screen when it's answered, cancelled or expired.
+// Off silences it; "Sound only" still shows it — the toggle is its own.
+void Notifier::approvalsChanged() {
+    QHash<QString, QVariantMap> cards;
+    for (const QVariant &v : m_backend->approvalRequests()) {
+        const QVariantMap c = v.toMap();
+        cards.insert(c.value("id").toString(), c);
+    }
+    for (auto it = m_cards.begin(); it != m_cards.end();) {
+        if (!cards.contains(it.key())) {
+            m_sink->close(it.value());
+            it = m_cards.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    m_cardsTold.removeIf([&cards](const QString &id) { return !cards.contains(id); });
+    if (m_mode == "off" || !m_approvals) {
+        for (auto it = cards.cbegin(); it != cards.cend(); ++it)
+            m_cardsTold.insert(it.key()); // (silenced now: not told late when notices come back on)
+        return;
+    }
+    const bool front = m_window && m_window->isActive();
+    const qint64 at = now() + m_backend->clockOffset();
+    bool told = false;
+    for (auto it = cards.cbegin(); it != cards.cend(); ++it) {
+        if (m_cardsTold.contains(it.key()))
+            continue;
+        m_cardsTold.insert(it.key());
+        told = true;
+        if (front || !m_sink->available())
+            continue;
+        const int key = m_nextKey++;
+        m_cards.insert(it.key(), key);
+        m_sink->show(key, approvalNote(it.value(), at));
+    }
+    if (told)
+        chime();
 }
 
 Note Notifier::needsNote(const QString &id) const {
@@ -813,6 +885,11 @@ void Notifier::clicked(int key, const QString &token) {
         raise(token);
         if (!tid.isEmpty()) // (a chat deleted meanwhile: the window comes forward as it is)
             emit openChat(project, tid);
+    } else if (const QString card = m_cards.key(key); !card.isEmpty()) {
+        m_cards.remove(card);
+        m_sink->close(key);
+        raise(token);
+        emit openApproval(card);
     } else if (key == m_testKey) {
         m_sink->close(key);
         m_testKey = 0;
