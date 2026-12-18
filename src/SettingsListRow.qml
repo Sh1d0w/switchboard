@@ -88,6 +88,14 @@ ColumnLayout {
                     ToolTip.text: lr.subtitle
                     ToolTip.delay: 500
                 }
+                Rectangle { // a clickable row's focus ring, round its words (the layouts leave no room for one round the row)
+                    x: -4; y: -3
+                    width: (badgeRow.implicitWidth > 0 ? badgeRow.x + badgeRow.implicitWidth : inlineSub.visible ? inlineSub.x + inlineSub.width : titleText.width) + 8
+                    height: parent.height + 6
+                    radius: Ui.smallRadius
+                    color: "transparent"; border.width: 2; border.color: Ui.accent
+                    visible: lr.clickable && lr.activeFocus
+                }
                 Row {
                     id: badgeRow
                     x: inlineSub.visible ? inlineSub.x + inlineSub.width + 8 : titleText.width + 8
@@ -145,4 +153,10 @@ ColumnLayout {
     }
     HoverHandler { id: hover; cursorShape: lr.clickable ? Qt.PointingHandCursor : Qt.ArrowCursor }
     TapHandler { enabled: lr.clickable; onTapped: lr.clicked() }
+    activeFocusOnTab: lr.clickable
+    Accessible.role: lr.clickable ? Accessible.Button : Accessible.NoRole
+    Accessible.name: lr.clickable ? lr.title : ""
+    Accessible.onPressAction: if (lr.clickable) lr.clicked()
+    Keys.onSpacePressed: if (lr.clickable) lr.clicked()
+    Keys.onReturnPressed: if (lr.clickable) lr.clicked()
 }

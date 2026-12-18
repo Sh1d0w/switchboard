@@ -186,7 +186,7 @@ ColumnLayout {
         if (!open && priceModel && priceModel.provider_id === id) priceFor = ""
     }
     onActiveChanged: {
-        if (active) { expanded = ({}); showOlder = ({}); return }
+        if (active) { expanded = ({}); showOlder = ({}); failed = ({}); return }
         // (a typed key or token doesn't outlive the page; one being sent finishes first)
         if (!rowBusy && replacing) closeReplace()
         if (!busy) { pkey.text = ""; pkeyOpt.text = "" }
@@ -215,20 +215,23 @@ ColumnLayout {
         if (s.ctx) parts.push(ctxText(s.ctx))
         return parts.length ? qsTr("%1 on all").arg(parts.join(", ")) : ""
     }
-    // a test that failed, in a few words ("" when none): this session's, or the server's note
-    // on a model its background test couldn't reach (switchboard-core: internal/core/modeltest.go)
-    property var failed: ({})
+    // a test that failed, in a few words ("" when none): this session's, unless a test passed
+    // since, or the server's note on a model its background test couldn't reach
+    // (switchboard-core: internal/core/modeltest.go)
+    property var failed: ({}) // id → { why, at }
     function failure(m) {
-        if (failed[m.id]) return failed[m.id]
-        if (m.tested || !m.caps.note) return ""
-        return String(m.caps.note).replace(/^not tested yet:\s*/, "").replace(/^model call failed:\s*/, "")
+        const f = failed[m.id]
+        if (f && !(m.tested > f.at)) return f.why
+        const note = String(m.caps.note || "")
+        if (m.tested || !note.startsWith("not tested yet:")) return ""
+        return note.replace(/^not tested yet:\s*/, "").replace(/^model call failed:\s*/, "")
     }
     function testModel(m) {
         pane.testing = m.id
         backend.request("POST", "/models/test", { id: m.id }, (e) => {
             pane.testing = ""
             const f = Object.assign({}, pane.failed)
-            if (e) f[m.id] = plainErr(e).replace(/^model call failed:\s*/, "")
+            if (e) f[m.id] = { why: plainErr(e).replace(/^model call failed:\s*/, ""), at: Date.now() }
             else delete f[m.id]
             pane.failed = f
             backend.refresh()
@@ -324,12 +327,13 @@ ColumnLayout {
                     readonly property bool saving: pane.rowBusy === card.modelData.id
                     onEditingChanged: if (editing) renameField.forceActiveFocus()
                     title: card.modelData.name
-                    readonly property string count: card.models.length === 1 ? qsTr("1 model") : qsTr("%1 models").arg(card.models.length)
+                    readonly property string count: card.models.length === 0 ? qsTr("No models") : card.models.length === 1 ? qsTr("1 model") : qsTr("%1 models").arg(card.models.length)
                     subtitle: (card.modelData.kind === "openai-compatible" ? card.modelData.base_url
                               : card.modelData.kind === "claude-subscription" ? qsTr("Claude subscription") + " · " + count
+                                 // (its date here only when it's near: otherwise in the token chip's tip)
                                  + (!pane.tokenEnd(card.modelData) ? ""
                                  : pane.tokenState(card.modelData) === "expired" ? " · " + qsTr("token expired on %1").arg(pane.dateOf(pane.tokenEnd(card.modelData)))
-                                 : " · " + qsTr("token valid until %1").arg(pane.dateOf(pane.tokenEnd(card.modelData))))
+                                 : pane.tokenState(card.modelData) === "soon" ? " · " + qsTr("token valid until %1").arg(pane.dateOf(pane.tokenEnd(card.modelData))) : "")
                               : qsTr("API key"))
                               + (card.modelData.kind === "claude-subscription" ? "" : " · " + count)
                     leadingWidth: 56
@@ -380,17 +384,16 @@ ColumnLayout {
                                 : card.modelData.has_key ? qsTr("key set") : qsTr("no key")
                             tint: tok === "expired" ? Ui.bad : tok === "soon" ? Ui.warn : card.modelData.has_key ? Ui.ok : Ui.muted
                             tip: tok === "expired" ? qsTr("Agents on this subscription stopped working: run claude setup-token again and use Replace token.")
-                                : tok === "soon" ? qsTr("Run claude setup-token again and use Replace token: agents on this subscription stop working when it runs out.") : ""
+                                : tok === "soon" ? qsTr("Run claude setup-token again and use Replace token: agents on this subscription stop working when it runs out.")
+                                : pane.tokenEnd(card.modelData) ? qsTr("Token valid until %1").arg(pane.dateOf(pane.tokenEnd(card.modelData))) : ""
                         }
                     ]
-                    // (a subscription's line under its name carries the token's date: it keeps the room)
-                    metaWidth: card.modelData.kind === "claude-subscription" ? 0 : Math.min(250, sharedLine.implicitWidth)
+                    metaWidth: Math.min(250, sharedLine.implicitWidth)
                     meta: [
                         Item { Layout.fillWidth: true },
                         Text { // what every one of its models can do, said once
                             id: sharedLine
                             objectName: "providerShared"
-                            visible: card.modelData.kind !== "claude-subscription"
                             Layout.maximumWidth: 250
                             textFormat: Text.PlainText
                             text: pane.sharedText(pane.shared(card.models))
@@ -570,7 +573,7 @@ ColumnLayout {
                         // what it lacks the test for: a test on it shows inline; a passed one goes to the menu
                         readonly property bool needsTest: !sub && (fail !== "" || !modelData.tested)
                         divider: true
-                        compact: true
+                        compact: !fail // (why its test failed gets a line of its own)
                         titleWeight: Font.Medium
                         // OpenRouter's ids say less than its names ("Anthropic: Claude Opus 5.5" → "Claude Opus 5.5")
                         // (the user's display name first)
@@ -602,6 +605,7 @@ ColumnLayout {
                                 text: mrow.ctx ? qsTr("%1 context").arg(pane.ctxText(mrow.ctx)) : qsTr("context ?")
                                 tint: mrow.ctx ? Ui.link : Ui.warn
                                 clickable: true
+                                tabStop: true
                                 tip: qsTr("Context size: set it with the prices")
                                 onClicked: pane.editPrices(mrow.modelData)
                             }

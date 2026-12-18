@@ -16246,6 +16246,13 @@ private slots:
         QVERIFY(t.contains("tools, vision, reasoning, 200k on all"));
         QVERIFY(!t.contains("gpt-5") && !t.contains("inkling-2-mini"));
         h.shot("models-expanded");
+        // a click unfolds the older ones, and again folds them
+        auto older = [&] { for (QQuickItem *o : itemsNamed(h.view.contentItem(), "olderModels")) if (o->isVisible()) return o; return (QQuickItem *)nullptr; };
+        QVERIFY(older());
+        h.click(older());
+        QTRY_VERIFY(h.texts().contains("claude-opus-4-6") && h.texts().contains("Hide older models"));
+        h.click(older());
+        QTRY_VERIFY(!h.texts().contains("claude-opus-4-6") && h.texts().contains("6 older models"));
         // the list reloads (as after a test): still open
         h.backend.m_providers = QVariantList(h.backend.m_providers);
         h.backend.m_models = QVariantList(models);
@@ -16798,7 +16805,7 @@ private slots:
         QVERIFY(width > 60);
         QCOMPARE(asVariant(pill->property("sizedFor")).toList().size(), 8 + 12 + words.size()); // (its states, the start's steps, each activity: one word each)
         // (as wide as its widest word, which is well under the cap: not the cap itself)
-        QVERIFY2(pill->property("textRoom").toReal() < 22 * 11 - 20, qPrintable(pill->property("textRoom").toString()));
+        QVERIFY2(pill->property("textRoom").toReal() < 22 * 12 - 20, qPrintable(pill->property("textRoom").toString()));
         pill->setProperty("agentState", "");
         pill->setProperty("status", "running");
         // every word it can say fits whole: each activity ChatModel::stage answers (asked of
@@ -31945,10 +31952,10 @@ Rectangle {
         QVERIFY2(h.texts().contains("Claude subscription · 1 model · token valid until " + dateOf(now + 15 * day)), qPrintable(h.texts()));
         QVERIFY(h.texts().contains("token ends soon")); // (its last 30 days)
         QVERIFY(h.texts().contains("key set"));         // (the API key's card as before)
-        QVERIFY(h.texts().contains("Claude subscription · 0 models · token expired on " + dateOf(now - 35 * day)));
+        QVERIFY(h.texts().contains("Claude subscription · No models · token expired on " + dateOf(now - 35 * day)));
         QVERIFY(h.texts().contains("token expired"));
         QVERIFY(h.texts().contains("no token"));                                    // (one saved without a token)
-        QVERIFY(h.texts().split("\n").contains("Claude subscription · 0 models")); // (no end known: no date)
+        QVERIFY(h.texts().split("\n").contains("Claude subscription · No models")); // (no end known: no date)
         QVERIFY(!h.texts().contains("token set"));
         // its models: no advisor (the server's list has the API's model only)
         QCOMPARE(h.backend.advisorModels().size(), 1);
@@ -32241,6 +32248,28 @@ Rectangle {
         QTRY_VERIFY(!s.showing("untestedChip"));
         QVERIFY(!s.showing("testModel")); // (passed: Re-test moves to the row menu)
         s.shot("models-tested");
+        // Re-test from its menu, and it fails: why, in red, and Re-test inline, until a later test passes
+        auto served = host.custom;
+        host.custom = [&](const MockGitHost::Req &req, int &status, QByteArray &body) {
+            if (req.method == "POST" && req.path == "/models/test") {
+                status = 502;
+                body = R"({"error":"model call failed: read timeout"})";
+                return true;
+            }
+            return served(req, status, body);
+        };
+        s.click(s.showing("modelMenu"));
+        QTRY_VERIFY(s.showing("rowMenu_test"));
+        s.click(s.showing("rowMenu_test"));
+        QTRY_VERIFY2(s.texts().contains("last test: read timeout"), qPrintable(s.texts()));
+        QCOMPARE(s.showing("testModel")->property("text").toString(), QString("Re-test"));
+        host.custom = served;
+        QVariantMap passed = tested.toVariantMap();
+        passed["tested"] = QDateTime::currentMSecsSinceEpoch() + 60000; // (the server's background test, after it)
+        s.backend.m_models = {passed};
+        emit s.backend.modelsChanged();
+        QTRY_VERIFY(!s.texts().contains("last test:"));
+        QVERIFY(!s.showing("testModel"));
     }
 
     // Opt-in, against a real (scratch) server: SB_LIVE_SERVER is its address, with two
