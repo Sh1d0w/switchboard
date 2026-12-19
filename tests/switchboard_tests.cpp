@@ -924,6 +924,10 @@ static QByteArray scrambledJpeg(QByteArray jpeg) {
     return jpeg;
 }
 static void serveBlobs(MockGitHost &host, const QHash<QString, QByteArray> &blobs) {
+    // (posters load through the disk cache: a copy left by an earlier test would skip the fetch)
+    const QDir cache(QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/attachments");
+    for (const QString &f : cache.entryList({"*-poster"}, QDir::Files))
+        QFile::remove(cache.filePath(f));
     host.custom = [blobs](const MockGitHost::Req &r, int &status, QByteArray &out) {
         if (!r.path.startsWith("/blobs/"))
             return false;
