@@ -1408,9 +1408,9 @@ struct FakeOperator {
         return {{"id", id}, {"scope", scope}, {"scope_name", scope.isEmpty() ? "" : "Demo"}, {"title", title}, {"created", updated},
                 {"updated", updated}, {"running", running}, {"waiting", waiting}};
     }
-    void push(const QString &type, const QString &thread, const QJsonObject &payload) {
+    void push(const QString &type, const QString &thread, const QJsonObject &payload, qint64 ts = 1797310590000) {
         events.append(QJsonObject{{"id", nextId++}, {"type", type}, {"thread_id", thread}, {"project_id", convs.value(thread).value("scope").toString()},
-                                  {"ts", qint64(1797310590000)}, {"payload", payload}});
+                                  {"ts", ts}, {"payload", payload}});
     }
     void putConv(const QJsonObject &c) {
         convs[c["id"].toString()] = c;
@@ -1454,7 +1454,8 @@ struct FakeOperator {
             body = json(c);
         } else if (r.method == "DELETE" && r.path == "/operator/conversations") {
             convs.clear();
-            push("op_conversation_deleted", "", QJsonObject{{"id", "*"}});
+            // (on the clock of the ones it makes: a replay keeps those made after it, as a server's does)
+            push("op_conversation_deleted", "", QJsonObject{{"id", "*"}}, 1000 + made);
             body = R"({"ok":true})";
         } else if (r.method == "DELETE" && parts.size() == 4 && parts[2] == "conversations") {
             convs.remove(parts[3]);
