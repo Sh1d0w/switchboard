@@ -16008,6 +16008,9 @@ private slots:
             today |= r.path == "/usage" && r.query == "days=1";
         QVERIFY(today);
         QTRY_VERIFY2(h.texts().contains("3.2M tokens  ·  160 request"), qPrintable(h.texts()));
+        // the cards: input with cache writes, cache reads apart (the older row's too)
+        for (const char *t : {"728k", "2.2M", "336k"})
+            QVERIFY2(h.texts().contains(t), qPrintable(t + QStringLiteral(": ") + h.texts()));
     }
 
     // Project settings' header close: present and wired, and the click closes the dialog.

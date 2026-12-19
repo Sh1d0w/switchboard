@@ -20,8 +20,7 @@ ColumnLayout {
     function money(v) { return v > 0 && v < 0.01 ? "<$0.01" : "$" + v.toLocaleString(Qt.locale(), 'f', 2) }
     function sum(key) { return usage.reduce((s, u) => s + (u[key] || 0), 0) }
     readonly property real total: usage.reduce((s, u) => s + u.cost, 0)
-    // every token, cache reads and writes too (an older server sends no total)
-    readonly property real allTokens: usage.reduce((s, u) => s + (typeof u.tokens === "number" ? u.tokens : (u.input || 0) + (u.cache_write || 0) + (u.cached || 0) + (u.output || 0)), 0)
+    readonly property real allTokens: usage.reduce((s, u) => s + Ui.usageTokens(u), 0)
     // the table's number columns
     readonly property int numW: 76
     readonly property int costW: 76

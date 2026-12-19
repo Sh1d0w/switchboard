@@ -293,10 +293,8 @@ Rectangle {
     // (the Done today tile is per scope like its count; the Today card stays server-wide)
     readonly property var scopedUsage: scope === "" ? usage : usage.filter(u => u.project_id === scope)
     readonly property real scopedCost: scopedUsage.reduce((s, u) => s + (u.cost || 0), 0)
-    // a row's every token, cache reads and writes too (an older server sends no total)
-    function rowTokens(u) { return typeof u.tokens === "number" ? u.tokens : (u.input || 0) + (u.cache_write || 0) + (u.cached || 0) + (u.output || 0) }
-    readonly property real scopedTokens: scopedUsage.reduce((s, u) => s + rowTokens(u), 0)
-    readonly property real todayTokens: usage.reduce((s, u) => s + rowTokens(u), 0)
+    readonly property real scopedTokens: scopedUsage.reduce((s, u) => s + Ui.usageTokens(u), 0)
+    readonly property real todayTokens: usage.reduce((s, u) => s + Ui.usageTokens(u), 0)
     readonly property real todayOut: usage.reduce((s, u) => s + (u.output || 0), 0)
     readonly property real todayCached: usage.reduce((s, u) => s + (u.cached || 0), 0)
     // input as Settings → Usage counts it: cache writes in, cache reads apart
