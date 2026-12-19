@@ -143,6 +143,8 @@ QtObject {
     }
     // RULES.md and MEMORY.md are memory's own: edited, never deleted
     function memoryKept(p) { return p === "RULES.md" || p === "MEMORY.md" }
+    // a GET /usage row's every token, cache reads and writes too (an older server sends no total)
+    function usageTokens(u) { return typeof u.tokens === "number" ? u.tokens : (u.input || 0) + (u.cache_write || 0) + (u.cached || 0) + (u.output || 0) }
     function roleName(role) { return role === "helper" ? "agent" : (role || "") }
     // A connected tool server's state (GET /mcp/servers, GET /projects/{id}/mcp): tint, icon, words
     function mcpLook(s) {
