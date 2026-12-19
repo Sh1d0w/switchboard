@@ -1826,7 +1826,7 @@ Item {
                 spacing: 12
                 Rectangle {
                     implicitWidth: 30; implicitHeight: 30
-                    radius: Ui.blockRadius
+                    radius: Ui.tileRadius
                     color: Ui.accentSoft
                     Icon { anchors.centerIn: parent; name: Ui.artifactIcon(msg.meta.kind); size: 16; color: Ui.accent }
                 }
@@ -2196,7 +2196,7 @@ Item {
             readonly property var look: Ui.prLook(msg.meta.state || "open", !!msg.meta.draft)
             readonly property color tint: isPR ? look.tint : Ui.ok
             readonly property string from: msg.meta.from || "" // in the coordinator's chat: the helper's
-            readonly property real r: Math.max(Ui.radius, 10)
+            readonly property real r: Ui.cardRadius
             implicitHeight: Math.max(40, gcol.implicitHeight + 14)
             topLeftRadius: msg.gitPrev ? 0 : r; topRightRadius: msg.gitPrev ? 0 : r
             bottomLeftRadius: msg.gitNext ? 0 : r; bottomRightRadius: msg.gitNext ? 0 : r

@@ -148,7 +148,7 @@ Rectangle {
         spacing: 12
         Rectangle {
             implicitWidth: 30; implicitHeight: 30
-            radius: Ui.smallRadius
+            radius: Ui.tileRadius
             color: Ui.accentSoft
             Icon { anchors.centerIn: parent; name: "film"; size: 16; color: Ui.accent }
         }

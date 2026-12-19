@@ -25,9 +25,10 @@ QtObject {
 
     readonly property int radius: theme.radius
     readonly property int smallRadius: Math.min(4, theme.radius)
-    // transcript cards and the blocks and tiles inside them stay rounded on a theme with sharp corners (radius 0)
+    // transcript cards, blocks and icon tiles stay rounded on a theme with sharp corners (radius 0)
     readonly property int cardRadius: Math.max(radius, 10)
     readonly property int blockRadius: Math.max(radius, 8)
+    readonly property int tileRadius: 8
 
     readonly property int fontSmall: 12
     readonly property int fontBody: 13
