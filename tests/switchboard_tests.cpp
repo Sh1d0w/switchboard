@@ -6632,10 +6632,10 @@ private slots:
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
-    // The plan panel shows a chat's id in a todo as a link by its title (re-rendered when the
-    // title arrives), the collapsed pill its title as text; clicking the link opens the chat.
+    // The stepper shows a chat's id in a todo as a link by its title (re-rendered when the
+    // title arrives), the ribbon its title as text; clicking the link opens the chat.
     void todoPanelLinksChatTitles() {
-        QmlHarness h(420, 360);
+        QmlHarness h(420, 400);
         auto *md = new Markdown(&h.theme);
         md->setParent(&h.view);
         h.view.rootContext()->setContextProperty("markdown", md);
@@ -6645,10 +6645,12 @@ private slots:
                              QVariantMap{{"id", "2"}, {"content", "t450fc98361: add wheel-unstick regression tests"}, {"status", "pending"}},
                              QVariantMap{{"id", "3"}, {"content", "Re-run the shot tests on a clean tree and t0000000000 by hand"}, {"status", "completed"}}};
         QVERIFY2(h.load("import QtQuick\nRectangle { color: Ui.bg\n"
-                        "  TodoPanel { id: open; objectName: \"open\"; x: 10; y: 10; roomy: true; openPref: true; showDone: true }\n"
-                        "  TodoPanel { objectName: \"pill\"; x: 10; y: 300; roomy: true; openPref: false } }"),
+                        "  TodoPanel { objectName: \"panel\"; y: 340; width: parent.width; maxHeight: 320; expanded: true } }"),
                  qPrintable(h.warnings.join("\n")));
-        auto labels = [&] { return itemsNamed(qobject_cast<QQuickItem *>(h.find("open")), "todoLabel"); };
+        auto *panel = qobject_cast<QQuickItem *>(h.find("panel"));
+        QVERIFY(panel);
+        auto labels = [&] { return itemsNamed(panel, "todoLabel"); };
+        auto ribbonStep = [&] { return qobject_cast<QQuickItem *>(panel->findChild<QObject *>("planStep"))->property("text").toString(); };
         QTRY_COMPARE(labels().size(), 3);
         QVERIFY(h.texts().contains("t07cb27175a: fix the stickToEnd")); // before the titles: the ids as written
         h.shot("todo-panel-before");
@@ -6657,9 +6659,7 @@ private slots:
         QTRY_VERIFY(h.texts().contains("Chat pane wheel</a>: fix the stickToEnd race"));
         QVERIFY(h.texts().contains("Context cap</a>: add wheel-unstick regression tests"));
         QVERIFY(h.texts().contains("Re-run the shot tests on a clean tree and t0000000000 by hand")); // (an unknown chat)
-        QVERIFY2(h.texts(qobject_cast<QQuickItem *>(h.find("pill"))).contains("Chat pane wheel: fix the stickToEnd race"),
-                 qPrintable(h.texts(qobject_cast<QQuickItem *>(h.find("pill")))));
-        QVERIFY(!h.texts(qobject_cast<QQuickItem *>(h.find("pill"))).contains("href"));
+        QCOMPARE(ribbonStep(), QString("Chat pane wheel: fix the stickToEnd race in ChatPane"));
         h.shot("todo-panel-after");
 
         // a real click on the title opens that chat
@@ -6683,100 +6683,123 @@ private slots:
         QVERIFY2(h.warnings.filter("TodoPanel").isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
-    // Finished todos fold away: ones already finished when the list loads start folded, one
-    // finished while you watch lingers, then folds; "N done · Show" brings them back (and
-    // remembers it). The ring and "x of y done" count every item throughout.
-    void todoPanelHidesFinished() {
-        QmlHarness h(420, 360);
+    // The ribbon says the current step and "Step n of m" (dropped steps aside); a click opens
+    // the stepper: one segment a step, done rows muted, the current one lit with "now", the
+    // dropped folded behind one line that brings them back. A click elsewhere closes it.
+    void todoPanelStepper() {
+        QmlHarness h(420, 400);
         auto *md = new Markdown(&h.theme);
         md->setParent(&h.view);
         h.view.rootContext()->setContextProperty("markdown", md);
-        h.backend.setPref("todoPanel/showDone", false);
-        auto restore = qScopeGuard([&] { h.backend.setPref("todoPanel/showDone", false); });
         const auto todo = [](const QString &id, const QString &content, const QString &status) {
             return QVariantMap{{"id", id}, {"content", content}, {"status", status}};
         };
         h.backend.m_todos = {todo("1", "Read the plan", "completed"), todo("2", "Dropped idea", "cancelled"),
-                             todo("3", "Build the panel", "in_progress"), todo("4", "Write the tests", "pending")};
+                             todo("3", "Build the panel", "completed"), todo("4", "Write the tests", "in_progress"),
+                             todo("5", "Open the PR", "pending")};
         QVERIFY2(h.load("import QtQuick\nRectangle { color: Ui.bg\n"
-                        "  TodoPanel { objectName: \"panel\"; x: 10; y: 10; roomy: true; openPref: true; linger: 1500 } }"),
+                        "  TodoPanel { objectName: \"panel\"; y: 340; width: parent.width; maxHeight: 320 } }"),
                  qPrintable(h.warnings.join("\n")));
         auto *panel = qobject_cast<QQuickItem *>(h.find("panel"));
         QVERIFY(panel);
-        auto label = [&](const QString &text) -> QQuickItem * {
+        auto named = [&](const char *n) { return qobject_cast<QQuickItem *>(panel->findChild<QObject *>(n)); };
+        auto text = [&](const char *n) { return named(n)->property("text").toString(); };
+        auto label = [&](const QString &t) -> QQuickItem * {
             for (QQuickItem *l : itemsNamed(panel, "todoLabel"))
-                if (l->property("text").toString() == text)
+                if (l->property("text").toString() == t)
                     return l;
             return nullptr;
         };
-        auto shown = [&](const QString &text) { // its row is open (not folded) and visible
-            QQuickItem *l = label(text);
-            return l && l->isVisible() && l->parentItem()->parentItem()->height() > 0;
-        };
-        auto toggle = [&] { return qobject_cast<QQuickItem *>(panel->findChild<QObject *>("todoDoneToggle")); };
+        auto centre = [](QQuickItem *i) { return i->mapToScene(QPointF(i->width() / 2, i->height() / 2)).toPoint(); };
 
-        // loaded finished: folded at once (no linger), behind "2 done · Show"
-        QTRY_VERIFY(label("Build the panel"));
-        QVERIFY(!shown("Read the plan"));
-        QVERIFY(!shown("Dropped idea"));
-        QVERIFY(shown("Build the panel") && shown("Write the tests"));
-        QTRY_VERIFY(toggle() && toggle()->isVisible());
-        QCOMPARE(toggle()->property("text").toString(), QString("2 done · Show"));
-        QVERIFY(h.texts(panel).contains("2 of 4 done"));
-        QCOMPARE(panel->property("done").toInt(), 2);
-        h.shot("todo-panel-collapsed");
+        QTRY_COMPARE(text("planStep"), QString("Write the tests"));
+        QCOMPARE(text("planStatus"), QString("Step 3 of 4 · 1 dropped"));
+        QCOMPARE(panel->property("progress").toReal(), 0.5);
+        QVERIFY(!named("planCard")->isVisible());
+        h.shot("plan-ribbon");
 
-        // finished while watched: stays a moment, then folds
-        h.backend.m_todos[2] = todo("3", "Build the panel", "completed");
-        h.backend.m_todos[3] = todo("4", "Write the tests", "in_progress");
-        emit h.backend.todosChanged();
-        QVERIFY(shown("Build the panel"));
-        QVERIFY(h.texts(panel).contains("3 of 4 done"));
-        QTest::qWait(100);
-        QVERIFY(shown("Build the panel")); // (still lingering)
-        h.shot("todo-panel-lingering");
-        QTRY_VERIFY(!shown("Build the panel"));
-        QCOMPARE(toggle()->property("text").toString(), QString("3 done · Show"));
-        QVERIFY(h.texts(panel).contains("3 of 4 done"));
-        QVERIFY(shown("Write the tests"));
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, centre(named("planRibbon")));
+        QTRY_VERIFY(named("planCard")->isVisible() && named("planCard")->opacity() > 0.99);
+        QVERIFY(h.texts(named("planCard")).contains("2 of 4 done"));
+        int segments = 0; // (one a step, dropped aside)
+        for (QQuickItem *c : named("planSegments")->childItems())
+            segments += c->width() > 0 && c->height() == 5;
+        QCOMPARE(segments, 4);
+        QTRY_VERIFY(label("Write the tests") && label("Open the PR") && label("Read the plan"));
+        QVERIFY(!label("Dropped idea")); // (folded)
+        QCOMPARE(label("Write the tests")->property("font").value<QFont>().weight(), QFont::DemiBold);
+        QVERIFY(h.texts(named("planCard")).contains("now"));
+        QCOMPARE(text("todoDroppedToggle"), QString("1 dropped step folded"));
+        QVERIFY(named("planCard")->mapRectToScene(QRectF(0, 0, named("planCard")->width(), named("planCard")->height())).bottom()
+                <= named("planRibbon")->mapToScene(QPointF(0, 0)).y()); // (above the ribbon, never over it)
+        h.shot("plan-stepper");
 
-        // Show brings them all back and is remembered; Hide folds them again
-        QTest::qWait(500); // (the row has folded: the toggle sits right under the rest)
-        const QPoint at = toggle()->mapToScene(QPointF(toggle()->width() / 2, toggle()->height() / 2)).toPoint();
-        QTest::mouseClick(&h.view, Qt::LeftButton, {}, at);
-        QTRY_VERIFY(shown("Read the plan") && shown("Dropped idea") && shown("Build the panel"));
-        QCOMPARE(h.backend.pref("todoPanel/showDone").toString(), QString("true"));
-        QCOMPARE(toggle()->property("text").toString(), QString("Hide done"));
-        QVERIFY(h.texts(panel).contains("3 of 4 done"));
-        h.shot("todo-panel-show-done");
-        QTest::qWait(500); // (the rows have opened: the toggle sits below them)
-        QTest::mouseClick(&h.view, Qt::LeftButton, {}, toggle()->mapToScene(QPointF(toggle()->width() / 2, toggle()->height() / 2)).toPoint());
-        QTRY_VERIFY(!shown("Read the plan") && !shown("Build the panel"));
-        QCOMPARE(h.backend.pref("todoPanel/showDone").toString(), QString("false"));
+        // the dropped step comes back, struck through, and folds again
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, centre(named("todoDroppedToggle")));
+        QTRY_VERIFY(label("Dropped idea"));
+        QVERIFY(label("Dropped idea")->property("font").value<QFont>().strikeOut());
+        QCOMPARE(text("todoDroppedToggle"), QString("Fold the dropped step"));
+        QTest::qWait(400); // (the card has grown: the toggle sits below the rows)
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, centre(named("todoDroppedToggle")));
+        QTRY_VERIFY(!label("Dropped idea"));
 
-        // an item taken back up opens again
-        h.backend.m_todos[2] = todo("3", "Build the panel", "in_progress");
-        emit h.backend.todosChanged();
-        QTRY_VERIFY(shown("Build the panel"));
-        QCOMPARE(toggle()->property("text").toString(), QString("2 done · Show"));
-
-        // another chat and back: what's finished starts folded, no linger replayed
-        h.backend.m_todos[2] = todo("3", "Build the panel", "completed");
+        // the agent moves on: the ribbon and the bar follow
         h.backend.m_todos[3] = todo("4", "Write the tests", "completed");
-        emit h.backend.threadSelected();
+        h.backend.m_todos[4] = todo("5", "Open the PR", "in_progress");
         emit h.backend.todosChanged();
-        // (the old chat's rows are still sliding out: look at the new ones, made folded)
-        auto foldedRow = [&](const QString &text) {
-            for (QQuickItem *l : itemsNamed(panel, "todoLabel"))
-                if (l->property("text").toString() == text && l->parentItem()->parentItem()->property("gone").toBool()
-                    && l->parentItem()->parentItem()->height() == 0 && !l->isVisible())
-                    return true;
-            return false;
-        };
-        QTRY_VERIFY_WITH_TIMEOUT(foldedRow("Write the tests") && foldedRow("Build the panel"), 150); // (well inside the linger)
-        QCOMPARE(toggle()->property("text").toString(), QString("4 done · Show"));
-        QVERIFY(h.texts(panel).contains("All 4 done"));
-        h.shot("todo-panel-all-done");
+        QTRY_COMPARE(text("planStep"), QString("Open the PR"));
+        QCOMPARE(text("planStatus"), QString("Step 4 of 4 · 1 dropped"));
+        QTRY_VERIFY(h.texts(named("planCard")).contains("3 of 4 done"));
+
+        // a click elsewhere closes it, and so does Esc
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, QPoint(20, 20));
+        QTRY_VERIFY(!panel->property("expanded").toBool());
+        QTRY_VERIFY(!named("planCard")->isVisible());
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, centre(named("planRibbon")));
+        QTRY_VERIFY(panel->property("expanded").toBool());
+        QTest::keyClick(&h.view, Qt::Key_Escape);
+        QTRY_VERIFY(!panel->property("expanded").toBool());
+
+        // all finished: the ring turns green, the ribbon says so
+        h.backend.m_todos[4] = todo("5", "Open the PR", "completed");
+        emit h.backend.todosChanged();
+        QTRY_COMPARE(text("planStep"), QString("All done"));
+        QCOMPARE(text("planStatus"), QString("All 4 done · 1 dropped"));
+        h.shot("plan-ribbon-all-done");
+
+        // without a dropped step the ribbon counts the done ones (as on Android)
+        h.backend.m_todos = {todo("1", "Read the plan", "completed"), todo("2", "Build the panel", "completed"), todo("3", "Write the tests", "in_progress")};
+        emit h.backend.todosChanged();
+        QTRY_COMPARE(text("planStatus"), QString("Step 3 of 3 · 2 done"));
+        QVERIFY(!named("todoDroppedToggle")->isVisible());
+
+        // two steps with the same words: only the current one (by id) is lit
+        h.backend.m_todos = {todo("1", "Report back", "completed"), todo("2", "Report back", "in_progress"), todo("3", "Report back", "pending")};
+        emit h.backend.todosChanged();
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, centre(named("planRibbon")));
+        QTRY_VERIFY(named("planCard")->opacity() > 0.99);
+        QTRY_COMPARE(h.texts(named("planCard")).count("now"), 1);
+        QTest::keyClick(&h.view, Qt::Key_Escape);
+        QTRY_VERIFY(!panel->property("expanded").toBool());
+
+        // every step dropped: nothing is "done", nothing counts as a step
+        h.backend.m_todos = {todo("1", "Old idea", "cancelled"), todo("2", "Other idea", "cancelled")};
+        emit h.backend.todosChanged();
+        QTRY_COMPARE(text("planStep"), QString("Every step dropped"));
+        QCOMPARE(text("planStatus"), QString("2 dropped"));
+        QCOMPARE(panel->property("allDone").toBool(), false);
+        QCOMPARE(panel->property("progress").toReal(), 0.0);
+
+        // a pending-only list: the first step is current
+        h.backend.m_todos = {todo("1", "Read the plan", "pending"), todo("2", "Build the panel", "pending")};
+        emit h.backend.todosChanged();
+        QTRY_COMPARE(text("planStep"), QString("Read the plan"));
+        QCOMPARE(text("planStatus"), QString("Step 1 of 2"));
+
+        // no list: the ribbon goes
+        h.backend.m_todos = {};
+        emit h.backend.todosChanged();
+        QTRY_COMPARE(panel->implicitHeight(), 0.0);
         QVERIFY2(h.warnings.filter("TodoPanel").isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
@@ -17397,7 +17420,7 @@ private slots:
                      QVariantMap{{"content", "Independent review of #214"}, {"status", "in_progress"}},
                      QVariantMap{{"content", "Hand both PRs to you for merge"}, {"status", "pending"}}};
         const QVariantList mainTodos = b.m_todos;
-        b.m_todos.clear(); // (the plan chip would sit over the first message in the picture; the Dashboard shows it)
+        b.m_todos.clear(); // (the plan ribbon would take room from the picture; the Dashboard shows it)
         b.m_automations = {QVariantMap{{"id", "au1"}, {"project_id", pid}, {"name", "Nightly dependency audit"}, {"describe", "0 3 * * *"},
                                        {"enabled", true}, {"next", QVariantList{now + 9 * 3600000}}, {"failing", false}, {"running_thread", ""}},
                            QVariantMap{{"id", "au2"}, {"project_id", infra}, {"name", "Weekly backup restore test"}, {"describe", "0 6 * * 1"},
@@ -19388,16 +19411,14 @@ private slots:
             QVERIFY2(!x.contains("OverviewPanel") && !x.contains("Glance"), qPrintable(x));
     }
 
-    // The plan's pill never lies on a message: beside the transcript's 760 px column where it
-    // clears it, else at the end of the dock's row, which keeps that room free (its pills drop
-    // words, none goes under it). In the coordinator's chat (with the Overview panel) and an
-    // agent's, at every width; opened from the dock's row, the card drops over the text.
-    void planPillNeverLiesOnAMessage() {
+    // The plan's ribbon sits between the transcript and the composer, as wide as the composer's
+    // card, at every width, in the coordinator's chat and an agent's; its stepper opens over
+    // the transcript, under the dock, and never covers the composer.
+    void planRibbonSitsAboveTheComposer() {
         MainWindowHarness mw;
         QVERIFY(mw.ready);
         seedWindow(mw.backend, mw.pid);
         Backend &b = mw.backend;
-        b.setPref("todoPanel/open", true);
         b.m_todos = {QVariantMap{{"id", "1"}, {"content", "Read the gateway's middleware"}, {"status", "completed"}},
                      QVariantMap{{"id", "2"}, {"content", "Add rate limiting to the public gateway, per route"}, {"status", "in_progress"}},
                      QVariantMap{{"id", "3"}, {"content", "Report back"}, {"status", "pending"}}};
@@ -19408,62 +19429,36 @@ private slots:
         auto *chat = w->findChild<QQuickItem *>("chatPane");
         auto *plan = w->findChild<QQuickItem *>("chatPlan");
         auto *dock = w->findChild<QQuickItem *>("chatDock");
-        auto *header = w->findChild<QQuickItem *>("chatHeader");
-        QVERIFY(chat && plan && dock && header);
-        QQuickItem *pill = named(plan, "planPill"), *card = named(plan, "planCard");
-        QVERIFY(pill && card);
+        QVERIFY(chat && plan && dock);
+        QQuickItem *ribbon = named(plan, "planRibbon"), *card = named(plan, "planCard");
+        QVERIFY(ribbon && card);
         auto in = [&](QQuickItem *i) { return i->mapRectToItem(chat, QRectF(0, 0, i->width(), i->height())); };
-        auto columnRight = [&]() { const qreal col = qMin(760.0, chat->width() - 48); return (chat->width() + col) / 2; };
-        auto check = [&](int width, bool lean) {
+        auto input = [&] { return named(chat, "composerInput"); };
+        auto check = [&](int width, const char *step, const char *status) {
             w->resize(width, 860);
             QTRY_COMPARE(w->width(), width);
-            const QByteArray at = QByteArray::number(width) + (lean ? " coordinator" : " agent");
+            const QByteArray at = QByteArray::number(width);
             QTRY_VERIFY2(plan->isVisible() && plan->opacity() > 0.99, at.constData());
-            QTest::qWait(250); // (the panel's width and the dock's pills settle)
-            if (plan->property("roomy").toBool()) { // the card, open beside the text
-                QVERIFY2(!plan->property("docked").toBool(), at.constData());
-                QTRY_VERIFY2(in(card).left() >= columnRight(), at.constData());
-                return;
-            }
-            const QRectF p = in(pill), d = in(header);
-            QVERIFY2(pill->isVisible() && p.width() > 40, at.constData());
-            QVERIFY2(p.right() <= chat->width(), at.constData());
-            if (!plan->property("docked").toBool()) { // beside the column
-                QVERIFY2(p.left() >= columnRight(), at.constData());
-                return;
-            }
-            // in the header's row: above the transcript, past the header's views and its ••• button
-            QVERIFY2(p.top() >= d.top() - 0.5 && p.bottom() <= d.bottom() + 0.5, at.constData());
-            QVERIFY2(in(dock).right() <= p.left(), at.constData());
-            QQuickItem *more = w->findChild<QQuickItem *>("chatOverflow");
-            if (more && more->isVisible())
-                QVERIFY2(in(more).right() <= p.left() + 0.5, at.constData());
-            QVERIFY2(textsIn(pill).contains(lean ? "1 / 3" : "0 / 2"), at.constData());
+            QTest::qWait(250); // (the layout settles)
+            const QRectF r = in(ribbon);
+            QVERIFY2(qAbs(r.width() - qMin(800.0, chat->width() - 40)) < 1, at.constData());
+            QVERIFY2(qAbs(r.center().x() - chat->width() / 2) < 1, at.constData());
+            QVERIFY2(r.bottom() <= in(input()).top(), at.constData());
+            QVERIFY2(r.top() >= in(dock).bottom(), at.constData());
+            QCOMPARE(textsIn(ribbon).contains(step), true);
+            QVERIFY2(textsIn(ribbon).contains(status), qPrintable(textsIn(ribbon)));
         };
-        for (int width : {2300, 1440, 1280, 1100, 900})
-            check(width, true);
-        mw.shot(w, "plan-pill-900");
-        // opened from the header's row: the card, under the header, over the text
-        QVERIFY(plan->property("docked").toBool());
-        QTest::mouseClick(w, Qt::LeftButton, {}, pill->mapToScene(QPointF(pill->width() / 2, pill->height() / 2)).toPoint());
+        for (int width : {2300, 1440, 1100, 900})
+            check(width, "Add rate limiting", "Step 2 of 3 · 1 done");
+        mw.shot(w, "plan-ribbon-900");
+        QTest::mouseClick(w, Qt::LeftButton, {}, ribbon->mapToScene(QPointF(ribbon->width() / 2, ribbon->height() / 2)).toPoint());
         QTRY_VERIFY(plan->property("expanded").toBool());
-        QTRY_VERIFY(in(card).top() >= in(header).bottom());
-        QMetaObject::invokeMethod(plan, "toggle");
+        QTRY_VERIFY(card->opacity() > 0.99);
+        QVERIFY(in(card).top() >= in(dock).bottom());
+        QVERIFY(in(card).bottom() <= in(ribbon).top());
+        mw.shot(w, "plan-stepper-900");
+        QTest::mouseClick(w, Qt::LeftButton, {}, ribbon->mapToScene(QPointF(ribbon->width() / 2, ribbon->height() / 2)).toPoint());
         QTRY_VERIFY(!plan->property("expanded").toBool());
-        QTRY_VERIFY(in(pill).bottom() <= in(header).bottom() + 0.5);
-        // a new step, short or none, never moves the pill between the two places
-        w->resize(1440, 860);
-        QTRY_COMPARE(w->width(), 1440);
-        QTRY_VERIFY(plan->property("docked").toBool());
-        b.m_todos[1] = QVariantMap{{"id", "2"}, {"content", "Fix"}, {"status", "in_progress"}};
-        emit b.todosChanged();
-        QTRY_VERIFY(textsIn(pill).contains("Fix"));
-        QVERIFY(plan->property("docked").toBool());
-        b.m_todos[1] = QVariantMap{{"id", "2"}, {"content", "Fix"}, {"status", "pending"}};
-        emit b.todosChanged();
-        QTRY_VERIFY(!textsIn(pill).contains("Fix"));
-        QVERIFY(plan->property("docked").toBool());
-        QTRY_VERIFY(in(pill).bottom() <= in(header).bottom() + 0.5);
         // an agent's chat (no Overview panel; Changes in its dock)
         b.selectThread("h1");
         QTRY_COMPARE(b.threadId(), QString("h1"));
@@ -19471,11 +19466,11 @@ private slots:
         b.handleEvent(streamEvent(60, "todo_update", "h1", {{"items", QVariantList{QVariantMap{{"content", "Reproduce the redirect loop on the login form"}, {"status", "in_progress"}},
                                                                                      QVariantMap{{"content", "Fix it"}, {"status", "pending"}}}}}));
         QTRY_COMPARE(b.m_todos.size(), 2);
-        for (int width : {900, 1100, 1440, 2300})
-            check(width, false);
-        // no plan: no room kept for it in the header
+        for (int width : {900, 1440})
+            check(width, "Reproduce the redirect loop", "Step 1 of 2");
+        // no plan: no ribbon, the composer moves down to the transcript
         b.handleEvent(streamEvent(61, "todo_update", "h1", {{"items", QVariantList{}}}));
-        QTRY_VERIFY(!plan->property("has").toBool());
+        QTRY_COMPARE(plan->height(), 0.0);
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     }
 
@@ -23622,7 +23617,7 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         backend.handleEvent(QVariantMap{{"id", qint64(3)}, {"thread_id", "main"}, {"type", "todo_update"}, {"ts", 3},
                                         {"payload", QVariantMap{{"items", QVariantList{QVariantMap{{"content", "Fix the sidebar"}, {"status", "in_progress"}}}}}}});
         QCOMPARE(backend.todos().size(), 1);
-        // the server's clear: the list emptied, then the line (the plan panel reads backend.todos)
+        // the server's clear: the list emptied, then the line (the plan ribbon reads backend.todos)
         backend.handleEvent(QVariantMap{{"id", qint64(4)}, {"thread_id", "main"}, {"type", "todo_update"}, {"ts", 4}, {"payload", QVariantMap{{"items", QVariantList{}}}}});
         QVERIFY(backend.todos().isEmpty());
         backend.handleEvent(QVariantMap{{"id", qint64(5)}, {"thread_id", "main"}, {"type", "context_cleared"}, {"payload", QVariantMap{}}, {"ts", 5}});
@@ -29620,6 +29615,10 @@ Rectangle {
             const QVariantList plan = h.backend.teamPlan();
             QCOMPARE(plan.size(), 1);
             QCOMPARE(plan.first().toMap().value("id").toString(), QString("h1"));
+            // the agents stand in as the plan: the ribbon counts them (switchboard-android: PlanRibbonTest)
+            QQuickItem *status = itemsNamed(h.view.contentItem(), "planStatus").value(0);
+            QVERIFY(status);
+            QTRY_COMPARE(status->property("text").toString(), QString("0 of 1 agents done"));
             QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
         }
         for (const char *kind : {"agent", "orchestrator"}) { // no view: only a coordinator reads back
@@ -31088,7 +31087,7 @@ Rectangle {
         seedWindow(b, mw.pid);
         // a model with effort levels and a name long enough that the bar goes tight at 900, the
         // chat on it with a level of its own; a machine to run on; two open requests of the tree
-        // (one in trouble); a plan (its pill docks at the dock's row's end, taking the room)
+        // (one in trouble); a plan (its ribbon above the composer)
         b.m_models = {QVariantMap{{"id", "pv/claude-opus-5-5"}, {"provider_id", "pv"}, {"name", "claude-opus-4-6-with-a-really-long-model-name"},
                                   {"caps", QVariantMap{{"label", "Claude Opus 5.5"}, {"efforts", QVariantList{"low", "medium", "high"}}}}}};
         QVariantMap main = b.m_threads["main"].toMap();
@@ -31568,7 +31567,7 @@ Rectangle {
 
     // The dock in the header's row: the chat's work as icons with counts at every width (the
     // request's number and its trouble glyph kept); the shared views live in the ••• menu.
-    void chatDockBareWithThePlansPill() {
+    void chatDockIconsInTheHeader() {
         QmlHarness h(1000, 80);
         stubPulls(h.backend);
         h.backend.m_threadId = "th_a";

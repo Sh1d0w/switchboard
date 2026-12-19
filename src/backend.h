@@ -819,7 +819,7 @@ public:
     // not fetched again), so reopening the page is free and the stream's todo_update events
     // keep every list live afterwards.
     Q_INVOKABLE void loadDashboardTodos();
-    // Small UI preferences kept on this computer (the app's QSettings file), e.g. "todoPanel/open".
+    // Small UI preferences kept on this computer (the app's QSettings file), e.g. "layout/sidebarOpen".
     Q_INVOKABLE QVariant pref(const QString &key, const QVariant &fallback = {}) const;
     Q_INVOKABLE void setPref(const QString &key, const QVariant &value);
     // what the user has picked or typed on a question so far (kept while its card is rebuilt)

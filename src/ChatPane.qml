@@ -145,8 +145,8 @@ Rectangle {
             objectName: "chatHeader"
             Layout.fillWidth: true
             implicitHeight: 48
-            // One slim row: title · compact status · speed · the views · settings · ••• · the plan's
-            // pill. The title gives way; at the tight form the timers chip leaves for the ••• menu.
+            // One slim row: title · compact status · speed · the views · settings · •••. The title
+            // gives way; at the tight form the timers chip leaves for the ••• menu.
             readonly property real room: width - (pane.sidebarOpen ? 24 : 52) - 16
             readonly property bool hasTimers: (backend.timers, backend.timers.length) > 0
             FontMetrics { id: chipFm; font.pixelSize: Ui.fontSmall }
@@ -156,8 +156,7 @@ Rectangle {
             // stable: the status pill at its narrowest word and the speed readout at three figures,
             // whatever they show (the form's measure: a state word or a speed changing never
             // flips the form; a wider word than measured takes its pixels from the title); else
-            // at their widths now (the title's room, which takes every pixel there is). The plan's
-            // pill counts at its least when stable (its step gives way to the title).
+            // at their widths now (the title's room, which takes every pixel there is)
             function titleRoom(stable) {
                 let w = (stable ? statusPill.compactNarrowest : statusPill.implicitWidth) + dock.implicitWidth + overflow.implicitWidth
                 let n = 4 // (those three and the title: the gaps between them)
@@ -172,7 +171,6 @@ Rectangle {
                 take(hasTimers, timersChip.implicitWidth) // (counted while they exist: at the tight form the chip leaves for •••)
                 take(stopBtn.visible, stopBtn.implicitWidth)
                 take(gearBtn.visible, gearBtn.implicitWidth)
-                take(planRoom.visible, stable ? plan.baseWidth : plan.pillWidth)
                 take(true, 0) // (the spacer takes the slack, and its gaps too)
                 return room - w - 12 * (n - 1)
             }
@@ -376,12 +374,6 @@ Rectangle {
                     onMarkChatDone: pane.markDone(pane.t.id, pane.t.title || pane.t.role, false)
                     onEndChatConsult: pane.endConsult(pane.t.id)
                     onAskOperator: backend.askOperatorAbout(pane.t.id)
-                }
-                Item { // the plan's pill sits here when there's no room for it beside the text
-                    id: planRoom
-                    visible: plan.has && plan.docked
-                    implicitWidth: plan.pillWidth
-                    implicitHeight: 26
                 }
             }
             Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Ui.line; opacity: list.contentY > -list.topMargin + 4 ? 1 : 0; Behavior on opacity { NumberAnimation { duration: Ui.normal } } }
@@ -850,6 +842,16 @@ Rectangle {
             }
         }
 
+        // ---- the plan's ribbon (its stepper opens over the transcript) ----
+        TodoPanel {
+            id: plan
+            objectName: "chatPlan"
+            Layout.fillWidth: true
+            Layout.preferredHeight: implicitHeight
+            z: 2
+            maxHeight: Math.max(160, list.height - 40)
+        }
+
         // ---- composer ----
         Composer {
             id: composerBox
@@ -872,26 +874,6 @@ Rectangle {
                 list.atEnd = true; list.latestPinned = true
             }
         }
-    }
-
-    // The plan floats at the transcript's top right: beside the text when there's room,
-    // a pill that opens over it when there isn't. The pill never lies on a message: where it
-    // doesn't clear the text's column either, it sits at the end of the header's row (the
-    // header keeps that room free; the pill's step takes what the title can spare).
-    TodoPanel {
-        id: plan
-        objectName: "chatPlan"
-        z: 2
-        // the room beside the transcript's column
-        readonly property real gutter: (list.width - Math.min(760, list.width - 48)) / 2
-        anchors.top: parent.top
-        anchors.topMargin: docked && !expanded ? (header.height - 26) / 2 : header.height + 12 // (in the header's row, or under it)
-        anchors.right: parent.right
-        anchors.rightMargin: docked && !expanded ? 16 : 22 // (in the header as its row's end; else clear of the scrollbar)
-        roomy: gutter >= 300 + 34
-        docked: widestWidth + 22 + 8 > gutter
-        stepRoom: Math.max(0, Math.min(220, header.levelRoom - 160)) // (the title keeps 160 px before the step shows)
-        maxHeight: Math.max(160, list.height - 70)
     }
 
     Connections {
