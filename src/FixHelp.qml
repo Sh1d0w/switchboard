@@ -44,7 +44,7 @@ ColumnLayout {
         font.pixelSize: Ui.fontSmall
     }
     Rectangle {
-        objectName: "fixCommand"
+        objectName: "fixCommandRow"
         visible: help.steps && help.command !== ""
         Layout.fillWidth: true
         implicitHeight: cmdRow.implicitHeight + 10
