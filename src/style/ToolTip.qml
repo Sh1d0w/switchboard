@@ -11,7 +11,7 @@ import "qrc:/"
 T.ToolTip {
     id: control
 
-    // (width, not implicitWidth: a long tip wraps at its cap, and its one-line width would centre it far off its item)
+    // (by width: a wrapped tip's implicitWidth is its one-line width)
     x: parent ? (parent.width - width) / 2 : 0
     y: -height - 24
     width: Math.min(implicitWidth, 440)
