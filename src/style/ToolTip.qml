@@ -7,12 +7,14 @@ import "qrc:/"
 // dark one. The window pins Material's dark theme (Main.qml) and Material's tooltip takes its
 // text from the window's foreground but keeps its own grey, which gave dark text on grey in
 // light. This file is the SwitchboardStyle style: main.cpp sets it over Material, which stays
-// the style of every other control. Sizes and timing are Material's.
+// the style of every other control. Its width caps at 440 px (longer tips wrap) and it shows plain text; timing is Material's.
 T.ToolTip {
     id: control
 
-    x: parent ? (parent.width - implicitWidth) / 2 : 0
-    y: -implicitHeight - 24
+    // (by width: a wrapped tip's implicitWidth is its one-line width)
+    x: parent ? (parent.width - width) / 2 : 0
+    y: -height - 24
+    width: Math.min(implicitWidth, 440)
 
     implicitWidth: Math.max(implicitBackgroundWidth + leftInset + rightInset, implicitContentWidth + leftPadding + rightPadding)
     implicitHeight: Math.max(implicitBackgroundHeight + topInset + bottomInset, implicitContentHeight + topPadding + bottomPadding)
@@ -28,6 +30,7 @@ T.ToolTip {
 
     contentItem: Text {
         text: control.text
+        textFormat: Text.PlainText // (titles, names and errors: never markup)
         font: control.font
         wrapMode: Text.Wrap
         color: Ui.strong

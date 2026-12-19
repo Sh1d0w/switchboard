@@ -119,8 +119,8 @@ ColumnLayout {
             }
             SettingRow {
                 title: qsTr("Daily token cap")
-                description: pane.loaded ? qsTr("Input and output tokens a day, until the server's midnight; 0 is no cap. Used today: %1.").arg(Number(pane.s.used_today || 0).toLocaleString(Qt.locale(), "f", 0))
-                                         : qsTr("Input and output tokens a day, until the server's midnight; 0 is no cap.")
+                description: pane.loaded ? qsTr("Tokens a day, the cache included, until the server's midnight; 0 is no cap. Used today: %1.").arg(Number(pane.s.used_today || 0).toLocaleString(Qt.locale(), "f", 0))
+                                         : qsTr("Tokens a day, the cache included, until the server's midnight; 0 is no cap.")
                 controlWidth: 220
                 Field {
                     id: capField

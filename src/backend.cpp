@@ -5661,7 +5661,7 @@ QVariantMap Backend::modelInfo(const QString &modelId) const {
     return {};
 }
 
-QVariantList Backend::advisorModels() const {
+QVariantList Backend::ownCallModels() const {
     QSet<QString> subscriptions;
     for (const auto &p : m_providers)
         if (p.toMap().value("kind").toString() == QLatin1String("claude-subscription"))

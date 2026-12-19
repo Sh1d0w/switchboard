@@ -311,7 +311,6 @@ Item {
                 visible: tile.hovered && (tile.image || tile.error !== "")
                 delay: 500
                 text: tile.error !== "" ? tile.name + " — " + tile.error : tile.name + " · " + Ui.fileSize(tile.size)
-                contentItem: Text { text: tip.text; textFormat: Text.PlainText; font: tip.font; wrapMode: Text.Wrap; color: tip.Material.foreground }
             }
 
             // ---- remove ----

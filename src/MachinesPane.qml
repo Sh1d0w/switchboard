@@ -205,7 +205,7 @@ ColumnLayout {
                         Layout.fillWidth: true
                         horizontalAlignment: Text.AlignRight
                         textFormat: Text.PlainText
-                        text: row.m.capacity > 0 ? qsTr("%1 of %2 chats").arg(row.m.running).arg(row.m.capacity) : qsTr("%n chat(s)", "", row.m.running)
+                        text: row.m.capacity > 0 ? qsTr("%1 of %2 chats").arg(row.m.running).arg(row.m.capacity) : qsTr("%n chat(s)", "", row.m.running || 0)
                         color: row.m.capacity > 0 && row.m.running >= row.m.capacity ? Ui.warn : Ui.text
                         font.pixelSize: Ui.fontSmall + 1
                     }

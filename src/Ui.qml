@@ -25,6 +25,10 @@ QtObject {
 
     readonly property int radius: theme.radius
     readonly property int smallRadius: Math.min(4, theme.radius)
+    // transcript cards, blocks and icon tiles stay rounded on a theme with sharp corners (radius 0)
+    readonly property int cardRadius: Math.max(radius, 10)
+    readonly property int blockRadius: Math.max(radius, 8)
+    readonly property int tileRadius: 8
 
     readonly property int fontSmall: 12
     readonly property int fontBody: 13
@@ -143,6 +147,8 @@ QtObject {
     }
     // RULES.md and MEMORY.md are memory's own: edited, never deleted
     function memoryKept(p) { return p === "RULES.md" || p === "MEMORY.md" }
+    // a GET /usage row's every token, cache reads and writes too (an older server sends no total)
+    function usageTokens(u) { return typeof u.tokens === "number" ? u.tokens : (u.input || 0) + (u.cache_write || 0) + (u.cached || 0) + (u.output || 0) }
     function roleName(role) { return role === "helper" ? "agent" : (role || "") }
     // A connected tool server's state (GET /mcp/servers, GET /projects/{id}/mcp): tint, icon, words
     function mcpLook(s) {

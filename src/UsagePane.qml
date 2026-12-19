@@ -9,7 +9,7 @@ ColumnLayout {
     id: pane
     spacing: 20
     property var usage: []
-    property int days: 30
+    property int days: 1 // (as the dashboard's Today card)
     property bool loaded: false
     property string err: ""
     signal showModels()
@@ -20,6 +20,7 @@ ColumnLayout {
     function money(v) { return v > 0 && v < 0.01 ? "<$0.01" : "$" + v.toLocaleString(Qt.locale(), 'f', 2) }
     function sum(key) { return usage.reduce((s, u) => s + (u[key] || 0), 0) }
     readonly property real total: usage.reduce((s, u) => s + u.cost, 0)
+    readonly property real allTokens: usage.reduce((s, u) => s + Ui.usageTokens(u), 0)
     // the table's number columns
     readonly property int numW: 76
     readonly property int costW: 76
@@ -37,7 +38,7 @@ ColumnLayout {
         Text {
             textFormat: Text.PlainText
             visible: pane.usage.length > 0
-            text: qsTr("%n request(s)", "", pane.sum("requests"))
+            text: qsTr("%1 tokens").arg(pane.tokens(pane.allTokens)) + "  ·  " + qsTr("%n request(s)", "", pane.sum("requests"))
             color: Ui.muted
             font.pixelSize: Ui.fontSmall + 1
         }

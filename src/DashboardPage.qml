@@ -293,9 +293,12 @@ Rectangle {
     // (the Done today tile is per scope like its count; the Today card stays server-wide)
     readonly property var scopedUsage: scope === "" ? usage : usage.filter(u => u.project_id === scope)
     readonly property real scopedCost: scopedUsage.reduce((s, u) => s + (u.cost || 0), 0)
-    readonly property int scopedTokens: scopedUsage.reduce((s, u) => s + (u.input || 0) + (u.output || 0), 0)
-    readonly property int todayIn: usage.reduce((s, u) => s + (u.input || 0), 0)
-    readonly property int todayOut: usage.reduce((s, u) => s + (u.output || 0), 0)
+    readonly property real scopedTokens: scopedUsage.reduce((s, u) => s + Ui.usageTokens(u), 0)
+    readonly property real todayTokens: usage.reduce((s, u) => s + Ui.usageTokens(u), 0)
+    readonly property real todayOut: usage.reduce((s, u) => s + (u.output || 0), 0)
+    readonly property real todayCached: usage.reduce((s, u) => s + (u.cached || 0), 0)
+    // input as Settings → Usage counts it: cache writes in, cache reads apart
+    readonly property real todayIn: todayTokens - todayOut - todayCached
     readonly property int todayReq: usage.reduce((s, u) => s + (u.requests || 0), 0)
     readonly property int chatsToday: everyChat.filter(t => (t.created || 0) >= page.dayStart).length
 
@@ -1651,22 +1654,23 @@ Rectangle {
                         columnSpacing: 16
                         rowSpacing: 12
                         Stat { Layout.fillWidth: true; Layout.preferredWidth: 1; value: page.fmtCost(page.todayCost); label: qsTr("cost today"); tone: Ui.accent }
-                        Stat { Layout.fillWidth: true; Layout.preferredWidth: 1; value: page.fmtTokens(page.todayIn + page.todayOut); label: qsTr("tokens") }
+                        Stat { Layout.fillWidth: true; Layout.preferredWidth: 1; value: page.fmtTokens(page.todayTokens); label: qsTr("tokens") }
                     }
-                    // input against output, as one bar
+                    // input (cache reads with it) against output, as one bar
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 5
                         Meter {
                             Layout.fillWidth: true
                             implicitHeight: 4
-                            share: (page.todayIn + page.todayOut) ? page.todayIn / (page.todayIn + page.todayOut) : 0
+                            share: page.todayTokens ? (page.todayIn + page.todayCached) / page.todayTokens : 0
                             fill: Ui.link
                             color: page.soft(Ui.agent, 0.7)
                         }
                         RowLayout {
                             Layout.fillWidth: true
                             Text { textFormat: Text.PlainText; text: qsTr("in %1").arg(page.fmtTokens(page.todayIn)); color: Ui.link; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
+                            Text { visible: page.todayCached > 0; textFormat: Text.PlainText; text: qsTr("· cached %1").arg(page.fmtTokens(page.todayCached)); color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
                             Item { Layout.fillWidth: true }
                             Text { textFormat: Text.PlainText; text: qsTr("out %1").arg(page.fmtTokens(page.todayOut)); color: Ui.agent; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
                         }

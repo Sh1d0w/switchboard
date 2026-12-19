@@ -21,7 +21,7 @@ Column {
         visible: ch.changes.length > 0
         width: ch.width
         implicitHeight: whatCol.implicitHeight + 20
-        radius: Ui.radius
+        radius: Ui.cardRadius
         color: Qt.tint(Ui.raised, Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.06))
         border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.35)
         Column {
@@ -116,7 +116,7 @@ Column {
             Accessible.onPressAction: open = !open
             width: ch.width
             implicitHeight: sentCol.implicitHeight + 16
-            radius: Ui.radius
+            radius: Ui.cardRadius
             color: "transparent"
             border.color: Ui.line
             Column {

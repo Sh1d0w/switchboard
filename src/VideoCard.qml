@@ -24,7 +24,7 @@ Rectangle {
     width: Math.min(maxWidth, 560)
     implicitWidth: width
     implicitHeight: posterBox.height + 54
-    radius: Ui.radius
+    radius: Ui.cardRadius
     color: hover.hovered ? Ui.raised : Ui.surface
     border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, hover.hovered || activeFocus ? 0.6 : 0.3)
     Behavior on color { ColorAnimation { duration: Ui.fast } }
@@ -148,7 +148,7 @@ Rectangle {
         spacing: 12
         Rectangle {
             implicitWidth: 30; implicitHeight: 30
-            radius: Ui.smallRadius
+            radius: Ui.tileRadius
             color: Ui.accentSoft
             Icon { anchors.centerIn: parent; name: "film"; size: 16; color: Ui.accent }
         }

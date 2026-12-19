@@ -14588,7 +14588,7 @@ private slots:
 
     // A project's advisor survives the server's default arriving (which changes the list of
     // choices): opened as "off" or a model, it is saved as it was unless the user picks another.
-    // A Claude subscription's model, which can't be an advisor, isn't offered, and the choices
+    // A Claude subscription's model is offered too (it advises as an agent), and the choices
     // after it still map to their own models.
     void projectAdvisorChoiceSurvives() {
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
@@ -14613,10 +14613,10 @@ private slots:
             QMetaObject::invokeMethod(pd, "body", Q_RETURN_ARG(QVariant, body));
             QCOMPARE(body.toMap().value("advisor").toString(), choice);
             QObject *sel = h.find("advisorSelect");
-            QCOMPARE(sel->property("currentIndex").toInt(), choice == "off" ? 1 : choice == "pv/b" ? 3 : 0);
-            QCOMPARE(sel->property("model").toStringList().size(), 4); // (default, off, a, b: not the subscription's)
-            QVERIFY(!sel->property("model").toStringList().join(" ").contains("sub"));
-            QMetaObject::invokeMethod(sel, "activated", Q_ARG(int, 3)); // b, picked
+            QCOMPARE(sel->property("currentIndex").toInt(), choice == "off" ? 1 : choice == "pv/b" ? 4 : 0);
+            QCOMPARE(sel->property("model").toStringList().size(), 5); // (default, off, a, the subscription's, b)
+            QVERIFY(sel->property("model").toStringList().join(" ").contains("sub"));
+            QMetaObject::invokeMethod(sel, "activated", Q_ARG(int, 4)); // b, picked
             QCOMPARE(pd->property("advisorChoice").toString(), QString("pv/b"));
             QMetaObject::invokeMethod(pd, "close");
         }
@@ -16126,6 +16126,39 @@ private slots:
         for (const QString &w : h.warnings)
             if (!w.contains("Connection refused")) bad << w;
         QVERIFY2(bad.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
+    // Settings → Usage opens on today, as the dashboard's Today card, and totals every token
+    // the rows answer, the cache included.
+    void usagePaneOpensOnTodayAndTotalsTheCache() {
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.path == "/usage") {
+                body = QJsonDocument(QJsonArray{QJsonObject{{"project_id", "p"}, {"model_id", "opus"}, {"input", 400000}, {"output", 310000},
+                                                            {"cached", 1800000}, {"cache_write", 200000}, {"tokens", 2710000}, {"cost", 0}, {"requests", 120}},
+                                                // (an older server's row: no total, the four added up)
+                                                QJsonObject{{"project_id", "p"}, {"model_id", "gpt"}, {"input", 128000}, {"output", 26000},
+                                                            {"cached", 360000}, {"cache_write", 0}, {"cost", 0.49}, {"requests", 40}}}).toJson();
+                return true;
+            }
+            return false;
+        };
+        QmlHarness h(1000, 880, host.url());
+        QVERIFY2(h.load("import QtQuick\nRectangle { width: 1000; height: 880; color: Ui.bg; UsagePane { objectName: \"pane\"; width: 900 } }"), qPrintable(h.warnings.join("\n")));
+        h.backend.setEngine(h.view.engine());
+        QObject *pane = h.find("pane");
+        QVERIFY(pane);
+        QCOMPARE(pane->property("days").toInt(), 1);
+        QMetaObject::invokeMethod(pane, "load");
+        QTRY_VERIFY(pane->property("loaded").toBool());
+        bool today = false;
+        for (const auto &r : host.log)
+            today |= r.path == "/usage" && r.query == "days=1";
+        QVERIFY(today);
+        QTRY_VERIFY2(h.texts().contains("3.2M tokens  ·  160 request"), qPrintable(h.texts()));
+        // the cards: input with cache writes, cache reads apart (the older row's too)
+        for (const char *t : {"728k", "2.2M", "336k"})
+            QVERIFY2(h.texts().contains(t), qPrintable(t + QStringLiteral(": ") + h.texts()));
     }
 
     // Project settings' header close: present and wired, and the click closes the dialog.
@@ -17974,8 +18007,9 @@ private slots:
         b.rebuildTree();
         mw.host.custom = [&](const MockGitHost::Req &req, int &status, QByteArray &body) {
             if (req.path.startsWith("/usage") && req.method == "GET") {
-                body = QJsonDocument(QJsonArray{QJsonObject{{"project_id", mw.pid}, {"model_id", "opus"}, {"input", 2400000}, {"output", 310000},
-                                                             {"cached", 0}, {"cache_write", 0}, {"cost", 6.42}, {"requests", 212}}}).toJson();
+                body = QJsonDocument(QJsonArray{QJsonObject{{"project_id", mw.pid}, {"model_id", "opus"}, {"input", 400000}, {"output", 310000},
+                                                             // (a Claude Code day: its prompt mostly read from cache, counted in the total)
+                                                             {"cached", 1800000}, {"cache_write", 200000}, {"tokens", 2710000}, {"cost", 6.42}, {"requests", 212}}}).toJson();
                 return true;
             }
             if (req.path.startsWith("/projects/") && req.path.endsWith("/pulls") && req.method == "GET") {
@@ -18072,6 +18106,7 @@ private slots:
         // three tiles, in order: number, label, why
         QVERIFY2(t.contains("2\nNeed you\n1 approval, 1 question\n2\nAt work\n1 queued for a slot\n2\nDone today\n$6.42 · 2.71M tokens"),
                  "an archived chat finished today counts");
+        QVERIFY2(t.contains("in 600K\n· cached 1.80M\nout 310K"), "the Today card splits the tokens as Settings → Usage does");
         // the board drops what's never actionable, the Automations card and the tasks list (Moving now has them)
         for (const char *s : {"Tasks in flight", "On it now", "Nightly test sweep", "Weekly cleanup", "open chat"})
             QVERIFY2(!t.contains(s), s);
@@ -19549,6 +19584,33 @@ private slots:
         QVERIFY(textsIn(prRows[1]).contains("passing"));
         QCOMPARE(prRows2.value(1), prRows[1]); // (both passing now: the higher number first)
         QCOMPARE(prRows2.value(2), prRows[2]);
+        // an agent with a long title: its tip wraps beside the row, not across the window (SB_SHOTS)
+        {
+            const QVariantMap was = b.m_threads.value("h1").toMap();
+            QVariantMap t = was;
+            t["title"] = "Fix the login form: the redirect loop after a password reset, the remember-me checkbox that forgets, and the error text that overflows on narrow screens";
+            b.handleEvent(streamEvent(52, "thread", "h1", t));
+            QQuickItem *row = nullptr;
+            QTRY_VERIFY((row = [&]() -> QQuickItem * {
+                for (QQuickItem *r : rowsNamed(agents, "overviewAgentRow"))
+                    if (r->property("title") == t["title"])
+                        return r;
+                return nullptr;
+            }()));
+            const QPoint at = row->mapToScene(QPointF(row->width() / 2, row->height() / 2)).toPoint();
+            QTest::mouseMove(w, at + QPoint(1, 0));
+            QTest::mouseMove(w, at);
+            QTRY_VERIFY([&] {
+                for (QObject *o : w->findChildren<QObject *>() + engine->findChildren<QObject *>()) // (the attached tip is the engine's)
+                    if (o->inherits("QQuickToolTip") && o->property("opened").toBool())
+                        return true;
+                return false;
+            }());
+            mw.shot(w, "overview-agent-tip");
+            QTest::mouseMove(w, QPoint(5, 5));
+            b.handleEvent(streamEvent(53, "thread", "h1", was));
+            QTRY_VERIFY(rowsNamed(agents, "overviewAgentRow").value(1)->property("title").toString() == "Fix the login form");
+        }
 
         // ---- Artifacts: the 10 changed last, newest first; the badge is the project's total ----
         QList<QQuickItem *> artRows = rowsNamed(arts, "overviewArtifactRow");
@@ -28123,6 +28185,23 @@ Rectangle {
         QTest::mouseMove(&h.view, at);
         QTRY_VERIFY(base->property("tipShown").toBool());
         h.shot("machine-storage-why-not");
+        QTest::mouseMove(&h.view, QPoint(5, 5));
+        QTRY_VERIFY(!base->property("tipShown").toBool());
+        flick->setProperty("contentY", 0);
+        QQuickItem *tidyTop = nullptr;
+        QTRY_VERIFY([&] {
+            for (QQuickItem *b : itemsNamed(h.view.contentItem(), "clean:tidy:"))
+                if (b->isVisible() && b->mapToScene(QPointF(0, 0)).y() >= 0)
+                    tidyTop = b;
+            return tidyTop != nullptr;
+        }());
+        const QPoint tidyAt = tidyTop->mapToScene(QPointF(tidyTop->width() / 2, tidyTop->height() / 2)).toPoint();
+        QTest::mouseMove(&h.view, tidyAt + QPoint(1, 0));
+        QTest::mouseMove(&h.view, tidyAt);
+        QTRY_VERIFY(tidyTop->property("tipShown").toBool());
+        h.shot("machine-storage-tidy-tip");
+        QTest::mouseMove(&h.view, QPoint(5, 5));
+        QTRY_VERIFY(!tidyTop->property("tipShown").toBool());
         QVERIFY(!button("clean:chat_cache:t1")->childItems().value(0)->isEnabled());
         QVERIFY(button("clean:chat_cache:t2")->childItems().value(0)->isEnabled());
         QVERIFY(!button("clean:project:pj_store")->childItems().value(0)->isEnabled());
@@ -32025,8 +32104,8 @@ Rectangle {
     // the token's end (a warning in its last 30 days, an error once past) and replaces it in
     // place, through the server's confirmation as every provider change (the token in the held
     // body only, sent again unchanged, never in what the confirmation shows); a pasted key of
-    // the wrong form is said before anything goes out; its models are neither tested nor
-    // offered as the advisor or for memory search; a server without the kind says to update.
+    // the wrong form is said before anything goes out; its models aren't tested nor
+    // offered for memory search, but are as the advisor (it advises as an agent); a server without the kind says to update.
     void claudeSubscriptionProvider() {
         MockGitHost host;
         const qint64 now = QDateTime::currentMSecsSinceEpoch(), day = 86400000;
@@ -32105,14 +32184,15 @@ Rectangle {
         QVERIFY(h.texts().contains("no token"));                                    // (one saved without a token)
         QVERIFY(h.texts().split("\n").contains("Claude subscription · No models")); // (no end known: no date)
         QVERIFY(!h.texts().contains("token set"));
-        // its models: no advisor (the server's list has the API's model only)
-        QCOMPARE(h.backend.advisorModels().size(), 1);
-        QCOMPARE(h.backend.advisorModels()[0].toMap().value("id").toString(), QString("pv_a/claude-opus-5-5"));
+        // its models can advise (as an agent): the advisor's list has every model
+        QCOMPARE(h.backend.advisorModels().size(), models.size());
         QObject *adv = h.find("advisorDefault");
         QVERIFY(adv);
-        QCOMPARE(adv->property("model").toStringList().size(), 2); // None + the API's model
-        QVERIFY(!adv->property("model").toStringList().join(" ").contains("claude-sonnet-5-5"));
-        // nor for memory search (Keywords only + the API's model)
+        QCOMPARE(adv->property("model").toStringList().size(), models.size() + 1); // None + every model
+        QVERIFY(adv->property("model").toStringList().join(" ").contains("claude-sonnet-5-5"));
+        // but not memory search's (Keywords only + the API's model)
+        QCOMPARE(h.backend.ownCallModels().size(), 1);
+        QCOMPARE(h.backend.ownCallModels()[0].toMap().value("id").toString(), QString("pv_a/claude-opus-5-5"));
         QObject *emb = h.find("embeddingModel");
         QVERIFY(emb);
         QCOMPARE(emb->property("model").toStringList().size(), 2);
@@ -34742,6 +34822,41 @@ Rectangle {
             QCOMPARE(lum(ground) > 0.5, look == "light");
             QVERIFY2(std::abs(lum(ink) - lum(ground)) > 0.45, qPrintable(QString("%1 on %2").arg(ink.name(), ground.name())));
             QCOMPARE(h.eval(tt, "contentItem.text").toString(), QString("Mute (M)"));
+            QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+        }
+    }
+
+    // The app's tooltip sits just above its item, centred on it: a long one wraps at its cap
+    // (no tip across the window), centred by its wrapped width, not by its one-line width.
+    void toolTipSitsOverItsItem() {
+        const QString longText = QString("Removes what this machine no longer needs: ").repeated(8);
+        struct Case { QString text; int x, y; QString width; };
+        // (the last: Tidy now's, a 360 px cap at the window's top-right: no room above, so below)
+        const QList<Case> cases{{"Mute (M)", 500, 300, ""}, {longText, 500, 300, ""}, {longText, 860, 10, "width: Math.min(implicitWidth, 360);"}};
+        for (const Case &c : cases) {
+            QmlHarness h(1000, 500);
+            QVERIFY2(h.load(QString("import QtQuick\nimport \"qrc:/qt/qml/SwitchboardStyle\" as Sb\nItem { Item { objectName: \"btn\"; x: %2; y: %3; width: 100; height: 28;"
+                                    " Sb.ToolTip { objectName: \"tt\"; %4 text: \"%1\"; visible: true } } }").arg(c.text).arg(c.x).arg(c.y).arg(c.width).toUtf8()),
+                     qPrintable(h.warnings.join("\n")));
+            auto *btn = qobject_cast<QQuickItem *>(h.find("btn"));
+            QObject *tt = h.find("tt");
+            QVERIFY(btn && tt);
+            QTRY_VERIFY(tt->property("opened").toBool());
+            auto *bg = qvariant_cast<QQuickItem *>(tt->property("background"));
+            QVERIFY(bg);
+            const QRectF tip(bg->mapToScene(QPointF(0, 0)), bg->size()), at(btn->mapToScene(QPointF(0, 0)), btn->size());
+            const QString where = QString("tip %1,%2 %3x%4").arg(tip.x()).arg(tip.y()).arg(tip.width()).arg(tip.height());
+            QVERIFY2(tip.width() <= (c.width.isEmpty() ? 440 : 360), qPrintable(where));
+            if (c.y > 100) {
+                QVERIFY2(std::abs(tip.center().x() - at.center().x()) < 1, qPrintable(where));
+                QVERIFY2(tip.bottom() < at.top() && tip.bottom() > at.top() - 32, qPrintable(where));
+            } else {
+                QVERIFY2(tip.left() <= at.center().x() && tip.right() >= at.center().x() && tip.right() <= 1000, qPrintable(where));
+                QVERIFY2(tip.top() > at.bottom() && tip.top() < at.bottom() + 40, qPrintable(where));
+            }
+            if (c.text == longText)
+                QVERIFY2(tip.height() > 2 * bg->implicitHeight(), qPrintable(where)); // (wrapped)
+            QCOMPARE(h.eval(tt, "contentItem.textFormat").toInt(), int(Qt::PlainText)); // (a title's "<" shows as typed)
             QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
         }
     }
