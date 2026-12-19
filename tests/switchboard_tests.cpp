@@ -29096,6 +29096,97 @@ Rectangle {
         QVERIFY2(ch2 + oy2 - (yEnd + h2) <= 2, qPrintable(QString("re-attached but not at the end (%1 px above)").arg(ch2 + oy2 - (yEnd + h2))));
     }
 
+    // A two-finger swipe as QtWayland delivers it on Omarchy (Hyprland's scroll_factor 0.4: 4 px
+    // a frame for a 10 px finger step), in a native ListView and in the transcript's
+    // TranscriptWheel: the view moves 1.5× the pixels during the swipe and glides on after the
+    // lift (the report: "very slow" — 0.4× the finger, dead stop at the lift). Fingers resting
+    // before the lift don't glide; a wheel notch or a click stops a glide; a mouse wheel's notch
+    // is unchanged.
+    void touchpadSwipeGlides() {
+        QmlHarness h(400, 600);
+        QVERIFY2(h.load("import QtQuick\nItem {\n"
+                        "  ListView { objectName: \"native\"; x: 0; width: 200; height: 600; model: 400; delegate: Text { height: 30; text: index } }\n"
+                        "  ListView { id: t; objectName: \"transcript\"; x: 200; width: 200; height: 600; model: 400; contentY: 6000; delegate: Text { height: 30; text: index }\n"
+                        "    TranscriptWheel { view: t } }\n}"),
+                 qPrintable(h.warnings.join("\n")));
+        QQuickItem *native = qobject_cast<QQuickItem *>(h.find("native")), *transcript = qobject_cast<QQuickItem *>(h.find("transcript"));
+        QVERIFY(native && transcript);
+        QPointingDevice pad("touchpad", 8589934593, QInputDevice::DeviceType::TouchPad, QPointingDevice::PointerType::Finger,
+                            QInputDevice::Capability::Position | QInputDevice::Capability::Scroll | QInputDevice::Capability::PixelScroll,
+                            10, 0, "Hyprland");
+        qint64 stamp = 100; // (the compositor's timestamps: frames 8 ms apart however busy the machine is)
+        auto send = [&](QPointF at, Qt::ScrollPhase phase, QPoint px, QPoint angle, Qt::MouseEventSource src) {
+            QWheelEvent e(at, h.view.mapToGlobal(at), px, angle, Qt::NoButton, Qt::NoModifier, phase, false, src, &pad);
+            e.setTimestamp(stamp);
+            QCoreApplication::sendEvent(&h.view, &e);
+        };
+        auto settle = [&](int ms) {
+            for (QElapsedTimer t; !t.isValid() || t.elapsed() < ms;) {
+                if (!t.isValid())
+                    t.start();
+                QTest::qWait(16);
+                (void)h.view.grabWindow();
+            }
+        };
+        struct Travel { double during, after; };
+        // 12 frames of 4 px, 8 ms apart (a quick swipe: 500 px/s of pixels), down the content
+        auto swipe = [&](QQuickItem *list, int restMs) {
+            const QPointF at = list->mapToScene(QPointF(100, 300));
+            const double y0 = list->property("contentY").toDouble();
+            send(at, Qt::ScrollBegin, {}, {}, Qt::MouseEventNotSynthesized);
+            for (int i = 0; i < 12; ++i) {
+                stamp += 8;
+                if (qEnvironmentVariableIsSet("SB_RECORDING")) // (the swipe at its own pace on screen)
+                    QTest::qWait(8);
+                send(at, Qt::ScrollUpdate, {0, -4}, {0, -48}, Qt::MouseEventSynthesizedBySystem);
+            }
+            stamp += 8 + restMs;
+            const double y1 = list->property("contentY").toDouble();
+            send(at, Qt::ScrollEnd, {}, {}, Qt::MouseEventSynthesizedBySystem);
+            settle(1600);
+            stamp += 2000;
+            return Travel{y1 - y0, list->property("contentY").toDouble() - y1};
+        };
+        // before: Qt's own path, as the app was
+        const Travel nativeBefore = swipe(native, 0), transcriptBefore = swipe(transcript, 0);
+        qInfo("before: native %.0f px during + %.0f after; transcript %.0f + %.0f", nativeBefore.during, nativeBefore.after,
+              transcriptBefore.during, transcriptBefore.after);
+        Scrolling::TouchpadMomentum momentum;
+        qApp->installEventFilter(&momentum);
+        for (QQuickItem *list : {native, transcript}) {
+            const Travel t = swipe(list, 0);
+            const double before = list == native ? nativeBefore.during : transcriptBefore.during; // (Flickable's drag start takes a frame)
+            qInfo("after: %s %.0f px during + %.0f after", list->objectName().toLatin1().constData(), t.during, t.after);
+            QVERIFY2(qAbs(t.during - 1.5 * before) <= 6, qPrintable(QString("%1: the swipe moved %2, not 1.5 × %3").arg(list->objectName()).arg(t.during).arg(before)));
+            QVERIFY2(t.after >= 150, qPrintable(QString("%1: no glide after the lift (%2 px)").arg(list->objectName()).arg(t.after)));
+            QVERIFY(!momentum.gliding());
+            const Travel rest = swipe(list, 80);
+            QVERIFY2(qAbs(rest.after) <= 1, qPrintable(QString("%1: glided %2 px after the fingers rested").arg(list->objectName()).arg(rest.after)));
+        }
+        // a click stops the glide where it is
+        const QPointF at = transcript->mapToScene(QPointF(100, 300));
+        send(at, Qt::ScrollBegin, {}, {}, Qt::MouseEventNotSynthesized);
+        for (int i = 0; i < 12; ++i) {
+            stamp += 8;
+            send(at, Qt::ScrollUpdate, {0, -4}, {0, -48}, Qt::MouseEventSynthesizedBySystem);
+        }
+        stamp += 8;
+        send(at, Qt::ScrollEnd, {}, {}, Qt::MouseEventSynthesizedBySystem);
+        QTRY_VERIFY(momentum.gliding());
+        QTest::qWait(60);
+        QTest::mousePress(&h.view, Qt::LeftButton, {}, at.toPoint());
+        QTest::mouseRelease(&h.view, Qt::LeftButton, {}, at.toPoint());
+        QVERIFY(!momentum.gliding());
+        const double stopped = transcript->property("contentY").toDouble();
+        settle(300);
+        QCOMPARE(transcript->property("contentY").toDouble(), stopped);
+        // a mouse wheel's notch: untouched (120 px at once in the transcript)
+        stamp += 2000;
+        send(at, Qt::NoScrollPhase, {}, {0, 120}, Qt::MouseEventNotSynthesized);
+        QCOMPARE(transcript->property("contentY").toDouble(), stopped - 120);
+        qApp->removeEventFilter(&momentum);
+    }
+
     // A wheel step smaller than atBottom()'s 40 px margin, from the very end, must land: the
     // report was "2–4 scrolls until it unlocks", and small steps (a high-resolution wheel, a
     // trackpad whose events Qt does not synthesize) come in exactly this size.
