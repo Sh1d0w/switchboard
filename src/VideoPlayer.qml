@@ -9,8 +9,8 @@ import QtMultimedia
 // (switchboard-core: docs/site/reference/client-contract.md, "Video in a media event"), else
 // black. Nothing of the video itself is fetched or decoded until the user asks (the contract's
 // "Video waits for a tap": the media backend parses the file, and an agent chose its bytes); the
-// poster is a picture, decoded strictly (backend.posterUrl: a damaged one stays black). Qt Multimedia fetches outside QML's network
-// guard, so it plays a local copy (backend.fetchBlob).
+// poster is a picture, decoded strictly (backend.posterUrl: a damaged one stays black). Qt
+// Multimedia fetches outside QML's network guard, so it plays a local copy (backend.fetchBlob).
 //
 // large: the Lightbox's player, filling its place: the same controls, no Enlarge, and the
 // window's fullscreen (F) instead. It starts where the inline one was (startAt, ms; localUrl
