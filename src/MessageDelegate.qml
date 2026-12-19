@@ -1315,7 +1315,7 @@ Item {
                     id: acol
                     x: 14; y: 12
                     width: parent.width - 28
-                    spacing: 6
+                    spacing: 8
                     Row {
                         spacing: 8
                         Icon { anchors.verticalCenter: parent.verticalCenter; name: "messages-square"; size: 14; color: Ui.agent }
