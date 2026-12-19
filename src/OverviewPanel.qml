@@ -181,6 +181,12 @@ FocusScope {
                 id: tabs
                 objectName: "overviewTabs"
                 spacing: 2
+                // a narrow panel: the padding gives way, then the counts (the sections show them too)
+                readonly property real room: parent.width - 3 * spacing
+                readonly property real namesW: { let w = 0; for (const c of children) w += c.nameW || 0; return w }
+                readonly property real countsW: { let w = 0; for (const c of children) w += c.countW || 0; return w }
+                readonly property bool withCounts: room >= namesW + countsW + 4 * 6
+                readonly property real pad: Math.max(6, Math.min(16, (room - namesW - (withCounts ? countsW : 0)) / 4))
                 Repeater {
                     model: [{ key: "", text: qsTr("Overview") },
                             { key: "pulls", text: qsTr("PRs"), n: panel.pulls.length },
@@ -190,7 +196,9 @@ FocusScope {
                         required property var modelData
                         readonly property bool current: panel.openTab === modelData.key
                         objectName: "overviewTab"
-                        implicitWidth: tabRow.implicitWidth + 16
+                        readonly property real nameW: nameText.implicitWidth
+                        readonly property real countW: (modelData.n || 0) > 0 ? countText.implicitWidth + tabRow.spacing : 0
+                        implicitWidth: nameW + (tabs.withCounts ? countW : 0) + tabs.pad
                         implicitHeight: 28
                         radius: Math.max(Ui.smallRadius, 6)
                         color: current ? Ui.selection : tabHover.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
@@ -200,6 +208,7 @@ FocusScope {
                             anchors.centerIn: parent
                             spacing: 5
                             Text {
+                                id: nameText
                                 textFormat: Text.PlainText
                                 text: modelData.text
                                 color: current ? Ui.strong : Ui.muted
@@ -207,7 +216,8 @@ FocusScope {
                                 font.weight: current ? Font.DemiBold : Font.Normal
                             }
                             Text {
-                                visible: (modelData.n || 0) > 0
+                                id: countText
+                                visible: (modelData.n || 0) > 0 && tabs.withCounts
                                 textFormat: Text.PlainText
                                 text: String(modelData.n || 0)
                                 color: Ui.muted

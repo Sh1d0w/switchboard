@@ -496,6 +496,15 @@ static QHash<QString, QString> kindsOf(const QString &code, const QString &lang)
 // (a delegate's `property var` may hold its model row still wrapped as a JS value)
 static QVariant asVariant(const QVariant &v) { return v.metaType() == QMetaType::fromType<QJSValue>() ? v.value<QJSValue>().toVariant() : v; }
 
+static bool overviewTabsFit(QQuickWindow *w) {
+    auto *tabs = w->findChild<QQuickItem *>("overviewTabs");
+    if (!tabs || !tabs->isVisible()) return true;
+    qreal right = 0;
+    for (QQuickItem *t : tabs->childItems())
+        if (t->objectName() == "overviewTab") right = qMax(right, t->x() + t->width());
+    return right > 0 && right <= tabs->parentItem()->width() + 0.5;
+}
+
 static QList<QQuickItem *> itemsNamed(QQuickItem *item, const QString &name) {
     QList<QQuickItem *> out;
     if (!item)
@@ -19533,6 +19542,7 @@ private slots:
         };
         for (int width : {2300, 1440, 1100, 900})
             check(width, "Add rate limiting", "Step 2 of 3 · 1 done");
+        QTRY_VERIFY(overviewTabsFit(w)); // (the last tab never clips beside a narrow chat)
         mw.shot(w, "plan-ribbon-900");
         QTest::mouseClick(w, Qt::LeftButton, {}, ribbon->mapToScene(QPointF(ribbon->width() / 2, ribbon->height() / 2)).toPoint());
         QTRY_VERIFY(plan->property("expanded").toBool());
@@ -31270,6 +31280,8 @@ Rectangle {
         w->resize(1440, 860);
         QTRY_COMPARE(w->width(), 1440);
         QTRY_COMPARE(w->contentItem()->width(), 1440.0); // (the content follows the window a frame later)
+        QTRY_VERIFY(w->findChild<QQuickItem *>("overviewTabs")->property("withCounts").toBool()); // (room for the tabs' counts)
+        QVERIFY(overviewTabsFit(w));
         QTRY_VERIFY(shown("modelEffortText"));
         QVERIFY(shown("timersChip"));
         {
@@ -31343,6 +31355,8 @@ Rectangle {
         w->resize(900, 860);
         QTRY_COMPARE(w->width(), 900);
         QTRY_COMPARE(w->contentItem()->width(), 900.0); // (the content follows the window a frame later)
+        QTRY_VERIFY(overviewTabsFit(w)); // (the counts give way)
+        mw.shot(w, "overview-tabs-900");
         QTRY_COMPARE(pane->width(), 636.0); // (the panel's yield has settled)
         QTRY_VERIFY(shown("timersChip"));
         QCOMPARE(w->findChild<QObject *>("chatHeader")->property("level").toInt(), 0);
