@@ -1307,15 +1307,15 @@ Item {
                 id: ac
                 property bool open: msg.text.length < 400
                 width: parent.width
-                height: acol.implicitHeight + 18
-                radius: Ui.radius
+                height: acol.implicitHeight + 24
+                radius: Math.max(Ui.radius, 10)
                 color: Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.07)
                 border.color: Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.35)
                 Column {
                     id: acol
-                    x: 12; y: 9
-                    width: parent.width - 24
-                    spacing: 4
+                    x: 14; y: 12
+                    width: parent.width - 28
+                    spacing: 6
                     Row {
                         spacing: 8
                         Icon { anchors.verticalCenter: parent.verticalCenter; name: "messages-square"; size: 14; color: Ui.agent }
