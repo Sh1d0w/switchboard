@@ -2,10 +2,10 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// Project settings → Network & tools → Connected tools, in three groups: the servers on
-// everywhere (a switch each turns one off for this project), this project's own (added,
-// signed in to and removed here; no other project sees them), and the global servers that
-// are off everywhere (a switch turns one on for this project only). Each server that's on
+// Project settings → Network & tools → Connected tools, one list with each server's scope in
+// a column: on everywhere (a switch turns one off for this project), this project's own
+// (added, signed in to and removed here; no other project sees them), and off everywhere (a
+// switch turns one on for this project only). Each server that's on
 // has Choose tools (Allow, Ask or Off per tool), and the top line says what they cost its
 // agents' instructions. Switches apply at once. A server on for the project is its allowance
 // to reach it: the Network section says so (reach).
@@ -20,6 +20,8 @@ SettingsSection {
     readonly property var everywhere: servers.filter(s => !s.project_id && s.global_on)
     readonly property var own: servers.filter(s => !!s.project_id)
     readonly property var offEverywhere: servers.filter(s => !s.project_id && !s.global_on)
+    readonly property var listed: everywhere.concat(own, offEverywhere)
+    function scope(s) { return s.project_id ? qsTr("This project") : s.global_on ? qsTr("Everywhere") : qsTr("Off everywhere") }
     // what the Network section lists: "mcp.atlassian.com (Jira)"
     readonly property var reach: servers.filter(s => s.enabled).map(s => ({ host: String(s.host).split(":")[0], name: s.name }))
 
@@ -76,7 +78,7 @@ SettingsSection {
 
     title: qsTr("Connected tools")
     description: qsTr("Outside services its agents may use, with your sign-in.")
-    hint: qsTr("Servers for every project are added in Settings → Connections; servers only this project uses are added here. Choose tools sets each tool to Allow, Ask or Off for this project. Switchboard calls them itself, so the network policy above doesn't apply to them.")
+    hint: qsTr("Servers for every project are added in Settings → Connections; servers only this project uses are added here. Choose tools sets each tool to Allow, Ask or Off for this project. Switchboard calls them itself, so the network policy above doesn't apply to them. Every chat, agent and automation in this project acts with these sign-ins.")
     actions: AtOnce { visible: sec.projectId !== "" } // (switches don't wait for Save)
 
     SettingsCard { // no network: nothing to reach them with
@@ -139,34 +141,50 @@ SettingsSection {
             readonly property bool keyRefused: own && modelData.auth === "header" && modelData.status !== "connected"
             property bool replacing: false
             divider: true
+            inset: 14
             title: modelData.name
             subtitle: sec.subtitle(modelData)
             leadingWidth: 34
             leading: IconTile { icon: srow.own ? "folder-git-2" : "globe"; tint: srow.on ? Ui.accent : Ui.muted }
             badges: Chip { icon: srow.lk.icon; text: srow.lk.word; tint: srow.lk.tint }
+            metaWidth: 104
+            meta: Text {
+                objectName: "mcpScope"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 104 // (holds the column when a subtitle runs long)
+                textFormat: Text.PlainText
+                text: sec.scope(srow.modelData)
+                color: Ui.muted
+                font.pixelSize: Ui.fontSmall
+                elide: Text.ElideRight
+            }
             actionsWidth: 260
-            actions: [
-                Spinner { visible: sec.busyId === srow.modelData.id; size: 14 },
+            actions: RowLayout { // (a fixed width: a long subtitle mustn't push the scope column over)
+                Layout.fillWidth: true
+                Layout.minimumWidth: 260
+                spacing: 2
+                Item { Layout.fillWidth: true }
+                Spinner { visible: sec.busyId === srow.modelData.id; size: 14 }
                 IconButton { // (a project's own server is kept up here; global ones in Settings)
                     visible: srow.own && (srow.modelData.status === "connected" || srow.modelData.status === "error")
                     icon: "refresh-cw"
                     tip: srow.modelData.status === "error" ? qsTr("Retry") : qsTr("Read its tools again")
                     onClicked: sec.refreshTools(srow.modelData)
-                },
+                }
                 PrimaryButton {
                     visible: srow.keyRefused && !srow.replacing
                     text: qsTr("Replace key")
                     icon: "key-round"
                     implicitHeight: 28
                     onClicked: srow.replacing = true
-                },
+                }
                 PrimaryButton {
                     visible: srow.signIn
                     text: srow.modelData.status === "needs_auth" ? qsTr("Sign in again") : qsTr("Sign in")
                     icon: "log-in"
                     implicitHeight: 28
                     onClicked: connectDlg.openSignIn(srow.modelData)
-                },
+                }
                 PrimaryButton {
                     visible: srow.on && !srow.signIn && !srow.keyRefused
                     text: qsTr("Choose tools")
@@ -174,7 +192,7 @@ SettingsSection {
                     quiet: true
                     implicitHeight: 28
                     onClicked: toolsDlg.openFor(sec.projectId, srow.modelData.id)
-                },
+                }
                 ConfirmButton {
                     visible: srow.own
                     text: qsTr("Remove")
@@ -182,7 +200,7 @@ SettingsSection {
                     implicitHeight: 28
                     onConfirmed: sec.remove(srow.modelData)
                 }
-            ]
+            }
             trailingWidth: 40
             trailing: MiniSwitch {
                 checked: srow.on
@@ -211,24 +229,7 @@ SettingsSection {
         }
     }
 
-    // ---- on everywhere ----
-    SettingsCard {
-        visible: sec.projectId !== "" && sec.everywhere.length > 0
-        padding: 0
-        spacing: 0
-        opacity: sec.network === "none" ? 0.55 : 1
-        Behavior on opacity { NumberAnimation { duration: Ui.normal } }
-        SettingsListRow {
-            header: true
-            title: qsTr("Everywhere")
-            subtitle: qsTr("On for every project in Settings. Switch one off and this project's agents don't get it.")
-            leadingWidth: 34
-            leading: Item { implicitWidth: 34; implicitHeight: 16; Icon { anchors.centerIn: parent; name: "globe"; size: 15; color: Ui.muted } }
-        }
-        Repeater { model: sec.projectId !== "" ? sec.everywhere : []; delegate: serverRow }
-    }
-
-    // ---- this project's own ----
+    // ---- every server, its scope in a column ----
     SettingsCard {
         visible: sec.projectId !== ""
         padding: 0
@@ -237,50 +238,34 @@ SettingsSection {
         Behavior on opacity { NumberAnimation { duration: Ui.normal } }
         SettingsListRow {
             header: true
-            title: qsTr("This project's own")
-            subtitle: qsTr("Only this project's agents see these; they go with the project.")
+            inset: 14
+            title: qsTr("Server")
             leadingWidth: 34
-            leading: Item { implicitWidth: 34; implicitHeight: 16; Icon { anchors.centerIn: parent; name: "folder-git-2"; size: 15; color: Ui.muted } }
-            actionsWidth: sec.own.length > 0 ? 190 : 0
+            metaWidth: 104
+            meta: Text { textFormat: Text.PlainText; text: qsTr("Scope"); color: Ui.muted; font.pixelSize: Ui.fontSmall; font.weight: Font.Medium }
+            actionsWidth: 260
             actions: PrimaryButton {
-                visible: sec.own.length > 0
                 text: qsTr("Add a tool server")
                 icon: "plus"
                 quiet: true
                 implicitHeight: 28
                 onClicked: connectDlg.openNew(sec.projectId)
             }
+            trailingWidth: 40
         }
-        Repeater { model: sec.projectId !== "" ? sec.own : []; delegate: serverRow }
-        Rectangle { visible: sec.own.length === 0; Layout.fillWidth: true; implicitHeight: 1; color: Ui.line }
+        Repeater { model: sec.projectId !== "" ? sec.listed : []; delegate: serverRow }
+        Rectangle { visible: sec.listed.length === 0; Layout.fillWidth: true; implicitHeight: 1; color: Ui.line }
         EmptyState {
-            visible: sec.own.length === 0
+            visible: sec.listed.length === 0
             Layout.topMargin: 18
             Layout.bottomMargin: 18
             icon: "plug"
-            title: qsTr("No tool servers of its own")
+            title: qsTr("No connected tools yet")
             text: qsTr("Add one that only this project uses: a client's Jira, this app's Sentry.")
             actionText: qsTr("Add a tool server for this project")
             actionIcon: "plus"
             onAction: connectDlg.openNew(sec.projectId)
         }
-    }
-
-    // ---- off everywhere: on here only if this project switches one on ----
-    SettingsCard {
-        visible: sec.projectId !== "" && sec.offEverywhere.length > 0
-        padding: 0
-        spacing: 0
-        opacity: sec.network === "none" ? 0.55 : 1
-        Behavior on opacity { NumberAnimation { duration: Ui.normal } }
-        SettingsListRow {
-            header: true
-            title: qsTr("Off everywhere")
-            subtitle: qsTr("Switched off in Settings. Switch one on for this project only.")
-            leadingWidth: 34
-            leading: Item { implicitWidth: 34; implicitHeight: 16; Icon { anchors.centerIn: parent; name: "power"; size: 15; color: Ui.muted } }
-        }
-        Repeater { model: sec.projectId !== "" ? sec.offEverywhere : []; delegate: serverRow }
     }
 
     // servers for every project live in Settings
@@ -296,14 +281,6 @@ SettingsSection {
         }
         PrimaryButton { text: qsTr("Open Settings"); trailingIcon: "arrow-right"; quiet: true; flat: true; implicitHeight: 26; onClicked: sec.openSettings() }
         Item { Layout.fillWidth: true }
-    }
-    Text {
-        visible: sec.servers.some(s => s.enabled)
-        Layout.fillWidth: true
-        textFormat: Text.PlainText
-        wrapMode: Text.Wrap
-        text: qsTr("Every chat, agent and automation in this project acts with these sign-ins. Switches apply at once.")
-        color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
     }
     ErrorBanner { text: sec.err; onDismissed: sec.err = "" }
 

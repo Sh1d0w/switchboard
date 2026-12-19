@@ -86,8 +86,10 @@ Sheet {
         id: cards
         model: backend.inbox
         delegate: Rectangle {
+            id: card
             required property var modelData
             objectName: "inboxCard"
+            property bool details: false // the commit and its diff, folded under Details
             readonly property bool marked: dlg.markId !== "" && dlg.markId === modelData.id
             Layout.fillWidth: true
             implicitHeight: col.implicitHeight + 24
@@ -183,6 +185,22 @@ Sheet {
                     PrimaryButton { text: qsTr("Sign in"); icon: "log-in"; onClicked: { dlg.close(); backend.openSettings(1) } }
                     PrimaryButton { text: qsTr("Dismiss"); quiet: true; onClicked: backend.answer(modelData.id, "dismiss") }
                 }
+                readonly property bool staged: modelData.kind === "approval" && !!col.req && (col.req.action === "push_branch" || col.req.action === "open_pull_request") && !!col.req.commit
+                RowLayout {
+                    objectName: "inboxDetails"
+                    visible: col.staged
+                    spacing: 4
+                    Icon { name: card.details ? "chevron-down" : "chevron-right"; size: 13; color: Ui.muted }
+                    Text {
+                        textFormat: Text.PlainText
+                        text: qsTr("Details")
+                        color: detHover.hovered ? Ui.strong : Ui.muted
+                        font.pixelSize: Ui.fontSmall + 1
+                        font.weight: Font.Medium
+                    }
+                    HoverHandler { id: detHover; cursorShape: Qt.PointingHandCursor }
+                    TapHandler { onTapped: card.details = !card.details }
+                }
                 Text { // the exact commit, and what it changes (from the server's staged copy)
                     visible: stagedDiff.visible
                     textFormat: Text.PlainText
@@ -195,7 +213,7 @@ Sheet {
                     id: stagedDiff
                     objectName: "inboxStagedDiff"
                     Layout.fillWidth: true
-                    visible: modelData.kind === "approval" && !!col.req && (col.req.action === "push_branch" || col.req.action === "open_pull_request") && !!col.req.commit
+                    visible: col.staged && card.details
                     itemId: visible ? modelData.id : ""
                     commit: col.req && col.req.commit || ""
                 }

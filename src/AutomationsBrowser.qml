@@ -575,7 +575,7 @@ Popup {
                             required property int index
                             readonly property bool header: kind === "h"
                             width: list.width
-                            implicitHeight: header ? groupText.implicitHeight : 62
+                            implicitHeight: header ? groupText.implicitHeight : 52
                             Text {
                                 id: groupText
                                 visible: item.header

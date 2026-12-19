@@ -2,8 +2,8 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// One automation in the list: its switch, name, timetable in words, when it runs next and
-// how its last run went. Run now shows on hover. Names are the user's or an agent's words:
+// One automation in the list: its switch, name and when it runs next (right, so the list
+// answers "when"), then its timetable in words and how its last run went. Run now shows on hover. Names are the user's or an agent's words:
 // plain text throughout.
 Item {
     id: row
@@ -14,7 +14,7 @@ Item {
     signal clicked()
     signal toggled(bool on)
     signal runNow()
-    implicitHeight: 62
+    implicitHeight: 52
 
     readonly property var last: a.last || null
     readonly property bool running: (a.running_thread || "") !== ""
@@ -64,68 +64,61 @@ Item {
         ColumnLayout {
             Layout.fillWidth: true
             spacing: 2
-            Item { // the name, and a bot after it for one an agent made
-                Layout.fillWidth: true
-                implicitHeight: nameText.implicitHeight
-                Text {
-                    id: nameText
-                    width: Math.min(implicitWidth, parent.width - (bot.visible ? 18 : 0) - (askTools.visible ? 18 : 0))
-                    textFormat: Text.PlainText
-                    text: row.a.name || ""
-                    color: row.a.enabled ? Ui.strong : Ui.text
-                    font.pixelSize: Ui.fontBody
-                    font.weight: Font.DemiBold
-                    elide: Text.ElideRight
-                }
-                Icon {
-                    id: bot
-                    x: nameText.width + 5
-                    anchors.verticalCenter: nameText.verticalCenter
-                    visible: row.agentMade
-                    name: "bot"
-                    size: 13
-                    color: Ui.agent
-                    HoverHandler { id: botHover }
-                    ToolTip {
-                        id: botTip
-                        visible: botHover.hovered
-                        delay: 300
-                        text: row.a.approved_at ? qsTr("Created by the coordinator, approved by you on %1").arg(new Date(row.a.approved_at).toLocaleDateString(Qt.locale(), Locale.ShortFormat))
-                                                : qsTr("Created by the coordinator, approved by you")
-                        contentItem: Text { text: botTip.text; textFormat: Text.PlainText; font: botTip.font; color: Ui.strong }
-                    }
-                }
-                Icon { // its runs may use connected tools set to Ask without asking
-                    id: askTools
-                    x: nameText.width + 5 + (bot.visible ? 18 : 0)
-                    anchors.verticalCenter: nameText.verticalCenter
-                    visible: !!row.a.allow_mcp_ask
-                    name: "plug"
-                    size: 13
-                    color: Ui.warn
-                    HoverHandler { id: askHover }
-                    ToolTip {
-                        id: askTip
-                        visible: askHover.hovered
-                        delay: 300
-                        text: qsTr("May use 'Ask' tools without asking while it runs")
-                        contentItem: Text { text: askTip.text; textFormat: Text.PlainText; font: askTip.font; color: Ui.strong }
-                    }
-                }
-            }
-            Text {
-                Layout.fillWidth: true
-                textFormat: Text.PlainText
-                text: row.a.once_at > 0 || row.a.cron ? schedule.describe(row.a.cron || "", row.a.once_at || 0, row.a.tz || backend.serverTz) : (row.a.describe || "")
-                color: Ui.muted
-                font.pixelSize: Ui.fontSmall
-                elide: Text.ElideRight
-            }
             RowLayout {
                 Layout.fillWidth: true
-                spacing: 6
+                spacing: 8
+                Item { // the name, and a bot after it for one an agent made
+                    Layout.fillWidth: true
+                    implicitHeight: nameText.implicitHeight
+                    Text {
+                        id: nameText
+                        width: Math.min(implicitWidth, parent.width - (bot.visible ? 18 : 0) - (askTools.visible ? 18 : 0))
+                        textFormat: Text.PlainText
+                        text: row.a.name || ""
+                        color: row.a.enabled ? Ui.strong : Ui.text
+                        font.pixelSize: Ui.fontBody
+                        font.weight: Font.DemiBold
+                        elide: Text.ElideRight
+                    }
+                    Icon {
+                        id: bot
+                        x: nameText.width + 5
+                        anchors.verticalCenter: nameText.verticalCenter
+                        visible: row.agentMade
+                        name: "bot"
+                        size: 13
+                        color: Ui.agent
+                        HoverHandler { id: botHover }
+                        ToolTip {
+                            id: botTip
+                            visible: botHover.hovered
+                            delay: 300
+                            text: row.a.approved_at ? qsTr("Created by the coordinator, approved by you on %1").arg(new Date(row.a.approved_at).toLocaleDateString(Qt.locale(), Locale.ShortFormat))
+                                                    : qsTr("Created by the coordinator, approved by you")
+                            contentItem: Text { text: botTip.text; textFormat: Text.PlainText; font: botTip.font; color: Ui.strong }
+                        }
+                    }
+                    Icon { // its runs may use connected tools set to Ask without asking
+                        id: askTools
+                        x: nameText.width + 5 + (bot.visible ? 18 : 0)
+                        anchors.verticalCenter: nameText.verticalCenter
+                        visible: !!row.a.allow_mcp_ask
+                        name: "plug"
+                        size: 13
+                        color: Ui.warn
+                        HoverHandler { id: askHover }
+                        ToolTip {
+                            id: askTip
+                            visible: askHover.hovered
+                            delay: 300
+                            text: qsTr("May use 'Ask' tools without asking while it runs")
+                            contentItem: Text { text: askTip.text; textFormat: Text.PlainText; font: askTip.font; color: Ui.strong }
+                        }
+                    }
+                }
                 StatusLamp { visible: row.running; status: "running"; Layout.preferredWidth: 10 }
                 Text {
+                    objectName: "automationNext"
                     textFormat: Text.PlainText
                     text: row.running ? qsTr("Running now")
                         : !row.a.enabled ? qsTr("Paused")
@@ -135,7 +128,18 @@ Item {
                     font.pixelSize: Ui.fontSmall
                     font.weight: row.running ? Font.DemiBold : Font.Normal
                 }
-                Item { Layout.fillWidth: true }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 6
+                Text {
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    text: row.a.once_at > 0 || row.a.cron ? schedule.describe(row.a.cron || "", row.a.once_at || 0, row.a.tz || backend.serverTz) : (row.a.describe || "")
+                    color: Ui.muted
+                    font.pixelSize: Ui.fontSmall
+                    elide: Text.ElideRight
+                }
                 StatusLamp { visible: !!row.lastLook && !row.running; status: row.lastLook ? row.lastLook.lamp : "idle"; scale: 0.8 }
                 Text {
                     visible: !!row.lastLook && !row.running

@@ -11,6 +11,7 @@ Popup {
     property string title: ""
     property string icon: ""
     property string subtitle: ""
+    property string help: "" // the longer story, behind a help icon beside the title
     property bool holdOpen: false
     property real maxWidth: 1100
     default property alias content: body.data
@@ -47,6 +48,7 @@ Popup {
                 font.pixelSize: Ui.fontBody + 1
                 font.weight: Font.DemiBold
             }
+            InfoTip { objectName: "dockDialogHelp"; visible: dd.help !== ""; text: dd.help }
             Text {
                 Layout.fillWidth: true
                 textFormat: Text.PlainText

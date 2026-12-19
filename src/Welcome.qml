@@ -18,6 +18,7 @@ Rectangle {
     // how other devices reach the server it sets up: tailscale | headscale | mesh | local (an
     // SSH tunnel). Whoever reaches it controls it, so only meshes: never the LAN or internet.
     property string network: "tailscale"
+    property bool otherNetwork: false // the other networks' tabs, behind "Other network"
     property string warn: ""   // plain http to a name: shown once, Connect again goes on
     property string warned: "" // the address it was shown for
     property string tunnel: "" // set up for an SSH tunnel: the command to run here
@@ -170,15 +171,30 @@ Rectangle {
                             Layout.fillWidth: true
                             Layout.leftMargin: 28
                             spacing: 8
-                            Text {
-                                textFormat: Text.PlainText
-                                Layout.fillWidth: true
-                                text: qsTr("Switchboard sets it up for you over SSH, with your keys: it installs what's missing, starts it, makes it reachable on your network and connects this app.")
-                                color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+                            RowLayout {
+                                Layout.topMargin: 4
+                                spacing: 6
+                                FieldLabel { text: qsTr("Network") }
+                                InfoTip { text: qsTr("Switchboard sets it up for you over SSH, with your keys: it installs what's missing, starts it, makes it reachable on your network and connects this app.") }
                             }
-                            FieldLabel { text: qsTr("Network"); Layout.topMargin: 4 }
+                            RowLayout { // Tailscale unless the user asks for another
+                                objectName: "welcomeTailscale"
+                                visible: !netPick.visible
+                                spacing: 10
+                                Chip { icon: "shield-check"; text: qsTr("Tailscale"); tint: Ui.accent }
+                                Text {
+                                    objectName: "welcomeOtherNetwork"
+                                    textFormat: Text.PlainText
+                                    text: qsTr("Other network")
+                                    color: onHover.hovered ? Ui.strong : Ui.link
+                                    font.pixelSize: Ui.fontSmall + 1
+                                    HoverHandler { id: onHover; cursorShape: Qt.PointingHandCursor }
+                                    TapHandler { onTapped: welcome.otherNetwork = true }
+                                }
+                            }
                             Segmented {
                                 id: netPick
+                                visible: welcome.otherNetwork || welcome.network !== "tailscale"
                                 Layout.fillWidth: true
                                 options: [{ key: "tailscale", label: qsTr("Tailscale") }, { key: "headscale", label: qsTr("Headscale") },
                                           { key: "mesh", label: qsTr("Other mesh") }, { key: "local", label: qsTr("SSH tunnel") }]

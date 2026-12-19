@@ -554,7 +554,10 @@ ColumnLayout {
                                     Layout.fillWidth: true
                                     horizontalAlignment: Text.AlignRight
                                     textFormat: Text.PlainText
-                                    wrapMode: Text.Wrap
+                                    elide: Text.ElideRight
+                                    ToolTip.visible: truncated && browTip.hovered
+                                    ToolTip.text: text
+                                    HoverHandler { id: browTip }
                                     text: pane.browserStateLine(brow.l)
                                     color: brow.l.state === "cant" || brow.l.state === "failed" ? Ui.bad : brow.l.state === "ready" ? Ui.text : Ui.muted
                                     font.pixelSize: Ui.fontSmall + 1
@@ -576,6 +579,7 @@ ColumnLayout {
                                 font.pixelSize: Ui.fontSmall + 1
                             }
                             FixHelp { // the how-to's "What a machine needs" (an administrator's commands, then Check again)
+                                folded: true
                                 visible: brow.l.state === "cant" && brow.l.cap.fix !== "apparmor" && (command !== "" || docs !== "")
                                 Layout.fillWidth: true
                                 cap: ({ tier: "none", command: brow.l.cap.command || "", docs: brow.l.cap.docs || Res.browserDocs })
@@ -902,13 +906,17 @@ ColumnLayout {
                                     Layout.fillWidth: true
                                     horizontalAlignment: Text.AlignRight
                                     textFormat: Text.PlainText
-                                    wrapMode: Text.Wrap
+                                    elide: Text.ElideRight
+                                    ToolTip.visible: truncated && arowTip.hovered
+                                    ToolTip.text: text
+                                    HoverHandler { id: arowTip }
                                     text: pane.androidStateLine(arow.l)
                                     color: arow.l.state === "cant" || arow.l.state === "failed" ? Ui.bad : arow.l.state === "ready" ? Ui.text : Ui.muted
                                     font.pixelSize: Ui.fontSmall + 1
                                 }
                             }
                             FixHelp { // the host packages it lacks, to install there, then Check again
+                                folded: true
                                 visible: arow.l.state === "cant" && (command !== "" || docs !== "")
                                 Layout.fillWidth: true
                                 cap: ({ tier: arow.l.cap.tier, command: arow.l.cap.command || Res.androidPackagesCommand(arow.l.cap), docs: arow.l.cap.docs || Res.androidDocs })
@@ -1118,6 +1126,9 @@ ColumnLayout {
                                 }
                                 Text {
                                     objectName: "setupState"
+                                    ToolTip.visible: truncated && mrowTip.hovered
+                                    ToolTip.text: text
+                                    HoverHandler { id: mrowTip }
                                     Layout.fillWidth: true
                                     horizontalAlignment: Text.AlignRight
                                     textFormat: Text.PlainText
@@ -1134,6 +1145,7 @@ ColumnLayout {
                                 share: { const it = mrow.l.items.find(x => x.kind === "docker-image") || {}; const p = it.progress || {}; return Number(p.total || 0) > 0 ? Number(p.done || 0) / Number(p.total) : -1 }
                             }
                             FixHelp { // what the user can do about it
+                                folded: true
                                 visible: mrow.l.state === "cant" && (command !== "" || docs !== "")
                                 Layout.fillWidth: true
                                 cap: mrow.cap
