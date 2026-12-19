@@ -14440,7 +14440,7 @@ private slots:
 
     // A project's advisor survives the server's default arriving (which changes the list of
     // choices): opened as "off" or a model, it is saved as it was unless the user picks another.
-    // A Claude subscription's model, which can't be an advisor, isn't offered, and the choices
+    // A Claude subscription's model is offered too (it advises as an agent), and the choices
     // after it still map to their own models.
     void projectAdvisorChoiceSurvives() {
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
@@ -14465,10 +14465,10 @@ private slots:
             QMetaObject::invokeMethod(pd, "body", Q_RETURN_ARG(QVariant, body));
             QCOMPARE(body.toMap().value("advisor").toString(), choice);
             QObject *sel = h.find("advisorSelect");
-            QCOMPARE(sel->property("currentIndex").toInt(), choice == "off" ? 1 : choice == "pv/b" ? 3 : 0);
-            QCOMPARE(sel->property("model").toStringList().size(), 4); // (default, off, a, b: not the subscription's)
-            QVERIFY(!sel->property("model").toStringList().join(" ").contains("sub"));
-            QMetaObject::invokeMethod(sel, "activated", Q_ARG(int, 3)); // b, picked
+            QCOMPARE(sel->property("currentIndex").toInt(), choice == "off" ? 1 : choice == "pv/b" ? 4 : 0);
+            QCOMPARE(sel->property("model").toStringList().size(), 5); // (default, off, a, the subscription's, b)
+            QVERIFY(sel->property("model").toStringList().join(" ").contains("sub"));
+            QMetaObject::invokeMethod(sel, "activated", Q_ARG(int, 4)); // b, picked
             QCOMPARE(pd->property("advisorChoice").toString(), QString("pv/b"));
             QMetaObject::invokeMethod(pd, "close");
         }
@@ -31921,8 +31921,8 @@ Rectangle {
     // the token's end (a warning in its last 30 days, an error once past) and replaces it in
     // place, through the server's confirmation as every provider change (the token in the held
     // body only, sent again unchanged, never in what the confirmation shows); a pasted key of
-    // the wrong form is said before anything goes out; its models are neither tested nor
-    // offered as the advisor or for memory search; a server without the kind says to update.
+    // the wrong form is said before anything goes out; its models aren't tested nor
+    // offered for memory search, but are as the advisor (it advises as an agent); a server without the kind says to update.
     void claudeSubscriptionProvider() {
         MockGitHost host;
         const qint64 now = QDateTime::currentMSecsSinceEpoch(), day = 86400000;
@@ -32001,14 +32001,15 @@ Rectangle {
         QVERIFY(h.texts().contains("no token"));                                    // (one saved without a token)
         QVERIFY(h.texts().split("\n").contains("Claude subscription · No models")); // (no end known: no date)
         QVERIFY(!h.texts().contains("token set"));
-        // its models: no advisor (the server's list has the API's model only)
-        QCOMPARE(h.backend.advisorModels().size(), 1);
-        QCOMPARE(h.backend.advisorModels()[0].toMap().value("id").toString(), QString("pv_a/claude-opus-5-5"));
+        // its models can advise (as an agent): the advisor's list has every model
+        QCOMPARE(h.backend.advisorModels().size(), models.size());
         QObject *adv = h.find("advisorDefault");
         QVERIFY(adv);
-        QCOMPARE(adv->property("model").toStringList().size(), 2); // None + the API's model
-        QVERIFY(!adv->property("model").toStringList().join(" ").contains("claude-sonnet-5-5"));
-        // nor for memory search (Keywords only + the API's model)
+        QCOMPARE(adv->property("model").toStringList().size(), models.size() + 1); // None + every model
+        QVERIFY(adv->property("model").toStringList().join(" ").contains("claude-sonnet-5-5"));
+        // but not memory search's (Keywords only + the API's model)
+        QCOMPARE(h.backend.ownCallModels().size(), 1);
+        QCOMPARE(h.backend.ownCallModels()[0].toMap().value("id").toString(), QString("pv_a/claude-opus-5-5"));
         QObject *emb = h.find("embeddingModel");
         QVERIFY(emb);
         QCOMPARE(emb->property("model").toStringList().size(), 2);

@@ -824,9 +824,9 @@ ColumnLayout {
                     id: embModel
                     objectName: "embeddingModel"
                     Layout.preferredWidth: 220
-                    // (not a subscription's models: they answer agents only, as for the advisor)
-                    readonly property var ids: [""].concat(backend.advisorModels.map(m => m.id))
-                    model: [qsTr("Keywords only")].concat(backend.advisorModels.map(m => backend.modelLabel(m.id)))
+                    // (not a subscription's models: they answer agents only)
+                    readonly property var ids: [""].concat(backend.ownCallModels.map(m => m.id))
+                    model: [qsTr("Keywords only")].concat(backend.ownCallModels.map(m => backend.modelLabel(m.id)))
                     // (as the advisor's: kept in step with what's saved, not reset by a new list)
                     function sync() { currentIndex = Math.max(0, ids.indexOf(pane.memSearch.embedding_model || "")) }
                     Component.onCompleted: sync()
