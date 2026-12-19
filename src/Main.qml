@@ -407,6 +407,9 @@ ApplicationWindow {
                 onOpenInboxAt: (id) => inbox.openAt(id)
                 onOpenPulls: win.inspect("pulls")
                 onOpenArtifacts: win.inspect("artifacts")
+                onOpenMemory: win.inspect("memory")
+                onCloseView: win.inspect(win.openView)
+                openTab: win.openView
                 onOpenResources: (id) => { backend.selectThread(id); chat.openResources() }
                 onLeave: chat.composer.forceActiveFocus()
             }

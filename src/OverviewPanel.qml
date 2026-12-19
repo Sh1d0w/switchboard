@@ -25,6 +25,9 @@ FocusScope {
     signal openInboxAt(string id)
     signal openPulls()
     signal openArtifacts()
+    signal openMemory()
+    signal closeView() // the Overview tab: back from the view that shows
+    property string openTab: "" // the chat's view showing over the window ("" none: Overview's tab is the current one)
     signal leave() // Esc: the focus goes back to the composer
 
     readonly property string root: backend.threadId
@@ -163,26 +166,84 @@ FocusScope {
     // the rule on the chat's side (mirrored: the right)
     Rectangle { anchors.left: parent.left; anchors.top: parent.top; anchors.bottom: parent.bottom; width: 1; color: Ui.line }
 
-    // ---- header: the title and the counts ----
+    // ---- header: the views as tabs (the header's row has their icons), and the counts ----
     Item {
         id: head
         anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
         anchors.leftMargin: 1
-        height: 60
+        height: 72
         Column {
             anchors.left: parent.left; anchors.right: parent.right
-            anchors.leftMargin: 16; anchors.rightMargin: 16
+            anchors.leftMargin: 12; anchors.rightMargin: 12
             anchors.verticalCenter: parent.verticalCenter
-            spacing: 3
-            Text {
-                textFormat: Text.PlainText
-                text: qsTr("Overview")
-                color: Ui.strong
-                font.pixelSize: Ui.fontLarge; font.weight: Font.DemiBold
+            spacing: 6
+            Row {
+                id: tabs
+                objectName: "overviewTabs"
+                spacing: 2
+                // a narrow panel: the padding gives way, then the counts (the sections show them too)
+                readonly property real room: parent.width - 3 * spacing
+                readonly property real namesW: { let w = 0; for (const c of children) w += c.nameW || 0; return w }
+                readonly property real countsW: { let w = 0; for (const c of children) w += c.countW || 0; return w }
+                readonly property bool withCounts: room >= namesW + countsW + 4 * 6
+                readonly property real pad: Math.max(6, Math.min(16, (room - namesW - (withCounts ? countsW : 0)) / 4))
+                Repeater {
+                    model: [{ key: "", text: qsTr("Overview") },
+                            { key: "pulls", text: qsTr("PRs"), n: panel.pulls.length },
+                            { key: "artifacts", text: qsTr("Artifacts"), n: backend.artifactsTotal },
+                            { key: "memory", text: qsTr("Memory") }]
+                    delegate: Rectangle {
+                        required property var modelData
+                        readonly property bool current: panel.openTab === modelData.key
+                        objectName: "overviewTab"
+                        readonly property real nameW: nameText.implicitWidth
+                        readonly property real countW: (modelData.n || 0) > 0 ? countText.implicitWidth + tabRow.spacing : 0
+                        implicitWidth: nameW + (tabs.withCounts ? countW : 0) + tabs.pad
+                        implicitHeight: 28
+                        radius: Math.max(Ui.smallRadius, 6)
+                        color: current ? Ui.selection : tabHover.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
+                        Behavior on color { ColorAnimation { duration: Ui.fast } }
+                        Row {
+                            id: tabRow
+                            anchors.centerIn: parent
+                            spacing: 5
+                            Text {
+                                id: nameText
+                                textFormat: Text.PlainText
+                                text: modelData.text
+                                color: current ? Ui.strong : Ui.muted
+                                font.pixelSize: Ui.fontSmall + 1
+                                font.weight: current ? Font.DemiBold : Font.Normal
+                            }
+                            Text {
+                                id: countText
+                                visible: (modelData.n || 0) > 0 && tabs.withCounts
+                                textFormat: Text.PlainText
+                                text: String(modelData.n || 0)
+                                color: Ui.muted
+                                font.pixelSize: Ui.fontSmall
+                                font.features: { "tnum": 1 }
+                            }
+                        }
+                        HoverHandler { id: tabHover; cursorShape: current ? Qt.ArrowCursor : Qt.PointingHandCursor }
+                        TapHandler {
+                            onTapped: {
+                                const k = modelData.key
+                                if (k === "") { if (panel.openTab !== "") panel.closeView() }
+                                else if (k === "pulls") panel.openPulls()
+                                else if (k === "artifacts") panel.openArtifacts()
+                                else if (k === "memory") panel.openMemory()
+                            }
+                        }
+                        Accessible.role: Accessible.PageTab
+                        Accessible.name: modelData.text + ((modelData.n || 0) > 0 ? ", " + modelData.n : "")
+                    }
+                }
             }
             Row {
                 id: counts
                 objectName: "overviewCounts"
+                leftPadding: 8
                 spacing: 12
                 readonly property int needN: panel.needs.length
                 Row {

@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 
-// One of the chat dock's pills (ChatDock.qml): a side-panel tab with its live state on it.
+// One of the chat's view pills (ChatDock.qml, in the header): a view with its live state on it.
 // What it shows is a list of parts, in order:
 //   { icon: "git-compare" }                       an icon, 14 px, in the chip's ink
 //   { icon: "circle-x", size: 13, tint: Ui.bad }  a status glyph, in its own tint
@@ -18,6 +18,7 @@ Rectangle {
     property bool active: false // its tab is showing
     property bool dim: false    // nothing there (still clickable)
     property string tip: ""
+    property bool flat: false   // no fill or border at rest (in the header's row)
     property bool animate: true // (colours; off while a chat is switched)
     signal clicked()
     readonly property bool hovered: hover.hovered
@@ -59,10 +60,10 @@ Rectangle {
     NumberAnimation { id: grow; target: chip; property: "width"; duration: Ui.normal; easing.type: Easing.OutCubic }
 
     radius: Math.min(13, Math.max(Ui.radius, Ui.smallRadius, 4))
-    color: active ? Ui.accentSoft : hovered ? Ui.selection : dim ? "transparent" : Ui.surface
+    color: active ? Ui.accentSoft : hovered ? Ui.selection : dim || flat ? "transparent" : Ui.surface
     Behavior on color { enabled: chip.animate; ColorAnimation { duration: Ui.fast } }
     // the border; flash() takes it to the accent and back once (new numbers, the panel closed)
-    property color edge: active ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.55) : Ui.line
+    property color edge: active ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.55) : flat ? "transparent" : Ui.line
     Behavior on edge { enabled: chip.animate; ColorAnimation { duration: Ui.fast } }
     property real lit: 0
     border.width: 1

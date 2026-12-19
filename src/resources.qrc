@@ -36,6 +36,7 @@
         <file>Changes.qml</file>
         <file>ChatDock.qml</file>
         <file>DockChip.qml</file>
+        <file>ModelChip.qml</file>
         <file>ReviewBar.qml</file>
         <file>ReviewCard.qml</file>
         <file>ReviewComposer.qml</file>

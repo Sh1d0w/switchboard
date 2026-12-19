@@ -256,7 +256,6 @@ Item {
             extras: false // (no project's files, skills, @models or #artifacts)
             working: page.running
             canSendNow: false // (a message sent while it works waits for its turn to end)
-            modelKey: false
             inputName: "operatorInput"
             scopeIcon: backend.operatorScope === "" ? "server" : "folder-git-2"
             scopeText: page.scopeLabel
