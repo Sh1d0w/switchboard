@@ -14,7 +14,7 @@ Row {
             color: pd.color
             opacity: 0.35
             SequentialAnimation on opacity {
-                running: pd.running
+                running: pd.running && pd.visible
                 loops: Animation.Infinite
                 PauseAnimation { duration: index * 160 }
                 NumberAnimation { to: 1; duration: 320; easing.type: Easing.OutQuad }
@@ -22,7 +22,7 @@ Row {
                 PauseAnimation { duration: (2 - index) * 160 }
             }
             SequentialAnimation on y {
-                running: pd.running
+                running: pd.running && pd.visible
                 loops: Animation.Infinite
                 PauseAnimation { duration: index * 160 }
                 NumberAnimation { to: -3; duration: 320; easing.type: Easing.OutQuad }

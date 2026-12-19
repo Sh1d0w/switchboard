@@ -320,11 +320,12 @@ Item {
                         opacity: row.active ? 1 : 0
                         Behavior on opacity { NumberAnimation { duration: Ui.fast } }
                         Rectangle {
+                            id: breathe
                             anchors.centerIn: parent
                             width: 6; height: 6; radius: 3
                             color: Ui.accent
                             SequentialAnimation on scale {
-                                running: row.active && panel.expanded
+                                running: row.active && panel.expanded && breathe.visible
                                 loops: Animation.Infinite
                                 NumberAnimation { from: 0.7; to: 1.25; duration: 700; easing.type: Easing.InOutSine }
                                 NumberAnimation { from: 1.25; to: 0.7; duration: 700; easing.type: Easing.InOutSine }

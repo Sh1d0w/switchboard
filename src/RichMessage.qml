@@ -175,6 +175,7 @@ Item {
 
     property Item last: null
     Rectangle {
+        id: streamCaret
         // the caret sits after the last character of the last segment, not at the widest line
         readonly property rect end: root.last ? Qt.rect(root.last.x + root.last.caret.x, root.last.y + root.last.caret.y,
                                                          root.last.caret.width, root.last.caret.height) : Qt.rect(0, 0, 0, 15)
@@ -184,7 +185,7 @@ Item {
         x: Math.min(end.x + 3, root.width - 8)
         y: end.y + Math.max(0, end.height - 15)
         SequentialAnimation on opacity {
-            running: root.streaming; loops: Animation.Infinite
+            running: root.streaming && streamCaret.visible; loops: Animation.Infinite
             NumberAnimation { to: 0.15; duration: 480 }
             NumberAnimation { to: 1; duration: 480 }
         }

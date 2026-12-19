@@ -4639,19 +4639,29 @@ private slots:
         h.view.rootContext()->setContextProperty("clipboard", &clipboard);
         QVERIFY2(h.load("import QtQuick\nItem { anchors.fill: parent\n"
                         "  SetupProgress { anchors.fill: parent; title: \"Add a machine\"; target: \"box\" }\n"
-                        "  Item { objectName: \"spinnerHost\"; visible: false; Spinner {} } }"),
+                        "  AgentState { wordOnly: true; agentState: \"needs\" }\n"
+                        "  Item { visible: false; PulseDots {} AgentState { agentState: \"needs\" } }\n"
+                        "  Item { objectName: \"spinnerHost\"; visible: false; Spinner {} }\n"
+                        "  Item { objectName: \"needsHost\"; visible: false; AgentState { agentState: \"needs\" } } }"),
                  qPrintable(h.warnings.join('\n')));
-        auto running = [&h] {
+        std::function<int(QQuickItem *)> runningIn = [&runningIn](QQuickItem *item) {
             int n = 0;
-            for (QObject *o : h.view.rootObject()->findChildren<QObject *>())
+            for (QObject *o : item->children())
                 if (o->inherits("QQuickAbstractAnimation") && o->property("running").toBool())
                     ++n;
+            for (QQuickItem *child : item->childItems())
+                n += runningIn(child);
             return n;
         };
+        auto running = [&] { return runningIn(h.view.rootObject()); };
         QCOMPARE(running(), 0);
         h.find("spinnerHost")->setProperty("visible", true);
         QTRY_COMPARE(running(), 1);
         h.find("spinnerHost")->setProperty("visible", false);
+        QTRY_COMPARE(running(), 0);
+        h.find("needsHost")->setProperty("visible", true);
+        QTRY_COMPARE(running(), 1);
+        h.find("needsHost")->setProperty("visible", false);
         QTRY_COMPARE(running(), 0);
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join('\n')));
     }
