@@ -17,6 +17,16 @@ Item {
     property int searchGen: 0
     property bool searched: false // a result for the current text has arrived
 
+    // one line on what a file is, from where it sits
+    function summary(p) {
+        if (p === "RULES.md") return qsTr("The user's rules, in every agent's instructions")
+        if (p === "MEMORY.md") return qsTr("Facts: how to build and test, gotchas, decisions")
+        const m = /^work\/(\d{4})-(\d{2})\.md$/.exec(p)
+        if (m) return qsTr("Work log, %1").arg(new Date(+m[1], +m[2] - 1, 1).toLocaleDateString(Qt.locale(), "MMMM yyyy"))
+        if (p.startsWith("notes/")) return qsTr("Detail behind a line in MEMORY.md")
+        if (p.startsWith("archive/")) return qsTr("Retired facts")
+        return ""
+    }
     function fileUrl(p) { return "/projects/" + backend.projectId + "/memory/" + p.split("/").map(encodeURIComponent).join("/") }
     function load() {
         if (!backend.projectId) return
@@ -110,21 +120,12 @@ Item {
                     color: Ui.muted; font.pixelSize: Ui.fontBody
                 }
             }
-            Text {
-                textFormat: Text.PlainText
-                visible: msearch.text.trim() === ""
-                Layout.fillWidth: true
-                Layout.margins: 14
-                text: qsTr("Every agent follows RULES.md. Facts, notes and past work come up when a message is about them. Ask an agent to “remember …” or edit here.")
-                color: Ui.muted
-                font.pixelSize: Ui.fontSmall + 1
-                wrapMode: Text.Wrap
-            }
             MemoryTidyCard { // merges duplicates, drops stale facts (now, weekly or monthly)
                 id: tidyCard
                 visible: msearch.text.trim() === ""
                 Layout.fillWidth: true
                 Layout.leftMargin: 12
+                Layout.topMargin: 10
                 Layout.rightMargin: 12
                 Layout.bottomMargin: 6
             }
@@ -138,15 +139,25 @@ Item {
                 delegate: Rectangle {
                     required property string modelData
                     width: list.width
-                    height: 34
+                    height: 40
                     color: h.hovered ? Ui.selection : "transparent"
                     Behavior on color { ColorAnimation { duration: Ui.fast } }
-                    Row {
+                    RowLayout {
                         x: 14
+                        width: parent.width - 28
                         anchors.verticalCenter: parent.verticalCenter
-                        spacing: 8
-                        Icon { anchors.verticalCenter: parent.verticalCenter; name: Ui.memoryIcon(modelData); size: 14; color: modelData === "RULES.md" ? Ui.accent : Ui.muted }
-                        Text { textFormat: Text.PlainText; anchors.verticalCenter: parent.verticalCenter; text: modelData; color: Ui.text; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono }
+                        spacing: 10
+                        Icon { name: Ui.memoryIcon(modelData); size: 15; color: modelData === "RULES.md" ? Ui.accent : Ui.muted }
+                        Text { textFormat: Text.PlainText; text: modelData; color: Ui.strong; font.pixelSize: Ui.fontBody }
+                        Text {
+                            objectName: "memoryFileSummary"
+                            Layout.fillWidth: true
+                            textFormat: Text.PlainText
+                            text: mv.summary(modelData)
+                            color: Ui.muted
+                            font.pixelSize: Ui.fontSmall + 1
+                            elide: Text.ElideRight
+                        }
                     }
                     HoverHandler { id: h; cursorShape: Qt.PointingHandCursor }
                     TapHandler { onTapped: mv.openFile(modelData) }

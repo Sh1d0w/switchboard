@@ -3,8 +3,8 @@ import Switchboard
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// The Dashboard: one overview across projects — who is working, what needs you, tasks in
-// flight, machines, automations, pull requests and today's numbers. Opened from the sidebar
+// The Dashboard: one overview across projects — what needs you, what's moving (chats at work,
+// plans under way, failed automations), machines, pull requests and today's numbers. Opened from the sidebar
 // entry or Ctrl+Shift+H; it stands in place of the chat, and selecting any chat leaves it.
 // Every number here comes from what the server already answers (threads, inbox, automations,
 // machines, /usage, per-project pulls); the todo steps fan out GET /threads/{id} per active
@@ -15,7 +15,7 @@ Rectangle {
     color: Ui.bg
     focus: true
     signal openInbox()
-    // A row or "open chat": Main closes the page and selects the chat (selectThread alone
+    // A row: Main closes the page and selects the chat (selectThread alone
     // does nothing for the chat already selected, so the page would stay over it).
     signal openChat(string threadId)
     signal openAutomations()
@@ -37,14 +37,16 @@ Rectangle {
     readonly property var autos: backend.automations.filter(a => scope === "" || a.project_id === scope)
     readonly property real dayStart: new Date(page.now).setHours(0, 0, 0, 0)
 
-    // ---- the second row: the feed beside On it now ----
+    // ---- the second row: the feed beside Moving now ----
     // Both cards have this one height and scroll inside themselves: their content never
     // stretches the row, so nothing below them moves. Side by side while the page has room
     // for the pair beside the 400 px column (page.width 1200: each card 354+); narrower,
     // they stack, each keeping the height.
     readonly property int rowH: 440
     readonly property bool feedWide: page.width >= 1200
-    readonly property int pairH: page.feedWide ? page.rowH : page.rowH * 3 + 24
+    // (an older server has no feed: its card goes, and a line at the foot says so)
+    readonly property int midCards: backend.feedSupported ? 3 : 2
+    readonly property int pairH: page.feedWide ? page.rowH : page.rowH * midCards + 12 * (midCards - 1)
     property bool feedUnreadOnly: false
 
     readonly property var feedItems: backend.feed.filter(i => scope === "" || i.project_id === scope)
@@ -145,15 +147,17 @@ Rectangle {
         return qsTr("Due %1 · %2").arg(day).arg(at)
     }
     function fmtBytes(bytes) { return Ui.fileSize(bytes) }
+    function lastMessage(ms) {
+        return page.now - ms < 60000 ? qsTr("last message just now") // (ago() says "just now" itself)
+                                     : qsTr("last message %1 ago").arg(schedule.ago(ms, page.now))
+    }
     readonly property var workingChats: chats.filter(t => stateOf(t) === "working")
     readonly property var needsChats: chats.filter(t => stateOf(t) === "needs")
     readonly property var queuedChats: chats.filter(t => stateOf(t) === "queued")
-    readonly property var idleChats: chats.filter(t => stateOf(t) === "idle")
     readonly property int doneToday: finishedToday.length
     // (the board above is per scope; the Today card below is server-wide like its tokens,
     //  cost and machines neighbours — one convention per widget, not per number)
     readonly property int doneTodayAll: everyChat.filter(t => t.status === "done" && (t.updated || 0) >= page.dayStart).length
-    readonly property var activeChats: workingChats.concat(needsChats).concat(queuedChats)
     readonly property var finishedToday: everyScoped.filter(t => t.status === "done" && (t.updated || 0) >= page.dayStart)
                                               .sort((a, b) => (b.updated || 0) - (a.updated || 0))
     // (re-read per helperRev: a todo_update or a finished step repaints the rows)
@@ -161,12 +165,43 @@ Rectangle {
         const rev = backend.helperRev
         return chats.filter(t => { const h = backend.helper(t.id); return h.total > 0 && h.done < h.total })
     }
+    // Moving now: chats at work or queued, any other chat with a plan under way, then the
+    // automations whose last run failed (still marked failed: the row is the only place for it)
+    readonly property var failedAutos: autos.filter(a => a.failing && (a.running_thread || "") === "")
+    readonly property var movingChats: {
+        const order = { working: 0, queued: 1 }
+        const flying = inFlight
+        const rank = {}
+        chats.forEach(t => { const r = order[stateOf(t)] ?? (flying.indexOf(t) >= 0 ? 2 : -1); if (r >= 0) rank[t.id] = r })
+        return chats.filter(t => t.id in rank)
+                    .sort((a, b) => rank[a.id] - rank[b.id] || (b.updated || 0) - (a.updated || 0))
+    }
+    readonly property var movingRows: movingChats.map(t => ({ id: t.id, auto: null, t: t }))
+        .concat(failedAutos.map(a => ({ id: "auto/" + a.id, auto: a, t: null })))
+    // what finished today fills the list with, up to 8 rows (a done chat with steps left is moving already)
+    readonly property var finishedFill: movingRows.length < 8
+        ? finishedToday.filter(t => movingChats.indexOf(t) < 0).slice(0, 8 - movingRows.length) : []
+    readonly property var laterApprovals: backend.approvalRequests.filter(c => c.later)
+    readonly property int needCount: inbox.length + laterApprovals.length
+    // what the Need you tile counts, by kind: "1 approval, 1 question"
+    readonly property string needReason: {
+        let ap = laterApprovals.length, q = 0, si = 0, no = 0
+        inbox.forEach(i => { if (i.kind === "question") ++q; else if (i.kind === "mcp_auth") ++si
+                             else if (i.kind === "automation" || i.kind === "resource") ++no; else ++ap })
+        const parts = []
+        if (ap) parts.push(ap === 1 ? qsTr("1 approval") : qsTr("%1 approvals").arg(ap))
+        if (q) parts.push(q === 1 ? qsTr("1 question") : qsTr("%1 questions").arg(q))
+        if (si) parts.push(si === 1 ? qsTr("1 sign-in") : qsTr("%1 sign-ins").arg(si))
+        if (no) parts.push(no === 1 ? qsTr("1 notice") : qsTr("%1 notices").arg(no))
+        return parts.length ? parts.join(", ") : qsTr("nothing waiting")
+    }
     readonly property var board: [
-        { n: workingChats.length, label: qsTr("working"), icon: "", kind: "working" },
-        { n: needsChats.length, label: qsTr("need you"), icon: "circle-alert", kind: "needs" },
-        { n: queuedChats.length, label: qsTr("queued"), icon: "clock", kind: "queued" },
-        { n: idleChats.length, label: qsTr("idle"), icon: "circle", kind: "idle" },
-        { n: doneToday, label: qsTr("done today"), icon: "circle-check", kind: "done" }
+        { n: needCount, label: qsTr("Need you"), kind: "needs", reason: needReason },
+        { n: workingChats.length + queuedChats.length, label: qsTr("At work"), kind: "working",
+          reason: queuedChats.length ? qsTr("%1 queued for a slot").arg(queuedChats.length)
+                : workingChats.length ? qsTr("none queued") : qsTr("no agent at work") },
+        { n: doneToday, label: qsTr("Done today"), kind: "done",
+          reason: fmtCost(scopedCost) + " · " + (scopedTokens === 1 ? qsTr("1 token") : qsTr("%1 tokens").arg(fmtTokens(scopedTokens))) }
     ]
 
     // ---- fetched on open, on the scope change and on the refresh chip ----
@@ -255,6 +290,10 @@ Rectangle {
     onScopeChanged: { page.pulls = []; page.pullsLoaded = false; page.pullsError = ""; refresh() }
 
     readonly property real todayCost: usage.reduce((s, u) => s + (u.cost || 0), 0)
+    // (the Done today tile is per scope like its count; the Today card stays server-wide)
+    readonly property var scopedUsage: scope === "" ? usage : usage.filter(u => u.project_id === scope)
+    readonly property real scopedCost: scopedUsage.reduce((s, u) => s + (u.cost || 0), 0)
+    readonly property int scopedTokens: scopedUsage.reduce((s, u) => s + (u.input || 0) + (u.output || 0), 0)
     readonly property int todayIn: usage.reduce((s, u) => s + (u.input || 0), 0)
     readonly property int todayOut: usage.reduce((s, u) => s + (u.output || 0), 0)
     readonly property int todayReq: usage.reduce((s, u) => s + (u.requests || 0), 0)
@@ -416,34 +455,37 @@ Rectangle {
         }
         HoverHandler { id: chipHover; cursorShape: Qt.PointingHandCursor }
     }
-    // On it now, in the second row: one height, scrolling inside itself.
-    component OnitCard: Card {
-        id: onitCard
-        objectName: "dashOnit"
-        title: qsTr("On it now")
+    // Moving now, in the second row: one height, scrolling inside itself.
+    component MovingCard: Card {
+        objectName: "dashMoving"
+        title: qsTr("Moving now")
         icon: "activity"
-        count: String(page.activeChats.length)
-        // (opens the first chat at work: with none, there's nothing to open)
-        more: page.activeChats.length ? qsTr("open chat") : ""
-        onMoreClicked: if (page.activeChats.length) page.openChat(page.activeChats[0].id)
-        empty: page.activeChats.length === 0 && page.finishedToday.length === 0
-        emptyText: qsTr("No agent at work")
+        count: String(page.movingRows.length)
+        empty: page.movingRows.length === 0 && page.finishedFill.length === 0
+        emptyText: qsTr("Nothing moving")
         emptyIcon: "bot"
         Repeater {
-            model: KeyedModel { key: "id"; rows: page.activeChats.slice(0, 8) }
+            model: KeyedModel { key: "id"; rows: page.movingRows.slice(0, 8) }
             delegate: Row_ {
-                id: onitRow
+                id: movRow
                 required property var modelData
-                readonly property var t: modelData
-                readonly property string st: page.stateOf(t)
-                readonly property var h: (backend.helperRev, backend.helper(t.id))
-                implicitHeight: h.total > 0 ? 58 : 50
-                onTapped: page.openChat(t.id)
-                // the state, in a column of its own so the rows line up
+                readonly property var t: modelData.t
+                readonly property var auto: modelData.auto
+                readonly property string st: t ? page.stateOf(t) : "error"
+                readonly property var h: t ? (backend.helperRev, backend.helper(t.id)) : ({ total: 0, done: 0, current: "", stage: "", subject: "" })
+                implicitHeight: 50
+                onTapped: auto ? backend.openAutomation(auto.id) : page.openChat(t.id)
                 Item {
-                    Layout.preferredWidth: 92
+                    Layout.preferredWidth: 16
                     Layout.fillHeight: true
-                    AgentState { anchors.verticalCenter: parent.verticalCenter; agentState: onitRow.st }
+                    StatusLamp { anchors.centerIn: parent; visible: movRow.st === "working"; status: "running" }
+                    Rectangle {
+                        anchors.centerIn: parent
+                        visible: !movRow.auto && movRow.st !== "working"
+                        width: 8; height: 8; radius: 4
+                        color: page.tint(movRow.st)
+                    }
+                    Icon { anchors.centerIn: parent; visible: !!movRow.auto; name: "circle-x"; size: 14; color: Ui.bad }
                 }
                 ColumnLayout {
                     Layout.fillWidth: true
@@ -452,7 +494,7 @@ Rectangle {
                     Text {
                         Layout.fillWidth: true
                         textFormat: Text.PlainText
-                        text: backend.chatLabel(onitRow.t.id)
+                        text: movRow.auto ? movRow.auto.name : backend.chatLabel(movRow.t.id)
                         color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.Medium
                         elide: Text.ElideRight
                     }
@@ -460,46 +502,64 @@ Rectangle {
                         Layout.fillWidth: true
                         visible: text !== ""
                         textFormat: Text.PlainText
-                        text: onitRow.h.current !== "" ? onitRow.h.current
-                            : onitRow.h.stage !== "" ? onitRow.h.stage + (onitRow.h.subject !== "" ? " · " + onitRow.h.subject : "")
-                            : onitRow.st === "idle" ? qsTr("last message %1 ago").arg(schedule.ago(onitRow.t.updated || 0, page.now)) : ""
-                        color: Ui.muted; font.pixelSize: Ui.fontSmall
+                        text: movRow.auto ? qsTr("Automation · last run failed")
+                            : movRow.h.current !== "" ? movRow.h.current
+                            : movRow.h.stage !== "" ? movRow.h.stage + (movRow.h.subject !== "" ? " · " + movRow.h.subject : "")
+                            : movRow.st === "queued" ? qsTr("Queued: waiting for a free slot")
+                            : movRow.st === "needs" ? qsTr("Waiting on you")
+                            : movRow.st === "idle" ? page.lastMessage(movRow.t.updated || 0) : ""
+                        color: movRow.auto ? Ui.bad : Ui.muted; font.pixelSize: Ui.fontSmall
                         elide: Text.ElideRight
                     }
-                    Meter {
-                        visible: onitRow.h.total > 0
-                        Layout.fillWidth: true
-                        Layout.maximumWidth: 260
-                        Layout.topMargin: 2
-                        implicitHeight: 3
-                        share: onitRow.h.total ? onitRow.h.done / onitRow.h.total : 0
-                        fill: page.tint(onitRow.st)
-                    }
                 }
-                Tag { visible: (onitRow.t.role || "") !== ""; text: onitRow.t.role || ""; tone: Ui.agent }
-                Tag { text: page.projectName(onitRow.t.project_id); tone: Ui.link }
+                Meter {
+                    visible: movRow.h.total > 0
+                    Layout.preferredWidth: Math.round(Math.min(120, Math.max(48, movRow.width * 0.15))) // (the title keeps its room in a narrow column)
+                    implicitHeight: 4
+                    share: movRow.h.total ? movRow.h.done / movRow.h.total : 0
+                    fill: page.tint(movRow.st)
+                }
                 Text {
+                    visible: text !== ""
+                    textFormat: Text.PlainText
+                    text: movRow.auto ? page.projectName(movRow.auto.project_id)
+                        : [movRow.h.total > 0 ? movRow.h.done + "/" + movRow.h.total : "", movRow.t.role || ""].filter(x => x !== "").join(" · ")
+                    color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono
+                }
+                Rectangle {
+                    visible: !!movRow.auto
+                    objectName: "dashMovingOpen"
+                    radius: page.rs
+                    color: openHover.hovered ? Ui.raised : Ui.surface
+                    border.color: Ui.line
+                    implicitWidth: openText.implicitWidth + 18
+                    implicitHeight: 24
+                    Text { id: openText; anchors.centerIn: parent; textFormat: Text.PlainText; text: qsTr("Open"); color: Ui.text; font.pixelSize: Ui.fontSmall }
+                    HoverHandler { id: openHover; cursorShape: Qt.PointingHandCursor }
+                }
+                Text {
+                    visible: !movRow.auto
                     Layout.minimumWidth: 34 // (the column lines up; a longer one, "just now", takes its room)
                     Layout.preferredWidth: Math.max(34, implicitWidth)
                     horizontalAlignment: Text.AlignRight
                     textFormat: Text.PlainText
-                    text: schedule.ago(onitRow.t.updated || 0, page.now)
+                    text: movRow.t ? schedule.ago(movRow.t.updated || 0, page.now) : ""
                     color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono
                 }
             }
         }
-        // what finished today, below what's at work (while there's room for it)
+        // what finished today, below what's moving (while there's room for it)
         RowLayout {
-            visible: page.finishedToday.length > 0 && page.activeChats.length < 8
+            visible: page.finishedFill.length > 0
             Layout.fillWidth: true
-            Layout.topMargin: page.activeChats.length ? 10 : 2
+            Layout.topMargin: page.movingRows.length ? 10 : 2
             Layout.leftMargin: 8; Layout.rightMargin: 8; Layout.bottomMargin: 2
             spacing: 8
             Text { textFormat: Text.PlainText; text: qsTr("finished today"); color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono; font.letterSpacing: 0.6 }
             Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Ui.line }
         }
         Repeater {
-            model: KeyedModel { key: "id"; rows: page.activeChats.length < 8 ? page.finishedToday.slice(0, 8 - page.activeChats.length) : [] }
+            model: KeyedModel { key: "id"; rows: page.finishedFill }
             delegate: Row_ {
                 id: doneRow
                 required property var modelData
@@ -507,9 +567,9 @@ Rectangle {
                 implicitHeight: 36
                 onTapped: page.openChat(t.id)
                 Item {
-                    Layout.preferredWidth: 92
+                    Layout.preferredWidth: 16
                     Layout.fillHeight: true
-                    AgentState { anchors.verticalCenter: parent.verticalCenter; agentState: "done" }
+                    Icon { anchors.centerIn: parent; name: "circle-check"; size: 14; color: Ui.ok }
                 }
                 Text {
                     Layout.fillWidth: true
@@ -518,8 +578,12 @@ Rectangle {
                     color: Ui.text; font.pixelSize: Ui.fontBody
                     elide: Text.ElideRight
                 }
-                Tag { visible: (doneRow.t.role || "") !== ""; text: doneRow.t.role || ""; tone: Ui.agent }
-                Tag { text: page.projectName(doneRow.t.project_id); tone: Ui.link }
+                Text {
+                    visible: text !== ""
+                    textFormat: Text.PlainText
+                    text: doneRow.t.role || ""
+                    color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono
+                }
                 Text {
                     Layout.minimumWidth: 34 // (the column lines up; a longer one, "just now", takes its room)
                     Layout.preferredWidth: Math.max(34, implicitWidth)
@@ -531,7 +595,7 @@ Rectangle {
             }
         }
     }
-    // The column beside (Needs you, tasks in flight, machines): one height, scrolling as one.
+    // The column beside (Needs you, machines): one height, scrolling as one.
     component RightColumn: Flickable {
         objectName: "dashRightCol"
         clip: true
@@ -551,8 +615,8 @@ Rectangle {
         icon: "inbox"
         accent: Ui.bad
         // (another Owner device's approval requests put off with Later wait here too)
-        readonly property var later: backend.approvalRequests.filter(c => c.later)
-        count: String(page.inbox.length + later.length)
+        readonly property var later: page.laterApprovals
+        count: String(page.needCount)
         more: qsTr("Inbox (Ctrl+I)")
         onMoreClicked: page.openInbox()
         empty: page.inbox.length === 0 && later.length === 0
@@ -643,56 +707,13 @@ Rectangle {
     }
 
     Card {
+        objectName: "dashMachines"
         Layout.fillWidth: true
-        title: qsTr("Tasks in flight")
-        icon: "list-todo"
-        count: String(page.inFlight.length)
-        empty: page.inFlight.length === 0
-        emptyText: qsTr("No task lists running")
-        emptyIcon: "list-checks"
-        Repeater {
-            model: KeyedModel { key: "id"; rows: page.inFlight.slice(0, 4) }
-            delegate: ColumnLayout {
-                id: flightRow
-                required property var modelData
-                Layout.fillWidth: true
-                Layout.leftMargin: 8; Layout.rightMargin: 8
-                Layout.topMargin: 6; Layout.bottomMargin: 6
-                spacing: 6
-                readonly property var t: modelData
-                readonly property var h: (backend.helperRev, backend.helper(t.id))
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 8
-                    Text {
-                        Layout.fillWidth: true
-                        textFormat: Text.PlainText
-                        text: backend.chatLabel(flightRow.t.id)
-                        color: Ui.text; font.pixelSize: Ui.fontSmall + 1
-                        elide: Text.ElideRight
-                    }
-                    Text {
-                        textFormat: Text.PlainText
-                        text: flightRow.h.done + "/" + flightRow.h.total
-                        color: Ui.accent; font.pixelSize: Ui.fontSmall; font.family: Ui.mono; font.weight: Font.DemiBold
-                    }
-                }
-                Meter {
-                    Layout.fillWidth: true
-                    implicitHeight: 6
-                    share: flightRow.h.total ? flightRow.h.done / flightRow.h.total : 0
-                }
-            }
-        }
-    }
-
-    Card {
-        Layout.fillWidth: true
-        Layout.fillHeight: true // (the column ends level with "On it now" beside it)
+        Layout.fillHeight: true // (the column ends level with "Moving now" beside it)
         title: qsTr("Machines")
         icon: "server"
         accent: Ui.link
-        count: String(backend.machines.filter(m => m.online).length) + "/" + backend.machines.length
+        count: qsTr("%1 of %2 online").arg(backend.machines.filter(m => m.online).length).arg(backend.machines.length)
         empty: backend.machines.length === 0
         emptyText: qsTr("No machines yet")
         emptyIcon: "hard-drive"
@@ -709,83 +730,68 @@ Rectangle {
                 readonly property var dk: (u.disks || []).find(d => (d.roles || []).indexOf("docker") >= 0) || (u.disks || [])[0] || null
                 readonly property real disk: dk && dk.total ? 1 - (dk.free || 0) / dk.total : 0
                 readonly property bool diskLow: !!dk && dk.total > 0 && dk.free < Math.min(Math.max(dk.total * 0.15, 5 * 1073741824), 100 * 1073741824) // (the server's floor: switchboard-core: internal/core/placement.go lowDisk)
+                readonly property bool known: !!(u.cpu || u.memory)
                 readonly property int nChats: page.allChats.filter(t => (t.machine_id || "") === m.id).length
                 // what agents run there beside their chats: "2 Docker · 9.4 GB"
                 readonly property string resLine: backend.resourcesSupported ? (backend.resources, Res.machineLine(m)) : ""
                 Layout.fillWidth: true
-                implicitHeight: (m.online ? 60 : 38) + (resLine !== "" ? 18 : 0)
-                ColumnLayout {
+                implicitHeight: 44
+                RowLayout {
                     anchors.fill: parent
                     anchors.leftMargin: 8; anchors.rightMargin: 8
-                    anchors.topMargin: 6; anchors.bottomMargin: 6
-                    spacing: 6
-                    RowLayout {
+                    spacing: 10
+                    Rectangle {
+                        Layout.preferredWidth: 7; Layout.preferredHeight: 7; radius: 3.5
+                        color: machRow.m.outdated ? Ui.warn : machRow.m.online ? Ui.ok : Ui.bad
+                    }
+                    ColumnLayout {
                         Layout.fillWidth: true
-                        spacing: 8
-                        Rectangle {
-                            Layout.preferredWidth: 7; Layout.preferredHeight: 7; radius: 3.5
-                            color: machRow.m.outdated ? Ui.warn : machRow.m.online ? Ui.ok : Ui.bad
-                        }
+                        spacing: 2
                         Text {
                             Layout.fillWidth: true
                             textFormat: Text.PlainText
                             text: machRow.m.name || machRow.m.hostname || machRow.m.id
-                            color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono; font.weight: Font.DemiBold
+                            color: machRow.m.online ? Ui.strong : Ui.muted
+                            font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono; font.weight: Font.DemiBold
                             elide: Text.ElideRight
                         }
-                        Text { textFormat: Text.PlainText; text: qsTr("%n chat(s)", "", machRow.nChats); color: Ui.muted; font.pixelSize: Ui.fontSmall }
                         Text {
-                            objectName: "machineOffline"
-                            visible: !machRow.m.online || !!machRow.m.outdated
+                            objectName: "dashMachineRes"
+                            Layout.fillWidth: true
                             textFormat: Text.PlainText
-                            // (another build than the server's: updating, or to update by hand)
-                            text: machRow.m.outdated ? (machRow.m.outdated.self_update ? qsTr("updating itself") : qsTr("outdated: update it by hand")) : qsTr("offline")
-                            color: machRow.m.outdated ? Ui.warn : Ui.bad
-                            font.pixelSize: Ui.fontSmall; font.family: Ui.mono
+                            text: (machRow.nChats === 1 ? qsTr("1 chat") : qsTr("%1 chats").arg(machRow.nChats)) + (machRow.resLine !== "" ? " · " + machRow.resLine : "")
+                            color: Ui.muted; font.pixelSize: Ui.fontSmall
+                            elide: Text.ElideRight
                         }
                     }
-                    RowLayout {
-                        visible: !!machRow.m.online
-                        Layout.fillWidth: true
-                        Layout.leftMargin: 15
-                        spacing: 8
-                        Text { textFormat: Text.PlainText; text: "cpu"; color: Ui.muted; font.pixelSize: Ui.fontSmall - 1; font.family: Ui.mono }
-                        Meter { Layout.fillWidth: true; share: machRow.cpu; fill: Ui.accent }
-                        Text {
-                            Layout.preferredWidth: 30; horizontalAlignment: Text.AlignRight
-                            textFormat: Text.PlainText; text: Math.round(machRow.cpu * 100) + "%"
-                            color: Ui.text; font.pixelSize: Ui.fontSmall - 1; font.family: Ui.mono
-                        }
-                        Item { implicitWidth: 6 }
-                        Text { textFormat: Text.PlainText; text: "mem"; color: Ui.muted; font.pixelSize: Ui.fontSmall - 1; font.family: Ui.mono }
-                        Meter { Layout.fillWidth: true; share: machRow.mem; fill: Ui.link }
-                        Text {
-                            Layout.preferredWidth: 30; horizontalAlignment: Text.AlignRight
-                            textFormat: Text.PlainText; text: Math.round(machRow.mem * 100) + "%"
-                            color: Ui.text; font.pixelSize: Ui.fontSmall - 1; font.family: Ui.mono
-                        }
-                        Item { implicitWidth: 6 }
-                        Text { textFormat: Text.PlainText; text: "disk"; color: Ui.muted; font.pixelSize: Ui.fontSmall - 1; font.family: Ui.mono }
-                        Meter { Layout.fillWidth: true; share: machRow.disk; fill: machRow.diskLow ? Ui.bad : Ui.agent }
-                        Text {
-                            Layout.preferredWidth: 30; horizontalAlignment: Text.AlignRight
-                            textFormat: Text.PlainText; text: machRow.dk ? Math.round(machRow.disk * 100) + "%" : "–"
-                            color: machRow.diskLow ? Ui.bad : Ui.text; font.pixelSize: Ui.fontSmall - 1; font.family: Ui.mono
-                        }
+                    Text {
+                        objectName: "machineOffline"
+                        visible: !machRow.m.online || !!machRow.m.outdated
+                        textFormat: Text.PlainText
+                        // (another build than the server's: updating, or to update by hand)
+                        text: machRow.m.outdated ? (machRow.m.outdated.self_update ? qsTr("updating itself") : qsTr("outdated: update it by hand"))
+                            : machRow.m.last_seen ? qsTr("offline %1").arg(schedule.ago(machRow.m.last_seen, page.now)) : qsTr("offline")
+                        color: machRow.m.outdated ? Ui.warn : Ui.muted
+                        font.pixelSize: Ui.fontSmall; font.family: Ui.mono
                     }
-                    RowLayout {
-                        objectName: "dashMachineRes"
-                        visible: machRow.resLine !== ""
-                        Layout.fillWidth: true
-                        Layout.leftMargin: 15
-                        spacing: 6
-                        Icon { name: "container"; size: 11; color: Ui.muted }
-                        Text { Layout.fillWidth: true; textFormat: Text.PlainText; text: machRow.resLine; color: Ui.muted; font.pixelSize: Ui.fontSmall - 1; font.family: Ui.mono; elide: Text.ElideRight }
+                    // the three readings in a line; only one in trouble takes a colour
+                    Text {
+                        objectName: "dashMachineLoad"
+                        visible: !!machRow.m.online && !machRow.m.outdated
+                        textFormat: Text.StyledText
+                        function part(label, share, bad) {
+                            const s = label + " " + Math.round(share * 100) + "%"
+                            return bad ? "<font color=\"" + Ui.bad + "\">" + s + "</font>" : s
+                        }
+                        text: !machRow.known ? qsTr("no reading yet")
+                            : [part(qsTr("CPU"), machRow.cpu, machRow.cpu >= 0.9), part(qsTr("RAM"), machRow.mem, machRow.mem >= 0.9),
+                               machRow.dk ? part(qsTr("disk"), machRow.disk, machRow.diskLow) : qsTr("disk –")].join(" · ")
+                        color: Ui.text; font.pixelSize: Ui.fontSmall; font.family: Ui.mono
                     }
                 }
                 ToolTip.visible: machHover.hovered && !!machRow.m.online
                 ToolTip.delay: 500
-                ToolTip.text: machRow.u.cpu || machRow.u.memory
+                ToolTip.text: machRow.known
                     ? qsTr("cpu %1%  ·  mem %2 of %3").arg(Math.round(machRow.cpu * 100))
                         .arg(page.fmtBytes(machRow.u.memory ? machRow.u.memory.used || 0 : 0))
                         .arg(page.fmtBytes(machRow.u.memory ? machRow.u.memory.total || 0 : 0))
@@ -798,7 +804,7 @@ Rectangle {
         }
     }
     // The feed's card: its own header (all/unread, mark all read) and one scrolling column of
-    // groups. It shares the second row's fixed height with On it now, so it never grows.
+    // groups. It shares the second row's fixed height with Moving now, so it never grows.
     component FeedCard: Rectangle {
         id: feedCard
         objectName: "dashFeed"
@@ -899,30 +905,6 @@ Rectangle {
                 id: feedCol
                 width: feedView.width
                 spacing: 2
-
-                // an older server (no "feed" in /whoami): no request was made, and the card says so
-                Column {
-                    visible: !backend.feedSupported
-                    Layout.fillWidth: true
-                    width: feedCol.width
-                    spacing: 8
-                    topPadding: 30
-                    Icon { anchors.horizontalCenter: parent.horizontalCenter; name: "inbox"; size: 18; color: page.soft(Ui.muted, 0.8) }
-                    Text {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        textFormat: Text.PlainText
-                        text: qsTr("The feed needs a newer server")
-                        color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold
-                    }
-                    Text {
-                        width: Math.min(parent.width - 40, 380)
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        horizontalAlignment: Text.AlignHCenter
-                        textFormat: Text.PlainText
-                        text: qsTr("Update the server to read what your agents post here.")
-                        color: Ui.muted; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap
-                    }
-                }
 
                 // the read failed (an unreachable server, a refused route): say so, and offer it again
                 Column {
@@ -1422,7 +1404,7 @@ Rectangle {
             }
         }
 
-        // ---- status board ----
+        // ---- status board: three tiles, each a number and why ----
         RowLayout {
             Layout.fillWidth: true
             spacing: 12
@@ -1436,7 +1418,7 @@ Rectangle {
                     objectName: "tile-" + modelData.kind
                     Layout.fillWidth: true
                     Layout.preferredWidth: 1
-                    implicitHeight: tileCol.implicitHeight + 30
+                    implicitHeight: tileRow.implicitHeight + 30
                     radius: page.r
                     clip: true
                     color: lit ? page.soft(tone, modelData.kind === "needs" ? 0.10 : 0.06) : Ui.surface
@@ -1454,45 +1436,47 @@ Rectangle {
                             color: tile.lit ? tile.tone : page.soft(Ui.muted, 0.3)
                         }
                     }
-                    ColumnLayout {
-                        id: tileCol
+                    RowLayout {
+                        id: tileRow
                         anchors.left: parent.left; anchors.right: parent.right
                         anchors.verticalCenter: parent.verticalCenter
                         anchors.verticalCenterOffset: 1
                         anchors.leftMargin: 16; anchors.rightMargin: 16
-                        spacing: 2
+                        spacing: 14
                         Text {
                             textFormat: Text.PlainText
                             text: tile.modelData.n
-                            color: tile.lit ? Ui.strong : Ui.muted
-                            font.pixelSize: 30; font.family: Ui.mono; font.weight: Font.Bold
-                        }
-                        Text {
-                            textFormat: Text.PlainText
-                            text: tile.modelData.label
                             color: tile.lit ? tile.tone : Ui.muted
-                            font.pixelSize: Ui.fontSmall; font.family: Ui.mono; font.letterSpacing: 0.6
+                            font.pixelSize: 28; font.family: Ui.mono; font.weight: Font.Bold
                         }
-                    }
-                    Item {
-                        anchors.right: parent.right; anchors.top: parent.top
-                        anchors.rightMargin: 16; anchors.topMargin: 16
-                        width: 18; height: 18
-                        StatusLamp { anchors.centerIn: parent; visible: tile.modelData.kind === "working"; status: tile.lit ? "running" : "idle" }
-                        Icon {
-                            anchors.centerIn: parent
-                            visible: tile.modelData.icon !== ""
-                            name: tile.modelData.icon; size: 18
-                            color: tile.lit ? tile.tone : page.soft(Ui.muted, 0.6)
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
+                            Text {
+                                Layout.fillWidth: true
+                                textFormat: Text.PlainText
+                                text: tile.modelData.label
+                                color: Ui.strong
+                                font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold
+                                elide: Text.ElideRight
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                textFormat: Text.PlainText
+                                text: tile.modelData.reason
+                                color: Ui.muted
+                                font.pixelSize: Ui.fontSmall
+                                elide: Text.ElideRight
+                            }
                         }
                     }
                 }
             }
         }
 
-        // ---- second row: the feed | on it now, then needs you, tasks, machines ----
-        // One instance of each card in a grid: three columns while the page has room for them,
-        // one below that (each keeping its height). The feed and On it now share page.rowH and
+        // ---- second row: the feed | moving now, then needs you and machines ----
+        // One instance of each card in a grid: side by side while the page has room for them,
+        // one below that (each keeping its height). The feed and Moving now share page.rowH and
         // scroll inside themselves, so their content never moves the widgets below.
         GridLayout {
             id: midRow
@@ -1501,18 +1485,19 @@ Rectangle {
             Layout.preferredHeight: page.pairH
             Layout.minimumHeight: page.pairH
             Layout.maximumHeight: page.pairH
-            columns: page.feedWide ? 3 : 1
+            columns: page.feedWide ? page.midCards : 1
             columnSpacing: 12
             rowSpacing: 12
 
             FeedCard {
+                visible: backend.feedSupported
                 Layout.fillWidth: true
                 Layout.preferredWidth: 1 // (the pair shares the row evenly, as the board's tiles do)
                 Layout.preferredHeight: page.rowH
                 Layout.minimumHeight: page.rowH
                 Layout.maximumHeight: page.rowH
             }
-            OnitCard {
+            MovingCard {
                 Layout.fillWidth: true
                 Layout.preferredWidth: 1
                 Layout.preferredHeight: page.rowH
@@ -1529,71 +1514,10 @@ Rectangle {
             }
         }
 
-        // ---- bottom: automations | pull requests | today ----
+        // ---- bottom: pull requests | today ----
         RowLayout {
             Layout.fillWidth: true
             spacing: 12
-
-            Card {
-                objectName: "dashAutoCard"
-                Layout.fillWidth: true
-                Layout.preferredWidth: 1 // (all three share the row evenly)
-                Layout.fillHeight: true
-                title: qsTr("Automations")
-                icon: "calendar-clock"
-                accent: Ui.agent
-                count: String(page.autos.length)
-                more: qsTr("Open (Ctrl+Shift+T)")
-                onMoreClicked: backend.openAutomation("")
-                empty: page.autos.length === 0
-                emptyText: qsTr("No automations")
-                emptyIcon: "calendar-clock"
-                Repeater {
-                    model: KeyedModel { key: "id"; rows: page.autos.slice(0, 4) }
-                    delegate: Row_ {
-                        id: autoRow
-                        required property var modelData
-                        readonly property var auto: modelData
-                        readonly property bool running: (auto.running_thread || "") !== ""
-                        onTapped: backend.openAutomation(auto.id)
-                        Item {
-                            implicitWidth: 16; implicitHeight: 16
-                            StatusLamp { anchors.centerIn: parent; visible: autoRow.running; status: "running" }
-                            Icon {
-                                anchors.centerIn: parent
-                                visible: !autoRow.running
-                                name: autoRow.auto.failing ? "circle-x" : "clock"
-                                size: 14
-                                color: autoRow.auto.failing ? Ui.bad : Ui.muted
-                            }
-                        }
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 2
-                            Text {
-                                Layout.fillWidth: true
-                                textFormat: Text.PlainText
-                                text: autoRow.auto.name
-                                color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.Medium
-                                elide: Text.ElideRight
-                            }
-                            Text {
-                                Layout.fillWidth: true
-                                textFormat: Text.PlainText
-                                text: autoRow.running ? qsTr("running now") : autoRow.auto.failing ? qsTr("last run failed") : (autoRow.auto.describe || "")
-                                color: autoRow.auto.failing && !autoRow.running ? Ui.bad : Ui.muted
-                                font.pixelSize: Ui.fontSmall; font.family: Ui.mono
-                                elide: Text.ElideRight
-                            }
-                        }
-                        Tag {
-                            visible: (autoRow.auto.next || []).length > 0
-                            mono: true
-                            text: (autoRow.auto.next || []).length > 0 ? qsTr("next %1").arg(page.fmtTime(autoRow.auto.next[0])) : ""
-                        }
-                    }
-                }
-            }
 
             Card {
                 objectName: "dashPullsCard"
@@ -1759,6 +1683,25 @@ Rectangle {
                     }
                 }
             }
+        }
+
+        // an older server (no "feed" in /whoami): no feed card, one line with the fix
+        RowLayout {
+            objectName: "dashFeedNotice"
+            visible: !backend.feedSupported && backend.server.version !== undefined // (not before /whoami answers)
+            Layout.fillWidth: true
+            spacing: 6
+            Icon { name: "circle-help"; size: 13; color: Ui.muted }
+            Text { textFormat: Text.PlainText; text: qsTr("The feed needs a newer server."); color: Ui.muted; font.pixelSize: Ui.fontSmall }
+            Text {
+                textFormat: Text.PlainText
+                text: qsTr("Update in Settings › Server")
+                color: Ui.link; font.pixelSize: Ui.fontSmall
+                font.underline: updHover.hovered
+                HoverHandler { id: updHover; cursorShape: Qt.PointingHandCursor }
+                TapHandler { onTapped: backend.openSettings(3) }
+            }
+            Item { Layout.fillWidth: true }
         }
         }
     }

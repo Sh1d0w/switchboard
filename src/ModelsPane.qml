@@ -186,13 +186,93 @@ ColumnLayout {
         if (!open && priceModel && priceModel.provider_id === id) priceFor = ""
     }
     onActiveChanged: {
-        if (active) { expanded = ({}); return }
+        if (active) { expanded = ({}); showOlder = ({}); failed = ({}); return }
         // (a typed key or token doesn't outlive the page; one being sent finishes first)
         if (!rowBusy && replacing) closeReplace()
         if (!busy) { pkey.text = ""; pkeyOpt.text = "" }
     }
 
-    function ctxText(n) { return n >= 1e6 ? (n / 1e6).toLocaleString(Qt.locale(), 'f', 1) + "M" : Math.round(n / 1000) + "k" }
+    function ctxText(n) {
+        if (n < 1e6) return Math.round(n / 1000) + "k"
+        const m = n / 1e6
+        return (Math.abs(m - Math.round(m)) < 0.05 ? Math.round(m) : m.toLocaleString(Qt.locale(), 'f', 1)) + "M"
+    }
+
+    // ---- a provider's models: what they all share is said once, in its header; a row shows
+    // only what differs (a default, the advisor, a larger context, a capability the rest lack) ----
+    function modelCtx(m) { return m.caps.context_user || m.caps.context || 0 }
+    function shared(models) {
+        const all = (k) => models.length > 0 && models.every(m => m.caps[k] === true)
+        const ctxs = models.map(modelCtx)
+        return { tools: all("tools"), vision: all("vision"), reasoning: all("reasoning"),
+                 ctx: ctxs.length > 0 && ctxs.every(n => n > 0) ? Math.min(...ctxs) : 0 }
+    }
+    function sharedText(s) {
+        const parts = []
+        if (s.tools) parts.push(qsTr("tools"))
+        if (s.vision) parts.push(qsTr("vision"))
+        if (s.reasoning) parts.push(qsTr("reasoning"))
+        if (s.ctx) parts.push(ctxText(s.ctx))
+        return parts.length ? qsTr("%1 on all").arg(parts.join(", ")) : ""
+    }
+    // a test that failed, in a few words ("" when none): this session's, unless a test passed
+    // since, or the server's note on a model its background test couldn't reach
+    // (switchboard-core: internal/core/modeltest.go)
+    property var failed: ({}) // id → { why, at }
+    function failure(m) {
+        const f = failed[m.id]
+        if (f && !(m.tested > f.at)) return f.why
+        const note = String(m.caps.note || "")
+        if (m.tested || !note.startsWith("not tested yet:")) return ""
+        return note.replace(/^not tested yet:\s*/, "").replace(/^model call failed:\s*/, "")
+    }
+    function testModel(m) {
+        pane.testing = m.id
+        backend.request("POST", "/models/test", { id: m.id }, (e) => {
+            pane.testing = ""
+            const f = Object.assign({}, pane.failed)
+            if (e) f[m.id] = { why: plainErr(e).replace(/^model call failed:\s*/, ""), at: Date.now() }
+            else delete f[m.id]
+            pane.failed = f
+            backend.refresh()
+        })
+    }
+    function agoText(ms) {
+        if (!(ms > 1e9)) return qsTr("tested") // (no time known)
+        const s = Math.max(0, (pane.now - ms) / 1000)
+        return s < 3600 ? qsTr("tested now") : s < 86400 ? qsTr("tested %1 h").arg(Math.floor(s / 3600)) : qsTr("tested %1 d").arg(Math.floor(s / 86400))
+    }
+    // Older models fold: within a family (the name without its version numbers, so
+    // claude-opus-4-6 and claude-opus-5-5 are one; gpt-5 and gpt-5-mini two), all but the
+    // highest version. A name with no version never folds.
+    function family(name) {
+        const fam = [], ver = []
+        for (const t of String(name).toLowerCase().split(/[-_.:\/]/)) {
+            if (/^\d{1,4}$/.test(t)) ver.push(Number(t))
+            else if (!/^\d{6,}$/.test(t)) fam.push(t) // (a date is no version)
+        }
+        return { key: fam.join("-"), ver: ver }
+    }
+    function newer(a, b) {
+        for (let i = 0; i < Math.max(a.length, b.length); i++)
+            if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0)
+        return false
+    }
+    function olderIds(models) {
+        const fams = models.map(m => family(m.name))
+        const out = {}
+        models.forEach((m, i) => {
+            const f = fams[i]
+            if (!f.key || !f.ver.length || m.id === pane.advisor || m.id === pane.defaultModel || failure(m)) return
+            if (fams.some((g, j) => j !== i && g.key === f.key && newer(g.ver, f.ver))) out[m.id] = true
+        })
+        return out
+    }
+    readonly property string defaultModel: backend.project && backend.project.default_model || ""
+    property var showOlder: ({}) // the providers whose older models are unfolded
+    // Add provider (in the title row): the page scrolls to the form at its end (Settings does)
+    signal addRequested()
+    onAddRequested: if (pane.kind !== "openrouter") pname.forceActiveFocus()
 
     property var memSearch: ({})
     property bool memBusy: false
@@ -212,7 +292,15 @@ ColumnLayout {
     // ===== the providers =====
     SettingsSection {
         title: qsTr("Providers")
-        description: qsTr("Keys stay on the server: agents reach models only through Switchboard, which adds the key.")
+        hint: qsTr("Keys stay on the server: agents reach models only through Switchboard, which adds the key.")
+        actions: PrimaryButton {
+            objectName: "addProviderJump"
+            text: qsTr("Add provider")
+            icon: "plus"
+            quiet: true
+            implicitHeight: 28
+            onClicked: pane.addRequested()
+        }
 
         EmptyState {
             visible: backend.providers.length === 0
@@ -239,12 +327,15 @@ ColumnLayout {
                     readonly property bool saving: pane.rowBusy === card.modelData.id
                     onEditingChanged: if (editing) renameField.forceActiveFocus()
                     title: card.modelData.name
-                    subtitle: card.modelData.kind === "openai-compatible" ? card.modelData.base_url
-                              : card.modelData.kind === "claude-subscription" ? (!pane.tokenEnd(card.modelData) ? qsTr("Claude subscription")
-                                 : pane.tokenState(card.modelData) === "expired" ? qsTr("Claude subscription · token expired on %1").arg(pane.dateOf(pane.tokenEnd(card.modelData)))
-                                 : qsTr("Claude subscription · token valid until %1").arg(pane.dateOf(pane.tokenEnd(card.modelData))))
-                              : qsTr("%1 API").arg(card.info.name)
-                    mono: card.modelData.kind === "openai-compatible"
+                    readonly property string count: card.models.length === 0 ? qsTr("No models") : card.models.length === 1 ? qsTr("1 model") : qsTr("%1 models").arg(card.models.length)
+                    subtitle: (card.modelData.kind === "openai-compatible" ? card.modelData.base_url
+                              : card.modelData.kind === "claude-subscription" ? qsTr("Claude subscription") + " · " + count
+                                 // (its date here only when it's near: otherwise in the token chip's tip)
+                                 + (!pane.tokenEnd(card.modelData) ? ""
+                                 : pane.tokenState(card.modelData) === "expired" ? " · " + qsTr("token expired on %1").arg(pane.dateOf(pane.tokenEnd(card.modelData)))
+                                 : pane.tokenState(card.modelData) === "soon" ? " · " + qsTr("token valid until %1").arg(pane.dateOf(pane.tokenEnd(card.modelData))) : "")
+                              : qsTr("API key"))
+                              + (card.modelData.kind === "claude-subscription" ? "" : " · " + count)
                     leadingWidth: 56
                     leading: Item { // the chevron and the tile: either shows or hides the models
                         id: disclose
@@ -283,11 +374,6 @@ ColumnLayout {
                         ToolTip.delay: 500
                     }
                     badges: [
-                        Chip { // how many models, seen while they're hidden
-                            objectName: "providerModelCount"
-                            text: card.models.length === 1 ? qsTr("1 model") : qsTr("%1 models").arg(card.models.length)
-                            tint: Ui.muted
-                        },
                         Chip {
                             objectName: "providerKeyChip"
                             readonly property string tok: pane.tokenState(card.modelData)
@@ -298,7 +384,22 @@ ColumnLayout {
                                 : card.modelData.has_key ? qsTr("key set") : qsTr("no key")
                             tint: tok === "expired" ? Ui.bad : tok === "soon" ? Ui.warn : card.modelData.has_key ? Ui.ok : Ui.muted
                             tip: tok === "expired" ? qsTr("Agents on this subscription stopped working: run claude setup-token again and use Replace token.")
-                                : tok === "soon" ? qsTr("Run claude setup-token again and use Replace token: agents on this subscription stop working when it runs out.") : ""
+                                : tok === "soon" ? qsTr("Run claude setup-token again and use Replace token: agents on this subscription stop working when it runs out.")
+                                : pane.tokenEnd(card.modelData) ? qsTr("Token valid until %1").arg(pane.dateOf(pane.tokenEnd(card.modelData))) : ""
+                        }
+                    ]
+                    metaWidth: Math.min(250, sharedLine.implicitWidth)
+                    meta: [
+                        Item { Layout.fillWidth: true },
+                        Text { // what every one of its models can do, said once
+                            id: sharedLine
+                            objectName: "providerShared"
+                            Layout.maximumWidth: 250
+                            textFormat: Text.PlainText
+                            text: pane.sharedText(pane.shared(card.models))
+                            color: Ui.muted
+                            font.pixelSize: Ui.fontSmall
+                            elide: Text.ElideRight
                         }
                     ]
                     actionsWidth: card.modelData.kind === "openrouter" ? 252 : card.modelData.kind === "claude-subscription" ? 126 : 94
@@ -456,82 +557,93 @@ ColumnLayout {
                     }
                 }
 
-                Repeater { // its models, while the provider is open
-                    model: pane.isOpen(card.modelData.id) ? card.models : []
+                readonly property var base: pane.shared(card.models)
+                readonly property var older: pane.olderIds(card.models)
+                readonly property int olderCount: Object.keys(older).length
+                readonly property bool olderShown: !!pane.showOlder[card.modelData.id]
+                Repeater { // its models, while the provider is open (the older ones while unfolded)
+                    model: pane.isOpen(card.modelData.id) ? card.models.filter(m => card.olderShown || !card.older[m.id] || pane.priceFor === m.id) : []
                     delegate: SettingsListRow {
                         id: mrow
                         required property var modelData
-                        readonly property int ctx: modelData.caps.context_user || modelData.caps.context || 0
+                        readonly property int ctx: pane.modelCtx(modelData)
+                        readonly property string fail: pane.failure(modelData)
+                        readonly property bool sub: card.modelData.kind === "claude-subscription" // (answers agents only: no test)
+                        readonly property bool busy: pane.testing === modelData.id || modelData.testing === true
+                        // what it lacks the test for: a test on it shows inline; a passed one goes to the menu
+                        readonly property bool needsTest: !sub && (fail !== "" || !modelData.tested)
                         divider: true
+                        compact: !fail // (why its test failed gets a line of its own)
                         titleWeight: Font.Medium
                         // OpenRouter's ids say less than its names ("Anthropic: Claude Opus 5.5" → "Claude Opus 5.5")
                         // (the user's display name first)
                         title: modelData.caps.label_user ? modelData.caps.label_user
                              : card.modelData.kind === "openrouter" && modelData.caps.label ? modelData.caps.label.split(": ").pop() : modelData.name
-                        subtitle: title !== modelData.name ? modelData.name : ""
-                        mono: true
+                        subtitle: fail ? qsTr("last test: %1").arg(fail) : title !== modelData.name ? modelData.name : ""
+                        subtitleColor: fail ? Ui.bad : Ui.muted
+                        mono: !fail
                         leadingWidth: 56
                         leading: Item {
                             width: 56; height: 16
-                            Rectangle { // tested: a light like the provider's (under its tile)
+                            Rectangle { // how its test stands: passed, failed, not run (under the provider's tile)
+                                objectName: "modelLight"
                                 anchors.verticalCenter: parent.verticalCenter
                                 x: 22 + 17 - width / 2
-                                width: 6; height: 6; radius: 3
-                                color: mrow.modelData.tested ? Ui.ok : Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.6)
+                                width: 7; height: 7; radius: 3.5
+                                color: mrow.fail ? Ui.bad : mrow.sub ? Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.6) : mrow.modelData.tested ? Ui.ok : Ui.warn
                             }
                         }
-                        metaWidth: 272
-                        meta: [
-                            Item { Layout.fillWidth: true },
-                            Chip { // a self-hosted model not tested yet: its chats are text-only until it is
-                                objectName: "untestedChip"
-                                visible: mrow.modelData.untested === true
-                                icon: mrow.modelData.testing ? "loader" : "circle-alert"
-                                text: mrow.modelData.testing ? qsTr("testing") : qsTr("untested")
-                                tint: Ui.warn
-                                tip: mrow.modelData.testing ? qsTr("Testing what this model can do (tools, images, reasoning)…")
-                                     : qsTr("Not tested yet, so chats on it can't see images. Switchboard tests it on its own; Test runs it now.")
-                                       + (mrow.modelData.caps.note ? "\n" + mrow.modelData.caps.note : "")
-                            },
-                            Chip { visible: mrow.modelData.caps.tools !== undefined; text: mrow.modelData.caps.tools ? qsTr("tools") : qsTr("no tools"); tint: mrow.modelData.caps.tools ? Ui.ok : Ui.warn },
-                            Chip { visible: mrow.modelData.caps.vision !== undefined; text: mrow.modelData.caps.vision ? qsTr("vision") : qsTr("no vision"); tint: mrow.modelData.caps.vision ? Ui.ok : Ui.muted },
-                            Chip { visible: mrow.modelData.caps.reasoning === true; text: qsTr("reasoning"); tint: Ui.ok },
-                            Chip { // context size: what agents work within before compacting
-                                text: mrow.ctx ? qsTr("%1 ctx").arg(pane.ctxText(mrow.ctx)) : qsTr("ctx ?")
-                                tint: mrow.ctx ? Ui.muted : Ui.warn
+                        badges: [
+                            Chip { visible: mrow.modelData.id === pane.defaultModel; text: qsTr("default"); tint: Ui.warn; filled: true; tip: qsTr("This project's model") },
+                            Chip { visible: mrow.modelData.id === pane.advisor; text: qsTr("advisor"); tint: Ui.accent; tip: qsTr("The advisor chats consult") },
+                            Chip { visible: !card.base.tools && mrow.modelData.caps.tools === true; text: qsTr("tools"); tint: Ui.muted },
+                            Chip { visible: !card.base.vision && mrow.modelData.caps.vision === true; text: qsTr("vision"); tint: Ui.muted },
+                            Chip { visible: !card.base.reasoning && mrow.modelData.caps.reasoning === true; text: qsTr("reasoning"); tint: Ui.muted },
+                            Chip { // a larger context than the rest, or none known (set it with the prices)
+                                objectName: "modelContext"
+                                visible: mrow.ctx === 0 || mrow.ctx > card.base.ctx
+                                text: mrow.ctx ? qsTr("%1 context").arg(pane.ctxText(mrow.ctx)) : qsTr("context ?")
+                                tint: mrow.ctx ? Ui.link : Ui.warn
                                 clickable: true
+                                tabStop: true
                                 tip: qsTr("Context size: set it with the prices")
                                 onClicked: pane.editPrices(mrow.modelData)
                             }
                         ]
-                        actionsWidth: 116
+                        metaWidth: 96
+                        meta: [
+                            Item { Layout.fillWidth: true },
+                            Text {
+                                objectName: mrow.modelData.untested === true && !mrow.fail ? "untestedChip" : "modelTested"
+                                visible: !mrow.sub && !mrow.fail
+                                readonly property string tip: mrow.busy ? qsTr("Testing what this model can do…")
+                                     : qsTr("Not tested yet, so chats on it can't see images. Switchboard tests it on its own; Test runs it now.")
+                                textFormat: Text.PlainText
+                                text: mrow.busy ? qsTr("testing") : mrow.modelData.tested ? pane.agoText(mrow.modelData.tested) : qsTr("untested")
+                                color: mrow.busy || !mrow.modelData.tested ? Ui.warn : Ui.muted
+                                font.pixelSize: Ui.fontSmall
+                                HoverHandler { id: testedHover }
+                                ToolTip.visible: testedHover.hovered && !mrow.modelData.tested
+                                ToolTip.text: tip
+                                ToolTip.delay: 500
+                            }
+                        ]
+                        actionsWidth: 124
                         actions: [
-                            IconButton {
-                                icon: "tag"
-                                active: pane.priceFor === mrow.modelData.id || (mrow.modelData.caps.price_in || 0) + (mrow.modelData.caps.price_out || 0) > 0
-                                tip: (mrow.modelData.caps.price_in || mrow.modelData.caps.price_out)
-                                     ? qsTr("Prices: $%1 in / $%2 out per million tokens").arg(mrow.modelData.caps.price_in || 0).arg(mrow.modelData.caps.price_out || 0)
-                                     : qsTr("Set prices, for the cost in Usage")
-                                onClicked: pane.editPrices(mrow.modelData)
-                            },
-                            Item { // (a subscription's models answer agents only: nothing to test, its place kept)
-                                visible: card.modelData.kind === "claude-subscription"
-                                Layout.leftMargin: 6
-                                Layout.preferredWidth: 78
-                            },
                             PrimaryButton {
                                 objectName: "testModel"
-                                visible: card.modelData.kind !== "claude-subscription"
-                                Layout.leftMargin: 6
-                                Layout.preferredWidth: 78
-                                text: mrow.modelData.tested ? qsTr("Re-test") : qsTr("Test")
+                                visible: mrow.needsTest
+                                text: mrow.fail ? qsTr("Re-test") : qsTr("Test")
                                 quiet: true
-                                implicitHeight: 28
-                                busy: pane.testing === mrow.modelData.id || mrow.modelData.testing === true
-                                onClicked: {
-                                    pane.testing = mrow.modelData.id
-                                    backend.request("POST", "/models/test", { id: mrow.modelData.id }, (e) => { pane.testing = ""; pane.err = e || ""; backend.refresh() })
-                                }
+                                implicitHeight: 26
+                                busy: mrow.busy
+                                onClicked: pane.testModel(mrow.modelData)
+                            },
+                            RowMenu {
+                                objectName: "modelMenu"
+                                items: (mrow.needsTest || mrow.sub ? [] : [{ key: "test", icon: "refresh-cw", label: qsTr("Re-test") }])
+                                       .concat([{ key: "prices", icon: "tag", label: pane.labelsSupported ? qsTr("Name, prices and context") : qsTr("Prices and context") }])
+                                onPicked: (k) => k === "test" ? pane.testModel(mrow.modelData) : pane.editPrices(mrow.modelData)
                             }
                         ]
 
@@ -616,6 +728,26 @@ ColumnLayout {
                         }
                     }
                 }
+                SettingsListRow { // its older models, folded
+                    objectName: "olderModels"
+                    visible: card.olderCount > 0 && pane.isOpen(card.modelData.id)
+                    divider: true
+                    compact: true
+                    titleWeight: Font.Normal
+                    title: card.olderShown ? qsTr("Hide older models") : card.olderCount === 1 ? qsTr("1 older model") : qsTr("%1 older models").arg(card.olderCount)
+                    leadingWidth: 56
+                    leading: Item {
+                        width: 56; height: 16
+                        Icon { x: 22 + 17 - 8; anchors.verticalCenter: parent.verticalCenter; name: "chevron-right"; size: 16; color: Ui.muted; rotation: card.olderShown ? 90 : 0 }
+                    }
+                    clickable: true
+                    onClicked: {
+                        const o = Object.assign({}, pane.showOlder)
+                        if (card.olderShown) delete o[card.modelData.id]
+                        else o[card.modelData.id] = true
+                        pane.showOlder = o
+                    }
+                }
                 Text { // a provider with no models yet
                     visible: card.models.length === 0 && pane.isOpen(card.modelData.id)
                     Layout.fillWidth: true
@@ -638,8 +770,8 @@ ColumnLayout {
             spacing: 0
             SettingRow {
                 title: qsTr("Second opinions")
-                description: qsTr("A model agents and plain chats consult on their plan, when stuck, or when you ask — and that reviews their finished work before they hand it over. Projects can choose their own or turn it off.")
-                hint: qsTr("The coordinator never consults it: it only delegates. Each consultation shows in the chat as a card and counts in Usage under its model. Pick a stronger model than the ones doing the work.")
+                description: qsTr("Reviews agents' plans and finished work.")
+                hint: qsTr("A model agents and plain chats consult on their plan, when stuck, or when you ask — and that reviews their finished work before they hand it over. Projects can choose their own or turn it off.") + "\n\n" + qsTr("The coordinator never consults it: it only delegates. Each consultation shows in the chat as a card and counts in Usage under its model. Pick a stronger model than the ones doing the work.")
                 controlWidth: 300
                 Select {
                     id: advisorModel
@@ -685,8 +817,8 @@ ColumnLayout {
             spacing: 0
             SettingRow {
                 title: qsTr("Search by meaning")
-                description: qsTr("Agents always search project memory by keywords. An embedding model also finds passages by meaning.")
-                hint: qsTr("Any provider that serves embeddings works. Switchboard tests the model before saving it; switching models embeds memory again in the background.")
+                description: qsTr("Also finds memory by meaning, not only keywords.")
+                hint: qsTr("Agents always search project memory by keywords. An embedding model also finds passages by meaning.") + "\n\n" + qsTr("Any provider that serves embeddings works. Switchboard tests the model before saving it; switching models embeds memory again in the background.")
                 controlWidth: 300
                 Select {
                     id: embModel

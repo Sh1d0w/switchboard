@@ -143,35 +143,45 @@ ColumnLayout {
                             TapHandler { onTapped: usageSheet.show(row.m, "resources") }
                         }
                     }
-                    Repeater { // what Set up again would fix in its Docker (the server's words), each with its command and how-to
-                        model: Res.dockerNotices(row.m.docker)
-                        ColumnLayout {
-                            id: notice
-                            required property var modelData
-                            Layout.fillWidth: true
-                            Layout.leftMargin: 48 // (under the name)
-                            Layout.topMargin: -6
-                            spacing: 4
-                            RowLayout {
+                    ColumnLayout { // (a bare Repeater would count as a visible child and pad the row)
+                        visible: notices.count > 0
+                        Layout.fillWidth: true
+                        spacing: 10
+                        Repeater {
+                            id: notices // what Set up again would fix in its Docker (the server's words), each with its command and how-to
+                            model: Res.dockerNotices(row.m.docker)
+                            ColumnLayout {
+                                id: notice
+                                required property var modelData
                                 Layout.fillWidth: true
-                                spacing: 6
-                                Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 1; name: "triangle-alert"; size: 12; color: Ui.warn }
-                                Text {
-                                    objectName: "machineDockerNotice"
+                                Layout.leftMargin: 48 // (under the name)
+                                Layout.topMargin: -6
+                                spacing: 4
+                                RowLayout {
                                     Layout.fillWidth: true
-                                    textFormat: Text.PlainText
-                                    wrapMode: Text.Wrap
-                                    text: notice.modelData.text
-                                    color: Ui.muted
-                                    font.pixelSize: Ui.fontSmall
+                                    spacing: 6
+                                    Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 1; name: "triangle-alert"; size: 12; color: Ui.warn }
+                                    Text {
+                                        objectName: "machineDockerNotice"
+                                        Layout.fillWidth: true
+                                        textFormat: Text.PlainText
+                                        elide: Text.ElideRight
+                                        ToolTip.visible: truncated && noticeTip.hovered
+                                        ToolTip.text: text
+                                        HoverHandler { id: noticeTip }
+                                        text: notice.modelData.text
+                                        color: Ui.muted
+                                        font.pixelSize: Ui.fontSmall
+                                    }
                                 }
-                            }
-                            FixHelp {
-                                Layout.fillWidth: true
-                                Layout.leftMargin: 18
-                                command: notice.modelData.command || ""
-                                docs: notice.modelData.docs || ""
-                                checkAgain: false
+                                FixHelp {
+                                    folded: true
+                                    Layout.fillWidth: true
+                                    Layout.leftMargin: 18
+                                    command: notice.modelData.command || ""
+                                    docs: notice.modelData.docs || ""
+                                    checkAgain: false
+                                }
                             }
                         }
                     }
@@ -190,36 +200,27 @@ ColumnLayout {
                     ]
                     // load: running chats out of its capacity
                     metaWidth: pane.loadW
-                    meta: ColumnLayout {
+                    meta: Text {
+                        objectName: "machineChats"
                         Layout.fillWidth: true
-                        spacing: 5
-                        Text {
-                            textFormat: Text.PlainText
-                            Layout.alignment: Qt.AlignRight
-                            text: qsTr("%1 of %2").arg(row.m.running).arg(row.m.capacity)
-                            color: row.m.running >= row.m.capacity ? Ui.warn : Ui.text
-                            font.pixelSize: Ui.fontSmall + 1
-                            font.family: Ui.mono
-                        }
-                        Rectangle {
-                            Layout.fillWidth: true
-                            implicitHeight: 4; radius: 2
-                            color: Ui.line
-                            Rectangle {
-                                width: parent.width * Math.min(1, row.m.running / Math.max(1, row.m.capacity)); height: parent.height; radius: 2
-                                color: row.m.running >= row.m.capacity ? Ui.warn : Ui.accent
-                                Behavior on width { NumberAnimation { duration: Ui.slow; easing.type: Easing.OutCubic } }
-                            }
-                        }
+                        horizontalAlignment: Text.AlignRight
+                        textFormat: Text.PlainText
+                        text: row.m.capacity > 0 ? qsTr("%1 of %2 chats").arg(row.m.running).arg(row.m.capacity) : qsTr("%n chat(s)", "", row.m.running)
+                        color: row.m.capacity > 0 && row.m.running >= row.m.capacity ? Ui.warn : Ui.text
+                        font.pixelSize: Ui.fontSmall + 1
                     }
                     actionsWidth: pane.actW
                     actions: [
                         IconButton { // its live usage
+                            objectName: "machineStats"
+                            opacity: row.hovered || row.open || activeFocus ? 1 : 0
                             icon: "activity"
                             tip: qsTr("CPU, memory, disks and storage")
                             onClicked: usageSheet.show(row.m)
                         },
                         IconButton {
+                            objectName: "machineEdit"
+                            opacity: row.hovered || row.open || activeFocus ? 1 : 0
                             icon: "pencil"
                             active: row.open
                             tip: row.open ? qsTr("Close") : qsTr("Labels, chats at once and price")

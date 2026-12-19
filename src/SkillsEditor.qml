@@ -12,6 +12,13 @@ Item {
     signal useSkill(string name) // put "/name " in the composer
 
     property var skills: []
+    property bool builtinsOpen: false
+    // the project's own, then the built-ins folded under one row
+    readonly property var rows: {
+        const own = skills.filter(s => s.source === "project"), built = skills.filter(s => s.source !== "project")
+        if (built.length === 0) return own
+        return own.concat([{ name: " builtins", description: "", fold: true, count: built.length }], builtinsOpen ? built : [])
+    }
     property string err: ""
     property int gen: 0 // the open skill's request
     property int listGen: 0 // the list's (apart: reloading the list never drops an open)
@@ -164,32 +171,24 @@ Item {
         ColumnLayout {
             anchors.fill: parent
             spacing: 0
-            Text {
-                Layout.fillWidth: true
-                Layout.margins: 14
-                Layout.bottomMargin: 8
-                textFormat: Text.PlainText
-                wrapMode: Text.Wrap
-                text: qsTr("Instructions agents load when a task matches one. Run one yourself by starting a message with /name.")
-                color: Ui.muted
-                font.pixelSize: Ui.fontSmall + 1
-            }
             ListView {
                 id: slist
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true
-                model: KeyedModel { key: "name"; rows: se.skills } // (keyed: the rows stay when a skill is saved)
+                Layout.topMargin: 6
+                model: KeyedModel { key: "name"; rows: se.rows } // (keyed: the rows stay when a skill is saved)
                 spacing: 2
                 delegate: Rectangle {
                     id: srow
                     required property var modelData
                     width: slist.width
-                    height: 62
+                    height: modelData.fold ? 40 : 62
                     color: sh.hovered ? Ui.selection : "transparent"
                     opacity: modelData.shadowed ? 0.55 : 1
                     Behavior on color { ColorAnimation { duration: Ui.fast } }
                     RowLayout {
+                        visible: !srow.modelData.fold
                         anchors.fill: parent
                         anchors.leftMargin: 14
                         anchors.rightMargin: 12
@@ -249,7 +248,28 @@ Item {
                         Icon { name: "chevron-right"; size: 14; color: sh.hovered ? Ui.text : Ui.muted }
                     }
                     HoverHandler { id: sh; cursorShape: Qt.PointingHandCursor }
-                    TapHandler { onTapped: se.show(srow.modelData) }
+                    TapHandler { onTapped: srow.modelData.fold ? (se.builtinsOpen = !se.builtinsOpen) : se.show(srow.modelData) }
+                    Rectangle { // the built-ins' fold
+                        objectName: "skillsBuiltinFold"
+                        visible: !!srow.modelData.fold
+                        anchors.fill: parent
+                        color: "transparent"
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 14
+                            anchors.rightMargin: 12
+                            spacing: 8
+                            Icon { name: se.builtinsOpen ? "chevron-down" : "chevron-right"; size: 14; color: Ui.muted }
+                            Text {
+                                Layout.fillWidth: true
+                                textFormat: Text.PlainText
+                                text: qsTr("Built in · %1").arg(srow.modelData.count)
+                                color: Ui.text
+                                font.pixelSize: Ui.fontBody
+                                font.weight: Font.Medium
+                            }
+                        }
+                    }
                 }
             }
             Text {
@@ -355,11 +375,18 @@ Item {
                         implicitHeight: 18
                         visible: !!parent.s.origin
                         icon: "link"
-                        text: qsTr("from %1").arg(se.originText(parent.s.origin || "")) + (parent.s.adapted ? qsTr(" · adapted") : "")
+                        text: qsTr("from GitHub") + (parent.s.adapted ? qsTr(" · adapted") : "")
                         tint: Ui.accent
                         clickable: se.originUrl(parent.s.origin) !== ""
                         tip: (parent.s.adapted ? qsTr("Imported from %1, and changed since. Open the original on GitHub") : qsTr("Imported from %1. Open it on GitHub")).arg(parent.s.origin || "")
                         onClicked: Qt.openUrlExternally(se.originUrl(parent.s.origin))
+                    }
+                    CopyButton { // (the long source folds into the chip; its full link copies from here)
+                        objectName: "skillOriginCopy"
+                        visible: !!parent.s.origin
+                        height: 18; iconSize: 12
+                        text: se.originUrl(parent.s.origin) || parent.s.origin || ""
+                        word: qsTr("Copy the source's link")
                     }
                     Chip {
                         implicitHeight: 18

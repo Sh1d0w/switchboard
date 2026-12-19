@@ -44,6 +44,13 @@ Item {
     readonly property int mergedCount: shown.filter(pr => pr.state === "merged").length
     function who(id) { return (backend.threads, backend.chatTitle(id)) || qsTr("An agent") }
     // a chat the app knows (one gone with its project can't be opened)
+    function checkedAgo(ms) {
+        const s = (pp.now - ms) / 1000
+        if (s < 45) return qsTr("checked just now")
+        if (s < 3600) return qsTr("checked %1 min ago").arg(Math.max(1, Math.round(s / 60)))
+        if (s < 86400) return qsTr("checked %1 h ago").arg(Math.round(s / 3600))
+        return qsTr("checked %1").arg(new Date(ms).toLocaleDateString(Qt.locale(), Locale.ShortFormat))
+    }
     function known(id) { return (backend.threads, backend.chatTitle(id) !== "") }
 
     ColumnLayout {
@@ -163,6 +170,27 @@ Item {
                                     required property var modelData
                                     required property int index
                                     readonly property var look: Ui.prLook(modelData.state, !!modelData.draft)
+                                    readonly property bool open: (modelData.state || "open") === "open"
+                                    readonly property bool watched: (modelData.checked || 0) > 0 || !!modelData.watched
+                                    // one chip: what most needs a look, else the state
+                                    readonly property var status: open && modelData.conflict ? { text: qsTr("Conflicts"), icon: "triangle-alert", tint: Ui.bad, filled: false }
+                                                                : open && modelData.changes_requested ? { text: qsTr("Changes requested"), icon: "message-square-diff", tint: Ui.warn, filled: false }
+                                                                : { text: look.text, icon: "", tint: look.tint, filled: true }
+                                    readonly property var facts: {
+                                        const out = []
+                                        if (open) out.push(watched ? Ui.checksLook(modelData.checks || "unknown").text : qsTr("not checked yet"))
+                                        if ((modelData.reviews || 0) > 0) out.push(modelData.reviews === 1 ? qsTr("1 review") : qsTr("%1 reviews").arg(modelData.reviews))
+                                        return out
+                                    }
+                                    readonly property string tip: {
+                                        const out = []
+                                        if (modelData.branch) out.push(modelData.branch + " → " + (modelData.base || ""))
+                                        if (open && watched) out.push(pp.checkedAgo(modelData.checked))
+                                        if (open && watched && (modelData.checks || "unknown") === "unknown")
+                                            out.push(modelData.kind === "merge_request" ? qsTr("Switchboard can't read this request's pipeline.")
+                                                     : qsTr("Switchboard can't read this request's checks: the GitHub App needs the Checks and Commit statuses read permissions."))
+                                        return out.filter(x => x).join("\n")
+                                    }
                                     Layout.fillWidth: true
                                     implicitHeight: lr.implicitHeight
                                     Rectangle {
@@ -179,25 +207,39 @@ Item {
                                         divider: rowItem.index > 0
                                         inset: 14
                                         title: rowItem.modelData.title || qsTr("Untitled request")
-                                        subtitle: qsTr("%1 #%2").arg(rowItem.modelData.repo).arg(rowItem.modelData.number)
-                                                  + (rowItem.modelData.branch ? "  ·  " + rowItem.modelData.branch + " → " + (rowItem.modelData.base || "") : "")
-                                        leadingWidth: 32
-                                        leading: IconTile { icon: rowItem.look.icon; tint: rowItem.look.tint; size: 32 }
-                                        actionsWidth: 30
-                                        actions: IconButton {
-                                            objectName: "pullOpenChat"
-                                            visible: pp.known(rowItem.modelData.thread_id)
-                                            icon: "message-square"
-                                            tip: qsTr("Open the agent's chat") // (static: a tooltip may render rich text)
-                                            onClicked: { backend.selectThread(rowItem.modelData.thread_id); pp.chatOpened() }
+                                        subtitle: [qsTr("%1 #%2").arg(rowItem.modelData.repo).arg(rowItem.modelData.number)].concat(rowItem.facts).join("  ·  ")
+                                        leadingWidth: 24
+                                        leading: Icon { name: rowItem.look.icon; color: rowItem.look.tint; size: 18 }
+                                        metaWidth: chip.implicitWidth
+                                        meta: Chip {
+                                            id: chip
+                                            objectName: "pullChip"
+                                            filled: rowItem.status.filled
+                                            icon: rowItem.status.icon
+                                            text: rowItem.status.text
+                                            tint: rowItem.status.tint
+                                            ink: Ui.light ? Ui.ink(tint) : filled ? Qt.lighter(tint, 1.15) : tint
                                         }
-                                        PrStatusChips {
-                                            Layout.fillWidth: true
-                                            Layout.leftMargin: 32 + 14
-                                            pr: rowItem.modelData
-                                            now: pp.now
-                                        }
+                                        actionsWidth: lr.hovered ? 56 : 0 // (the chip keeps the row's edge until the actions show)
+                                        actions: [
+                                            CopyButton {
+                                                objectName: "pullCopyLink"
+                                                visible: lr.hovered && !!rowItem.modelData.url
+                                                text: rowItem.modelData.url || ""
+                                                icon: "link"; word: qsTr("Copy link")
+                                            },
+                                            IconButton {
+                                                objectName: "pullOpenChat"
+                                                visible: lr.hovered && pp.known(rowItem.modelData.thread_id)
+                                                icon: "message-square"
+                                                tip: qsTr("Open the agent's chat") // (static: a tooltip may render rich text)
+                                                onClicked: { backend.selectThread(rowItem.modelData.thread_id); pp.chatOpened() }
+                                            }
+                                        ]
                                     }
+                                    ToolTip.visible: lr.hovered && rowItem.tip !== ""
+                                    ToolTip.text: rowItem.tip
+                                    ToolTip.delay: 600
                                     HoverHandler { cursorShape: rowItem.modelData.url ? Qt.PointingHandCursor : Qt.ArrowCursor }
                                     TapHandler { onTapped: if (rowItem.modelData.url) backend.openLink(rowItem.modelData.url) }
                                 }

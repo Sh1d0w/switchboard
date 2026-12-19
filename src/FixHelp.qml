@@ -9,17 +9,32 @@ import Switchboard
 // Machines `docker.notices`: `command`, `docs`). Shows nothing without either.
 //   FixHelp { cap: Res.dockerCap(machine.capability) }
 //   FixHelp { command: notice.command || ""; docs: notice.docs || ""; checkAgain: false }
+// folded: only a Fix button until it's pressed, so an error stays one line.
 ColumnLayout {
     id: help
     property var cap: null       // a kind's capability: {tier, reason?, fix?, docs?, command?}
     property string command: cap && cap.tier === "none" ? (cap.command || "") : ""
     property string docs: cap && cap.tier === "none" ? (cap.docs || "") : ""
     property bool checkAgain: true // a Check again goes with it (a cause's; a notice's is read again by itself)
+    property bool folded: false
+    property bool opened: false
+    readonly property bool steps: !folded || opened
     visible: command !== "" || docs !== ""
     spacing: 6
 
+    PrimaryButton {
+        objectName: "fixOpen"
+        visible: help.folded
+        quiet: true
+        flat: help.opened
+        implicitHeight: 26
+        icon: "wrench"
+        trailingIcon: help.opened ? "chevron-up" : "chevron-down"
+        text: qsTr("Fix")
+        onClicked: help.opened = !help.opened
+    }
     Text {
-        visible: help.command !== ""
+        visible: help.steps && help.command !== ""
         Layout.fillWidth: true
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
@@ -29,7 +44,7 @@ ColumnLayout {
         font.pixelSize: Ui.fontSmall
     }
     Rectangle {
-        visible: help.command !== ""
+        visible: help.steps && help.command !== ""
         Layout.fillWidth: true
         implicitHeight: cmdRow.implicitHeight + 10
         radius: Ui.radius
@@ -57,7 +72,7 @@ ColumnLayout {
     }
     PrimaryButton {
         objectName: "fixDocs"
-        visible: help.docs !== ""
+        visible: help.steps && help.docs !== ""
         quiet: true
         implicitHeight: 26
         icon: "book-open"

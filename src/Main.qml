@@ -358,7 +358,6 @@ ApplicationWindow {
                     onOpenSettings: settings.openTab(0)
                     onOpenServer: settings.openTab(3)
                     onOpenBackups: settings.openTab(6)
-                    onOpenInbox: inbox.open()
                     onOpenAutomations: automations.open()
                     onOpenDashboard: { win.sidebarPeek = false; win.toggleView("dashboard") }
                     onOpenOperator: { win.sidebarPeek = false; win.toggleView("operator") }
@@ -585,6 +584,7 @@ ApplicationWindow {
         objectName: "memoryDialog"
         title: qsTr("Memory")
         subtitle: qsTr("Rules, facts and notes every agent of the project reads")
+        help: qsTr("Every agent follows RULES.md. Facts, notes and past work come up when a message is about them. Ask an agent to “remember …” or edit here.")
         icon: "book-open"
         maxWidth: 900
         MemoryView { anchors.fill: parent; visible: memoryDialog.visible; onOpenFile: (path) => memoryViewer.openFile(path); onNewNote: memoryViewer.newNote() }
@@ -596,6 +596,7 @@ ApplicationWindow {
         id: skillsDialog
         objectName: "skillsDialog"
         title: qsTr("Skills")
+        help: qsTr("Instructions agents load when a task matches one. Run one yourself by starting a message with /name.")
         icon: "wand-sparkles"
         maxWidth: 1000
         holdOpen: skillsEditor.mode === "edit" || skillsEditor.saving
