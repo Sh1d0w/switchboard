@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtMultimedia
+import QtQuick.Effects
 
 // A video in a chat (an agent's recording, a file the user sent): play and pause, a bar to seek,
 // the time, replay at the end; Download (the file, saved where the user picks: downloadRequested,
@@ -61,9 +62,25 @@ Rectangle {
 
     width: large ? (parent ? parent.width : 0) : Math.min(maxWidth, aspect > 1 ? 300 : 560)
     height: large ? (parent ? parent.height : 0) : Math.min(width * aspect, 520)
-    radius: large ? 0 : Ui.radius
+    radius: large ? 0 : Ui.cardRadius
     color: large ? "transparent" : "black"
     clip: true
+    // a clip is square: the corners come from a mask (none on the software renderer, as RoundedImage)
+    layer.enabled: !large && GraphicsInfo.api !== GraphicsInfo.Software
+    layer.effect: MultiEffect {
+        maskEnabled: true
+        maskSource: cornerMask
+        maskThresholdMin: 0.5
+        maskSpreadAtMin: 1.0
+    }
+    Item {
+        id: cornerMask
+        anchors.fill: parent
+        layer.enabled: box.layer.enabled
+        layer.smooth: true
+        visible: false
+        Rectangle { anchors.fill: parent; radius: box.radius; color: "black" }
+    }
 
     function toggle() {
         if (!wanted) {

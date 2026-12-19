@@ -27376,6 +27376,148 @@ Rectangle {
         }
     }
 
+    // Transcript cards at theme rounding 0 and 20 (a fake hyprctl): a short card (the error, the
+    // helper) keeps a card's corners, not a pill's; a tall one takes the theme's; the advice card
+    // is the agents' magenta; the inline video is rounded by a mask. Pictures with SB_SHOTS
+    // (cards-<rounding>[-<SB_SHOT_TAG>].png; SB_SHOTS_GPU=1 under xvfb-run -platform xcb: the
+    // video's masked corners, which the software renderer leaves square).
+    void transcriptCardCorners() {
+        const QString dir = qEnvironmentVariable("SB_SHOTS");
+        const QString tag = qEnvironmentVariable("SB_SHOT_TAG");
+        const bool gpu = !qEnvironmentVariableIsEmpty("SB_SHOTS_GPU");
+        QQuickWindow::setGraphicsApi(gpu ? QSGRendererInterface::OpenGL : QSGRendererInterface::Software);
+        qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        MockGitHost host;
+        QHash<QString, QByteArray> blobs;
+        const QString poster(64, 'e');
+        { // (the poster: a terminal's frame, a recording's first)
+            QImage img(1280, 800, QImage::Format_RGB32);
+            img.fill(QColor("#11141c"));
+            QPainter p(&img);
+            QFont f("monospace");
+            f.setPixelSize(30);
+            p.setFont(f);
+            const QList<std::pair<QString, QColor>> lines{
+                {"$ go test -race ./internal/blob/...", QColor("#c8d0e0")},
+                {"==================", QColor("#6b7389")},
+                {"WARNING: DATA RACE", QColor("#f7768e")},
+                {"Write at 0x00c0001a2030 by goroutine 8:", QColor("#c8d0e0")},
+                {"  internal/blob.(*Store).Put()", QColor("#e0af68")},
+                {"      store.go:41 +0x8c", QColor("#6b7389")},
+                {"Previous write by goroutine 7:", QColor("#c8d0e0")},
+                {"  internal/blob.(*Store).Put()", QColor("#e0af68")},
+                {"      store.go:41 +0x8c", QColor("#6b7389")},
+                {"--- FAIL: TestConcurrentPut (0.02s)", QColor("#f7768e")},
+                {"FAIL", QColor("#f7768e")}};
+            for (int i = 0; i < lines.size(); ++i) {
+                p.setPen(lines[i].second);
+                p.drawText(60, 90 + i * 56, lines[i].first);
+            }
+            p.end();
+            QByteArray png;
+            QBuffer buf(&png);
+            buf.open(QIODevice::WriteOnly);
+            img.save(&buf, "PNG");
+            blobs.insert(poster, png);
+        }
+        serveBlobs(host, blobs);
+        QTemporaryDir themeDir;
+        QDir(themeDir.path()).mkpath("theme");
+        QFile colors(themeDir.path() + "/theme/colors.toml");
+        QVERIFY(colors.open(QIODevice::WriteOnly));
+        colors.write(paletteToml("dark"));
+        colors.close();
+        for (const int rounding : {0, 20}) {
+            const QString hyprctl = themeDir.path() + QString("/hyprctl%1").arg(rounding);
+            {
+                QFile f(hyprctl);
+                QVERIFY(f.open(QIODevice::WriteOnly));
+                f.write(QString("#!/bin/sh\necho '{\"int\": %1}'\n").arg(rounding).toUtf8());
+                f.close();
+                f.setPermissions(f.permissions() | QFileDevice::ExeOwner);
+            }
+            Theme theme(themeDir.path(), nullptr, hyprctl);
+            Markdown md(&theme);
+            PreviewSandbox preview;
+            Clipboard clipboard;
+            Backend backend(host.url());
+            backend.m_threads.insert("t1", QVariantMap{{"id", "t1"}, {"project_id", "p"}, {"kind", "orchestrator"}, {"status", "idle"}});
+            QQuickView view;
+            QStringList warnings;
+            QObject::connect(view.engine(), &QQmlEngine::warnings, [&](const QList<QQmlError> &ws) {
+                for (const auto &w : ws)
+                    warnings << w.toString();
+            });
+            backend.setEngine(view.engine());
+            view.engine()->addImageProvider("icon", new IconProvider);
+            for (auto [name, obj] : std::initializer_list<std::pair<const char *, QObject *>>{
+                     {"theme", &theme}, {"backend", &backend}, {"swbctl", Swbctl::shared()}, {"markdown", &md}, {"preview", &preview}, {"clipboard", &clipboard}})
+                view.rootContext()->setContextProperty(name, obj);
+            view.setResizeMode(QQuickView::SizeRootObjectToView);
+            view.setSource(QUrl("qrc:/ChatPane.qml"));
+            QCOMPARE(view.status(), QQuickView::Ready);
+            view.resize(1000, 1250);
+            view.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&view));
+            QTRY_COMPARE(theme.radius(), rounding);
+            backend.m_chat.setTidy(true);
+            auto e = [](int id, const char *type, const QVariantMap &p) {
+                return QVariantMap{{"id", id}, {"thread_id", "t1"}, {"type", type}, {"payload", p}, {"ts", 1700000000 + id}};
+            };
+            backend.m_chat.load({
+                e(1, "user_message", {{"text", "Why do the blob store tests panic since this morning?"}}),
+                e(2, "advice", {{"situation", "stuck"}, {"question", "The blob store panics on the first Put: where should the map be made?"},
+                                {"advice", "**Initialise the map** in `NewStore`, not lazily in `Put`: two writers race on the nil map.\n\nThen rerun `go test ./internal/blob/...` with `-race`."},
+                                {"model", "pv/wise"}, {"ms", 4200}}),
+                e(3, "subagent_started", {{"child", "th_fix"}, {"role", "coder"}, {"title", "Fix the blob store race"}, {"model", "pv/fast"}, {"task", "Make the map in NewStore"}}),
+                e(4, "media", {{"sha", QString(64, 'd')}, {"name", "blob-race.mp4"}, {"mime", "video/mp4"}, {"caption", "The race, before the fix"},
+                               {"poster", QVariantMap{{"sha", poster}, {"w", 1280}, {"h", 800}}}}),
+                e(5, "error", {{"message", "The model's provider refused the request: rate limited."}}),
+            });
+            backend.m_threadId = "t1";
+            emit backend.threadSelected();
+            QTest::qWait(700);
+            if (!dir.isEmpty()) {
+                QDir().mkpath(dir);
+                QVERIFY(view.grabWindow().save(dir + QString("/cards-%1%2.png").arg(rounding).arg(tag.isEmpty() ? "" : "-" + tag)));
+            }
+            QQuickItem *video = itemsNamed(view.contentItem(), "videoPoster").value(0);
+            QVERIFY(video);
+            video = video->parentItem();
+            QCOMPARE(video->property("radius").toReal(), qreal(qMax(rounding, 10)));
+            QCOMPARE(video->property("layer").value<QObject *>()->property("enabled").toBool(), gpu);
+            // the card a text is on: its nearest rounded, card-wide rectangle
+            QList<QQuickItem *> items;
+            for (QList<QQuickItem *> todo{view.contentItem()}; !todo.isEmpty();) {
+                QQuickItem *i = todo.takeLast();
+                items << i;
+                todo << i->childItems();
+            }
+            auto cardOf = [&](const QString &text) -> QQuickItem * {
+                for (QQuickItem *i : items) {
+                    if (!i->isVisible() || !i->property("text").toString().contains(text))
+                        continue;
+                    for (QQuickItem *p = i->parentItem(); p; p = p->parentItem())
+                        if (QString(p->metaObject()->className()).startsWith("QQuickRectangle") && p->width() > 300 && p->property("radius").toReal() > 0)
+                            return p;
+                }
+                return nullptr;
+            };
+            for (const QString &text : {QString("rate limited"), QString("Fix the blob store race"), QString("Consulted the advisor: stuck")}) {
+                QQuickItem *card = cardOf(text);
+                QVERIFY2(card, qPrintable(text));
+                const qreal r = card->property("radius").toReal(), want = qMin<qreal>(qMax(rounding, 10), qMax<qreal>(10, card->height() / 3));
+                QVERIFY2(qAbs(r - want) <= 0.5 && r < card->height() / 2.5,
+                         qPrintable(QString("%1: radius %2 at %3 px high").arg(text).arg(r).arg(card->height())));
+            }
+            QCOMPARE(cardOf("Consulted the advisor: stuck")->property("radius").toReal(), qreal(qMax(rounding, 10))); // (tall: the theme's)
+            QColor edge = cardOf("Consulted the advisor: stuck")->property("border").value<QObject *>()->property("color").value<QColor>();
+            QColor magenta(theme.magenta());
+            QCOMPARE(edge.rgb(), magenta.rgb());
+            QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
+        }
+    }
+
     // Pictures (SB_SHOTS) of an agent's narrated turn (narratedTurn) in the chat pane, dark and
     // light: its lines before tool calls folded into the work row, then the row opened.
     // SB_SHOT_TAG names them (desktop-fold-<tag>-<look>[-open].png; "after" by default).
