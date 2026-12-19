@@ -9,7 +9,7 @@ import QtMultimedia
 // (switchboard-core: docs/site/reference/client-contract.md, "Video in a media event"), else
 // black. Nothing of the video itself is fetched or decoded until the user asks (the contract's
 // "Video waits for a tap": the media backend parses the file, and an agent chose its bytes); the
-// poster is a picture, loaded as every picture is. Qt Multimedia fetches outside QML's network
+// poster is a picture, decoded strictly (backend.posterUrl: a damaged one stays black). Qt Multimedia fetches outside QML's network
 // guard, so it plays a local copy (backend.fetchBlob).
 //
 // large: the Lightbox's player, filling its place: the same controls, no Enlarge, and the
@@ -154,7 +154,7 @@ Rectangle {
         objectName: "videoPoster"
         anchors.fill: parent
         visible: box.hasPoster && !box.showsFrame && status === Image.Ready
-        source: box.hasPoster ? backend.blobUrl(box.poster.sha) : ""
+        source: box.hasPoster ? backend.posterUrl(box.poster.sha) : ""
         sourceSize.width: box.large ? 2560 : 1120
         fillMode: Image.PreserveAspectFit
         asynchronous: true

@@ -1,6 +1,7 @@
 #include "backend.h"
 #include "hexcolors.h"
 #include "mentions.h"
+#include "posterimage.h"
 #include "semver.h"
 #include "videoreview.h"
 #include <QJsonArray>
@@ -25,6 +26,7 @@
 #include <QHostAddress>
 #include <QHostInfo>
 #include <QJSEngine>
+#include <QQmlEngine>
 #include <QJsonDocument>
 #include <QNetworkProxy>
 #include <QNetworkReply>
@@ -4968,6 +4970,17 @@ void Backend::saveArtifact(const QString &content, int baseVersion) {
 
 // QML's network access goes through GuardedNetworkAccessManager, which only fetches blobs.
 QString Backend::blobUrl(const QString &sha) const { return dialBase() + "/api/v1/blobs/" + sha; }
+
+QString Backend::posterUrl(const QString &sha) const {
+    static const QRegularExpression hex("^[0-9a-f]{64}$");
+    return hex.match(sha).hasMatch() ? "image://poster/" + sha : QString();
+}
+
+void Backend::setEngine(QJSEngine *engine) {
+    m_engine = engine;
+    if (auto *qml = qobject_cast<QQmlEngine *>(engine); qml && !qml->imageProvider("poster"))
+        qml->addImageProvider("poster", new PosterProvider(this));
+}
 
 // The attachment cache keeps what was opened in the last two weeks (the server has it all).
 void Backend::pruneCache() {

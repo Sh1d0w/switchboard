@@ -86,7 +86,7 @@ Rectangle {
             id: poster
             objectName: "videoCardPoster"
             anchors.fill: parent
-            source: card.posterSha !== "" ? backend.blobUrl(card.posterSha) : ""
+            source: card.posterSha !== "" ? backend.posterUrl(card.posterSha) : ""
             fillMode: Image.PreserveAspectFit
             sourceSize.width: Math.round(parent.width * 2)
             asynchronous: true

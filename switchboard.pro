@@ -34,6 +34,7 @@ HEADERS += \
     src/mentions.h \
     src/netguard.h \
     src/notifier.h \
+    src/posterimage.h \
     src/prefs.h \
     src/previewsandbox.h \
     src/schedule.h \
@@ -65,6 +66,7 @@ SOURCES += \
     src/markdown.cpp \
     src/mentions.cpp \
     src/notifier.cpp \
+    src/posterimage.cpp \
     src/prefs.cpp \
     src/previewsandbox.cpp \
     src/schedule.cpp \

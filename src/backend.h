@@ -558,7 +558,8 @@ public:
     int confirmApprovers() const { return m_confirm.approvers; }
     QVariantList approvalRequests() const;
 
-    void setEngine(QJSEngine *engine) { m_engine = engine; }
+    // (a QML engine also gets the strict poster loader, image://poster)
+    void setEngine(QJSEngine *engine);
     void setSwbctl(Swbctl *swbctl) { m_swbctl = swbctl; }
 
     Q_INVOKABLE void refresh();
@@ -699,6 +700,8 @@ public:
     Q_INVOKABLE void dropArtifactOpens() { ++m_artifactClicks; }
     Q_INVOKABLE void saveArtifact(const QString &content, int baseVersion);
     Q_INVOKABLE QString blobUrl(const QString &sha) const;
+    // a video's poster: decoded strictly, a damaged one fails ("" for an invalid sha)
+    Q_INVOKABLE QString posterUrl(const QString &sha) const;
     Q_INVOKABLE void openBlob(const QString &sha, const QString &name);
     // Downloads a blob to the local cache and calls back with its
     // file:// URL. Used for video, which Qt Multimedia fetches outside QML's network guard.
@@ -1005,6 +1008,7 @@ signals:
 
 private:
     friend class SwitchboardTests; // (builds the sidebar from threads it sets)
+    friend class PosterProvider;   // (posters come through the blob cache)
     using Callback = std::function<void(const QString &error, const QVariant &data)>;
     void call(const QString &method, const QString &path, const QVariant &body, Callback cb = {});
     // the same, with the HTTP status (0 when the server wasn't reached)

@@ -917,7 +917,7 @@ Popup {
                             anchors.fill: parent
                             anchors.margins: 12
                             visible: vv.loading || vv.loadError !== ""
-                            source: vv.man && vv.man.poster ? backend.blobUrl(vv.man.poster.sha) : ""
+                            source: vv.man && vv.man.poster ? backend.posterUrl(vv.man.poster.sha) : ""
                             fillMode: Image.PreserveAspectFit
                             asynchronous: true
                             opacity: vv.loadError !== "" ? 0.25 : 0.6
