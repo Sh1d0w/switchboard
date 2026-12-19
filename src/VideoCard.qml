@@ -24,7 +24,7 @@ Rectangle {
     width: Math.min(maxWidth, 560)
     implicitWidth: width
     implicitHeight: posterBox.height + 54
-    radius: Ui.radius
+    radius: Ui.cardRadius
     color: hover.hovered ? Ui.raised : Ui.surface
     border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, hover.hovered || activeFocus ? 0.6 : 0.3)
     Behavior on color { ColorAnimation { duration: Ui.fast } }

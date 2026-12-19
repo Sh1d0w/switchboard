@@ -33,7 +33,7 @@ Rectangle {
     readonly property bool hot: hover.hovered || activeFocus || editField.activeFocus
     objectName: "videoNoteCard"
     implicitHeight: col.implicitHeight + 20
-    radius: Ui.radius
+    radius: Ui.cardRadius
     color: Ui.raised
     border.color: flash ? Ui.accent : Ui.line
     Behavior on border.color { ColorAnimation { duration: Ui.normal } }

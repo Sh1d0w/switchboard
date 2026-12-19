@@ -150,7 +150,7 @@ Item {
             }
             readonly property string situation: msg.meta.situation || ""
             implicitHeight: advCol.implicitHeight + 24
-            radius: Math.max(Ui.radius, 10)
+            radius: Ui.cardRadius
             color: Ui.surface
             border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.28)
             Column {
@@ -1063,7 +1063,7 @@ Item {
                 return needsYou ? "" : model
             }
             implicitHeight: 40
-            radius: 10
+            radius: Ui.cardRadius
             color: hHover.hovered ? Ui.raised : Ui.surface
             border.color: needsYou ? Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.6)
                         : busy ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.45) : Ui.line
@@ -1308,7 +1308,7 @@ Item {
                 property bool open: msg.text.length < 400
                 width: parent.width
                 height: acol.implicitHeight + 24
-                radius: Math.max(Ui.radius, 10)
+                radius: Ui.cardRadius
                 color: Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.07)
                 border.color: Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.35)
                 Column {
@@ -1549,7 +1549,7 @@ Item {
                 visible: tc.open && !!msg.detail
                 width: parent.width
                 implicitHeight: diffCol.implicitHeight + 24
-                radius: Math.max(Ui.radius, 10)
+                radius: Ui.cardRadius
                 color: Ui.surface
                 border.color: Ui.line
                 Column {
@@ -1626,7 +1626,7 @@ Item {
                 visible: cc.open && !!msg.detail
                 width: parent.width
                 implicitHeight: sumText.implicitHeight + 24
-                radius: Math.max(Ui.radius, 10)
+                radius: Ui.cardRadius
                 color: Ui.surface
                 border.color: Ui.line
                 Text {
@@ -1814,7 +1814,7 @@ Item {
             // (a deleted artifact's card stays as the record of it: nothing to open, no hover)
             readonly property bool gone: msg.status === "deleted"
             implicitHeight: 54
-            radius: Ui.radius
+            radius: Ui.cardRadius
             opacity: gone ? 0.55 : 1
             color: arHover.hovered && !gone ? Ui.raised : Ui.surface
             border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, arHover.hovered && !gone ? 0.6 : 0.3)
@@ -1826,7 +1826,7 @@ Item {
                 spacing: 12
                 Rectangle {
                     implicitWidth: 30; implicitHeight: 30
-                    radius: Ui.smallRadius
+                    radius: Ui.blockRadius
                     color: Ui.accentSoft
                     Icon { anchors.centerIn: parent; name: Ui.artifactIcon(msg.meta.kind); size: 16; color: Ui.accent }
                 }
@@ -2284,7 +2284,7 @@ Item {
         id: errorC
         Rectangle {
             implicitHeight: et.implicitHeight + 16
-            radius: Ui.smallRadius
+            radius: Ui.cardRadius
             color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.08)
             border.color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.35)
             Text {
