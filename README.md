@@ -284,7 +284,7 @@ build/tests/switchboard_tests canvasComposerPlacesAndComposes   # one test by na
 The tests need Qt only: no Go, no server, no network. They use an in-process fake server, fake
 `ssh`, `scp` and `swbctl` scripts, and the contract fixtures in `tests/fixtures/`, which
 `bin/bump-swbctl <version>` copies from a verified swbctl release together with `swbctl.lock`.
-CI (`.github/workflows/ci.yml`, run by hand, and by every release) runs them on Arch's Qt 6,
+CI (`.github/workflows/ci.yml`, on every pull request, by hand, and by every release) runs them on Arch's Qt 6,
 plus shellcheck and the scripts' own tests.
 
 ## Documentation
