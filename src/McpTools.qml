@@ -110,7 +110,7 @@ Sheet {
                     required property var modelData
                     Layout.fillWidth: true
                     implicitHeight: tcol.implicitHeight + 16
-                    radius: Ui.radius
+                    radius: Math.min(Ui.radius, Ui.cardRadiusFor(height))
                     color: th.hovered ? Ui.surface : "transparent"
                     Behavior on color { ColorAnimation { duration: Ui.fast } }
                     HoverHandler { id: th }

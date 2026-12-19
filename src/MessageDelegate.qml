@@ -152,7 +152,7 @@ Item {
             implicitHeight: advCol.implicitHeight + 24
             radius: Ui.cardRadiusFor(height)
             color: Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.06)
-            border.color: Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.28)
+            border.color: Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.25)
             Column {
                 id: advCol
                 x: 14; y: 12

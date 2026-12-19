@@ -27476,7 +27476,7 @@ Rectangle {
             });
             backend.m_threadId = "t1";
             emit backend.threadSelected();
-            QTest::qWait(700);
+            QTRY_VERIFY(itemsNamed(view.contentItem(), "videoPoster").value(0) && itemsNamed(view.contentItem(), "videoPoster").value(0)->isVisible());
             if (!dir.isEmpty()) {
                 QDir().mkpath(dir);
                 QVERIFY(view.grabWindow().save(dir + QString("/cards-%1%2.png").arg(rounding).arg(tag.isEmpty() ? "" : "-" + tag)));
@@ -27514,6 +27514,19 @@ Rectangle {
             QColor edge = cardOf("Consulted the advisor: stuck")->property("border").value<QObject *>()->property("color").value<QColor>();
             QColor magenta(theme.magenta());
             QCOMPARE(edge.rgb(), magenta.rgb());
+            { // a one-line row outside the transcript (FixHelp's command): a card's corners, square on a square theme
+                QQmlComponent c(view.engine());
+                c.setData("import QtQuick\nFixHelp { x: 120; y: 800; width: 760; command: \"sudo usermod -aG docker $USER\" }", QUrl("qrc:/FixHelpProbe.qml"));
+                std::unique_ptr<QObject> o(c.create());
+                QVERIFY2(o, qPrintable(c.errorString()));
+                qobject_cast<QQuickItem *>(o.get())->setParentItem(view.contentItem());
+                QQuickItem *row = nullptr;
+                QTRY_VERIFY((row = itemsNamed(view.contentItem(), "fixCommand").value(0)) && row->height() > 0);
+                const qreal r = row->property("radius").toReal();
+                QCOMPARE(r, qreal(qMin(rounding, qRound(qMax<qreal>(10, row->height() / 3)))));
+                if (!dir.isEmpty())
+                    QVERIFY(view.grabWindow().copy(QRect(100, 780, 800, int(row->height()) + 120)).save(dir + QString("/fixrow-%1%2.png").arg(rounding).arg(tag.isEmpty() ? "" : "-" + tag)));
+            }
             QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
         }
     }

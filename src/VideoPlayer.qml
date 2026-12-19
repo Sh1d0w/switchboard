@@ -67,6 +67,7 @@ Rectangle {
     clip: true
     // a clip is square: the corners come from a mask (none on the software renderer, as RoundedImage)
     layer.enabled: !large && GraphicsInfo.api !== GraphicsInfo.Software
+    layer.smooth: true
     layer.effect: MultiEffect {
         maskEnabled: true
         maskSource: cornerMask
