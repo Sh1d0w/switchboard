@@ -2480,11 +2480,11 @@ void Backend::upload(const QString &path, QIODevice *body, std::function<void(co
             if (status == 401) // (the device check's refusal: the gate and the token, as every request's)
                 deviceRefused(err, true, m_base, sentToken);
         }
-        // the server's update uploads are owner+confirm: when the server holds one, the
-        // confirmation dialog answers for it — the bytes it is bound to are the file itself
+        // an update's uploads are staging (the install is confirmed); a server from before
+        // update_one_confirm holds each one, and the dialog answers for it — bound to the file itself
         if (status == 409 && err == "confirm_required") {
-            // (the update raises three cards — binary, signature, install: the Owner's list says
-            // which is which, not three identical "Update the server")
+            // (such a server takes three cards — binary, signature, install: the Owner's list
+            // says which is which, not three identical "Update the server")
             QString purpose = tr("Update the server");
             if (path.endsWith("/swbctl.sig"))
                 purpose = tr("Update the server: the binary's signature");
@@ -2628,7 +2628,7 @@ void Backend::updateServer(const QJSValue &callback) {
             // SHA-256 are the lock's, and the bytes checked are the bytes uploaded; its signature
             // names that very file (the server checks the signature itself).
             auto *bin = new QFile(binary);
-            QByteArray sigBytes;
+            QByteArray sigBytes, binSum;
             if (sw->pinned()) {
                 const auto a = sw->lock().assets.constFind("swbctl-linux-" + arch);
                 if (a == sw->lock().assets.constEnd()) {
@@ -2640,6 +2640,7 @@ void Backend::updateServer(const QJSValue &callback) {
                     delete bin;
                     return finish(tr("The Switchboard %1 swbctl fetched for the server isn't the file this app pins (its SHA-256 or size differs): nothing was uploaded.").arg(pin));
                 }
+                binSum = a->sha256;
                 QFile f(sig);
                 QByteArray manifest, line;
                 if (sig.isEmpty() || !f.open(QIODevice::ReadOnly) || !Swbctl::parseUpdateSig(sigBytes = f.read((1 << 20) + 1), &manifest, &line) ||
@@ -2647,10 +2648,10 @@ void Backend::updateServer(const QJSValue &callback) {
                     delete bin;
                     return finish(tr("The signature of Switchboard %1 swbctl fetched for the server doesn't name the file this app pins: nothing was uploaded.").arg(pin));
                 }
-            } else if (!bin->open(QIODevice::ReadOnly)) { // (SB_SWBCTL, development: as it fetched it)
+            } else if (QCryptographicHash h(QCryptographicHash::Sha256); !bin->open(QIODevice::ReadOnly) || !h.addData(bin) || !bin->seek(0)) { // (SB_SWBCTL, development: as it fetched it)
                 delete bin;
                 return finish(tr("Can't read %1.").arg(binary));
-            } else if (!sig.isEmpty()) {
+            } else if (binSum = h.result().toHex(); !sig.isEmpty()) {
                 QFile f(sig);
                 if (!f.open(QIODevice::ReadOnly)) {
                     delete bin;
@@ -2661,10 +2662,10 @@ void Backend::updateServer(const QJSValue &callback) {
             setUpdating(tr("Uploading the new version…"));
             // the binary, then its release's manifest and signature: a release server installs
             // only a signed release, and checks it before it runs anything
-            upload("/server/update/swbctl", bin, [this, sigBytes, pin, was, finish](const QString &err, const QString &code) mutable {
+            upload("/server/update/swbctl", bin, [this, sigBytes, binSum, pin, was, finish](const QString &err, const QString &code) mutable {
                 if (!err.isEmpty())
                     return finish(updateRefusal(err, code, was, pin));
-                auto post = [this, pin, was, finish]() mutable {
+                auto post = [this, pin, was, finish, body = serverUpdateBody(pin, binSum, sigBytes)]() mutable {
                     setUpdating(tr("Installing it…"));
                     auto install = [this, pin, was, finish](const QString &err, const QVariant &data) mutable {
                         if (!err.isEmpty())
@@ -2672,12 +2673,12 @@ void Backend::updateServer(const QJSValue &callback) {
                         setUpdating(tr("Restarting the server…"));
                         waitForServer(pin, was, m_waitTries, finish);
                     };
-                    // owner+confirm: when the server holds it, the confirmation dialog answers
-                    // for it, and the install goes on with the confirmed answer
-                    callKeyed("POST", "/server/update", serverUpdateBody(pin), "confirm_required",
-                              [this, install](int status, const QString &err, const QVariant &data, const QByteArray &sent) mutable {
+                    // owner+confirm, the update's one confirmation (its body names the uploads'
+                    // SHA-256s): when the server holds it, the confirmation dialog answers for it
+                    callKeyed("POST", "/server/update", body, "confirm_required",
+                              [this, install, pin](int status, const QString &err, const QVariant &data, const QByteArray &sent) mutable {
                                   if (status == 409 && err == "confirm_required")
-                                      return holdConfirmed(m_base, dialBase(), "POST", "/server/update", tr("Update the server: install it"), sent,
+                                      return holdConfirmed(m_base, dialBase(), "POST", "/server/update", tr("Update the server to Switchboard %1").arg(pin), sent,
                                                            "application/json",
                                                            [install](int, const QString &e, const QVariant &d) mutable { install(e, d); });
                                   install(err, data);
@@ -6237,8 +6238,10 @@ void Backend::handleEvent(const QVariantMap &ev) {
 // POST /server/update's body: a release server moves to a pre-release only when asked to on
 // purpose (switchboard-core: docs/site/reference/client-contract.md), and the app asks for one
 // only when its pin is one. Servers from before the field ignore it.
-QVariantMap Backend::serverUpdateBody(const QString &pin) {
-    QVariantMap body{{"version", pin}};
+QVariantMap Backend::serverUpdateBody(const QString &pin, const QByteArray &binarySha256, const QByteArray &sig) {
+    QVariantMap body{{"version", pin}, {"binary_sha256", QString::fromLatin1(binarySha256)}};
+    if (!sig.isEmpty())
+        body["sig_sha256"] = QString::fromLatin1(QCryptographicHash::hash(sig, QCryptographicHash::Sha256).toHex());
     if (SemVer::isPrerelease(pin))
         body["prerelease"] = true;
     return body;

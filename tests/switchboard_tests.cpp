@@ -2607,8 +2607,10 @@ private slots:
         for (const char *no : {"1.0.0", "1.0.0+local", "0.1.0.r976.g97a78e4", "dev", "", "1.0"})
             QVERIFY2(!SemVer::isPrerelease(no), no);
         // a release server moves to a pre-release only when asked to: the app asks when its pin is one
-        QCOMPARE(QJsonObject::fromVariantMap(Backend::serverUpdateBody("1.0.0")), (QJsonObject{{"version", "1.0.0"}}));
-        QCOMPARE(QJsonObject::fromVariantMap(Backend::serverUpdateBody("1.0.0-rc.1")), (QJsonObject{{"version", "1.0.0-rc.1"}, {"prerelease", true}}));
+        QCOMPARE(QJsonObject::fromVariantMap(Backend::serverUpdateBody("1.0.0", "ab12", {})), (QJsonObject{{"version", "1.0.0"}, {"binary_sha256", "ab12"}}));
+        QCOMPARE(QJsonObject::fromVariantMap(Backend::serverUpdateBody("1.0.0-rc.1", "ab12", "sig")),
+                 (QJsonObject{{"version", "1.0.0-rc.1"}, {"prerelease", true}, {"binary_sha256", "ab12"},
+                              {"sig_sha256", "a543997d84f12798350c09bdef2cdb171bf41ed3e4a5f808af2feb0c56263009"}}));
         for (const char *no : {"0.2.1-dev.5+g1a2b3c4", "0.2.0+b", "v0.2.0", "0.1.0.r9.gabc", "dev", "0.2.0/x", ""})
             QVERIFY2(!SemVer::isRelease(no), no);
     }
@@ -3588,7 +3590,10 @@ private slots:
         QCOMPARE(sig.size(), 1);
         QCOMPARE(sig.first().body, readFile(d + "/bin.sig"));
         QCOMPARE(post.size(), 1);
-        QCOMPARE(QJsonDocument::fromJson(post.first().body).object(), (QJsonObject{{"version", "0.9.0"}}));
+        // the install names the bytes uploaded: the update's one confirmation covers them
+        const auto hex = [](const QByteArray &b) { return QString::fromLatin1(QCryptographicHash::hash(b, QCryptographicHash::Sha256).toHex()); };
+        QCOMPARE(QJsonDocument::fromJson(post.first().body).object(),
+                 (QJsonObject{{"version", "0.9.0"}, {"binary_sha256", hex(bin.first().body)}, {"sig_sha256", hex(sig.first().body)}}));
         int iBin = -1, iSig = -1, iPost = -1;
         for (int i = 0; i < server.log.size(); ++i) {
             const auto &r = server.log[i];
@@ -4183,6 +4188,8 @@ private slots:
         QCOMPARE(update(), QString());
         QCOMPARE(server.to("/api/v1/server/update/swbctl").value(0).body, bin);
         QCOMPARE(server.to("/api/v1/server/update/swbctl.sig").value(0).body, readFile(d + "/bin.sig"));
+        QCOMPARE(QJsonDocument::fromJson(server.to("/api/v1/server/update").value(0).body).object().value("binary_sha256").toString(),
+                 QString::fromLatin1(QCryptographicHash::hash(bin, QCryptographicHash::Sha256).toHex()));
         // another file than the pin (same size): nothing uploaded
         QByteArray other = bin;
         other[0] = 'T';
