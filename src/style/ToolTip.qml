@@ -11,8 +11,10 @@ import "qrc:/"
 T.ToolTip {
     id: control
 
-    x: parent ? (parent.width - implicitWidth) / 2 : 0
-    y: -implicitHeight - 24
+    // (width, not implicitWidth: a long tip wraps at its cap, and its one-line width would centre it far off its item)
+    x: parent ? (parent.width - width) / 2 : 0
+    y: -height - 24
+    width: Math.min(implicitWidth, 440)
 
     implicitWidth: Math.max(implicitBackgroundWidth + leftInset + rightInset, implicitContentWidth + leftPadding + rightPadding)
     implicitHeight: Math.max(implicitBackgroundHeight + topInset + bottomInset, implicitContentHeight + topPadding + bottomPadding)
@@ -28,6 +30,7 @@ T.ToolTip {
 
     contentItem: Text {
         text: control.text
+        textFormat: Text.PlainText // (titles, names and errors: never markup)
         font: control.font
         wrapMode: Text.Wrap
         color: Ui.strong

@@ -435,7 +435,7 @@ Rectangle {
             HoverHandler { id: aHover; cursorShape: Qt.PointingHandCursor }
             TapHandler { onTapped: backend.selectThread(r.threadId) }
             ToolTip.visible: aHover.hovered && !row.armed && r.title.length > 28
-            ToolTip.text: r.title.replace(/[<>&]/g, "") // titles are plain text
+            ToolTip.text: r.title
             ToolTip.delay: 600
         }
     }
