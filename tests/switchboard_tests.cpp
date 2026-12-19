@@ -4273,6 +4273,10 @@ private slots:
                 body = "{}";
                 return true;
             }
+            if (r.path == "/threads") { // (one chat: its list landing is no change for the dashboard's usage)
+                body = R"([{"id":"c1","project_id":"p1","kind":"orchestrator","title":"Main","status":"idle","created":1000,"updated":2000}])";
+                return true;
+            }
             return false;
         };
         mw.backend.refresh(); // (main(): before the window loads)
@@ -18349,18 +18353,31 @@ private slots:
         QTRY_COMPARE(page->property("doneToday").toInt(), 1);
         QTRY_COMPARE(page->property("todayTokens").toDouble(), 2.5e6);
         QCOMPARE(page->property("todayReq").toInt(), 250);
-        // a burst of changes while agents stream reads once per interval, not once per change
-        const int before = reads;
-        for (int i = 0; i < 20; ++i)
+        qint64 stamp = QDateTime::currentMSecsSinceEpoch();
+        const auto touch = [&](const QString &id) {
+            QVariantMap c = b.m_threads.value(id).toMap();
+            c["updated"] = ++stamp;
+            b.m_threads.insert(id, c);
             b.rebuildTree();
+        };
+        // a burst of changes while agents stream reads once per interval, not once per change
+        tokens = 3000000;
+        int before = reads;
+        for (int i = 0; i < 20; ++i)
+            touch("h2");
+        QTRY_COMPARE(page->property("todayTokens").toDouble(), 3e6);
         QTest::qWait(2000);
-        QVERIFY2(reads - before <= 2, qPrintable(QString("%1 reads for one burst").arg(reads - before)));
-        // hidden, the page reads nothing
-        page->setVisible(false);
-        const int hidden = reads;
+        QCOMPARE(reads - before, 1);
+        // a rebuild that changes no chat (a project folded in the sidebar) reads nothing
+        before = reads;
         b.rebuildTree();
         QTest::qWait(1800);
-        QCOMPARE(reads, hidden);
+        QCOMPARE(reads, before);
+        // hidden, the page reads nothing
+        page->setVisible(false);
+        touch("h2");
+        QTest::qWait(1800);
+        QCOMPARE(reads, before);
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
         for (const QString &x : mw.warnings)
             QVERIFY2(!x.contains("DashboardPage.qml"), qPrintable(x));

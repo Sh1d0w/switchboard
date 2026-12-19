@@ -25,7 +25,14 @@ Rectangle {
     property string scope: ""
     property var now: Date.now()
     // (the server sends no event when it meters a request: the clock re-reads today's usage too)
-    Timer { interval: 30000; repeat: true; running: page.visible; onTriggered: { page.now = Date.now(); page.readUsage() } }
+    Timer { interval: 30000; repeat: true; running: page.visible && page.live; onTriggered: { page.now = Date.now(); page.readUsage() } }
+    // minimized, nothing is read; back on screen, it catches up
+    readonly property bool live: Window.visibility !== Window.Minimized
+    property bool wasMinimized: false
+    onLiveChanged: {
+        if (live && wasMinimized && visible) { now = Date.now(); readUsage() }
+        wasMinimized = !live
+    }
 
     // ---- data ----
     readonly property var allChats: backend.rawThreads.filter(t => t.id && !t.archived)
@@ -258,16 +265,28 @@ Rectangle {
             if (--mleft === 0) page.machUsage = mu
         }))
     }
-    // today's usage; only the newest read's answer lands, so a slow older one never undoes it
+    // today's usage; an older read's answer never replaces a newer one's (and a slow server
+    // still lands each answer: none is dropped for a read started after it)
     property int usageGen: 0
+    property int usageLanded: 0
     function readUsage() {
         const gen = ++usageGen
-        backend.request("GET", "/usage?days=1", null, (e, r) => { if (!e && gen === page.usageGen) page.usage = r || [] })
+        backend.request("GET", "/usage?days=1", null, (e, r) => {
+            if (e || gen <= page.usageLanded) return
+            page.usageLanded = gen
+            page.usage = r || []
+        })
     }
-    // A chat changing (a turn ending, one finishing) re-reads it, so the tokens move with the
-    // counts beside them; at most once per interval while agents stream.
-    Timer { id: usageSoon; interval: 1500; onTriggered: if (page.visible) page.readUsage() }
-    property bool chatsKnown: backend.rawThreads.length > 0
+    // A chat changing (a turn ending, one finishing: its `updated` moves on) re-reads it, so the
+    // tokens move with the counts beside them; at most once per interval while agents stream.
+    // (the list's first load, and rebuilds that change no chat, meter nothing)
+    Timer { id: usageSoon; interval: 1500; onTriggered: if (page.visible && page.live) page.readUsage() }
+    property real chatsAt: 0
+    function newestChange() {
+        let at = 0
+        for (const t of backend.rawThreads) at = Math.max(at, t.updated || 0, t.created || 0)
+        return at
+    }
     function refresh() {
         const gen = ++refreshGen
         page.now = Date.now()
@@ -283,7 +302,10 @@ Rectangle {
     // fires: load once from here too. The fan-outs iterate lists the backend reads on its own
     // (projects, machines, chats), which a cold start has not yet: the connections below run
     // them again when those land, instead of the empties standing for the answer.
-    Component.onCompleted: if (visible) { refresh(); backend.loadDashboardTodos() }
+    Component.onCompleted: {
+        chatsAt = newestChange()
+        if (visible) { refresh(); backend.loadDashboardTodos() }
+    }
     onVisibleChanged: if (visible) { refresh(); backend.loadDashboardTodos(); forceActiveFocus() }
     Connections {
         target: backend
@@ -291,12 +313,11 @@ Rectangle {
         function onProjectsChanged() { if (page.visible && page.pullsPending) page.pullsFanout(page.refreshGen) }
         function onMachinesChanged() { if (page.visible && page.machPending) page.machFanout(page.refreshGen) }
         function onThreadsChanged() {
-            const known = page.chatsKnown
-            page.chatsKnown = backend.rawThreads.length > 0
+            const at = page.newestChange(), seen = page.chatsAt
+            page.chatsAt = Math.max(seen, at)
             if (!page.visible) return
             backend.loadDashboardTodos() // (a no-op once every chat's steps are read)
-            // (the list's first load meters nothing: the open's own read covers it)
-            if (known && !usageSoon.running) usageSoon.start()
+            if (seen > 0 && at > seen && !usageSoon.running) usageSoon.start()
         }
     }
     // Escape cancels the scope menu first; with no menu open the window's shortcut closes
