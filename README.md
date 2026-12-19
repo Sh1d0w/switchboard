@@ -33,7 +33,7 @@ with the same chats, Dashboard and inbox, and a notification when an agent needs
 
 ## Set it up where you live
 
-<img src="docs/images/machines-setup.webp" width="100%" alt="Settings, Machines: this machine and a remote Linux box online, one offline with a gpu label, and the add-a-machine form.">
+<img src="docs/images/machines-setup.webp" width="100%" alt="Settings, Machines: this machine and a GPU box online, a NAS offline, and the add-a-machine form.">
 
 Give the app a Linux computer you can SSH into and it installs the server there: Docker, git,
 the network, checked by hash on both ends. No accounts and no cloud relay — your mesh is the
@@ -42,7 +42,7 @@ the labels you set.
 
 ## See every agent at once
 
-<img src="docs/images/dashboard.webp" width="100%" alt="The Dashboard: two agents working and one waiting on you; the feed with an urgent deploy alert; tasks in flight with their progress; machines with their load; automations; the project's pull requests; today's cost, tokens and requests.">
+<img src="docs/images/dashboard.webp" width="100%" alt="The Dashboard: three tiles for what needs you, what's at work and what's done today; the feed with an urgent deploy alert; tasks moving now with their progress; the inbox; machines with their load; the pull requests across projects; today's cost, tokens and requests.">
 
 The **Dashboard** (Ctrl+Shift+H) shows what is running, who is waiting on you, each agent's
 task list, your machines and today's spend. Questions, approvals and review comments wait in
@@ -51,7 +51,7 @@ checklist, a digest — lands in the Dashboard's feed, pinned items first, alert
 
 ## One coordinator. Agents beside it.
 
-<img src="docs/images/pulls.webp" width="100%" alt="The pull requests panel of a chat: a draft with failing checks and conflicts, and a closed one with reviews.">
+<img src="docs/images/pulls.webp" width="520" alt="The pull requests panel of a chat: an open one with failing checks and conflicts, and a closed one with reviews.">
 
 Every project has a coordinator chat. You describe the job, it plans the workflow, and starts
 agents in parallel, each in its own container on its own branch, on the model that fits. They
@@ -83,7 +83,7 @@ marked is what it revises. Every version is kept.
 
 ## Your models, at frontier level
 
-<img src="docs/images/models.webp" width="100%" alt="Settings, Models: a self-hosted provider beside Anthropic with its models, capabilities and context sizes.">
+<img src="docs/images/models.webp" width="100%" alt="Settings, Models: a Claude subscription, an Anthropic API key with the advisor's model marked, and a self-hosted vLLM server on a GPU box, each with its models and capabilities.">
 
 Run vLLM, llama.cpp or Ollama on your own GPU and work them like a frontier team, at your
 electricity bill instead of a per-token one. Anthropic, OpenAI, Google and OpenRouter sit beside
@@ -103,7 +103,7 @@ the rest of the grace instead of failing.
 ## Work on a schedule, news in one feed
 
 <img src="docs/images/automations.webp" width="100%" alt="The Automations editor: schedules, instructions, project and model for each run.">
-<img src="docs/images/feed.webp" width="100%" alt="The Dashboard feed: an urgent staging-deploy alert, a pinned release checklist and the weekend digest.">
+<img src="docs/images/feed.webp" width="100%" alt="The Dashboard feed: an urgent staging-deploy alert, a pinned release checklist and the morning digest.">
 
 Automations run on their own model and schedule: "every night at 2, update the dependencies and
 open a draft PR if the tests pass". What your agents and automations post lands in the
@@ -120,7 +120,7 @@ to music, and return recordings you can annotate frame by frame.
 
 ## Know what the model holds
 
-<img src="docs/images/context.webp" width="100%" alt="The context panel: 98,000 of 1,000,000 tokens, broken down by conversation, tool results, instructions and cache.">
+<img src="docs/images/context.webp" width="623" alt="The context panel: 89,400 of 200,000 tokens, broken down by conversation, tool results, instructions and cache.">
 
 The context gauge shows what the model actually holds, category by category, and how much came
 from cache. Today's spend, tokens and requests sit on the Dashboard, so a local model's work

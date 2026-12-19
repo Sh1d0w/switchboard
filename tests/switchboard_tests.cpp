@@ -17607,7 +17607,10 @@ private slots:
         const QString dir = qEnvironmentVariable("SB_README_SHOTS");
         if (dir.isEmpty())
             QSKIP("set SB_README_SHOTS");
+        const QByteArray oldShots = qgetenv("SB_SHOTS");
+        const bool hadShots = qEnvironmentVariableIsSet("SB_SHOTS");
         qputenv("SB_SHOTS", dir.toUtf8());
+        const auto restoreShots = qScopeGuard([&] { hadShots ? qputenv("SB_SHOTS", oldShots) : qunsetenv("SB_SHOTS"); });
         MainWindowHarness mw;
         QVERIFY(mw.ready);
         Backend &b = mw.backend;
@@ -17698,6 +17701,24 @@ private slots:
         b.m_machines = {QVariantMap{{"id", "m1"}, {"name", "workstation"}, {"online", true}},
                         QVariantMap{{"id", "m2"}, {"name", "gpu-box"}, {"online", true}},
                         QVariantMap{{"id", "m3"}, {"name", "nas"}, {"online", false}}};
+        auto feedItem = [&](const char *id, const QString &pj, const char *kind, const char *title, const char *source, const char *body,
+                            int agoMin, bool read, bool pinned) {
+            return QVariantMap{{"id", id}, {"project_id", pj}, {"source", source}, {"kind", kind},
+                               {"severity", kind == QLatin1String("alert") ? "urgent" : "info"}, {"title", title}, {"body", body},
+                               {"labels", QVariantList{}}, {"read", read}, {"pinned", pinned}, {"dismissed", false}, {"rev", 1},
+                               {"created", now - agoMin * min}, {"updated", now - agoMin * min}};
+        };
+        b.m_feed = {feedItem("fi_1", infra, "alert", "Staging deploy has failed", "Deploy watch",
+                             "staging-412 stopped at the migration step; the previous build is still serving.", 25, false, false),
+                    feedItem("fi_2", pid, "note", "Release checklist 2.4", "Release planner",
+                             "Two of five done: #214 and #215 wait for review, then the changelog and the tag.", 180, true, true),
+                    feedItem("fi_3", pid, "digest", "Morning digest", "Morning repo digest",
+                             "12 commits overnight: three pull requests merged, the flaky checkout test fixed.", 140, false, false),
+                    feedItem("fi_4", pid, "list", "Dependency audit", "Nightly dependency audit",
+                             "Two packages a minor version behind, none with a known vulnerability.", 360, true, false)};
+        b.m_feedLoaded = true;
+        b.m_feedUnread = int(std::count_if(b.m_feed.cbegin(), b.m_feed.cend(), [](const QVariant &v) { return !v.toMap().value("read").toBool(); }));
+        b.m_server.insert("feed", true);
         // a design canvas the server built (tests/fixtures/readme-canvas-v2.html, kept up to date by the Go
         // test TestDesktopCanvasFixture), listed in the Artifacts view with the project's others
         QFile canvasFile(QString(FIXTURES "/readme-canvas-v2.html"));
@@ -17713,6 +17734,21 @@ private slots:
             if (req.path.startsWith("/usage") && req.method == "GET") {
                 body = QJsonDocument(QJsonArray{QJsonObject{{"project_id", pid}, {"model_id", "opus"}, {"input", 4100000}, {"output", 520000},
                                                              {"cached", 0}, {"cache_write", 0}, {"cost", 11.84}, {"requests", 386}}}).toJson();
+                return true;
+            }
+            if (req.path == "/settings/advisor" && req.method == "GET") {
+                body = R"({"model":"pv/claude-opus-5-5"})";
+                return true;
+            }
+            if ((req.path == "/providers" || req.path == "/models") && req.method == "GET") {
+                body = QJsonDocument::fromVariant(req.path == "/providers" ? b.m_providers : b.m_models).toJson();
+                return true;
+            }
+            if (req.path.startsWith("/feed") && req.method == "GET") {
+                QJsonArray items;
+                for (const auto &v : b.m_feed)
+                    items.append(QJsonObject::fromVariantMap(v.toMap()));
+                body = QJsonDocument(QJsonObject{{"items", items}, {"next", ""}, {"unread", b.m_feedUnread}, {"open_alerts", 1}}).toJson();
                 return true;
             }
             if (req.path.startsWith("/projects/") && req.path.endsWith("/pulls") && req.method == "GET") {
@@ -17775,14 +17811,22 @@ private slots:
         QQuickWindow *w = mw.open(engine);
         QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
         w->resize(1480, 1140);
+        b.loadPulls();
+        QTRY_COMPARE(b.m_pulls.size(), 3);
         QTest::qWait(400);
         QTest::mouseMove(w, QPoint(900, 1100));
         mw.shot(w, "readme-chat");
         b.m_todosOf.insert("main", mainTodos);
         w->setProperty("view", "dashboard");
+        w->resize(1480, 960);
         QTest::qWait(1200);
         QTest::mouseMove(w, QPoint(1400, 30));
         mw.shot(w, "readme-dashboard");
+        w->resize(1320, 648);
+        QTest::qWait(600);
+        QTest::mouseMove(w, QPoint(1300, 30));
+        mw.shot(w, "readme-feed");
+        w->resize(1480, 1140);
 
         // the design canvas, large: a comment written above one part, a pin on one sent before
         w->setProperty("view", "chat");
@@ -17823,7 +17867,7 @@ private slots:
         mw.shot(w, "readme-canvas");
         // (the comment put away unsent: its draft would hold the view open)
         big->setProperty("drafts", QVariantMap{});
-        QMetaObject::invokeMethod(big, "closeComposer");
+        QMetaObject::invokeMethod(big, "closeComposer", Q_ARG(QVariant, false));
         QMetaObject::invokeMethod(viewer, "close");
         w->resize(1480, 1140);
 
@@ -17864,6 +17908,237 @@ private slots:
         QTest::qWait(800);
         QTest::mouseMove(w, QPoint(1470, 1130));
         mw.shot(w, "readme-advisor");
+
+        // Settings → Models: a Claude subscription beside the API key and the local vLLM
+        const qint64 day = 86400000;
+        b.m_providers = {QVariantMap{{"id", "pv_s"}, {"name", "Claude plan"}, {"kind", "claude-subscription"}, {"has_key", true},
+                                     {"base_url", "https://api.anthropic.com/v1"}, {"key_set", now - 40 * day}, {"expires", now + 325 * day}},
+                         QVariantMap{{"id", "pv"}, {"name", "Anthropic"}, {"kind", "anthropic"}, {"base_url", ""}, {"has_key", true}, {"key_set", now - 90 * day}},
+                         QVariantMap{{"id", "lab"}, {"name", "gpu-box vLLM"}, {"kind", "openai-compatible"}, {"base_url", "http://gpu-box.tail4c2e.ts.net:8000/v1"}, {"has_key", false}}};
+        const QVariantMap claudeCaps{{"tools", true}, {"vision", true}, {"reasoning", true}, {"context", 200000}};
+        b.m_models = {QVariantMap{{"id", "pv_s/claude-opus-5-5"}, {"provider_id", "pv_s"}, {"name", "claude-opus-5-5"}, {"tested", 0}, {"caps", claudeCaps}},
+                      QVariantMap{{"id", "pv_s/claude-sonnet-5-5"}, {"provider_id", "pv_s"}, {"name", "claude-sonnet-5-5"}, {"tested", 0}, {"caps", claudeCaps}},
+                      QVariantMap{{"id", "pv/claude-fable-5-2"}, {"provider_id", "pv"}, {"name", "claude-fable-5-2"}, {"tested", now - 2 * day}, {"caps", claudeCaps}},
+                      QVariantMap{{"id", "pv/claude-opus-5-5"}, {"provider_id", "pv"}, {"name", "claude-opus-5-5"}, {"tested", now - 2 * day}, {"caps", claudeCaps}},
+                      QVariantMap{{"id", "pv/claude-sonnet-5-5"}, {"provider_id", "pv"}, {"name", "claude-sonnet-5-5"}, {"tested", now - 2 * day}, {"caps", claudeCaps}},
+                      QVariantMap{{"id", "pv/claude-haiku-5-5"}, {"provider_id", "pv"}, {"name", "claude-haiku-5-5"}, {"tested", now - 2 * day}, {"caps", claudeCaps}},
+                      QVariantMap{{"id", "lab/qwen3-coder-30b"}, {"provider_id", "lab"}, {"name", "qwen3-coder-30b"}, {"tested", now - 6 * day},
+                                  {"caps", QVariantMap{{"tools", true}, {"context", 131072}}}}};
+        b.m_modelsLoaded = true;
+        emit b.modelsChanged();
+        b.m_chat.clear();
+        b.selectThread("main");
+        QObject *settings = w->findChild<QObject *>("settings");
+        QVERIFY(settings);
+        QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, 0));
+        QTest::qWait(600);
+        const QList<QQuickItem *> chevrons = itemsNamed(w->contentItem(), "providerDisclose");
+        QCOMPARE(chevrons.size(), 3);
+        for (QQuickItem *c : chevrons)
+            QTest::mouseClick(w, Qt::LeftButton, {}, c->mapToScene(QPointF(10, c->height() / 2)).toPoint());
+        QTest::qWait(800);
+        QTest::mouseMove(w, QPoint(10, 1130));
+        mw.shot(w, "readme-models");
+        QMetaObject::invokeMethod(settings, "close");
+    }
+
+    // The README's single-component pictures, on the same story: the video card and the browser
+    // viewer (stacked into video-browser.webp), machines, automations and the first-run screen.
+    void readmeMoreCaptures() {
+        const QString dir = qEnvironmentVariable("SB_README_SHOTS"), media = qEnvironmentVariable("SB_README_MEDIA");
+        if (dir.isEmpty())
+            QSKIP("set SB_README_SHOTS");
+        const qint64 now = QDateTime::currentMSecsSinceEpoch(), min = 60000;
+        // (video-browser.webp needs a poster.png 1280x720 and a checkout.jpg 1280x800 in SB_README_MEDIA)
+        QFile posterFile(media + "/poster.png"), frameFile(media + "/checkout.jpg");
+        const bool withMedia = !media.isEmpty() && posterFile.open(QIODevice::ReadOnly) && frameFile.open(QIODevice::ReadOnly);
+        const QByteArray posterPng = withMedia ? posterFile.readAll() : QByteArray(), frameJpg = withMedia ? frameFile.readAll() : QByteArray();
+        if (!withMedia)
+            qInfo("no poster.png and checkout.jpg in SB_README_MEDIA: the video and browser pictures are left out");
+        if (withMedia) {
+            const QString psha(64, 'e');
+            const QString man = QString(R"({"sbvideo":1,"duration":12.0,"width":1920,"height":1080,"fps":30,)"
+                                        R"("file":{"sha":"1111111111111111111111111111111111111111111111111111111111111111","name":"autumn-drop.mp4","mime":"video/mp4","size":8177938},)"
+                                        R"("review":{"sha":"2222222222222222222222222222222222222222222222222222222222222222","size":4004211,"width":1280,"height":720},)"
+                                        R"("poster":{"sha":"%1","w":1280,"h":720,"at":2.0}})").arg(psha);
+            QVariantList events{
+                ev(1, "user_message", {{"text", "Cut the autumn drop: twelve seconds, type-led, the Fernwood palette. Title card, the three pieces, the coupon on the last beat. Silent."}}),
+                ev(2, "tool_call", {{"id", "v1"}, {"kind", "execute"}, {"title", "switchboard_motion render"}, {"status", "completed"}, {"output", "rendered autumn-drop.mp4 (12.0 s, 1920x1080)"}}),
+                ev(3, "artifact", {{"id", "ar_vid"}, {"title", "Autumn drop: 12 s cut"}, {"kind", "video"}, {"version", 1}, {"action", "created"}}),
+                ev(4, "assistant_text", {{"text", "Here is the cut: a word-by-word hook, the title card, the three pieces with their prices, and AUTUMN10 on the last beat. Twelve seconds, silent. A vertical cut for the feed is one word away."}}),
+            };
+            qint64 t = now - 6 * min;
+            for (auto &e : events) {
+                QVariantMap m = e.toMap();
+                m["ts"] = (t += 40000);
+                e = m;
+            }
+            MockGitHost host;
+            host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &out) {
+                if (r.path == "/threads/tv/events") {
+                    QVariantList page = events;
+                    for (auto &v : page)
+                        v = Backend::leanEvent(v.toMap());
+                    out = QJsonDocument::fromVariant(page).toJson(QJsonDocument::Compact);
+                } else if (r.path.startsWith("/artifacts/ar_vid")) {
+                    out = QJsonDocument(QJsonObject{{"id", "ar_vid"}, {"title", "Autumn drop: 12 s cut"}, {"kind", "video"}, {"version", 1}, {"latest", 1},
+                                                    {"content", man}}).toJson();
+                } else if (r.path == "/blobs/" + psha) {
+                    out = posterPng;
+                } else
+                    out = r.path.endsWith("/events") || r.path.endsWith("/todos") ? "[]" : "{}";
+                return true;
+            };
+            AppHarness h(host.url(), "dark", 1025, 760);
+            h.backend.setShowDetails(false);
+            h.backend.m_projects = {QVariantMap{{"id", "pj_shop"}, {"name", "Storefront"}}};
+            h.backend.m_projectId = "pj_shop";
+            h.backend.m_threads.insert("main", QVariantMap{{"id", "main"}, {"project_id", "pj_shop"}, {"kind", "orchestrator"}, {"status", "idle"}, {"title", "Storefront"}});
+            h.backend.m_threads.insert("tv", QVariantMap{{"id", "tv"}, {"project_id", "pj_shop"}, {"parent_id", "main"}, {"kind", "sub"}, {"role", "designer"},
+                                                         {"status", "idle"}, {"title", "Cut the autumn-drop promo"}, {"model_id", "pv/claude-opus-5-5"}});
+            QVERIFY2(h.load("Item { ChatPane { objectName: \"pane\"; anchors.fill: parent } }"), qPrintable(h.warnings.join("\n")));
+            h.backend.selectThread("tv");
+            QTRY_VERIFY(!h.backend.historyLoading());
+            QTRY_VERIFY_WITH_TIMEOUT(!itemsNamed(h.view.contentItem(), "videoCardPoster").isEmpty(), 5000);
+            QTest::qWait(1500);
+            QVERIFY(h.view.grabWindow().save(dir + "/readme-video.png"));
+        }
+        if (withMedia) {
+            ScreenServer srv;
+            srv.onOpen = [&](QTcpSocket *s) {
+                QByteArray recs = browserMeta("http://localhost:3000/checkout", "Checkout · Fernwood", 2, 2, 1280, 800);
+                const QList<QJsonObject> acts{
+                    {{"t", double(now - 96000)}, {"kind", "navigate"}, {"text", "went to http://localhost:3000/checkout"}, {"url", "http://localhost:3000/checkout"}},
+                    {{"t", double(now - 82000)}, {"kind", "type"}, {"text", "typed 22 characters into #email"}},
+                    {{"t", double(now - 64000)}, {"kind", "type"}, {"text", "typed 20 characters into #address"}},
+                    {{"t", double(now - 41000)}, {"kind", "type"}, {"text", "typed 8 characters into #coupon"}},
+                    {{"t", double(now - 22000)}, {"kind", "click"}, {"text", "clicked 'Apply'"}, {"x", 1100}, {"y", 336}},
+                    {{"t", double(now - 9000)}, {"kind", "shot"}},
+                };
+                for (const auto &a : acts)
+                    recs += browserAction(a);
+                char t[8];
+                qToBigEndian<quint64>(quint64(now), t);
+                recs += screenRecord('F', QByteArray(t, 8) + frameJpg);
+                ScreenServer::send(s, recs, 4096);
+            };
+            QmlHarness h(200, 200, srv.url());
+            h.backend.m_threads.insert("th", QVariantMap{{"id", "th"}, {"project_id", "pj"}, {"title", "Checkout regression tests"}, {"status", "running"}});
+            h.backend.m_machines = {QVariantMap{{"id", "m1"}, {"name", "workstation"}, {"capability", QVariantMap{{"browser", QVariantMap{{"tier", "browser"}, {"limit", 0}}}}}}};
+            QJsonObject br = browserRes("th", "running", now, 2);
+            br["machine"] = "workstation";
+            h.backend.handleEvent(resourceEv(br));
+            h.backend.setEngine(h.view.engine());
+            QVERIFY(h.load("import QtQuick\nItem {}"));
+            QQmlComponent c(h.view.engine(), QUrl("qrc:/DeviceViewer.qml"));
+            std::unique_ptr<QObject> o(c.createWithInitialProperties({{"threadId", "th"}, {"kind", "browser"}}, h.view.rootContext()));
+            QVERIFY2(o, qPrintable(c.errorString()));
+            auto *w = qobject_cast<QQuickWindow *>(o.get());
+            w->resize(1025, 620);
+            w->show();
+            QVERIFY(QTest::qWaitForWindowExposed(w));
+            QTRY_COMPARE(srv.open(), 1);
+            auto *dev = qobject_cast<DeviceScreen *>(w->findChild<QObject *>("deviceScreen"));
+            QTRY_COMPARE(dev->frames(), 1);
+            QTest::qWait(1500);
+            QVERIFY(w->grabWindow().save(dir + "/readme-browser.png"));
+        }
+        {
+            HostSetup hostSetup;
+            QmlHarness h(900, 594);
+            h.view.rootContext()->setContextProperty("hostSetup", &hostSetup);
+            h.backend.m_machines = {
+                QVariantMap{{"id", "local"}, {"name", "This machine"}, {"online", true}, {"state", "active"}, {"running", 2}, {"capacity", 4}, {"labels", QVariantList{}},
+                            {"info", QVariantMap{{"tailscale_version", "1.82.5"}}}},
+                QVariantMap{{"id", "m_2"}, {"name", "gpu-box"}, {"online", true}, {"state", "active"}, {"running", 3}, {"capacity", 8}, {"labels", QVariantList{"gpu"}},
+                            {"info", QVariantMap{{"hostname", "gpu-box"}, {"cpus", 32}, {"memory_mb", 131072}, {"tailscale_version", "1.82.5"}}}},
+                QVariantMap{{"id", "m_3"}, {"name", "nas"}, {"online", false}, {"state", "active"}, {"running", 0}, {"capacity", 2}, {"labels", QVariantList{}},
+                            {"info", QVariantMap{{"hostname", "nas"}, {"cpus", 4}, {"memory_mb", 8192}}},
+                            {"disk", QVariantMap{{"free", 3.4 * (1LL << 30)}, {"total", 950 * (1LL << 30)}, {"low", true}}}},
+            };
+            QVERIFY2(h.load("import QtQuick\nimport QtQuick.Controls.Material\nRectangle { color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent;"
+                            " Material.background: Ui.raised; Material.foreground: Ui.strong; MachinesPane { objectName: \"pane\"; anchors.fill: parent } }"),
+                     qPrintable(h.warnings.join("\n")));
+            QTest::qWait(800);
+            QVERIFY(h.view.grabWindow().save(dir + "/readme-machines.png"));
+        }
+        {
+            // each schedule's real next runs, in Berlin time (days: 1 Monday .. 7 Sunday)
+            const QTimeZone berlin("Europe/Berlin");
+            const auto nextRuns = [&](int hour, int minute, const QList<int> &days, int count) {
+                QJsonArray out;
+                const QDate today = QDateTime::fromMSecsSinceEpoch(now, berlin).date();
+                for (int i = 0; out.size() < count && i < 30; ++i) {
+                    const QDateTime at(today.addDays(i), QTime(hour, minute), berlin);
+                    if (days.contains(at.date().dayOfWeek()) && at.toMSecsSinceEpoch() > now)
+                        out.append(double(at.toMSecsSinceEpoch()));
+                }
+                return out;
+            };
+            const QList<int> daily{1, 2, 3, 4, 5, 6, 7}, weekdays{1, 2, 3, 4, 5};
+            MockGitHost host;
+            host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &out) {
+                if (r.path == "/automations/preview") {
+                    out = QJsonDocument(QJsonObject{{"next", nextRuns(3, 0, daily, 3)}}).toJson();
+                    return true;
+                }
+                if (r.path.endsWith("/runs")) {
+                    out = "[]";
+                    return true;
+                }
+                return false;
+            };
+            QmlHarness h(1400, 900, host.url());
+            QVERIFY2(h.load("import QtQuick\nItem { width: 1400; height: 900; AutomationsBrowser { objectName: \"ab\" } }"), qPrintable(h.warnings.join("\n")));
+            h.backend.setEngine(h.view.engine());
+            h.backend.m_projects = {QVariantMap{{"id", "pj_shop"}, {"name", "Storefront"}}, QVariantMap{{"id", "pj_mobile"}, {"name", "Mobile app"}},
+                                    QVariantMap{{"id", "pj_infra"}, {"name", "Infra"}}};
+            h.backend.m_project = h.backend.m_projects.first().toMap();
+            h.backend.m_projectId = "pj_shop";
+            emit h.backend.projectsChanged();
+            const QVariantMap caps{{"tools", true}};
+            h.backend.m_models = {QVariantMap{{"id", "pv/claude-opus-5-5"}, {"provider_id", "pv"}, {"name", "claude-opus-5-5"}, {"caps", caps}},
+                                  QVariantMap{{"id", "pv/claude-haiku-5-5"}, {"provider_id", "pv"}, {"name", "claude-haiku-5-5"}, {"caps", caps}}};
+            h.backend.m_modelsLoaded = true;
+            emit h.backend.modelsChanged();
+            const auto mk = [&](const char *id, const char *pid, const char *name, const char *cron, const QJsonArray &next, const char *task, const char *model,
+                                bool on = true) {
+                return QVariantMap{{"id", id}, {"project_id", pid}, {"name", name}, {"cron", cron}, {"once_at", 0}, {"tz", "Europe/Berlin"}, {"enabled", on},
+                                   {"task", task}, {"model", model}, {"next", on ? next.toVariantList() : QVariantList{}}};
+            };
+            QObject *ab = h.find("ab");
+            QVERIFY(ab);
+            QMetaObject::invokeMethod(ab, "open");
+            QTRY_VERIFY(ab->property("opened").toBool());
+            h.backend.m_automations = {
+                mk("a1", "pj_shop", "Nightly dependency update", "0 3 * * *", nextRuns(3, 0, daily, 1),
+                   "Update the dependencies, run the unit and checkout tests, and if they pass, open a draft pull request with the changes and the changelog lines.", "pv/claude-opus-5-5"),
+                mk("a2", "pj_shop", "Morning digest", "30 8 * * 1-5", nextRuns(8, 30, weekdays, 1), "Summarise yesterday's merged pull requests, failing checks and open questions for the team.", "pv/claude-haiku-5-5"),
+                mk("a3", "pj_mobile", "Crash report triage", "0 9 * * 1-5", nextRuns(9, 0, weekdays, 1), "Group last night's crash reports, link each group to an issue, and flag anything new.", "pv/claude-opus-5-5"),
+                mk("a4", "pj_mobile", "Weekly release notes", "0 16 * * 5", nextRuns(16, 0, {5}, 1), "Draft the release notes for this week's build from the merged pull requests.", "pv/claude-haiku-5-5", false),
+                mk("a5", "pj_infra", "Certificate check", "0 7 * * 1", nextRuns(7, 0, {1}, 1), "Check every certificate and token expiry on the servers and report anything due within 30 days.", "pv/claude-haiku-5-5"),
+            };
+            emit h.backend.automationsChanged();
+            QTest::qWait(400);
+            ab->setProperty("projectFilter", QVariant(""));
+            QTest::qWait(400);
+            QMetaObject::invokeMethod(ab, "select", Q_ARG(QVariant, "a1"));
+            QTest::qWait(1500);
+            if (QQuickItem *f = h.view.activeFocusItem())
+                f->setFocus(false); // (no caret in the name field)
+            QTest::qWait(300);
+            QVERIFY(h.view.grabWindow().save(dir + "/readme-automations.png"));
+        }
+        {
+            HostSetup hostSetup;
+            Clipboard clipboard;
+            QmlHarness h(800, 620);
+            h.view.rootContext()->setContextProperty("hostSetup", &hostSetup);
+            h.view.rootContext()->setContextProperty("clipboard", &clipboard);
+            QVERIFY2(h.load("import QtQuick\nWelcome { choice: \"here\" }"), qPrintable(h.warnings.join("\n")));
+            QTest::qWait(800);
+            QVERIFY(h.view.grabWindow().save(dir + "/readme-first-run.png"));
+        }
     }
 
     // The app opens on the Dashboard. Opening the last project and its main chat at start
@@ -28014,10 +28289,10 @@ Rectangle {
         };
         const QVariantList machines{
             QVariantMap{{"id", "local"}, {"name", "This machine"}, {"online", true}, {"state", "active"}, {"running", 0}, {"capacity", 4}, {"labels", QVariantList{}}, {"info", QVariantMap{}}},
-            QVariantMap{{"id", "m_2"}, {"name", "test-remote"}, {"online", true}, {"state", "active"}, {"running", 0}, {"capacity", 2}, {"labels", QVariantList{}},
+            QVariantMap{{"id", "m_2"}, {"name", "gpu-box"}, {"online", true}, {"state", "active"}, {"running", 0}, {"capacity", 2}, {"labels", QVariantList{"gpu"}},
                         {"info", QVariantMap{{"hostname", "atlas"}, {"cpus", 16}, {"memory_mb", 64512}, {"build", "0.2.0"}}}},
-            QVariantMap{{"id", "m_3"}, {"name", "backup-box"}, {"online", false}, {"state", "active"}, {"running", 0}, {"capacity", 4}, {"labels", QVariantList{"gpu"}},
-                        {"info", QVariantMap{{"hostname", "backup-box"}}}},
+            QVariantMap{{"id", "m_3"}, {"name", "nas"}, {"online", false}, {"state", "active"}, {"running", 0}, {"capacity", 4}, {"labels", QVariantList{}},
+                        {"info", QVariantMap{{"hostname", "nas"}}}},
         };
         {
             QmlHarness h(900, 600); // (no server: the list is the one set here)
@@ -35725,11 +36000,11 @@ private slots:
         // ---- its answer: no link out; deep links as buttons ----
         op.push("assistant_text", "op_new1",
                 QJsonObject{{"message_id", "m1"},
-                            {"text", "Two things. See [the docs](https://example.com/x). Open [Models](switchboard:settings/models) to check.\n\n"
+                            {"text", "Two things. See [the Tailscale docs](https://tailscale.com/kb/1080/cli). Open [Models](switchboard:settings/models) to check.\n\n"
                                      "[Write it in the chat](switchboard:draft/tdraft01?text=Retry+the+build)\n"}});
         op.push("run_finished", "op_new1", QJsonObject{{"reason", "done"}});
         QTRY_COMPARE_WITH_TIMEOUT(itemsNamed(page, "deepLink").size(), 2, 6000);
-        QTRY_VERIFY(shownTextIn(page).contains("the docs (https://example.com/x)"));
+        QTRY_VERIFY(shownTextIn(page).contains("the Tailscale docs (https://tailscale.com/kb/1080/cli)"));
         QVERIFY(!shownTextIn(page).contains("switchboard:"));
         QQuickItem *draftChip = nullptr, *modelsChip = nullptr;
         for (QQuickItem *c : itemsNamed(page, "deepLink"))

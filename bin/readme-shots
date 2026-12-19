@@ -1,0 +1,41 @@
+#!/bin/sh
+# Recaptures the README pictures into docs/images from the test harness (needs xvfb-run and
+# ImageMagick 7). SB_README_MEDIA: a folder with poster.png (1280x720) and checkout.jpg
+# (1280x800) for video-browser.webp; without it that picture is left as it is.
+set -eu
+
+ROOT="$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)"
+OUT="$ROOT/docs/images"
+RAW="$(mktemp -d)"
+trap 'rm -rf "$RAW"' EXIT
+mkdir -p "$ROOT/build/tests"
+cd "$ROOT/build/tests"
+qmake6 "$ROOT/tests/switchboard_tests.pro"
+case " ${MAKEFLAGS:-} " in *" -j"*|*"j"[0-9]*) make ;; *) make -j"$(nproc)" ;; esac
+
+# Berlin time, as the automations' schedules are
+TZ=Europe/Berlin SB_SHOTS="$RAW" SB_README_SHOTS="$RAW" SB_SHOTS_GPU=1 \
+    xvfb-run -a -s "-screen 0 1920x1200x24" ./switchboard_tests -platform xcb \
+    readmeCaptures readmeMoreCaptures consultChatsInTheApp pullsPanelGroupsByHelper \
+    contextGaugePanelShowsBreakdown memoryOpensLargeAndScrolls operatorPageInTheWindow docMachineShots
+
+cd "$RAW"
+w() { magick "$1" ${2:+-crop "$2" +repage} ${3:+-resize "$3!"} -quality 90 "$OUT/$4"; }
+w window-*-readme-chat.png "" 1200x924 chat.webp
+w window-*-readme-dashboard.png "" "" dashboard.webp
+w window-*-readme-feed.png 1320x634+0+0 "" feed.webp
+w window-*-readme-canvas.png "" 1200x644 canvas.webp
+w window-*-readme-advisor.png 1480x705+0+0 1200x572 advisor.webp
+w window-*-readme-models.png 980x628+250+200 "" models.webp
+w readme-machines.png "" "" machines.webp
+w readme-automations.png 1040x716+180+70 "" automations.webp
+w consult-cards.png 1100x560+0+0 "" consult.webp
+w pulls-this-chat.png 520x250+0+0 "" pulls.webp
+w context-panel-breakdown-dark.png 623x446+0+0 "" context.webp
+w window-*-memory-list.png 900x780+210+40 "" memory.webp
+w window-*-operator-proposal.png 1320x640+0+0 "" operator.webp
+w machines-pane.png "" "" machines-setup.webp
+cp readme-first-run.png "$OUT/first-run.png"
+if [ -f readme-video.png ]; then
+    magick readme-video.png readme-browser.png -append -quality 90 "$OUT/video-browser.webp"
+fi
