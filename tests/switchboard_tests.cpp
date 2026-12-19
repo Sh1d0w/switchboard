@@ -6258,9 +6258,16 @@ private slots:
         const QByteArray cut = truncatedJpeg(posterJpeg("Onboarding", QColor("#6b2a8f"), QColor("#c0507a")));
         const QByteArray scrambled = scrambledJpeg(posterJpeg("Search", QColor("#2a6b3a"), QColor("#8fa83a")));
         auto sha = [](const QByteArray &b) { return QString::fromLatin1(QCryptographicHash::hash(b, QCryptographicHash::Sha256).toHex()); };
-        const QString pGood = sha(good), pCut = sha(cut), pScrambled = sha(scrambled);
+        const QByteArray fresh = posterJpeg("Settings", QColor("#8f5a1d"), QColor("#8a7a12"));
+        const QString pGood = sha(good), pCut = sha(cut), pScrambled = sha(scrambled), pStale = sha(fresh);
         const QString v1(64, '7'), v2(64, '8'), v3(64, '9');
-        serveBlobs(host, {{pGood, good}, {pCut, cut}, {pScrambled, scrambled}});
+        serveBlobs(host, {{pGood, good}, {pCut, cut}, {pScrambled, scrambled}, {pStale, fresh}});
+        // a good poster whose cached copy was damaged on its way (its bytes aren't its sha's)
+        const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/attachments";
+        QVERIFY(QDir().mkpath(dir));
+        QFile stale(dir + "/" + pStale + "-poster");
+        QVERIFY(stale.open(QIODevice::WriteOnly) && stale.write(truncatedJpeg(fresh)) > 0);
+        stale.close();
         AppHarness h(host.url(), "dark", 1000, 660);
         auto man = [](const QString &poster) { return QString("({ sbvideo: 1, duration: 84.2, width: 1280, height: 720, poster: { sha: \"%1\", w: 1280, h: 720 } })").arg(poster); };
         auto vid = [](const QString &s, const QString &name, const QString &poster) {
@@ -6270,6 +6277,7 @@ private slots:
                          "    color: Ui.bg\n"
                          "    VideoCard { objectName: \"goodCard\"; x: 20; y: 20; maxWidth: 460; title: \"Checkout flow\"; man: " + man(pGood) + " }\n"
                          "    VideoCard { objectName: \"cutCard\"; x: 520; y: 20; maxWidth: 460; title: \"Onboarding walkthrough\"; man: " + man(pCut) + " }\n"
+                         "    VideoCard { objectName: \"staleCard\"; x: 1020; y: 20; maxWidth: 460; title: \"Settings tour\"; man: " + man(pStale) + " }\n"
                          "    MediaGroup { objectName: \"group\"; x: 20; y: 360\n"
                          "        items: [" + vid(v1, "checkout.mp4", pGood) + ", " + vid(v2, "onboarding.mp4", pCut) + ", " + vid(v3, "search.mp4", pScrambled) + "] }\n"
                          "    VideoPlayer { objectName: \"player\"; x: 520; y: 360; maxWidth: 460; sha: \"" + v3 + "\"; name: \"search.mp4\"; poster: ({ sha: \"" + pScrambled + "\", w: 1280, h: 720 }) }\n"
@@ -6283,6 +6291,7 @@ private slots:
         constexpr int ready = 1, error = 3; // (QQuickImageBase::Status)
         QTRY_COMPARE_WITH_TIMEOUT(status(goodCard), ready, 3000);
         QTRY_COMPARE_WITH_TIMEOUT(status(cutCard), error, 3000);
+        QTRY_COMPARE_WITH_TIMEOUT(status(qobject_cast<QQuickItem *>(h.find("staleCard"))), error, 3000);
         auto tiles = itemsNamed(group, "mediaGroupTile");
         QCOMPARE(tiles.size(), 3);
         QTRY_VERIFY(itemsNamed(tiles[1], "mediaGroupFilm").value(0)->isVisible());
@@ -6294,11 +6303,14 @@ private slots:
         QTRY_COMPARE(itemsNamed(player, "videoPoster").value(0)->property("status").toInt(), error);
         QVERIFY(!itemsNamed(player, "videoPoster").value(0)->isVisible());
         h.shot("video-posters-damaged");
-        // the damaged copies aren't kept: the next look fetches them again
-        const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/attachments";
+        // the server's own damaged posters stay cached (fetched once, not at every look); a copy
+        // damaged on its way is dropped, so the next look fetches it again
         QVERIFY(QFile::exists(dir + "/" + pGood + "-poster"));
-        QVERIFY(!QFile::exists(dir + "/" + pCut + "-poster"));
-        QVERIFY(!QFile::exists(dir + "/" + pScrambled + "-poster"));
+        QVERIFY(QFile::exists(dir + "/" + pCut + "-poster"));
+        QVERIFY(QFile::exists(dir + "/" + pScrambled + "-poster"));
+        QCOMPARE(host.count("GET", "/blobs/" + pCut), 1);
+        QVERIFY(!QFile::exists(dir + "/" + pStale + "-poster"));
+        QCOMPARE(host.count("GET", "/blobs/" + pStale), 0);
     }
 
     // A message's own pictures and videos with two or more of them are one grid of uniform tiles

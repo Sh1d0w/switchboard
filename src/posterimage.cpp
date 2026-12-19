@@ -1,10 +1,12 @@
 #include "posterimage.h"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QFile>
 #include <QImageReader>
 #include <QLoggingCategory>
 #include <QThreadPool>
+#include <atomic>
 #include <cstdio>
 #include <mutex>
 
@@ -15,25 +17,33 @@ namespace {
 constexpr char jpegCategory[] = "qt.gui.imageio.jpeg";
 thread_local bool t_strict = false;
 thread_local int t_damage = 0;
-QtMessageHandler s_nextHandler = nullptr;
-QLoggingCategory::CategoryFilter s_nextFilter = nullptr;
+std::atomic<QtMessageHandler> s_nextHandler = nullptr;
+std::atomic<QLoggingCategory::CategoryFilter> s_nextFilter = nullptr;
 
 void noteDamage(QtMsgType type, const QMessageLogContext &ctx, const QString &msg) {
     if (t_strict && ctx.category && qstrcmp(ctx.category, jpegCategory) == 0)
         ++t_damage;
-    if (s_nextHandler)
-        s_nextHandler(type, ctx, msg);
-    else
+    if (QtMessageHandler next = s_nextHandler.load())
+        next(type, ctx, msg);
+    else // (only while hookOnce is still storing the previous handler)
         std::fprintf(stderr, "%s\n", qPrintable(qFormatLogMessage(type, ctx, msg)));
 }
 
 // (the warning is the only sign of damage, so it stays on whatever the logging rules say)
 void keepJpegWarnings(QLoggingCategory *category) {
-    if (s_nextFilter)
-        s_nextFilter(category);
+    if (QLoggingCategory::CategoryFilter next = s_nextFilter.load())
+        next(category);
     if (qstrcmp(category->categoryName(), jpegCategory) == 0)
         category->setEnabled(QtWarningMsg, true);
 }
+
+bool sameBytes(const QString &path, const QString &sha) {
+    QFile f(path);
+    QCryptographicHash h(QCryptographicHash::Sha256);
+    return f.open(QIODevice::ReadOnly) && h.addData(&f) && QString::fromLatin1(h.result().toHex()) == sha;
+}
+
+} // namespace
 
 void hookOnce() {
     static std::once_flag once;
@@ -42,6 +52,8 @@ void hookOnce() {
         s_nextFilter = QLoggingCategory::installFilter(keepJpegWarnings);
     });
 }
+
+namespace {
 
 class PosterResponse : public QQuickImageResponse {
 public:
@@ -84,14 +96,17 @@ QQuickImageResponse *PosterProvider::requestImageResponse(const QString &id, con
     QMetaObject::invokeMethod(qApp, [backend = m_backend, id, requestedSize, response] {
         if (!backend)
             return response->fail(QStringLiteral("no server"));
-        backend->cacheBlob(id, QStringLiteral("poster"), [requestedSize, response](const QString &path) {
-            QThreadPool::globalInstance()->start([path, requestedSize, response] {
+        backend->cacheBlob(id, QStringLiteral("poster"), [id, requestedSize, response](const QString &path) {
+            QThreadPool::globalInstance()->start([id, path, requestedSize, response] {
                 QFile f(path);
                 QString why;
                 const QImage image = f.open(QIODevice::ReadOnly) ? decodeStrict(&f, requestedSize, &why) : QImage();
                 f.close();
                 if (image.isNull()) {
-                    QFile::remove(path); // (fetched again next time, in case only this copy was damaged)
+                    // (a copy damaged on its way is fetched again next time; the server's own
+                    // damaged poster is kept, so it isn't downloaded at every look)
+                    if (!sameBytes(path, id))
+                        QFile::remove(path);
                     return response->fail(why);
                 }
                 response->succeed(image);
