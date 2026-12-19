@@ -60,6 +60,7 @@ SOURCES += \
     src/loopbackauth.cpp \
     src/chatmodel.cpp \
     src/browsercontrol.cpp \
+    src/scrolling.cpp \
     src/devicescreen.cpp \
     src/diffmodel.cpp \
     src/hexcolors.cpp \

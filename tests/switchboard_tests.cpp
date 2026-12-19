@@ -29115,10 +29115,12 @@ Rectangle {
                             QInputDevice::Capability::Position | QInputDevice::Capability::Scroll | QInputDevice::Capability::PixelScroll,
                             10, 0, "Hyprland");
         qint64 stamp = 100; // (the compositor's timestamps: frames 8 ms apart however busy the machine is)
+        Qt::KeyboardModifiers mods;
+        QQuickWindow *window = &h.view;
         auto send = [&](QPointF at, Qt::ScrollPhase phase, QPoint px, QPoint angle, Qt::MouseEventSource src) {
-            QWheelEvent e(at, h.view.mapToGlobal(at), px, angle, Qt::NoButton, Qt::NoModifier, phase, false, src, &pad);
+            QWheelEvent e(at, window->mapToGlobal(at), px, angle, Qt::NoButton, mods, phase, false, src, &pad);
             e.setTimestamp(stamp);
-            QCoreApplication::sendEvent(&h.view, &e);
+            QCoreApplication::sendEvent(window, &e);
         };
         auto settle = [&](int ms) {
             for (QElapsedTimer t; !t.isValid() || t.elapsed() < ms;) {
@@ -29163,36 +29165,124 @@ Rectangle {
             const Travel rest = swipe(list, 80);
             QVERIFY2(qAbs(rest.after) <= 1, qPrintable(QString("%1: glided %2 px after the fingers rested").arg(list->objectName()).arg(rest.after)));
         }
-        // a click stops the glide where it is
-        const QPointF at = transcript->mapToScene(QPointF(100, 300));
-        send(at, Qt::ScrollBegin, {}, {}, Qt::MouseEventNotSynthesized);
-        for (int i = 0; i < 12; ++i) {
+        auto lift = [&](QQuickItem *list) {
+            const QPointF at = list->mapToScene(QPointF(100, 300));
+            send(at, Qt::ScrollBegin, {}, {}, Qt::MouseEventNotSynthesized);
+            for (int i = 0; i < 12; ++i) {
+                stamp += 8;
+                send(at, Qt::ScrollUpdate, {0, -4}, {0, -48}, Qt::MouseEventSynthesizedBySystem);
+            }
             stamp += 8;
-            send(at, Qt::ScrollUpdate, {0, -4}, {0, -48}, Qt::MouseEventSynthesizedBySystem);
+            send(at, Qt::ScrollEnd, {}, {}, Qt::MouseEventSynthesizedBySystem);
+            return at;
+        };
+        // a click stops the glide where it is
+        for (QQuickItem *list : {native, transcript}) {
+            const QPointF at = lift(list);
+            QVERIFY(momentum.gliding());
+            QTest::qWait(60);
+            QTest::mousePress(&h.view, Qt::LeftButton, {}, at.toPoint());
+            QTest::mouseRelease(&h.view, Qt::LeftButton, {}, at.toPoint());
+            QVERIFY(!momentum.gliding());
+            settle(50); // (a Flickable settles its drag's last frame)
+            const double stopped = list->property("contentY").toDouble();
+            settle(300);
+            QCOMPARE(list->property("contentY").toDouble(), stopped);
+            stamp += 2000;
         }
-        stamp += 8;
-        send(at, Qt::ScrollEnd, {}, {}, Qt::MouseEventSynthesizedBySystem);
-        QTRY_VERIFY(momentum.gliding());
-        QTest::qWait(60);
-        QTest::mousePress(&h.view, Qt::LeftButton, {}, at.toPoint());
-        QTest::mouseRelease(&h.view, Qt::LeftButton, {}, at.toPoint());
+        // Ctrl held at the lift (a zoom): no glide
+        mods = Qt::ControlModifier;
+        lift(native);
         QVERIFY(!momentum.gliding());
-        const double stopped = transcript->property("contentY").toDouble();
-        settle(300);
-        QCOMPARE(transcript->property("contentY").toDouble(), stopped);
-        // a mouse wheel's notch: untouched (120 px at once in the transcript)
+        mods = {};
         stamp += 2000;
+        const QPointF at = transcript->mapToScene(QPointF(100, 300));
+        const double y = transcript->property("contentY").toDouble();
+        // a mouse wheel's notch: untouched (120 px at once in the transcript)
         send(at, Qt::NoScrollPhase, {}, {0, 120}, Qt::MouseEventNotSynthesized);
-        QCOMPARE(transcript->property("contentY").toDouble(), stopped - 120);
-        // a phased gesture with angles only (no pixels, not Wayland): passed on as it came
+        QCOMPARE(transcript->property("contentY").toDouble(), y - 120);
+        // in a swipe, a sub-pixel frame (its angle < 12) moves nothing; a notch then (angle 120,
+        // no pixels, as QtWayland sends one mid-swipe) still scrolls
         send(at, Qt::ScrollBegin, {}, {}, Qt::MouseEventNotSynthesized);
+        stamp += 8;
+        send(at, Qt::ScrollUpdate, {}, {0, -6}, Qt::MouseEventSynthesizedBySystem);
+        QCOMPARE(transcript->property("contentY").toDouble(), y - 120);
         stamp += 8;
         send(at, Qt::ScrollUpdate, {}, {0, -120}, Qt::MouseEventSynthesizedBySystem);
-        QVERIFY(transcript->property("contentY").toDouble() > stopped - 120);
+        QVERIFY(transcript->property("contentY").toDouble() > y - 120);
         stamp += 8;
         send(at, Qt::ScrollEnd, {}, {}, Qt::MouseEventSynthesizedBySystem);
         QVERIFY(!momentum.gliding());
+        // the window closes mid-glide: the glide ends with it
+        {
+            auto *other = new QQuickView;
+            other->setResizeMode(QQuickView::SizeRootObjectToView);
+            other->setSource(QUrl("data:text/plain,import QtQuick\nListView { width: 200; height: 600; model: 400; delegate: Text { height: 30; text: index } }"));
+            other->resize(200, 600);
+            other->show();
+            QVERIFY(QTest::qWaitForWindowExposed(other));
+            window = other;
+            stamp += 2000;
+            lift(other->rootObject());
+            QVERIFY(momentum.gliding());
+            QTest::qWait(40);
+            delete other;
+            window = &h.view;
+            QTRY_VERIFY(!momentum.gliding());
+        }
         qApp->removeEventFilter(&momentum);
+    }
+
+    // The same swipe in an HTML artifact (WebEngine scrolls by the angle, never the pixels):
+    // the page moves as far as a native list, during the swipe and in the glide.
+    void touchpadSwipeInWebView() {
+        PreviewSandbox preview;
+        QmlHarness h(400, 600);
+        h.view.rootContext()->setContextProperty("preview", &preview);
+        QVERIFY2(h.load("import QtQuick\nItem { property var result; property bool done\n"
+                        " function js(code) { done = false; sv.runJavaScript(code, function(r) { result = r; done = true }) }\n"
+                        " SandboxView { id: sv; objectName: \"sv\"; anchors.fill: parent } }"),
+                 qPrintable(h.warnings.join("\n")));
+        QObject *root = h.view.rootObject(), *sv = h.find("sv");
+        auto js = [&](const QString &code) -> QVariant {
+            QMetaObject::invokeMethod(root, "js", Q_ARG(QVariant, code));
+            if (!QTest::qWaitFor([&] { return root->property("done").toBool(); }, 10000))
+                return QVariant("(no answer)");
+            return root->property("result");
+        };
+        sv->setProperty("source", QString("<!doctype html><style>body{margin:0;font:15px sans-serif}p{margin:0;height:30px}</style>"
+                                          "<script>for(let i=0;i<600;i++)document.write('<p>Line '+i+'</p>');window.__ready=true</script>"));
+        QTRY_VERIFY_WITH_TIMEOUT(js("window.__ready === true").toBool(), 20000);
+        QTRY_VERIFY_WITH_TIMEOUT(!sv->property("covered").toBool(), 5000);
+        QPointingDevice pad("touchpad", 8589934595, QInputDevice::DeviceType::TouchPad, QPointingDevice::PointerType::Finger,
+                            QInputDevice::Capability::Position | QInputDevice::Capability::Scroll | QInputDevice::Capability::PixelScroll,
+                            10, 0, "Hyprland");
+        qint64 stamp = 100;
+        const QPointF at(200, 300);
+        auto send = [&](Qt::ScrollPhase phase, QPoint px, QPoint angle, Qt::MouseEventSource src) {
+            QWheelEvent e(at, h.view.mapToGlobal(at), px, angle, Qt::NoButton, Qt::NoModifier, phase, false, src, &pad);
+            e.setTimestamp(stamp);
+            QCoreApplication::sendEvent(&h.view, &e);
+        };
+        Scrolling::TouchpadMomentum momentum;
+        qApp->installEventFilter(&momentum);
+        send(Qt::ScrollBegin, {}, {}, Qt::MouseEventNotSynthesized);
+        for (int i = 0; i < 12; ++i) {
+            stamp += 8;
+            QTest::qWait(8);
+            send(Qt::ScrollUpdate, {0, -4}, {0, -48}, Qt::MouseEventSynthesizedBySystem);
+        }
+        QTest::qWait(300);
+        const double during = js("window.scrollY").toDouble();
+        stamp += 8;
+        send(Qt::ScrollEnd, {}, {}, Qt::MouseEventSynthesizedBySystem);
+        QTRY_VERIFY_WITH_TIMEOUT(!momentum.gliding(), 3000);
+        QTest::qWait(500);
+        const double after = js("window.scrollY").toDouble() - during;
+        qApp->removeEventFilter(&momentum);
+        qInfo("web view: %.0f px during + %.0f after", during, after);
+        QVERIFY2(qAbs(during - 72) <= 8, qPrintable(QString("the swipe scrolled the page %1 px, not 72").arg(during)));
+        QVERIFY2(after >= 150 && after <= 300, qPrintable(QString("the glide scrolled the page %1 px").arg(after)));
     }
 
     // A wheel step smaller than atBottom()'s 40 px margin, from the very end, must land: the
