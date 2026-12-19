@@ -17484,7 +17484,10 @@ private slots:
         const QString dir = qEnvironmentVariable("SB_README_SHOTS");
         if (dir.isEmpty())
             QSKIP("set SB_README_SHOTS");
+        const QByteArray oldShots = qgetenv("SB_SHOTS");
+        const bool hadShots = qEnvironmentVariableIsSet("SB_SHOTS");
         qputenv("SB_SHOTS", dir.toUtf8());
+        const auto restoreShots = qScopeGuard([&] { hadShots ? qputenv("SB_SHOTS", oldShots) : qunsetenv("SB_SHOTS"); });
         MainWindowHarness mw;
         QVERIFY(mw.ready);
         Backend &b = mw.backend;
@@ -17588,10 +17591,10 @@ private slots:
                              "Two of five done: #214 and #215 wait for review, then the changelog and the tag.", 180, true, true),
                     feedItem("fi_3", pid, "digest", "Morning digest", "Morning repo digest",
                              "12 commits overnight: three pull requests merged, the flaky checkout test fixed.", 140, false, false),
-                    feedItem("fi_4", mob, "list", "Dependency audit", "Nightly dependency audit",
+                    feedItem("fi_4", pid, "list", "Dependency audit", "Nightly dependency audit",
                              "Two packages a minor version behind, none with a known vulnerability.", 360, true, false)};
         b.m_feedLoaded = true;
-        b.m_feedUnread = 2;
+        b.m_feedUnread = int(std::count_if(b.m_feed.cbegin(), b.m_feed.cend(), [](const QVariant &v) { return !v.toMap().value("read").toBool(); }));
         b.m_server.insert("feed", true);
         // a design canvas the server built (tests/fixtures/readme-canvas-v2.html, kept up to date by the Go
         // test TestDesktopCanvasFixture), listed in the Artifacts view with the project's others
@@ -17622,7 +17625,7 @@ private slots:
                 QJsonArray items;
                 for (const auto &v : b.m_feed)
                     items.append(QJsonObject::fromVariantMap(v.toMap()));
-                body = QJsonDocument(QJsonObject{{"items", items}, {"next", ""}, {"unread", 2}, {"open_alerts", 1}}).toJson();
+                body = QJsonDocument(QJsonObject{{"items", items}, {"next", ""}, {"unread", b.m_feedUnread}, {"open_alerts", 1}}).toJson();
                 return true;
             }
             if (req.path.startsWith("/projects/") && req.path.endsWith("/pulls") && req.method == "GET") {
@@ -17807,8 +17810,8 @@ private slots:
         QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, 0));
         QTest::qWait(600);
         const QList<QQuickItem *> chevrons = itemsNamed(w->contentItem(), "providerDisclose");
-        QVERIFY(chevrons.size() >= 2);
-        for (QQuickItem *c : {chevrons[0], chevrons[1]})
+        QCOMPARE(chevrons.size(), 3);
+        for (QQuickItem *c : chevrons)
             QTest::mouseClick(w, Qt::LeftButton, {}, c->mapToScene(QPointF(10, c->height() / 2)).toPoint());
         QTest::qWait(800);
         QTest::mouseMove(w, QPoint(10, 1130));
@@ -17827,6 +17830,8 @@ private slots:
         QFile posterFile(media + "/poster.png"), frameFile(media + "/checkout.jpg");
         const bool withMedia = !media.isEmpty() && posterFile.open(QIODevice::ReadOnly) && frameFile.open(QIODevice::ReadOnly);
         const QByteArray posterPng = withMedia ? posterFile.readAll() : QByteArray(), frameJpg = withMedia ? frameFile.readAll() : QByteArray();
+        if (!withMedia)
+            qInfo("no poster.png and checkout.jpg in SB_README_MEDIA: the video and browser pictures are left out");
         if (withMedia) {
             const QString psha(64, 'e');
             const QString man = QString(R"({"sbvideo":1,"duration":12.0,"width":1920,"height":1080,"fps":30,)"
@@ -17873,7 +17878,7 @@ private slots:
             QTRY_VERIFY(!h.backend.historyLoading());
             QTRY_VERIFY_WITH_TIMEOUT(!itemsNamed(h.view.contentItem(), "videoCardPoster").isEmpty(), 5000);
             QTest::qWait(1500);
-            h.view.grabWindow().save(dir + "/readme-video.png");
+            QVERIFY(h.view.grabWindow().save(dir + "/readme-video.png"));
         }
         if (withMedia) {
             ScreenServer srv;
@@ -17913,7 +17918,7 @@ private slots:
             auto *dev = qobject_cast<DeviceScreen *>(w->findChild<QObject *>("deviceScreen"));
             QTRY_COMPARE(dev->frames(), 1);
             QTest::qWait(1500);
-            w->grabWindow().save(dir + "/readme-browser.png");
+            QVERIFY(w->grabWindow().save(dir + "/readme-browser.png"));
         }
         {
             HostSetup hostSetup;
@@ -17932,14 +17937,26 @@ private slots:
                             " Material.background: Ui.raised; Material.foreground: Ui.strong; MachinesPane { objectName: \"pane\"; anchors.fill: parent } }"),
                      qPrintable(h.warnings.join("\n")));
             QTest::qWait(800);
-            h.view.grabWindow().save(dir + "/readme-machines.png");
+            QVERIFY(h.view.grabWindow().save(dir + "/readme-machines.png"));
         }
         {
+            // each schedule's real next runs, in Berlin time (days: 1 Monday .. 7 Sunday)
+            const QTimeZone berlin("Europe/Berlin");
+            const auto nextRuns = [&](int hour, int minute, const QList<int> &days, int count) {
+                QJsonArray out;
+                const QDate today = QDateTime::fromMSecsSinceEpoch(now, berlin).date();
+                for (int i = 0; out.size() < count && i < 30; ++i) {
+                    const QDateTime at(today.addDays(i), QTime(hour, minute), berlin);
+                    if (days.contains(at.date().dayOfWeek()) && at.toMSecsSinceEpoch() > now)
+                        out.append(double(at.toMSecsSinceEpoch()));
+                }
+                return out;
+            };
+            const QList<int> daily{1, 2, 3, 4, 5, 6, 7}, weekdays{1, 2, 3, 4, 5};
             MockGitHost host;
             host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &out) {
                 if (r.path == "/automations/preview") {
-                    const qint64 d = 86400000;
-                    out = QJsonDocument(QJsonObject{{"next", QJsonArray{double(now + 6 * 3600000), double(now + 6 * 3600000 + d), double(now + 6 * 3600000 + 2 * d)}}}).toJson();
+                    out = QJsonDocument(QJsonObject{{"next", nextRuns(3, 0, daily, 3)}}).toJson();
                     return true;
                 }
                 if (r.path.endsWith("/runs")) {
@@ -17961,21 +17978,22 @@ private slots:
                                   QVariantMap{{"id", "pv/claude-haiku-5-5"}, {"provider_id", "pv"}, {"name", "claude-haiku-5-5"}, {"caps", caps}}};
             h.backend.m_modelsLoaded = true;
             emit h.backend.modelsChanged();
-            const auto mk = [&](const char *id, const char *pid, const char *name, const char *cron, const char *task, const char *model, bool on = true) {
+            const auto mk = [&](const char *id, const char *pid, const char *name, const char *cron, const QJsonArray &next, const char *task, const char *model,
+                                bool on = true) {
                 return QVariantMap{{"id", id}, {"project_id", pid}, {"name", name}, {"cron", cron}, {"once_at", 0}, {"tz", "Europe/Berlin"}, {"enabled", on},
-                                   {"task", task}, {"model", model}, {"next", QVariantList{QVariant::fromValue<qint64>(now + 6 * 3600000)}}};
+                                   {"task", task}, {"model", model}, {"next", on ? next.toVariantList() : QVariantList{}}};
             };
             QObject *ab = h.find("ab");
             QVERIFY(ab);
             QMetaObject::invokeMethod(ab, "open");
             QTRY_VERIFY(ab->property("opened").toBool());
             h.backend.m_automations = {
-                mk("a1", "pj_shop", "Nightly dependency update", "0 3 * * *",
+                mk("a1", "pj_shop", "Nightly dependency update", "0 3 * * *", nextRuns(3, 0, daily, 1),
                    "Update the dependencies, run the unit and checkout tests, and if they pass, open a draft pull request with the changes and the changelog lines.", "pv/claude-opus-5-5"),
-                mk("a2", "pj_shop", "Morning digest", "30 8 * * 1-5", "Summarise yesterday's merged pull requests, failing checks and open questions for the team.", "pv/claude-haiku-5-5"),
-                mk("a3", "pj_mobile", "Crash report triage", "0 9 * * 1-5", "Group last night's crash reports, link each group to an issue, and flag anything new.", "pv/claude-opus-5-5"),
-                mk("a4", "pj_mobile", "Weekly release notes", "0 16 * * 5", "Draft the release notes for this week's build from the merged pull requests.", "pv/claude-haiku-5-5", false),
-                mk("a5", "pj_infra", "Certificate check", "0 7 * * 1", "Check every certificate and token expiry on the servers and report anything due within 30 days.", "pv/claude-haiku-5-5"),
+                mk("a2", "pj_shop", "Morning digest", "30 8 * * 1-5", nextRuns(8, 30, weekdays, 1), "Summarise yesterday's merged pull requests, failing checks and open questions for the team.", "pv/claude-haiku-5-5"),
+                mk("a3", "pj_mobile", "Crash report triage", "0 9 * * 1-5", nextRuns(9, 0, weekdays, 1), "Group last night's crash reports, link each group to an issue, and flag anything new.", "pv/claude-opus-5-5"),
+                mk("a4", "pj_mobile", "Weekly release notes", "0 16 * * 5", nextRuns(16, 0, {5}, 1), "Draft the release notes for this week's build from the merged pull requests.", "pv/claude-haiku-5-5", false),
+                mk("a5", "pj_infra", "Certificate check", "0 7 * * 1", nextRuns(7, 0, {1}, 1), "Check every certificate and token expiry on the servers and report anything due within 30 days.", "pv/claude-haiku-5-5"),
             };
             emit h.backend.automationsChanged();
             QTest::qWait(400);
@@ -17983,7 +18001,10 @@ private slots:
             QTest::qWait(400);
             QMetaObject::invokeMethod(ab, "select", Q_ARG(QVariant, "a1"));
             QTest::qWait(1500);
-            h.view.grabWindow().save(dir + "/readme-automations.png");
+            if (QQuickItem *f = h.view.activeFocusItem())
+                f->setFocus(false); // (no caret in the name field)
+            QTest::qWait(300);
+            QVERIFY(h.view.grabWindow().save(dir + "/readme-automations.png"));
         }
         {
             HostSetup hostSetup;
@@ -17993,7 +18014,7 @@ private slots:
             h.view.rootContext()->setContextProperty("clipboard", &clipboard);
             QVERIFY2(h.load("import QtQuick\nWelcome { choice: \"here\" }"), qPrintable(h.warnings.join("\n")));
             QTest::qWait(800);
-            h.view.grabWindow().save(dir + "/readme-first-run.png");
+            QVERIFY(h.view.grabWindow().save(dir + "/readme-first-run.png"));
         }
     }
 
@@ -28145,10 +28166,10 @@ Rectangle {
         };
         const QVariantList machines{
             QVariantMap{{"id", "local"}, {"name", "This machine"}, {"online", true}, {"state", "active"}, {"running", 0}, {"capacity", 4}, {"labels", QVariantList{}}, {"info", QVariantMap{}}},
-            QVariantMap{{"id", "m_2"}, {"name", "test-remote"}, {"online", true}, {"state", "active"}, {"running", 0}, {"capacity", 2}, {"labels", QVariantList{}},
+            QVariantMap{{"id", "m_2"}, {"name", "gpu-box"}, {"online", true}, {"state", "active"}, {"running", 0}, {"capacity", 2}, {"labels", QVariantList{"gpu"}},
                         {"info", QVariantMap{{"hostname", "atlas"}, {"cpus", 16}, {"memory_mb", 64512}, {"build", "0.2.0"}}}},
-            QVariantMap{{"id", "m_3"}, {"name", "backup-box"}, {"online", false}, {"state", "active"}, {"running", 0}, {"capacity", 4}, {"labels", QVariantList{"gpu"}},
-                        {"info", QVariantMap{{"hostname", "backup-box"}}}},
+            QVariantMap{{"id", "m_3"}, {"name", "nas"}, {"online", false}, {"state", "active"}, {"running", 0}, {"capacity", 4}, {"labels", QVariantList{}},
+                        {"info", QVariantMap{{"hostname", "nas"}}}},
         };
         {
             QmlHarness h(900, 600); // (no server: the list is the one set here)
@@ -35856,11 +35877,11 @@ private slots:
         // ---- its answer: no link out; deep links as buttons ----
         op.push("assistant_text", "op_new1",
                 QJsonObject{{"message_id", "m1"},
-                            {"text", "Two things. See [the docs](https://example.com/x). Open [Models](switchboard:settings/models) to check.\n\n"
+                            {"text", "Two things. See [the Tailscale docs](https://tailscale.com/kb/1080/cli). Open [Models](switchboard:settings/models) to check.\n\n"
                                      "[Write it in the chat](switchboard:draft/tdraft01?text=Retry+the+build)\n"}});
         op.push("run_finished", "op_new1", QJsonObject{{"reason", "done"}});
         QTRY_COMPARE_WITH_TIMEOUT(itemsNamed(page, "deepLink").size(), 2, 6000);
-        QTRY_VERIFY(shownTextIn(page).contains("the docs (https://example.com/x)"));
+        QTRY_VERIFY(shownTextIn(page).contains("the Tailscale docs (https://tailscale.com/kb/1080/cli)"));
         QVERIFY(!shownTextIn(page).contains("switchboard:"));
         QQuickItem *draftChip = nullptr, *modelsChip = nullptr;
         for (QQuickItem *c : itemsNamed(page, "deepLink"))

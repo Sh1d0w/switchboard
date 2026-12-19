@@ -33,7 +33,7 @@ with the same chats, Dashboard and inbox, and a notification when an agent needs
 
 ## Set it up where you live
 
-<img src="docs/images/machines-setup.webp" width="100%" alt="Settings, Machines: this machine and a remote Linux box online, one offline with a gpu label, and the add-a-machine form.">
+<img src="docs/images/machines-setup.webp" width="100%" alt="Settings, Machines: this machine and a GPU box online, a NAS offline, and the add-a-machine form.">
 
 Give the app a Linux computer you can SSH into and it installs the server there: Docker, git,
 the network, checked by hash on both ends. No accounts and no cloud relay — your mesh is the
@@ -51,7 +51,7 @@ checklist, a digest — lands in the Dashboard's feed, pinned items first, alert
 
 ## One coordinator. Agents beside it.
 
-<img src="docs/images/pulls.webp" width="100%" alt="The pull requests panel of a chat: a draft with failing checks and conflicts, and a closed one with reviews.">
+<img src="docs/images/pulls.webp" width="520" alt="The pull requests panel of a chat: an open one with failing checks and conflicts, and a closed one with reviews.">
 
 Every project has a coordinator chat. You describe the job, it plans the workflow, and starts
 agents in parallel, each in its own container on its own branch, on the model that fits. They
@@ -120,7 +120,7 @@ to music, and return recordings you can annotate frame by frame.
 
 ## Know what the model holds
 
-<img src="docs/images/context.webp" width="100%" alt="The context panel: 89,400 of 200,000 tokens, broken down by conversation, tool results, instructions and cache.">
+<img src="docs/images/context.webp" width="623" alt="The context panel: 89,400 of 200,000 tokens, broken down by conversation, tool results, instructions and cache.">
 
 The context gauge shows what the model actually holds, category by category, and how much came
 from cache. Today's spend, tokens and requests sit on the Dashboard, so a local model's work
