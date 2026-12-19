@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 
-// One table of an answer: an outlined box (the theme's corner radius) as wide as the table
+// One table of an answer: an outlined box (the theme's corner radius, at least 8) as wide as the table
 // needs, a tinted header row, thin lines between rows and a faint highlight on the row under
 // the pointer. Columns are sized in C++ (markdown.fillTable): as wide as their text when the
 // table fits; long text wraps otherwise; a table too wide for the chat scrolls sideways
@@ -36,7 +36,7 @@ Item {
         id: frame
         width: Math.min(block.width, block.tableWidth + 2)
         height: view.height + 2
-        radius: Ui.radius
+        radius: Ui.blockRadius
         color: "transparent"
         border.color: Qt.rgba(Ui.lineBase.r, Ui.lineBase.g, Ui.lineBase.b, 0.45)
 

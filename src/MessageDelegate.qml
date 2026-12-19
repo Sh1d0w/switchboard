@@ -150,7 +150,7 @@ Item {
             }
             readonly property string situation: msg.meta.situation || ""
             implicitHeight: advCol.implicitHeight + 24
-            radius: Math.max(Ui.radius, 10)
+            radius: Ui.cardRadius
             color: Ui.surface
             border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.28)
             Column {
@@ -1062,7 +1062,7 @@ Item {
                 return needsYou ? "" : model
             }
             implicitHeight: 40
-            radius: 10
+            radius: Ui.cardRadius
             color: hHover.hovered ? Ui.raised : Ui.surface
             border.color: needsYou ? Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.6)
                         : busy ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.45) : Ui.line
@@ -1306,15 +1306,15 @@ Item {
                 id: ac
                 property bool open: msg.text.length < 400
                 width: parent.width
-                height: acol.implicitHeight + 18
-                radius: Ui.radius
+                height: acol.implicitHeight + 24
+                radius: Ui.cardRadius
                 color: Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.07)
                 border.color: Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.35)
                 Column {
                     id: acol
-                    x: 12; y: 9
-                    width: parent.width - 24
-                    spacing: 4
+                    x: 14; y: 12
+                    width: parent.width - 28
+                    spacing: 8
                     Row {
                         spacing: 8
                         Icon { anchors.verticalCenter: parent.verticalCenter; name: "messages-square"; size: 14; color: Ui.agent }
@@ -1548,7 +1548,7 @@ Item {
                 visible: tc.open && !!msg.detail
                 width: parent.width
                 implicitHeight: diffCol.implicitHeight + 24
-                radius: Math.max(Ui.radius, 10)
+                radius: Ui.cardRadius
                 color: Ui.surface
                 border.color: Ui.line
                 Column {
@@ -1625,7 +1625,7 @@ Item {
                 visible: cc.open && !!msg.detail
                 width: parent.width
                 implicitHeight: sumText.implicitHeight + 24
-                radius: Math.max(Ui.radius, 10)
+                radius: Ui.cardRadius
                 color: Ui.surface
                 border.color: Ui.line
                 Text {
@@ -1813,7 +1813,7 @@ Item {
             // (a deleted artifact's card stays as the record of it: nothing to open, no hover)
             readonly property bool gone: msg.status === "deleted"
             implicitHeight: 54
-            radius: Ui.radius
+            radius: Ui.cardRadius
             opacity: gone ? 0.55 : 1
             color: arHover.hovered && !gone ? Ui.raised : Ui.surface
             border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, arHover.hovered && !gone ? 0.6 : 0.3)
@@ -1825,7 +1825,7 @@ Item {
                 spacing: 12
                 Rectangle {
                     implicitWidth: 30; implicitHeight: 30
-                    radius: Ui.smallRadius
+                    radius: Ui.tileRadius
                     color: Ui.accentSoft
                     Icon { anchors.centerIn: parent; name: Ui.artifactIcon(msg.meta.kind); size: 16; color: Ui.accent }
                 }
@@ -2195,7 +2195,7 @@ Item {
             readonly property var look: Ui.prLook(msg.meta.state || "open", !!msg.meta.draft)
             readonly property color tint: isPR ? look.tint : Ui.ok
             readonly property string from: msg.meta.from || "" // in the coordinator's chat: the helper's
-            readonly property real r: Math.max(Ui.radius, 10)
+            readonly property real r: Ui.cardRadius
             implicitHeight: Math.max(40, gcol.implicitHeight + 14)
             topLeftRadius: msg.gitPrev ? 0 : r; topRightRadius: msg.gitPrev ? 0 : r
             bottomLeftRadius: msg.gitNext ? 0 : r; bottomRightRadius: msg.gitNext ? 0 : r
@@ -2283,7 +2283,7 @@ Item {
         id: errorC
         Rectangle {
             implicitHeight: et.implicitHeight + 16
-            radius: Ui.smallRadius
+            radius: Ui.cardRadius
             color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.08)
             border.color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.35)
             Text {
