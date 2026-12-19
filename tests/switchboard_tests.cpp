@@ -29184,6 +29184,14 @@ Rectangle {
         stamp += 2000;
         send(at, Qt::NoScrollPhase, {}, {0, 120}, Qt::MouseEventNotSynthesized);
         QCOMPARE(transcript->property("contentY").toDouble(), stopped - 120);
+        // a phased gesture with angles only (no pixels, not Wayland): passed on as it came
+        send(at, Qt::ScrollBegin, {}, {}, Qt::MouseEventNotSynthesized);
+        stamp += 8;
+        send(at, Qt::ScrollUpdate, {}, {0, -120}, Qt::MouseEventSynthesizedBySystem);
+        QVERIFY(transcript->property("contentY").toDouble() > stopped - 120);
+        stamp += 8;
+        send(at, Qt::ScrollEnd, {}, {}, Qt::MouseEventSynthesizedBySystem);
+        QVERIFY(!momentum.gliding());
         qApp->removeEventFilter(&momentum);
     }
 
