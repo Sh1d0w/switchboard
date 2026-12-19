@@ -4308,6 +4308,10 @@ private slots:
                 body = "{}";
                 return true;
             }
+            if (r.path == "/threads") { // (one chat: its list landing is no change for the dashboard's usage)
+                body = R"([{"id":"c1","project_id":"p1","kind":"orchestrator","title":"Main","status":"idle","created":1000,"updated":2000}])";
+                return true;
+            }
             return false;
         };
         mw.backend.refresh(); // (main(): before the window loads)
@@ -18703,6 +18707,78 @@ private slots:
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
         for (const QString &x : mw.warnings)
             QVERIFY2(!x.contains("DashboardPage.qml") && !x.contains("DashboardEntry.qml"), qPrintable(x));
+    }
+
+    // The server meters requests with no event: while the page stays open, a chat changing
+    // re-reads today's usage, so the tokens, cost and requests keep up with the chat counts
+    // beside them (they stood at the first read while Done today moved on).
+    void dashboardUsageFollowsTheChats() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        Backend &b = mw.backend;
+        qint64 tokens = 1000000;
+        int reads = 0;
+        mw.host.custom = [&](const MockGitHost::Req &req, int &, QByteArray &body) {
+            if (req.path.startsWith("/usage") && req.method == "GET") {
+                ++reads;
+                body = QJsonDocument(QJsonArray{QJsonObject{{"project_id", mw.pid}, {"model_id", "opus"}, {"input", tokens / 10}, {"output", tokens / 10},
+                                                             {"cached", tokens * 8 / 10}, {"cache_write", 0}, {"tokens", tokens},
+                                                             {"cost", tokens / 1e6}, {"requests", int(tokens / 10000)}}}).toJson();
+                return true;
+            }
+            return false;
+        };
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        QQuickItem *entry = w->findChild<QQuickItem *>("dashboardEntry");
+        QVERIFY(entry);
+        const QPoint at = entry->mapToScene(QPointF(entry->width() / 2, entry->height() / 2)).toPoint();
+        QTest::mouseClick(w, Qt::LeftButton, {}, at);
+        QQuickItem *page = w->findChild<QQuickItem *>("dashboardPage");
+        QVERIFY(page);
+        QTRY_VERIFY(page->isVisible());
+        QTRY_COMPARE(page->property("todayTokens").toDouble(), 1e6);
+        QCOMPARE(page->property("doneToday").toInt(), 0);
+        // a chat finishes after more requests were metered: the count and the tokens move together
+        tokens = 2500000;
+        QVariantMap t = b.m_threads.value("h1").toMap();
+        t["status"] = "done";
+        t["updated"] = QDateTime::currentMSecsSinceEpoch();
+        b.m_threads.insert("h1", t);
+        b.rebuildTree();
+        QTRY_COMPARE(page->property("doneToday").toInt(), 1);
+        QTRY_COMPARE(page->property("todayTokens").toDouble(), 2.5e6);
+        QCOMPARE(page->property("todayReq").toInt(), 250);
+        qint64 stamp = QDateTime::currentMSecsSinceEpoch();
+        const auto touch = [&](const QString &id) {
+            QVariantMap c = b.m_threads.value(id).toMap();
+            c["updated"] = ++stamp;
+            b.m_threads.insert(id, c);
+            b.rebuildTree();
+        };
+        // a burst of changes while agents stream reads once per interval, not once per change
+        tokens = 3000000;
+        int before = reads;
+        for (int i = 0; i < 20; ++i)
+            touch("h2");
+        QTRY_COMPARE(page->property("todayTokens").toDouble(), 3e6);
+        QTest::qWait(2000);
+        QCOMPARE(reads - before, 1);
+        // a rebuild that changes no chat (a project folded in the sidebar) reads nothing
+        before = reads;
+        b.rebuildTree();
+        QTest::qWait(1800);
+        QCOMPARE(reads, before);
+        // hidden, the page reads nothing
+        page->setVisible(false);
+        touch("h2");
+        QTest::qWait(1800);
+        QCOMPARE(reads, before);
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+        for (const QString &x : mw.warnings)
+            QVERIFY2(!x.contains("DashboardPage.qml"), qPrintable(x));
     }
 
     // A cold start: the app opens on the Dashboard, so the page shows from the first frame
