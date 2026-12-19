@@ -148,6 +148,7 @@ Row {
         visible: gh.hovered
         delay: 300
         padding: 0
+        width: implicitWidth // (the panel's own width: wider than the style's cap)
         margins: 8 // (kept inside the window, whichever the style)
         background: null // the panel draws its own surface, border and shadow
         // Below the gauge, centred on it, or above it when the window has no room below:

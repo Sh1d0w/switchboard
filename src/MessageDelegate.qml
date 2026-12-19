@@ -402,7 +402,6 @@ Item {
                             visible: userText.linkTip !== ""
                             delay: 500
                             text: userText.linkTip
-                            contentItem: Text { text: linkTipBox.text; textFormat: Text.PlainText; font: linkTipBox.font; wrapMode: Text.Wrap; color: linkTipBox.Material.foreground }
                         }
                     }
                     // its @model tokens, coloured (a removed model's muted), and its artifact links;

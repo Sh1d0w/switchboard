@@ -138,7 +138,6 @@ Rectangle {
         visible: chip.hovered && chip.tip !== ""
         delay: 400
         text: chip.tip
-        width: Math.min(implicitWidth, 440)
         // (in the theme's own colours: in the compact forms this is the only label, so it must
         //  read on a light theme too)
         contentItem: Text { text: tt.text; textFormat: Text.PlainText; font: tt.font; wrapMode: Text.Wrap; color: Ui.strong; lineHeight: 1.1 }

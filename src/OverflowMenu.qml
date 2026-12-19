@@ -157,8 +157,6 @@ Item {
                 visible: row.tip !== "" && rh.hovered
                 delay: 400
                 text: row.tip
-                width: Math.min(implicitWidth, 440)
-                contentItem: Text { text: rowTip.text; textFormat: Text.PlainText; font: rowTip.font; wrapMode: Text.Wrap; color: rowTip.Material.foreground }
             }
             Accessible.role: row.passive ? Accessible.StaticText : Accessible.MenuItem
             Accessible.name: row.label + (row.detail !== "" ? ", " + row.detail : "")

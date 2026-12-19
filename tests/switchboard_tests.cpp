@@ -19401,6 +19401,33 @@ private slots:
         QVERIFY(textsIn(prRows[1]).contains("passing"));
         QCOMPARE(prRows2.value(1), prRows[1]); // (both passing now: the higher number first)
         QCOMPARE(prRows2.value(2), prRows[2]);
+        // an agent with a long title: its tip wraps beside the row, not across the window (SB_SHOTS)
+        {
+            const QVariantMap was = b.m_threads.value("h1").toMap();
+            QVariantMap t = was;
+            t["title"] = "Fix the login form: the redirect loop after a password reset, the remember-me checkbox that forgets, and the error text that overflows on narrow screens";
+            b.handleEvent(streamEvent(52, "thread", "h1", t));
+            QQuickItem *row = nullptr;
+            QTRY_VERIFY((row = [&]() -> QQuickItem * {
+                for (QQuickItem *r : rowsNamed(agents, "overviewAgentRow"))
+                    if (r->property("title") == t["title"])
+                        return r;
+                return nullptr;
+            }()));
+            const QPoint at = row->mapToScene(QPointF(row->width() / 2, row->height() / 2)).toPoint();
+            QTest::mouseMove(w, at + QPoint(1, 0));
+            QTest::mouseMove(w, at);
+            QTRY_VERIFY([&] {
+                for (QObject *o : w->findChildren<QObject *>() + engine->findChildren<QObject *>()) // (the attached tip is the engine's)
+                    if (o->inherits("QQuickToolTip") && o->property("opened").toBool())
+                        return true;
+                return false;
+            }());
+            mw.shot(w, "overview-agent-tip");
+            QTest::mouseMove(w, QPoint(5, 5));
+            b.handleEvent(streamEvent(53, "thread", "h1", was));
+            QTRY_VERIFY(rowsNamed(agents, "overviewAgentRow").value(1)->property("title").toString() == "Fix the login form");
+        }
 
         // ---- Artifacts: the 10 changed last, newest first; the badge is the project's total ----
         QList<QQuickItem *> artRows = rowsNamed(arts, "overviewArtifactRow");
@@ -27975,6 +28002,23 @@ Rectangle {
         QTest::mouseMove(&h.view, at);
         QTRY_VERIFY(base->property("tipShown").toBool());
         h.shot("machine-storage-why-not");
+        QTest::mouseMove(&h.view, QPoint(5, 5));
+        QTRY_VERIFY(!base->property("tipShown").toBool());
+        flick->setProperty("contentY", 0);
+        QQuickItem *tidyTop = nullptr;
+        QTRY_VERIFY([&] {
+            for (QQuickItem *b : itemsNamed(h.view.contentItem(), "clean:tidy:"))
+                if (b->isVisible() && b->mapToScene(QPointF(0, 0)).y() >= 0)
+                    tidyTop = b;
+            return tidyTop != nullptr;
+        }());
+        const QPoint tidyAt = tidyTop->mapToScene(QPointF(tidyTop->width() / 2, tidyTop->height() / 2)).toPoint();
+        QTest::mouseMove(&h.view, tidyAt + QPoint(1, 0));
+        QTest::mouseMove(&h.view, tidyAt);
+        QTRY_VERIFY(tidyTop->property("tipShown").toBool());
+        h.shot("machine-storage-tidy-tip");
+        QTest::mouseMove(&h.view, QPoint(5, 5));
+        QTRY_VERIFY(!tidyTop->property("tipShown").toBool());
         QVERIFY(!button("clean:chat_cache:t1")->childItems().value(0)->isEnabled());
         QVERIFY(button("clean:chat_cache:t2")->childItems().value(0)->isEnabled());
         QVERIFY(!button("clean:project:pj_store")->childItems().value(0)->isEnabled());
@@ -34594,6 +34638,41 @@ Rectangle {
             QCOMPARE(lum(ground) > 0.5, look == "light");
             QVERIFY2(std::abs(lum(ink) - lum(ground)) > 0.45, qPrintable(QString("%1 on %2").arg(ink.name(), ground.name())));
             QCOMPARE(h.eval(tt, "contentItem.text").toString(), QString("Mute (M)"));
+            QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+        }
+    }
+
+    // The app's tooltip sits just above its item, centred on it: a long one wraps at its cap
+    // (no tip across the window), centred by its wrapped width, not by its one-line width.
+    void toolTipSitsOverItsItem() {
+        const QString longText = QString("Removes what this machine no longer needs: ").repeated(8);
+        struct Case { QString text; int x, y; QString width; };
+        // (the last: Tidy now's, a 360 px cap at the window's top-right: no room above, so below)
+        const QList<Case> cases{{"Mute (M)", 500, 300, ""}, {longText, 500, 300, ""}, {longText, 860, 10, "width: Math.min(implicitWidth, 360);"}};
+        for (const Case &c : cases) {
+            QmlHarness h(1000, 500);
+            QVERIFY2(h.load(QString("import QtQuick\nimport \"qrc:/qt/qml/SwitchboardStyle\" as Sb\nItem { Item { objectName: \"btn\"; x: %2; y: %3; width: 100; height: 28;"
+                                    " Sb.ToolTip { objectName: \"tt\"; %4 text: \"%1\"; visible: true } } }").arg(c.text).arg(c.x).arg(c.y).arg(c.width).toUtf8()),
+                     qPrintable(h.warnings.join("\n")));
+            auto *btn = qobject_cast<QQuickItem *>(h.find("btn"));
+            QObject *tt = h.find("tt");
+            QVERIFY(btn && tt);
+            QTRY_VERIFY(tt->property("opened").toBool());
+            auto *bg = qvariant_cast<QQuickItem *>(tt->property("background"));
+            QVERIFY(bg);
+            const QRectF tip(bg->mapToScene(QPointF(0, 0)), bg->size()), at(btn->mapToScene(QPointF(0, 0)), btn->size());
+            const QString where = QString("tip %1,%2 %3x%4").arg(tip.x()).arg(tip.y()).arg(tip.width()).arg(tip.height());
+            QVERIFY2(tip.width() <= (c.width.isEmpty() ? 440 : 360), qPrintable(where));
+            if (c.y > 100) {
+                QVERIFY2(std::abs(tip.center().x() - at.center().x()) < 1, qPrintable(where));
+                QVERIFY2(tip.bottom() < at.top() && tip.bottom() > at.top() - 32, qPrintable(where));
+            } else {
+                QVERIFY2(tip.left() <= at.center().x() && tip.right() >= at.center().x() && tip.right() <= 1000, qPrintable(where));
+                QVERIFY2(tip.top() > at.bottom() && tip.top() < at.bottom() + 40, qPrintable(where));
+            }
+            if (c.text == longText)
+                QVERIFY2(tip.height() > 2 * bg->implicitHeight(), qPrintable(where)); // (wrapped)
+            QCOMPARE(h.eval(tt, "contentItem.textFormat").toInt(), int(Qt::PlainText)); // (a title's "<" shows as typed)
             QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
         }
     }
