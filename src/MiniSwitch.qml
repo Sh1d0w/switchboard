@@ -53,6 +53,5 @@ Item {
         visible: hover.hovered && sw.tip !== ""
         delay: 500
         text: sw.tip
-        contentItem: Text { text: tt.text; textFormat: Text.PlainText; font: tt.font; wrapMode: Text.Wrap; color: Ui.strong }
     }
 }

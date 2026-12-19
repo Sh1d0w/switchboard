@@ -61,7 +61,6 @@ Item {
             visible: ch.hovered
             delay: 500
             text: qsTr("Open %1 at %2 in Changes").arg(chip.at.path).arg(Review.lineLabel(chip.at))
-            contentItem: Text { text: tt.text; textFormat: Text.PlainText; font: tt.font; wrapMode: Text.Wrap; color: Ui.strong }
         }
     }
 

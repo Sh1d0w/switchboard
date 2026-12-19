@@ -28005,12 +28005,13 @@ Rectangle {
         QTest::mouseMove(&h.view, QPoint(5, 5));
         QTRY_VERIFY(!base->property("tipShown").toBool());
         flick->setProperty("contentY", 0);
-        QTest::qWait(80);
         QQuickItem *tidyTop = nullptr;
-        for (QQuickItem *b : itemsNamed(h.view.contentItem(), "clean:tidy:"))
-            if (b->isVisible())
-                tidyTop = b;
-        QVERIFY(tidyTop);
+        QTRY_VERIFY([&] {
+            for (QQuickItem *b : itemsNamed(h.view.contentItem(), "clean:tidy:"))
+                if (b->isVisible() && b->mapToScene(QPointF(0, 0)).y() >= 0)
+                    tidyTop = b;
+            return tidyTop != nullptr;
+        }());
         const QPoint tidyAt = tidyTop->mapToScene(QPointF(tidyTop->width() / 2, tidyTop->height() / 2)).toPoint();
         QTest::mouseMove(&h.view, tidyAt + QPoint(1, 0));
         QTest::mouseMove(&h.view, tidyAt);
@@ -34645,10 +34646,13 @@ Rectangle {
     // (no tip across the window), centred by its wrapped width, not by its one-line width.
     void toolTipSitsOverItsItem() {
         const QString longText = QString("Removes what this machine no longer needs: ").repeated(8);
-        for (const QString &text : {QString("Mute (M)"), longText}) {
+        struct Case { QString text; int x, y; QString width; };
+        // (the last: Tidy now's, a 360 px cap at the window's top-right: no room above, so below)
+        const QList<Case> cases{{"Mute (M)", 500, 300, ""}, {longText, 500, 300, ""}, {longText, 860, 10, "width: Math.min(implicitWidth, 360);"}};
+        for (const Case &c : cases) {
             QmlHarness h(1000, 500);
-            QVERIFY2(h.load(QString("import QtQuick\nimport \"qrc:/qt/qml/SwitchboardStyle\" as Sb\nItem { Item { objectName: \"btn\"; x: 500; y: 300; width: 100; height: 28;"
-                                    " Sb.ToolTip { objectName: \"tt\"; text: \"%1\"; visible: true } } }").arg(text).toUtf8()),
+            QVERIFY2(h.load(QString("import QtQuick\nimport \"qrc:/qt/qml/SwitchboardStyle\" as Sb\nItem { Item { objectName: \"btn\"; x: %2; y: %3; width: 100; height: 28;"
+                                    " Sb.ToolTip { objectName: \"tt\"; %4 text: \"%1\"; visible: true } } }").arg(c.text).arg(c.x).arg(c.y).arg(c.width).toUtf8()),
                      qPrintable(h.warnings.join("\n")));
             auto *btn = qobject_cast<QQuickItem *>(h.find("btn"));
             QObject *tt = h.find("tt");
@@ -34658,10 +34662,15 @@ Rectangle {
             QVERIFY(bg);
             const QRectF tip(bg->mapToScene(QPointF(0, 0)), bg->size()), at(btn->mapToScene(QPointF(0, 0)), btn->size());
             const QString where = QString("tip %1,%2 %3x%4").arg(tip.x()).arg(tip.y()).arg(tip.width()).arg(tip.height());
-            QVERIFY2(tip.width() <= 440, qPrintable(where));
-            QVERIFY2(std::abs(tip.center().x() - at.center().x()) < 1, qPrintable(where));
-            QVERIFY2(tip.bottom() < at.top() && tip.bottom() > at.top() - 32, qPrintable(where));
-            if (text == longText)
+            QVERIFY2(tip.width() <= (c.width.isEmpty() ? 440 : 360), qPrintable(where));
+            if (c.y > 100) {
+                QVERIFY2(std::abs(tip.center().x() - at.center().x()) < 1, qPrintable(where));
+                QVERIFY2(tip.bottom() < at.top() && tip.bottom() > at.top() - 32, qPrintable(where));
+            } else {
+                QVERIFY2(tip.left() <= at.center().x() && tip.right() >= at.center().x() && tip.right() <= 1000, qPrintable(where));
+                QVERIFY2(tip.top() > at.bottom() && tip.top() < at.bottom() + 40, qPrintable(where));
+            }
+            if (c.text == longText)
                 QVERIFY2(tip.height() > 2 * bg->implicitHeight(), qPrintable(where)); // (wrapped)
             QCOMPARE(h.eval(tt, "contentItem.textFormat").toInt(), int(Qt::PlainText)); // (a title's "<" shows as typed)
             QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
