@@ -31177,6 +31177,7 @@ Rectangle {
         // chip, the timers chip in the bar ----
         w->resize(1440, 860);
         QTRY_COMPARE(w->width(), 1440);
+        QTRY_COMPARE(w->contentItem()->width(), 1440.0); // (the content follows the window a frame later)
         QTRY_VERIFY(shown("modelEffortText"));
         QVERIFY(shown("timersChip"));
         {
@@ -31249,6 +31250,7 @@ Rectangle {
         // ---- 900, the window's minimum: with the model in the composer, the bar keeps its roomy form ----
         w->resize(900, 860);
         QTRY_COMPARE(w->width(), 900);
+        QTRY_COMPARE(w->contentItem()->width(), 900.0); // (the content follows the window a frame later)
         QTRY_COMPARE(pane->width(), 636.0); // (the panel's yield has settled)
         QTRY_VERIFY(shown("timersChip"));
         QCOMPARE(w->findChild<QObject *>("chatHeader")->property("level").toInt(), 0);
@@ -31256,6 +31258,7 @@ Rectangle {
         w->setMinimumWidth(600);
         w->resize(760, 860);
         QTRY_COMPARE(w->width(), 760);
+        QTRY_COMPARE(w->contentItem()->width(), 760.0); // (the content follows the window a frame later)
         QTRY_COMPARE(pane->width(), 496.0);
         QVERIFY(shown("modelEffortText")); // (the composer's chip keeps it at every width)
         QTRY_VERIFY(!shown("timersChip"));
