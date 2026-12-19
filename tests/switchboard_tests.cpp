@@ -3275,11 +3275,11 @@ private slots:
             QVERIFY(!h.texts().contains("Other mesh"));
             QQuickItem *other = itemsNamed(h.view.contentItem(), "welcomeOtherNetwork").value(0);
             // (the chosen card's height animates and the page re-centres: click once both are done)
-            QQuickItem *card = other, *content = nullptr;
+            QQuickItem *card = other;
             while (card && card->objectName() != "welcomeOption")
-                content = card, card = card->parentItem();
-            QVERIFY(card && content);
-            QTRY_COMPARE(card->height(), content->implicitHeight() + 2 * content->y());
+                card = card->parentItem();
+            QVERIFY(card);
+            QTRY_COMPARE(card->height(), card->property("settledHeight").toReal());
             QVERIFY(h.settled(other));
             h.click(other);
             QTRY_VERIFY(!ts->isVisible());
