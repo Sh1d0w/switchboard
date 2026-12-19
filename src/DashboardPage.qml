@@ -24,7 +24,8 @@ Rectangle {
     // "" every project, else a project id: the scope chip filters every widget.
     property string scope: ""
     property var now: Date.now()
-    Timer { interval: 30000; repeat: true; running: page.visible; onTriggered: page.now = Date.now() }
+    // (the server sends no event when it meters a request: the clock re-reads today's usage too)
+    Timer { interval: 30000; repeat: true; running: page.visible; onTriggered: { page.now = Date.now(); page.readUsage() } }
 
     // ---- data ----
     readonly property var allChats: backend.rawThreads.filter(t => t.id && !t.archived)
@@ -204,7 +205,8 @@ Rectangle {
           reason: fmtCost(scopedCost) + " · " + (scopedTokens === 1 ? qsTr("1 token") : qsTr("%1 tokens").arg(fmtTokens(scopedTokens))) }
     ]
 
-    // ---- fetched on open, on the scope change and on the refresh chip ----
+    // ---- fetched on open, on the scope change and on the refresh chip (usage also on the
+    //      clock and when a chat changes: readUsage) ----
     property var usage: []
     property var pulls: []
     property var machUsage: ({})
@@ -256,11 +258,21 @@ Rectangle {
             if (--mleft === 0) page.machUsage = mu
         }))
     }
+    // today's usage; only the newest read's answer lands, so a slow older one never undoes it
+    property int usageGen: 0
+    function readUsage() {
+        const gen = ++usageGen
+        backend.request("GET", "/usage?days=1", null, (e, r) => { if (!e && gen === page.usageGen) page.usage = r || [] })
+    }
+    // A chat changing (a turn ending, one finishing) re-reads it, so the tokens move with the
+    // counts beside them; at most once per interval while agents stream.
+    Timer { id: usageSoon; interval: 1500; onTriggered: if (page.visible) page.readUsage() }
+    property bool chatsKnown: backend.rawThreads.length > 0
     function refresh() {
         const gen = ++refreshGen
         page.now = Date.now()
         backend.loadFeed(page.scope) // (the scope's page: its events are ephemeral, so a reconnect reloads too)
-        backend.request("GET", "/usage?days=1", null, (e, r) => { if (!e) page.usage = r || [] })
+        readUsage()
         pullsFanout(gen)
         machFanout(gen)
         // (the projects list's own read failed: ask it again — the refresh is the user's retry)
@@ -278,7 +290,14 @@ Rectangle {
         // (only the fan-out that was waiting runs again: usage and feed were already asked once)
         function onProjectsChanged() { if (page.visible && page.pullsPending) page.pullsFanout(page.refreshGen) }
         function onMachinesChanged() { if (page.visible && page.machPending) page.machFanout(page.refreshGen) }
-        function onThreadsChanged() { if (page.visible) backend.loadDashboardTodos() } // (a no-op once every chat's steps are read)
+        function onThreadsChanged() {
+            const known = page.chatsKnown
+            page.chatsKnown = backend.rawThreads.length > 0
+            if (!page.visible) return
+            backend.loadDashboardTodos() // (a no-op once every chat's steps are read)
+            // (the list's first load meters nothing: the open's own read covers it)
+            if (known && !usageSoon.running) usageSoon.start()
+        }
     }
     // Escape cancels the scope menu first; with no menu open the window's shortcut closes
     // the page (the shortcut stands aside while the menu shows, via popupOpen).

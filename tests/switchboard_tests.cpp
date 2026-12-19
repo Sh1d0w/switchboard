@@ -18307,6 +18307,65 @@ private slots:
             QVERIFY2(!x.contains("DashboardPage.qml") && !x.contains("DashboardEntry.qml"), qPrintable(x));
     }
 
+    // The server meters requests with no event: while the page stays open, a chat changing
+    // re-reads today's usage, so the tokens, cost and requests keep up with the chat counts
+    // beside them (they stood at the first read while Done today moved on).
+    void dashboardUsageFollowsTheChats() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        Backend &b = mw.backend;
+        qint64 tokens = 1000000;
+        int reads = 0;
+        mw.host.custom = [&](const MockGitHost::Req &req, int &, QByteArray &body) {
+            if (req.path.startsWith("/usage") && req.method == "GET") {
+                ++reads;
+                body = QJsonDocument(QJsonArray{QJsonObject{{"project_id", mw.pid}, {"model_id", "opus"}, {"input", tokens / 10}, {"output", tokens / 10},
+                                                             {"cached", tokens * 8 / 10}, {"cache_write", 0}, {"tokens", tokens},
+                                                             {"cost", tokens / 1e6}, {"requests", int(tokens / 10000)}}}).toJson();
+                return true;
+            }
+            return false;
+        };
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        QQuickItem *entry = w->findChild<QQuickItem *>("dashboardEntry");
+        QVERIFY(entry);
+        const QPoint at = entry->mapToScene(QPointF(entry->width() / 2, entry->height() / 2)).toPoint();
+        QTest::mouseClick(w, Qt::LeftButton, {}, at);
+        QQuickItem *page = w->findChild<QQuickItem *>("dashboardPage");
+        QVERIFY(page);
+        QTRY_VERIFY(page->isVisible());
+        QTRY_COMPARE(page->property("todayTokens").toDouble(), 1e6);
+        QCOMPARE(page->property("doneToday").toInt(), 0);
+        // a chat finishes after more requests were metered: the count and the tokens move together
+        tokens = 2500000;
+        QVariantMap t = b.m_threads.value("h1").toMap();
+        t["status"] = "done";
+        t["updated"] = QDateTime::currentMSecsSinceEpoch();
+        b.m_threads.insert("h1", t);
+        b.rebuildTree();
+        QTRY_COMPARE(page->property("doneToday").toInt(), 1);
+        QTRY_COMPARE(page->property("todayTokens").toDouble(), 2.5e6);
+        QCOMPARE(page->property("todayReq").toInt(), 250);
+        // a burst of changes while agents stream reads once per interval, not once per change
+        const int before = reads;
+        for (int i = 0; i < 20; ++i)
+            b.rebuildTree();
+        QTest::qWait(2000);
+        QVERIFY2(reads - before <= 2, qPrintable(QString("%1 reads for one burst").arg(reads - before)));
+        // hidden, the page reads nothing
+        page->setVisible(false);
+        const int hidden = reads;
+        b.rebuildTree();
+        QTest::qWait(1800);
+        QCOMPARE(reads, hidden);
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+        for (const QString &x : mw.warnings)
+            QVERIFY2(!x.contains("DashboardPage.qml"), qPrintable(x));
+    }
+
     // A cold start: the app opens on the Dashboard, so the page shows from the first frame
     // (visibleChanged never fires) and the backend's own reads (projects, machines) land after
     // it has composed. The PRs card must load until the fan-out answers — neither the empty
