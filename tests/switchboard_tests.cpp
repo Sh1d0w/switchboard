@@ -15980,6 +15980,36 @@ private slots:
         QVERIFY2(bad.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
+    // Settings → Usage opens on today, as the dashboard's Today card, and totals every token
+    // the rows answer, the cache included.
+    void usagePaneOpensOnTodayAndTotalsTheCache() {
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.path == "/usage") {
+                body = QJsonDocument(QJsonArray{QJsonObject{{"project_id", "p"}, {"model_id", "opus"}, {"input", 400000}, {"output", 310000},
+                                                            {"cached", 1800000}, {"cache_write", 200000}, {"tokens", 2710000}, {"cost", 0}, {"requests", 120}},
+                                                // (an older server's row: no total, the four added up)
+                                                QJsonObject{{"project_id", "p"}, {"model_id", "gpt"}, {"input", 128000}, {"output", 26000},
+                                                            {"cached", 360000}, {"cache_write", 0}, {"cost", 0.49}, {"requests", 40}}}).toJson();
+                return true;
+            }
+            return false;
+        };
+        QmlHarness h(1000, 880, host.url());
+        QVERIFY2(h.load("import QtQuick\nRectangle { width: 1000; height: 880; color: Ui.bg; UsagePane { objectName: \"pane\"; width: 900 } }"), qPrintable(h.warnings.join("\n")));
+        h.backend.setEngine(h.view.engine());
+        QObject *pane = h.find("pane");
+        QVERIFY(pane);
+        QCOMPARE(pane->property("days").toInt(), 1);
+        QMetaObject::invokeMethod(pane, "load");
+        QTRY_VERIFY(pane->property("loaded").toBool());
+        bool today = false;
+        for (const auto &r : host.log)
+            today |= r.path == "/usage" && r.query == "days=1";
+        QVERIFY(today);
+        QTRY_VERIFY2(h.texts().contains("3.2M tokens  ·  160 request"), qPrintable(h.texts()));
+    }
+
     // Project settings' header close: present and wired, and the click closes the dialog.
     void projectDialogCloseButtonCloses() {
         MockGitHost host;
@@ -17826,8 +17856,9 @@ private slots:
         b.rebuildTree();
         mw.host.custom = [&](const MockGitHost::Req &req, int &status, QByteArray &body) {
             if (req.path.startsWith("/usage") && req.method == "GET") {
-                body = QJsonDocument(QJsonArray{QJsonObject{{"project_id", mw.pid}, {"model_id", "opus"}, {"input", 2400000}, {"output", 310000},
-                                                             {"cached", 0}, {"cache_write", 0}, {"cost", 6.42}, {"requests", 212}}}).toJson();
+                body = QJsonDocument(QJsonArray{QJsonObject{{"project_id", mw.pid}, {"model_id", "opus"}, {"input", 400000}, {"output", 310000},
+                                                             // (a Claude Code day: its prompt mostly read from cache, counted in the total)
+                                                             {"cached", 1800000}, {"cache_write", 200000}, {"tokens", 2710000}, {"cost", 6.42}, {"requests", 212}}}).toJson();
                 return true;
             }
             if (req.path.startsWith("/projects/") && req.path.endsWith("/pulls") && req.method == "GET") {
@@ -17924,6 +17955,7 @@ private slots:
         // three tiles, in order: number, label, why
         QVERIFY2(t.contains("2\nNeed you\n1 approval, 1 question\n2\nAt work\n1 queued for a slot\n2\nDone today\n$6.42 · 2.71M tokens"),
                  "an archived chat finished today counts");
+        QVERIFY2(t.contains("in 600K\n· cached 1.80M\nout 310K"), "the Today card splits the tokens as Settings → Usage does");
         // the board drops what's never actionable, the Automations card and the tasks list (Moving now has them)
         for (const char *s : {"Tasks in flight", "On it now", "Nightly test sweep", "Weekly cleanup", "open chat"})
             QVERIFY2(!t.contains(s), s);
