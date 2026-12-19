@@ -127,6 +127,7 @@ Rectangle {
                 ]
                 Rectangle {
                     id: opt
+                    objectName: "welcomeOption"
                     required property var modelData
                     readonly property bool chosen: welcome.choice === modelData.key
                     Layout.fillWidth: true

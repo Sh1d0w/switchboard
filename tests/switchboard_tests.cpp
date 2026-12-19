@@ -286,6 +286,23 @@ struct QmlHarness {
         QTest::mouseClick(&view, Qt::LeftButton, {}, at);
         stepPause();
     }
+    // Same place on two drawn frames in a row (two polls with no frame between prove nothing).
+    bool settled(QQuickItem *item, int timeoutMs = 10000) {
+        QElapsedTimer t;
+        t.start();
+        QPointF last(qQNaN(), qQNaN());
+        while (t.elapsed() < timeoutMs) {
+            QSignalSpy frame(&view, &QQuickWindow::frameSwapped);
+            view.update();
+            if (!frame.wait(1000))
+                continue;
+            const QPointF p = item->mapToScene({});
+            if (p == last)
+                return true;
+            last = p;
+        }
+        return false;
+    }
     void shot(const QString &name) {
         const QString dir = qEnvironmentVariable("SB_SHOTS");
         if (dir.isEmpty())
@@ -3256,8 +3273,13 @@ private slots:
             QVERIFY(ts && ts->isVisible());
             QVERIFY(!h.texts().contains("Other mesh"));
             QQuickItem *other = itemsNamed(h.view.contentItem(), "welcomeOtherNetwork").value(0);
-            QPointF last(-1, -1); // (the card grows into place: click once it has stopped)
-            QTRY_VERIFY([&] { const QPointF p = other->mapToScene({}); const bool still = p == last; last = p; return still; }());
+            // (the chosen card's height animates and the page re-centres: click once both are done)
+            QQuickItem *card = other, *content = nullptr;
+            while (card && card->objectName() != "welcomeOption")
+                content = card, card = card->parentItem();
+            QVERIFY(card && content);
+            QTRY_COMPARE(card->height(), content->implicitHeight() + 2 * content->y());
+            QVERIFY(h.settled(other));
             h.click(other);
             QTRY_VERIFY(!ts->isVisible());
             QVERIFY(h.texts().contains("Other mesh"));
