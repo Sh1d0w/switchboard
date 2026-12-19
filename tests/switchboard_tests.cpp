@@ -4629,6 +4629,33 @@ private slots:
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join('\n')));
     }
 
+    // A looping animation on a hidden item still ticks the render loop: the idle window redrew
+    // at ~60 fps for SetupProgress's dots and the spinners of panes that weren't showing.
+    void hiddenAnimationsStop() {
+        HostSetup hs;
+        Clipboard clipboard;
+        QmlHarness h(720, 800);
+        h.view.rootContext()->setContextProperty("hostSetup", &hs);
+        h.view.rootContext()->setContextProperty("clipboard", &clipboard);
+        QVERIFY2(h.load("import QtQuick\nItem { anchors.fill: parent\n"
+                        "  SetupProgress { anchors.fill: parent; title: \"Add a machine\"; target: \"box\" }\n"
+                        "  Item { objectName: \"spinnerHost\"; visible: false; Spinner {} } }"),
+                 qPrintable(h.warnings.join('\n')));
+        auto running = [&h] {
+            int n = 0;
+            for (QObject *o : h.view.rootObject()->findChildren<QObject *>())
+                if (o->inherits("QQuickAbstractAnimation") && o->property("running").toBool())
+                    ++n;
+            return n;
+        };
+        QCOMPARE(running(), 0);
+        h.find("spinnerHost")->setProperty("visible", true);
+        QTRY_COMPARE(running(), 1);
+        h.find("spinnerHost")->setProperty("visible", false);
+        QTRY_COMPARE(running(), 0);
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join('\n')));
+    }
+
     // Settings → Server says so while a development setting bypasses the pinned release, naming
     // its path; nothing when none is set.
     void serverPaneDevNotice() {

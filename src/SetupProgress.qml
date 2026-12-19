@@ -278,9 +278,10 @@ ColumnLayout {
             width: parent.width - 28
             spacing: 12
             Rectangle {
+                id: authDot
                 width: 10; height: 10; radius: 5
                 color: Ui.accent
-                SequentialAnimation on opacity { loops: Animation.Infinite; NumberAnimation { to: 0.25; duration: 700 } NumberAnimation { to: 1; duration: 700 } }
+                SequentialAnimation on opacity { running: authDot.visible; loops: Animation.Infinite; NumberAnimation { to: 0.25; duration: 700 } NumberAnimation { to: 1; duration: 700 } }
             }
             Text {
                 textFormat: Text.PlainText
@@ -309,9 +310,10 @@ ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 12
                 Rectangle {
+                    id: signDot
                     width: 10; height: 10; radius: 5
                     color: Ui.accent
-                    SequentialAnimation on opacity { loops: Animation.Infinite; NumberAnimation { to: 0.25; duration: 700 } NumberAnimation { to: 1; duration: 700 } }
+                    SequentialAnimation on opacity { running: signDot.visible; loops: Animation.Infinite; NumberAnimation { to: 0.25; duration: 700 } NumberAnimation { to: 1; duration: 700 } }
                 }
                 Text {
                     textFormat: Text.PlainText
