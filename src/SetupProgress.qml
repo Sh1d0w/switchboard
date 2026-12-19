@@ -94,6 +94,7 @@ ColumnLayout {
             color: sp.state === "failed" ? Ui.bad : Ui.accent
             Behavior on width { NumberAnimation { duration: 600; easing.type: Easing.OutCubic } }
             Rectangle {
+                id: sweep
                 width: 60; height: parent.height
                 visible: sp.state === "running"
                 gradient: Gradient {
@@ -102,7 +103,7 @@ ColumnLayout {
                     GradientStop { position: 0.5; color: Qt.rgba(1, 1, 1, 0.45) }
                     GradientStop { position: 1; color: "transparent" }
                 }
-                NumberAnimation on x { running: sp.state === "running"; from: -60; to: fill.width + 60; duration: 1400; loops: Animation.Infinite }
+                NumberAnimation on x { running: sp.state === "running" && sweep.visible; from: -60; to: fill.width + 60; duration: 1400; loops: Animation.Infinite }
             }
         }
     }
@@ -156,17 +157,18 @@ ColumnLayout {
                     x: 0; y: 2
                     width: 24; height: 24
                     Rectangle { // a halo breathing around the step under way
+                        id: halo
                         anchors.centerIn: parent
                         width: 24; height: 24; radius: 12
                         color: Ui.accent
                         opacity: 0
                         visible: row.st === "run"
                         SequentialAnimation on scale {
-                            running: row.st === "run"; loops: Animation.Infinite
+                            running: row.st === "run" && halo.visible; loops: Animation.Infinite
                             NumberAnimation { from: 0.8; to: 1.6; duration: 1100; easing.type: Easing.OutCubic }
                         }
                         SequentialAnimation on opacity {
-                            running: row.st === "run"; loops: Animation.Infinite
+                            running: row.st === "run" && halo.visible; loops: Animation.Infinite
                             NumberAnimation { from: 0.35; to: 0; duration: 1100; easing.type: Easing.OutCubic }
                         }
                     }
@@ -278,9 +280,10 @@ ColumnLayout {
             width: parent.width - 28
             spacing: 12
             Rectangle {
+                id: authDot
                 width: 10; height: 10; radius: 5
                 color: Ui.accent
-                SequentialAnimation on opacity { loops: Animation.Infinite; NumberAnimation { to: 0.25; duration: 700 } NumberAnimation { to: 1; duration: 700 } }
+                SequentialAnimation on opacity { running: authDot.visible; loops: Animation.Infinite; NumberAnimation { to: 0.25; duration: 700 } NumberAnimation { to: 1; duration: 700 } }
             }
             Text {
                 textFormat: Text.PlainText
@@ -309,9 +312,10 @@ ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 12
                 Rectangle {
+                    id: signDot
                     width: 10; height: 10; radius: 5
                     color: Ui.accent
-                    SequentialAnimation on opacity { loops: Animation.Infinite; NumberAnimation { to: 0.25; duration: 700 } NumberAnimation { to: 1; duration: 700 } }
+                    SequentialAnimation on opacity { running: signDot.visible; loops: Animation.Infinite; NumberAnimation { to: 0.25; duration: 700 } NumberAnimation { to: 1; duration: 700 } }
                 }
                 Text {
                     textFormat: Text.PlainText

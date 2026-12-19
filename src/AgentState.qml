@@ -32,7 +32,7 @@ Row {
             size: s.agentState === "idle" || s.agentState === "stopped" ? 12 : 14
             color: s.tint
             SequentialAnimation on opacity { // needs-you gently blinks until handled
-                running: s.agentState === "needs"
+                running: s.agentState === "needs" && symbol.visible
                 loops: Animation.Infinite
                 NumberAnimation { to: 0.35; duration: 700; easing.type: Easing.InOutQuad }
                 NumberAnimation { to: 1; duration: 700; easing.type: Easing.InOutQuad }

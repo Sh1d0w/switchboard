@@ -768,7 +768,7 @@ Item {
                             font.weight: wk.caption !== "" ? Font.Normal : Font.Medium
                             elide: Text.ElideRight
                             SequentialAnimation on opacity {
-                                running: wk.live
+                                running: wk.live && stageText.visible
                                 loops: Animation.Infinite
                                 NumberAnimation { to: 0.55; duration: 900; easing.type: Easing.InOutSine }
                                 NumberAnimation { to: 1; duration: 900; easing.type: Easing.InOutSine }
@@ -821,6 +821,7 @@ Item {
                     opacity: wk.live ? 1 : 0
                     Behavior on opacity { NumberAnimation { duration: Ui.normal } }
                     Rectangle {
+                        id: liveSweep
                         width: parent.width * 0.3; height: parent.height
                         gradient: Gradient {
                             orientation: Gradient.Horizontal
@@ -829,7 +830,7 @@ Item {
                             GradientStop { position: 1; color: "transparent" }
                         }
                         NumberAnimation on x {
-                            running: wk.live
+                            running: wk.live && liveSweep.visible
                             loops: Animation.Infinite
                             from: -width; to: wk.width
                             duration: 1600

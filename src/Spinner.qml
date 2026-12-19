@@ -22,7 +22,7 @@ Item {
             ctx.arc(width / 2, height / 2, width / 2 - ctx.lineWidth, 0, Math.PI * 1.4);
             ctx.stroke();
         }
-        RotationAnimation on rotation { running: sp.running; from: 0; to: 360; duration: 900; loops: Animation.Infinite }
+        RotationAnimation on rotation { running: sp.running && sp.visible; from: 0; to: 360; duration: 900; loops: Animation.Infinite }
     }
     onTintChanged: arc.requestPaint()
 }
