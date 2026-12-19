@@ -27879,7 +27879,7 @@ Rectangle {
                 QVERIFY2(o, qPrintable(c.errorString()));
                 qobject_cast<QQuickItem *>(o.get())->setParentItem(view.contentItem());
                 QQuickItem *row = nullptr;
-                QTRY_VERIFY((row = itemsNamed(view.contentItem(), "fixCommand").value(0)) && row->height() > 0);
+                QTRY_VERIFY((row = itemsNamed(view.contentItem(), "fixCommandRow").value(0)) && row->height() > 0);
                 const qreal r = row->property("radius").toReal();
                 QCOMPARE(r, qreal(qMin(rounding, qRound(qMax<qreal>(10, row->height() / 3)))));
                 if (!dir.isEmpty())
