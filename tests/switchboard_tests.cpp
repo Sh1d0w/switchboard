@@ -17709,7 +17709,10 @@ private slots:
         b.m_automations = {QVariantMap{{"id", "au1"}, {"project_id", mw.pid}, {"name", "Nightly test sweep"}, {"describe", "0 3 * * *"},
                                        {"enabled", true}, {"next", QVariantList{now + 3600000}}, {"failing", false}, {"running_thread", ""}},
                            QVariantMap{{"id", "au2"}, {"project_id", "pj_two"}, {"name", "Dependency audit"}, {"describe", "30 9 * * *"},
-                                      {"enabled", true}, {"next", QVariantList{}}, {"failing", true}, {"running_thread", ""}}};
+                                      {"enabled", true}, {"next", QVariantList{}}, {"failing", true}, {"running_thread", ""}},
+                           // (failed last time but running again now: its chat is the row, not a failure)
+                           QVariantMap{{"id", "au3"}, {"project_id", mw.pid}, {"name", "Weekly cleanup"}, {"describe", "0 8 * * 1"},
+                                       {"enabled", true}, {"next", QVariantList{}}, {"failing", true}, {"running_thread", "h1"}}};
         // (two machines, one offline: "machines online" counts only the one that is)
         b.m_machines = {QVariantMap{{"id", "m1"}, {"name", "omarchy-desktop"}, {"online", true}},
                         QVariantMap{{"id", "m2"}, {"name", "old-laptop"}, {"online", false}}};
@@ -17771,7 +17774,7 @@ private slots:
             QTest::mouseClick(win, Qt::LeftButton, {}, at);
         };
 
-        QVERIFY(!texts(w).contains("On it now")); // (the chat shows first)
+        QVERIFY(!texts(w).contains("Moving now")); // (the chat shows first)
         QQuickItem *entry = w->findChild<QQuickItem *>("dashboardEntry");
         QVERIFY(entry);
         QQuickItem *autoEntry = w->findChild<QQuickItem *>("automationsEntry");
@@ -17785,7 +17788,7 @@ private slots:
         QTRY_VERIFY(!chat->isVisible());
         QTRY_VERIFY(texts(w).contains("Re-run the desktop suite")); // (the todos fan-out landed)
         QTRY_VERIFY(texts(w).contains("Dashboard page (design preview)")); // (the pulls fan-out landed)
-        // an answered question leaves "On it now" and the entry's count at once: the inbox
+        // an answered question leaves the Need you tile and the entry's count at once: the inbox
         // changes, the chat's record doesn't
         QTRY_COMPARE(page->property("needsChats").toList().size(), 2);
         QTRY_COMPARE(entry->property("needs").toInt(), 2);
@@ -17793,19 +17796,39 @@ private slots:
         emit b.inboxChanged();
         QTRY_COMPARE(page->property("needsChats").toList().size(), 1);
         QTRY_COMPARE(entry->property("needs").toInt(), 1);
-        QTRY_COMPARE(page->property("activeChats").toList().size(), 3); // (h1 working, main needs you, h2 queued)
+        QTRY_COMPARE(page->property("movingChats").toList().size(), 2); // (h1 working, h2 queued; main needs you: Needs you lists it)
+        {
+            QStringList order;
+            for (const QVariant &r : page->property("movingRows").toList())
+                order << r.toMap().value("id").toString();
+            QCOMPARE(order, QStringList({"h1", "h2", "auto/au2"})); // working, queued, then the failed automation
+        }
         b.m_inbox.append(QVariantMap{{"id", "ib2"}, {"kind", "question"}, {"project_id", mw.pid}, {"thread_id", "h3"},
                                      {"body", "Question · session storage\nWhere should the accounts pane keep them?"}, {"created", now - 2400000}});
         emit b.inboxChanged();
         QTRY_COMPARE(page->property("needsChats").toList().size(), 2);
         const QString t = texts(w);
-        for (const char *s : {"Dashboard", "On it now", "Fix the login form", "Re-run the desktop suite", "Approval · push",
-                              "Question · session storage", "Tasks in flight", "Machines", "omarchy-desktop", "Automations",
-                              "Nightly test sweep", "Dependency audit", "Pull requests", "Dashboard page (design preview)",
-                              "Today", "$6.42", "212", "2.71M", "chats started", "open chat"})
+        for (const char *s : {"Dashboard", "Moving now", "Fix the login form", "Re-run the desktop suite", "1/3 · coder", "Approval · push",
+                              "Question · session storage", "Queued: waiting for a free slot", "Machines", "1 of 2 online", "omarchy-desktop",
+                              "Dependency audit", "Automation · last run failed", "Pull requests", "Dashboard page (design preview)",
+                              "Today", "$6.42", "212", "2.71M", "chats started"})
             QVERIFY2(t.contains(s), qPrintable(QString("missing: %1").arg(s)));
         // the status board, in order: number then label
-        QVERIFY2(t.contains("1\nworking\n2\nneed you\n1\nqueued\n0\nidle\n2\ndone today"), "an archived chat finished today counts");
+        // three tiles, in order: number, label, why
+        QVERIFY2(t.contains("2\nNeed you\n1 approval, 1 question\n2\nAt work\n1 queued for a slot\n2\nDone today\n$6.42 · 2.71M tokens"),
+                 "an archived chat finished today counts");
+        // the board drops what's never actionable, the Automations card and the tasks list (Moving now has them)
+        for (const char *s : {"Tasks in flight", "On it now", "Nightly test sweep", "Weekly cleanup", "open chat"})
+            QVERIFY2(!t.contains(s), s);
+        // the machines: one row each, a reading line with only the meter in trouble coloured
+        QTRY_VERIFY(t.contains("CPU 34% · RAM 50% · <font") || texts(w).contains("CPU 34% · RAM 50% · <font"));
+        // a server without the feed: one line with the fix, not a card
+        QVERIFY(!b.feedSupported());
+        QVERIFY2(!t.contains("The feed needs a newer server."), "no notice before /whoami says what the server has");
+        b.m_server.insert("version", "0.9.0");
+        emit b.serverChanged();
+        QTRY_VERIFY2(texts(w).contains("The feed needs a newer server.\nUpdate in Settings › Server"), "the feed notice is one line");
+        QVERIFY(!t.contains("Update the server to read what your agents post here."));
         QVERIFY2(t.contains("Polish the changelog"), "an archived chat finished today is listed under finished today");
         { // (counted from the seeded times against local midnight, so a run just after it agrees)
             const qint64 midnight = QDateTime(QDate::currentDate(), QTime(0, 0)).toMSecsSinceEpoch();
@@ -17852,21 +17875,25 @@ private slots:
             }
         };
         walkTileTexts(tWork);
-        auto *cAuto = findNamed(w->contentItem(), "dashAutoCard");
+        QVERIFY(!findNamed(w->contentItem(), "dashAutoCard"));
         auto *cPulls = findNamed(w->contentItem(), "dashPullsCard");
         auto *cToday = findNamed(w->contentItem(), "dashTodayCard");
-        QVERIFY(cAuto && cPulls && cToday);
-        QVERIFY2(qAbs(cAuto->width() - cPulls->width()) <= 1 && qAbs(cPulls->width() - cToday->width()) <= 1,
-                 qPrintable(QString("bottom widths %1 %2 %3").arg(cAuto->width()).arg(cPulls->width()).arg(cToday->width())));
-        QVERIFY2(qAbs(cAuto->height() - cPulls->height()) <= 1 && qAbs(cPulls->height() - cToday->height()) <= 1,
-                 qPrintable(QString("bottom heights %1 %2 %3").arg(cAuto->height()).arg(cPulls->height()).arg(cToday->height())));
-        auto *onit = shownItem(w, "dashOnit");
+        QVERIFY(cPulls && cToday);
+        QVERIFY2(qAbs(cPulls->width() - cToday->width()) <= 1, qPrintable(QString("bottom widths %1 %2").arg(cPulls->width()).arg(cToday->width())));
+        QVERIFY2(qAbs(cPulls->height() - cToday->height()) <= 1, qPrintable(QString("bottom heights %1 %2").arg(cPulls->height()).arg(cToday->height())));
+        // the tiles: one size
+        auto *tNeeds = findNamed(w->contentItem(), "tile-needs");
+        auto *tDone = findNamed(w->contentItem(), "tile-done");
+        QVERIFY(tNeeds && tDone && !findNamed(w->contentItem(), "tile-idle") && !findNamed(w->contentItem(), "tile-queued"));
+        QVERIFY(qAbs(tNeeds->width() - tWork->width()) <= 1 && qAbs(tWork->width() - tDone->width()) <= 1);
+        QVERIFY(tNeeds->height() == tWork->height() && tWork->height() == tDone->height());
+        auto *onit = shownItem(w, "dashMoving");
         auto *rightCol = shownItem(w, "dashRightCol");
         QVERIFY(onit && rightCol);
         // the row's cards: one fixed height each (they stack when the page is narrow, so it
         // is the height that must match, not the bottom edge)
         const int rowH = page->property("rowH").toInt();
-        QVERIFY2(int(onit->height()) == rowH, qPrintable(QString("On it now %1, rowH %2").arg(onit->height()).arg(rowH)));
+        QVERIFY2(int(onit->height()) == rowH, qPrintable(QString("Moving now %1, rowH %2").arg(onit->height()).arg(rowH)));
         QVERIFY2(int(rightCol->height()) == rowH, qPrintable(QString("the column %1, rowH %2").arg(rightCol->height()).arg(rowH)));
         QTest::mouseMove(w, QPoint(w->width() - 4, w->height() - 4)); // (no sidebar tooltip over the header)
         QTest::qWait(50);
@@ -17900,8 +17927,8 @@ private slots:
             };
             QVERIFY2(rows().size() >= 6, qPrintable(QString::number(rows().size())));
             QTRY_COMPARE(lit().size(), 0);
-            // one of each list that streams: an agent at work, a question waiting, an automation
-            for (const char *words : {"Fix the login form", "Approval · push", "Nightly test sweep"}) {
+            // one of each list that streams: an agent at work, a question waiting, a failed automation
+            for (const char *words : {"Fix the login form", "Approval · push", "Dependency audit"}) {
                 QPointer<QQuickItem> row;
                 for (QQuickItem *r : rows()) {
                     bool has = false;
@@ -17987,20 +18014,8 @@ private slots:
         }
         // a scope with nothing in it: every card shows its empty state
         page->setProperty("scope", "pj_empty");
-        QTRY_VERIFY(texts(w).contains("No agent at work"));
-        QVERIFY(texts(w).contains("Nothing waiting on you") && texts(w).contains("No automations"));
-        {
-            bool shown = false; // "open chat" has nothing to open: hidden
-            std::function<void(QQuickItem *)> find = [&](QQuickItem *i) {
-                for (QQuickItem *c : i->childItems()) {
-                    if (c->isVisible() && c->inherits("QQuickText") && c->property("text").toString() == "open chat")
-                        shown = true;
-                    find(c);
-                }
-            };
-            find(page);
-            QVERIFY2(!shown, "\"open chat\" with no chat at work");
-        }
+        QTRY_VERIFY(texts(w).contains("Nothing moving"));
+        QVERIFY(texts(w).contains("Nothing waiting on you") && texts(w).contains("no agent at work"));
         mw.shot(w, "dashboard-empty");
         if (QObject *sc = findNamed(w->contentItem(), "dashScroll")) {
             sc->setProperty("contentY", qMax(0.0, sc->property("contentHeight").toDouble() - sc->property("height").toDouble()));
@@ -18026,8 +18041,8 @@ private slots:
         QTRY_VERIFY(!page->isVisible());
         QTRY_VERIFY(chat->isVisible());
 
-        // "open chat" on the chat that is already selected (h1, working, first in "On it
-        // now") still leaves the page: selectThread alone does nothing for the selected chat
+        // a click on the chat that is already selected (h1, working, first in "Moving now")
+        // still leaves the page: selectThread alone does nothing for the selected chat
         QTest::keyClick(w, Qt::Key_H, Qt::ControlModifier | Qt::ShiftModifier);
         QTRY_VERIFY(page->isVisible());
         QCOMPARE(b.threadId(), QString("h1"));
@@ -18035,7 +18050,7 @@ private slots:
             QQuickItem *more = nullptr;
             std::function<void(QQuickItem *)> find = [&](QQuickItem *i) {
                 for (QQuickItem *c : i->childItems()) {
-                    if (!more && c->isVisible() && c->inherits("QQuickText") && c->property("text").toString() == "open chat")
+                    if (!more && c->isVisible() && c->inherits("QQuickText") && c->property("text").toString() == "Fix the login form, Demo")
                         more = c;
                     find(c);
                 }
@@ -18463,7 +18478,7 @@ private slots:
     }
 
     // The dashboard's feed: one page of items (the alert band, pinned, then the days), beside
-    // On it now and the same height as it, scrolling inside itself; the pin, read and dismiss
+    // Moving now and the same height as it, scrolling inside itself; the pin, read and dismiss
     // actions PATCH the server and the toast's Undo puts a dismissed item back.
     void dashboardFeedSharesTheSecondRow() {
         MainWindowHarness mw;
@@ -18559,7 +18574,7 @@ private slots:
         QVERIFY(page);
         QTRY_VERIFY(page->isVisible());
         QQuickItem *feed = shownItem(w, "dashFeed");
-        QQuickItem *onit = shownItem(w, "dashOnit");
+        QQuickItem *onit = shownItem(w, "dashMoving");
         QVERIFY(feed && onit);
         // the same fixed height, and the row is exactly that tall: no content moves the page
         QTRY_COMPARE(feed->height(), onit->height());
