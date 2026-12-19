@@ -44,10 +44,11 @@ ColumnLayout {
         font.pixelSize: Ui.fontSmall
     }
     Rectangle {
+        objectName: "fixCommand"
         visible: help.steps && help.command !== ""
         Layout.fillWidth: true
         implicitHeight: cmdRow.implicitHeight + 10
-        radius: Ui.radius
+        radius: Math.min(Ui.radius, Ui.cardRadiusFor(height))
         color: Ui.bg
         border.color: Ui.line
         RowLayout {

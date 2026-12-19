@@ -29,6 +29,8 @@ QtObject {
     readonly property int cardRadius: Math.max(radius, 10)
     readonly property int blockRadius: Math.max(radius, 8)
     readonly property int tileRadius: 8
+    // a short card (one line) keeps a card's corners on a very round theme, not a pill's
+    function cardRadiusFor(h) { return Math.round(Math.min(cardRadius, Math.max(10, h / 3))) }
 
     readonly property int fontSmall: 12
     readonly property int fontBody: 13

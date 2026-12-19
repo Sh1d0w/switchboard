@@ -203,7 +203,7 @@ Sheet {
                 readonly property bool sel: address.text === modelData.url
                 Layout.fillWidth: true
                 implicitHeight: 40
-                radius: Ui.radius
+                radius: Math.min(Ui.radius, Ui.cardRadiusFor(height))
                 color: sel ? Ui.accentSoft : ah.hovered ? Ui.surface : "transparent"
                 border.color: sel ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.5) : Ui.line
                 RowLayout {
