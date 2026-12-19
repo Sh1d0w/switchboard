@@ -287,6 +287,23 @@ struct QmlHarness {
         QTest::mouseClick(&view, Qt::LeftButton, {}, at);
         stepPause();
     }
+    // Same place on two drawn frames in a row (two polls with no frame between prove nothing).
+    bool settled(QQuickItem *item, int timeoutMs = 10000) {
+        QElapsedTimer t;
+        t.start();
+        QPointF last(qQNaN(), qQNaN());
+        while (t.elapsed() < timeoutMs) {
+            QSignalSpy frame(&view, &QQuickWindow::frameSwapped);
+            view.update();
+            if (!frame.wait(1000))
+                continue;
+            const QPointF p = item->mapToScene({});
+            if (p == last)
+                return true;
+            last = p;
+        }
+        return false;
+    }
     void shot(const QString &name) {
         const QString dir = qEnvironmentVariable("SB_SHOTS");
         if (dir.isEmpty())
@@ -1426,9 +1443,9 @@ struct FakeOperator {
         return {{"id", id}, {"scope", scope}, {"scope_name", scope.isEmpty() ? "" : "Demo"}, {"title", title}, {"created", updated},
                 {"updated", updated}, {"running", running}, {"waiting", waiting}};
     }
-    void push(const QString &type, const QString &thread, const QJsonObject &payload) {
+    void push(const QString &type, const QString &thread, const QJsonObject &payload, qint64 ts = 1797310590000) {
         events.append(QJsonObject{{"id", nextId++}, {"type", type}, {"thread_id", thread}, {"project_id", convs.value(thread).value("scope").toString()},
-                                  {"ts", qint64(1797310590000)}, {"payload", payload}});
+                                  {"ts", ts}, {"payload", payload}});
     }
     void putConv(const QJsonObject &c) {
         convs[c["id"].toString()] = c;
@@ -1472,7 +1489,8 @@ struct FakeOperator {
             body = json(c);
         } else if (r.method == "DELETE" && r.path == "/operator/conversations") {
             convs.clear();
-            push("op_conversation_deleted", "", QJsonObject{{"id", "*"}});
+            // (on the clock of the ones it makes: a replay keeps those made after it, as a server's does)
+            push("op_conversation_deleted", "", QJsonObject{{"id", "*"}}, 1000 + made);
             body = R"({"ok":true})";
         } else if (r.method == "DELETE" && parts.size() == 4 && parts[2] == "conversations") {
             convs.remove(parts[3]);
@@ -3293,8 +3311,13 @@ private slots:
             QVERIFY(ts && ts->isVisible());
             QVERIFY(!h.texts().contains("Other mesh"));
             QQuickItem *other = itemsNamed(h.view.contentItem(), "welcomeOtherNetwork").value(0);
-            QPointF last(-1, -1); // (the card grows into place: click once it has stopped)
-            QTRY_VERIFY([&] { const QPointF p = other->mapToScene({}); const bool still = p == last; last = p; return still; }());
+            // (the chosen card's height animates and the page re-centres: click once both are done)
+            QQuickItem *card = other;
+            while (card && card->objectName() != "welcomeOption")
+                card = card->parentItem();
+            QVERIFY(card);
+            QTRY_COMPARE(card->height(), card->property("settledHeight").toReal());
+            QVERIFY(h.settled(other));
             h.click(other);
             QTRY_VERIFY(!ts->isVisible());
             QVERIFY(h.texts().contains("Other mesh"));

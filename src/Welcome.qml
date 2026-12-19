@@ -127,12 +127,14 @@ Rectangle {
                 ]
                 Rectangle {
                     id: opt
+                    objectName: "welcomeOption"
                     required property var modelData
                     readonly property bool chosen: welcome.choice === modelData.key
                     Layout.fillWidth: true
                     Layout.topMargin: index === 0 ? 10 : 0
                     required property int index
-                    implicitHeight: optCol.implicitHeight + 28
+                    readonly property real settledHeight: optCol.implicitHeight + 28 // (what implicitHeight animates to)
+                    implicitHeight: settledHeight
                     radius: Math.max(Ui.radius, 10)
                     color: chosen ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.08) : optHover.hovered ? Ui.surface : "transparent"
                     border.color: chosen ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.6) : optHover.hovered ? Qt.rgba(Ui.lineBase.r, Ui.lineBase.g, Ui.lineBase.b, 0.95) : Ui.line
