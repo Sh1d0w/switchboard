@@ -111,6 +111,7 @@
         <file alias="switchboard.svg">../pkgbuild/switchboard.svg</file>
         <file>ErrorBanner.qml</file>
         <file>ModelsPane.qml</file>
+        <file>RowMenu.qml</file>
         <file>ConnectionsPane.qml</file>
         <file>UsagePane.qml</file>
         <file>ExportPane.qml</file>
