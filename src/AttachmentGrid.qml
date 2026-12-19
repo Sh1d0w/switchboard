@@ -89,7 +89,7 @@ Column {
                         anchors.fill: parent
                         radius: 14
                         visible: !cellBox.video || (cellBox.posterSha !== "" && pic.status !== Image.Error)
-                        source: cellBox.video ? (cellBox.posterSha !== "" ? backend.blobUrl(cellBox.posterSha) : "") : cell.url
+                        source: cellBox.video ? (cellBox.posterSha !== "" ? backend.posterUrl(cellBox.posterSha) : "") : cell.url
                         decodeWidth: grid.single ? 2 * grid.thumb : 400
                         onStatusChanged: if (status === Image.Ready && !(cellBox.modelData.w > 0) && !cellBox.video) Ui.imageSize(cellBox.modelData.sha, pictureWidth, pictureHeight)
                     }

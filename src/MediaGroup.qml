@@ -49,7 +49,7 @@ Item {
                     anchors.fill: parent
                     radius: 14
                     visible: !cell.video || (cell.posterSha !== "" && pic.status !== Image.Error)
-                    source: cell.video ? (cell.posterSha !== "" ? backend.blobUrl(cell.posterSha) : "") : backend.blobUrl(cell.modelData.sha)
+                    source: cell.video ? (cell.posterSha !== "" ? backend.posterUrl(cell.posterSha) : "") : backend.blobUrl(cell.modelData.sha)
                     decodeWidth: 400
                 }
                 Rectangle { // a video's play disc, over its poster (the film icon below stands in when there is none)

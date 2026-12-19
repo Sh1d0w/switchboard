@@ -32,6 +32,7 @@
 #include "diffmodel.h"
 #include "hostsetup.h"
 #include "iconprovider.h"
+#include "posterimage.h"
 #include "loopbackauth.h"
 #include <QNetworkInterface>
 #include <QNetworkProxy>
@@ -892,7 +893,41 @@ static QByteArray pngOf(int w, int h, QColor color, const QString &label) {
     img.save(&buf, "PNG");
     return out;
 }
+// A video poster as the server makes one: a JPEG frame (a gradient and a title on it).
+static QByteArray posterJpeg(const QString &title, QColor from, QColor to) {
+    QImage img(1280, 720, QImage::Format_RGB32);
+    QPainter p(&img);
+    QLinearGradient g(0, 0, 1280, 720);
+    g.setColorAt(0, from);
+    g.setColorAt(1, to);
+    p.fillRect(img.rect(), g);
+    p.setPen(Qt::white);
+    QFont f = p.font();
+    f.setPixelSize(96);
+    p.setFont(f);
+    p.drawText(img.rect(), Qt::AlignCenter, title);
+    p.end();
+    QByteArray out;
+    QBuffer buf(&out);
+    buf.open(QIODevice::WriteOnly);
+    img.save(&buf, "JPEG", 90);
+    return out;
+}
+// Damaged copies of a JPEG that Qt's reader still "reads": cut off half way, and a run of the
+// scan overwritten with junk (no 0xFF, so no marker is made or broken).
+static QByteArray truncatedJpeg(const QByteArray &jpeg) { return jpeg.left(jpeg.size() / 2); }
+static QByteArray scrambledJpeg(QByteArray jpeg) {
+    const int from = jpeg.size() / 2;
+    for (int k = from; k < from + 400 && k < jpeg.size() - 2; ++k)
+        if (uchar(jpeg[k]) != 0xff && uchar(jpeg[k - 1]) != 0xff)
+            jpeg[k] = char((k * 37) & 0x7f);
+    return jpeg;
+}
 static void serveBlobs(MockGitHost &host, const QHash<QString, QByteArray> &blobs) {
+    // (posters load through the disk cache: a copy left by an earlier test would skip the fetch)
+    const QDir cache(QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/attachments");
+    for (const QString &f : cache.entryList({"*-poster"}, QDir::Files))
+        QFile::remove(cache.filePath(f));
     host.custom = [blobs](const MockGitHost::Req &r, int &status, QByteArray &out) {
         if (!r.path.startsWith("/blobs/"))
             return false;
@@ -6188,6 +6223,94 @@ private slots:
         QCOMPARE(qRound(tiles[0]->width()), 148);
         QCOMPARE(qRound(tiles[0]->height()), 148);
         h.shot("media-group-tiles");
+    }
+
+    // A poster is decoded strictly: Qt's JPEG reader "reads" a cut-off or scrambled file (grey or
+    // smeared below the damage), the strict decoder refuses it; a good JPEG or PNG still reads.
+    void posterDecodeIsStrict() {
+        const QByteArray good = posterJpeg("Checkout", QColor("#1d3b8f"), QColor("#127a8a"));
+        auto decode = [](const QByteArray &bytes, QSize want = {}) {
+            QBuffer in;
+            in.setData(bytes);
+            in.open(QIODevice::ReadOnly);
+            return decodeStrict(&in, want);
+        };
+        auto lenient = [](const QByteArray &bytes) { return QImage::fromData(bytes); };
+        QCOMPARE(decode(good).size(), QSize(1280, 720));
+        QCOMPARE(decode(good, QSize(640, 0)).size(), QSize(640, 360));
+        QCOMPARE(decode(pngOf(320, 200, QColor("#3faf6f"), "p")).size(), QSize(320, 200));
+        for (const QByteArray &bad : {truncatedJpeg(good), scrambledJpeg(good)}) {
+            QVERIFY(!lenient(bad).isNull()); // (what QML's own loader would show)
+            QVERIFY(decode(bad).isNull());
+            QVERIFY(decode(bad, QSize(640, 0)).isNull());
+        }
+        QVERIFY(decode(pngOf(320, 200, QColor("#3faf6f"), "p").left(400)).isNull());
+        QVERIFY(decode("not a picture").isNull());
+        QVERIFY(!decode(good).isNull()); // (a damaged one before leaves nothing behind)
+    }
+
+    // A video whose poster is damaged shows the fallback, never the garbage: the card and a
+    // group's tile the film icon (no disc on the tile), the in-place player black; a good one shows.
+    void damagedPostersShowTheFallback() {
+        TempCache cache; // (a cold cache: every poster comes from the wire)
+        MockGitHost host;
+        const QByteArray good = posterJpeg("Checkout", QColor("#1d3b8f"), QColor("#127a8a"));
+        const QByteArray cut = truncatedJpeg(posterJpeg("Onboarding", QColor("#6b2a8f"), QColor("#c0507a")));
+        const QByteArray scrambled = scrambledJpeg(posterJpeg("Search", QColor("#2a6b3a"), QColor("#8fa83a")));
+        auto sha = [](const QByteArray &b) { return QString::fromLatin1(QCryptographicHash::hash(b, QCryptographicHash::Sha256).toHex()); };
+        const QByteArray fresh = posterJpeg("Settings", QColor("#8f5a1d"), QColor("#8a7a12"));
+        const QString pGood = sha(good), pCut = sha(cut), pScrambled = sha(scrambled), pStale = sha(fresh);
+        const QString v1(64, '7'), v2(64, '8'), v3(64, '9');
+        serveBlobs(host, {{pGood, good}, {pCut, cut}, {pScrambled, scrambled}, {pStale, fresh}});
+        // a good poster whose cached copy was damaged on its way (its bytes aren't its sha's)
+        const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/attachments";
+        QVERIFY(QDir().mkpath(dir));
+        QFile stale(dir + "/" + pStale + "-poster");
+        QVERIFY(stale.open(QIODevice::WriteOnly) && stale.write(truncatedJpeg(fresh)) > 0);
+        stale.close();
+        AppHarness h(host.url(), "dark", 1000, 660);
+        auto man = [](const QString &poster) { return QString("({ sbvideo: 1, duration: 84.2, width: 1280, height: 720, poster: { sha: \"%1\", w: 1280, h: 720 } })").arg(poster); };
+        auto vid = [](const QString &s, const QString &name, const QString &poster) {
+            return QString("{ sha: \"%1\", name: \"%2\", mime: \"video/mp4\", poster: { sha: \"%3\", w: 1280, h: 720 } }").arg(s, name, poster);
+        };
+        QVERIFY2(h.load(("Rectangle {\n"
+                         "    color: Ui.bg\n"
+                         "    VideoCard { objectName: \"goodCard\"; x: 20; y: 20; maxWidth: 460; title: \"Checkout flow\"; man: " + man(pGood) + " }\n"
+                         "    VideoCard { objectName: \"cutCard\"; x: 520; y: 20; maxWidth: 460; title: \"Onboarding walkthrough\"; man: " + man(pCut) + " }\n"
+                         "    VideoCard { objectName: \"staleCard\"; x: 1020; y: 20; maxWidth: 460; title: \"Settings tour\"; man: " + man(pStale) + " }\n"
+                         "    MediaGroup { objectName: \"group\"; x: 20; y: 360\n"
+                         "        items: [" + vid(v1, "checkout.mp4", pGood) + ", " + vid(v2, "onboarding.mp4", pCut) + ", " + vid(v3, "search.mp4", pScrambled) + "] }\n"
+                         "    VideoPlayer { objectName: \"player\"; x: 520; y: 360; maxWidth: 460; sha: \"" + v3 + "\"; name: \"search.mp4\"; poster: ({ sha: \"" + pScrambled + "\", w: 1280, h: 720 }) }\n"
+                         "}").toUtf8().constData()), qPrintable(h.warnings.join("\n")));
+        QQuickItem *goodCard = qobject_cast<QQuickItem *>(h.find("goodCard")), *cutCard = qobject_cast<QQuickItem *>(h.find("cutCard"));
+        QQuickItem *group = qobject_cast<QQuickItem *>(h.find("group")), *player = qobject_cast<QQuickItem *>(h.find("player"));
+        QVERIFY(goodCard && cutCard && group && player);
+        for (const QString &p : {pGood, pCut, pScrambled})
+            QTRY_VERIFY_WITH_TIMEOUT(host.count("GET", "/blobs/" + p) > 0, 3000);
+        auto status = [](QQuickItem *in) { return itemsNamed(in, "videoCardPoster").value(0)->property("status").toInt(); };
+        constexpr int ready = 1, error = 3; // (QQuickImageBase::Status)
+        QTRY_COMPARE_WITH_TIMEOUT(status(goodCard), ready, 3000);
+        QTRY_COMPARE_WITH_TIMEOUT(status(cutCard), error, 3000);
+        QTRY_COMPARE_WITH_TIMEOUT(status(qobject_cast<QQuickItem *>(h.find("staleCard"))), error, 3000);
+        auto tiles = itemsNamed(group, "mediaGroupTile");
+        QCOMPARE(tiles.size(), 3);
+        QTRY_VERIFY(itemsNamed(tiles[1], "mediaGroupFilm").value(0)->isVisible());
+        QTRY_VERIFY(itemsNamed(tiles[2], "mediaGroupFilm").value(0)->isVisible());
+        QVERIFY(!itemsNamed(tiles[1], "mediaGroupDisc").value(0)->isVisible());
+        QVERIFY(!itemsNamed(tiles[2], "mediaGroupDisc").value(0)->isVisible());
+        QVERIFY(itemsNamed(tiles[0], "mediaGroupDisc").value(0)->isVisible());
+        QVERIFY(!itemsNamed(tiles[0], "mediaGroupFilm").value(0)->isVisible());
+        QTRY_COMPARE(itemsNamed(player, "videoPoster").value(0)->property("status").toInt(), error);
+        QVERIFY(!itemsNamed(player, "videoPoster").value(0)->isVisible());
+        h.shot("video-posters-damaged");
+        // the server's own damaged posters stay cached (fetched once, not at every look); a copy
+        // damaged on its way is dropped, so the next look fetches it again
+        QVERIFY(QFile::exists(dir + "/" + pGood + "-poster"));
+        QVERIFY(QFile::exists(dir + "/" + pCut + "-poster"));
+        QVERIFY(QFile::exists(dir + "/" + pScrambled + "-poster"));
+        QCOMPARE(host.count("GET", "/blobs/" + pCut), 1);
+        QVERIFY(!QFile::exists(dir + "/" + pStale + "-poster"));
+        QCOMPARE(host.count("GET", "/blobs/" + pStale), 0);
     }
 
     // A message's own pictures and videos with two or more of them are one grid of uniform tiles
