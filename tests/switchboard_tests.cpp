@@ -10512,7 +10512,7 @@ private slots:
         h.backend.setEngine(h.view.engine());
         const QVariantMap base{{"online", true}, {"state", "active"}, {"running", 0}, {"capacity", 4}, {"labels", QVariantList{}}, {"info", QVariantMap{}}};
         QVariantMap local = base, pi = base;
-        local.insert({{"id", "local"}, {"name", "Control Plane"}, {"capability", QVariantMap{{"android", QVariantMap{{"tier", "device"}, {"limit", 0}}}}}});
+        local.insert({{"id", "local"}, {"name", "This machine"}, {"capability", QVariantMap{{"android", QVariantMap{{"tier", "device"}, {"limit", 0}}}}}});
         pi.insert({{"id", "m2"}, {"name", "pi"}, {"capability", QVariantMap{{"android", QVariantMap{{"tier", "none"}, {"reason", "no /dev/kvm"}, {"fix", "kvm"}, {"limit", 0}}}}}});
         machines = {local, pi};
         h.backend.m_machines = machines;
@@ -11510,7 +11510,7 @@ private slots:
         h2.backend.setEngine(h2.view.engine());
         const QVariantMap base{{"online", true}, {"state", "active"}, {"running", 0}, {"capacity", 4}, {"labels", QVariantList{}}, {"info", QVariantMap{}}};
         QVariantMap local = base, pier = base;
-        local.insert({{"id", "local"}, {"name", "Control Plane"}, {"capability", QVariantMap{{"browser", QVariantMap{{"tier", "browser"}, {"limit", 0}}}}}});
+        local.insert({{"id", "local"}, {"name", "This machine"}, {"capability", QVariantMap{{"browser", QVariantMap{{"tier", "browser"}, {"limit", 0}}}}}});
         pier.insert({{"id", "m2"}, {"name", "pier"}, {"capability", m2.value("capability")}});
         machines = {local, pier};
         h2.backend.m_machines = machines;
@@ -16285,7 +16285,7 @@ private slots:
                               QVariantMap{{"id", "pv_1/claude-haiku-5"}, {"name", "claude-haiku-5"}, {"caps", QVariantMap{{"tools", true}}}}};
         h.backend.m_connections = {QVariantMap{{"id", "cn_1"}, {"kind", "gitlab"}, {"ready", true}}, QVariantMap{{"id", "cn_2"}, {"kind", "github"}, {"ready", true}}};
         h.backend.m_machines = {
-            QVariantMap{{"id", "local"}, {"name", "Control Plane"}, {"online", true}, {"state", "active"}, {"labels", QVariantList{}}, {"info", QVariantMap{{"cpus", 16}, {"memory_mb", 65536}}}},
+            QVariantMap{{"id", "local"}, {"name", "This machine"}, {"online", true}, {"state", "active"}, {"labels", QVariantList{}}, {"info", QVariantMap{{"cpus", 16}, {"memory_mb", 65536}}}},
             QVariantMap{{"id", "m_2"}, {"name", "gpu-box"}, {"online", true}, {"state", "active"}, {"labels", QVariantList{"gpu", "linux"}}, {"info", QVariantMap{{"hostname", "gpu-box"}, {"cpus", 32}, {"memory_mb", 131072}}}},
         };
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
@@ -16369,7 +16369,7 @@ private slots:
         h.shot("pstate-ready-machine");
         // on the server itself
         h.backend.m_project.insert("build_machine", "local");
-        h.backend.m_project.insert("build_machine_name", "Control Plane");
+        h.backend.m_project.insert("build_machine_name", "This machine");
         h.backend.m_project.insert("build_seconds", 45);
         emit h.backend.projectChanged();
         QVERIFY2(h.texts().contains("Built on the server · 45 s"), qPrintable(h.texts()));
@@ -18082,7 +18082,7 @@ private slots:
             QmlHarness h(900, 594);
             h.view.rootContext()->setContextProperty("hostSetup", &hostSetup);
             h.backend.m_machines = {
-                QVariantMap{{"id", "local"}, {"name", "Control Plane"}, {"online", true}, {"state", "active"}, {"running", 2}, {"capacity", 4}, {"labels", QVariantList{}},
+                QVariantMap{{"id", "local"}, {"name", "This machine"}, {"online", true}, {"state", "active"}, {"running", 2}, {"capacity", 4}, {"labels", QVariantList{}},
                             {"info", QVariantMap{{"tailscale_version", "1.82.5"}}}},
                 QVariantMap{{"id", "m_2"}, {"name", "gpu-box"}, {"online", true}, {"state", "active"}, {"running", 3}, {"capacity", 8}, {"labels", QVariantList{"gpu"}},
                             {"info", QVariantMap{{"hostname", "gpu-box"}, {"cpus", 32}, {"memory_mb", 131072}, {"tailscale_version", "1.82.5"}}}},
@@ -28430,7 +28430,7 @@ Rectangle {
                         {"caps", QVariantMap{{"tools", false}, {"vision", false}, {"reasoning", true}, {"context", 200000}}}},
         };
         h.backend.m_machines = {
-            QVariantMap{{"id", "local"}, {"name", "Control Plane"}, {"online", true}, {"state", "active"}, {"running", 2}, {"capacity", 4}, {"labels", QVariantList{}}, {"info", QVariantMap{{"cpus", 16}, {"memory_mb", 65536}, {"tailscale_version", "1.82.5"}}}},
+            QVariantMap{{"id", "local"}, {"name", "This machine"}, {"online", true}, {"state", "active"}, {"running", 2}, {"capacity", 4}, {"labels", QVariantList{}}, {"info", QVariantMap{{"cpus", 16}, {"memory_mb", 65536}, {"tailscale_version", "1.82.5"}}}},
             QVariantMap{{"id", "m_2"}, {"name", "gpu-box"}, {"online", true}, {"state", "active"}, {"running", 4}, {"capacity", 4}, {"price", 0.42}, {"labels", QVariantList{"gpu", "linux"}}, {"info", QVariantMap{{"hostname", "gpu-box"}, {"cpus", 32}, {"memory_mb", 131072}, {"tailscale_version", "1.82.5"}}}},
             QVariantMap{{"id", "m_3"}, {"name", "old-laptop"}, {"online", true}, {"state", "draining"}, {"removing", true}, {"running", 1}, {"capacity", 2}, {"labels", QVariantList{}}, {"info", QVariantMap{{"hostname", "old-laptop"}, {"cpus", 4}, {"memory_mb", 8192}, {"tailscale_version", "1.80.2"}}}},
             QVariantMap{{"id", "m_4"}, {"name", "nas"}, {"online", false}, {"state", "active"}, {"running", 0}, {"capacity", 2}, {"labels", QVariantList{"storage"}}, {"info", QVariantMap{{"hostname", "nas"}, {"cpus", 2}, {"memory_mb", 4096}}}},
@@ -28499,14 +28499,14 @@ Rectangle {
     }
 
     // The Machines list shows the Tailscale a machine runs under its name (its agent reports
-    // it with every hello; the server reads its own for "Control Plane"). A machine without
+    // it with every hello; the server reads its own for "This machine"). A machine without
     // one — not on Tailscale, or it can't be read — shows nothing there.
     void machinesTailscaleVersion() {
         HostSetup hostSetup;
         QmlHarness h(940, 620);
         h.view.rootContext()->setContextProperty("hostSetup", &hostSetup);
         h.backend.m_machines = {
-            QVariantMap{{"id", "local"}, {"name", "Control Plane"}, {"online", true}, {"state", "active"}, {"running", 1}, {"capacity", 4}, {"labels", QVariantList{}},
+            QVariantMap{{"id", "local"}, {"name", "This machine"}, {"online", true}, {"state", "active"}, {"running", 1}, {"capacity", 4}, {"labels", QVariantList{}},
                         {"info", QVariantMap{{"tailscale_version", "1.82.5"}}}},
             QVariantMap{{"id", "m_2"}, {"name", "gpu-box"}, {"online", true}, {"state", "active"}, {"running", 0}, {"capacity", 8}, {"labels", QVariantList{}},
                         {"info", QVariantMap{{"hostname", "gpu-box"}, {"cpus", 32}, {"memory_mb", 131072}, {"tailscale_version", "1.82.5"}}}},
@@ -28522,7 +28522,7 @@ Rectangle {
         for (const QString &line : h.texts().split('\n'))
             if (line.contains("Tailscale 1.82.5"))
                 withVersion++;
-        QCOMPARE(withVersion, 2); // "Control Plane" and gpu-box; the third has no version and shows none
+        QCOMPARE(withVersion, 2); // "This machine" and gpu-box; the third has no version and shows none
         QVERIFY(h.texts().contains("the server itself · Tailscale 1.82.5"));
         QVERIFY(h.texts().contains("32 CPUs · 128 GB · Tailscale 1.82.5")); // the name above says gpu-box: no repeat
         QVERIFY(!h.texts().contains("gpu-box · 32 CPUs"));
@@ -28549,7 +28549,7 @@ Rectangle {
             return false;
         };
         const QVariantList machines{
-            QVariantMap{{"id", "local"}, {"name", "Control Plane"}, {"online", true}, {"state", "active"}, {"running", 0}, {"capacity", 4}, {"labels", QVariantList{}}, {"info", QVariantMap{}}},
+            QVariantMap{{"id", "local"}, {"name", "This machine"}, {"online", true}, {"state", "active"}, {"running", 0}, {"capacity", 4}, {"labels", QVariantList{}}, {"info", QVariantMap{}}},
             QVariantMap{{"id", "m_2"}, {"name", "gpu-box"}, {"online", true}, {"state", "active"}, {"running", 0}, {"capacity", 2}, {"labels", QVariantList{"gpu"}},
                         {"info", QVariantMap{{"hostname", "atlas"}, {"cpus", 16}, {"memory_mb", 64512}, {"build", "0.2.0"}}}},
             QVariantMap{{"id", "m_3"}, {"name", "nas"}, {"online", false}, {"state", "active"}, {"running", 0}, {"capacity", 4}, {"labels", QVariantList{}},

@@ -33,7 +33,7 @@ with the same chats, Dashboard and inbox, and a notification when an agent needs
 
 ## Set it up where you live
 
-<img src="docs/images/machines-setup.webp" width="100%" alt="Settings, Machines: Control Plane and a GPU box online, a NAS offline, and the add-a-machine form.">
+<img src="docs/images/machines-setup.webp" width="100%" alt="Settings, Machines: this machine and a GPU box online, a NAS offline, and the add-a-machine form.">
 
 Give the app a Linux computer you can SSH into and it installs the server there: Docker, git,
 the network, checked by hash on both ends. No accounts and no cloud relay — your mesh is the
@@ -94,7 +94,7 @@ stay on your server; containers never see them.
 
 <img src="docs/images/machines.webp" width="100%" alt="Machines with their Tailscale versions, load and limits, in the app.">
 
-Control Plane, a workstation, a GPU box, a mini PC: chats run where the labels fit and stay
+This machine, a workstation, a GPU box, a mini PC: chats run where the labels fit and stay
 there. Each machine reports its load, disk and the Tailscale it runs under. A machine that loses
 its connection reads offline after 45 seconds, but for five minutes nothing is taken of its
 chats: a flaky link doesn't lose running work, and a message to a chat whose home it is waits

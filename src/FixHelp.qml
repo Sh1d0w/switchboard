@@ -38,7 +38,7 @@ ColumnLayout {
         Layout.fillWidth: true
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
-        // (its name is the row's title: "Control Plane" reads badly in a sentence)
+        // (its name is the row's title: "This machine" reads badly in a sentence)
         text: help.checkAgain ? qsTr("Run this on that machine, then Check again:") : qsTr("Run this on that machine:")
         color: Ui.muted
         font.pixelSize: Ui.fontSmall
