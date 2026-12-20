@@ -47,6 +47,7 @@ Rectangle {
     readonly property bool canMarkDone: isHelper && !isConsult && !working && !(t.done_by || "")
     // the chat's Resources list (the Overview's rows): under the chip, or under ••• when it has none
     // (after the chat has opened: opening one closes the lists)
+    function openTimers() { Qt.callLater(() => timersChip.visible ? timersChip.openList() : overflow.openTimers()) }
     function openResources() { Qt.callLater(() => resChip.visible ? resChip.openList() : overflow.openResources()) }
     function endConsult(id) {
         backend.request("POST", "/threads/" + id + "/end-consult", null, (e) => { if (e) backend.toast(e) })
@@ -334,7 +335,7 @@ Rectangle {
                     id: stopBtn
                     icon: "square"
                     tint: Ui.bad
-                    tip: pane.isConsult ? qsTr("Stop: ends this consult agent (Ctrl+.)") : pane.isHelper ? qsTr("Stop this agent (Ctrl+.)") : qsTr("Stop this chat and its agents (Ctrl+Shift+>)")
+                    tip: pane.isConsult ? qsTr("Stop: ends this consult agent") : pane.isHelper ? qsTr("Stop this agent") : qsTr("Stop this chat and its agents")
                     visible: pane.working && !pane.consultEnded
                     Layout.alignment: Qt.AlignVCenter
                     onClicked: backend.stop(!pane.isHelper)
@@ -343,7 +344,7 @@ Rectangle {
                     id: gearBtn
                     objectName: "chatProjectSettings"
                     icon: "settings"
-                    tip: qsTr("Project settings (Ctrl+,)")
+                    tip: qsTr("Project settings")
                     visible: !pane.isHelper
                     Layout.alignment: Qt.AlignVCenter
                     onClicked: pane.editProject()
@@ -942,8 +943,8 @@ Rectangle {
         y: 16
         z: 60
         icon: "panel-left"
-        tip: backend.inbox.length ? qsTr("Show the sidebar: %1 waiting for you (Ctrl+Shift+B)").arg(backend.inbox.length)
-                                  : qsTr("Show the sidebar (Ctrl+Shift+B)")
+        tip: backend.inbox.length ? qsTr("Show the sidebar: %1 waiting for you").arg(backend.inbox.length)
+                                  : qsTr("Show the sidebar")
         onClicked: pane.showSidebar()
         Rectangle { // something needs the user: the sidebar's "needs you" is out of sight
             visible: backend.inbox.length > 0

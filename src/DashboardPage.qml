@@ -5,7 +5,7 @@ import QtQuick.Layouts
 
 // The Dashboard: one overview across projects — what needs you, what's moving (chats at work,
 // plans under way, failed automations), machines, pull requests and today's numbers. Opened from the sidebar
-// entry or Ctrl+Shift+H; it stands in place of the chat, and selecting any chat leaves it.
+// entry or Ctrl+D; it stands in place of the chat, and selecting any chat leaves it.
 // Every number here comes from what the server already answers (threads, inbox, automations,
 // machines, /usage, per-project pulls); the todo steps fan out GET /threads/{id} per active
 // chat (backend.loadDashboardTodos) and stay live from the stream's todo_update events.
@@ -660,7 +660,7 @@ Rectangle {
         // (another Owner device's approval requests put off with Later wait here too)
         readonly property var later: page.laterApprovals
         count: String(page.needCount)
-        more: qsTr("Inbox (Ctrl+I)")
+        more: qsTr("Inbox")
         onMoreClicked: page.openInbox()
         empty: page.inbox.length === 0 && later.length === 0
         emptyText: qsTr("Nothing waiting on you")

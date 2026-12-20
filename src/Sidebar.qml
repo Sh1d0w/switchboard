@@ -16,7 +16,7 @@ Rectangle {
     signal openAutomations()
     signal openDashboard()
     signal openOperator()
-    signal hide() // out of the way, for a wider chat (Ctrl+Shift+B)
+    signal hide() // out of the way, for a wider chat
     property string view: "chat" // what shows beside it (Main's view): a page's entry stays selected
 
     ColumnLayout {
@@ -45,7 +45,7 @@ Rectangle {
                 objectName: "hideSidebar"
                 Layout.leftMargin: -4
                 icon: "panel-left"
-                tip: qsTr("Hide the sidebar (Ctrl+Shift+B)")
+                tip: qsTr("Hide the sidebar")
                 onClicked: side.hide()
             }
         }
@@ -180,7 +180,7 @@ Rectangle {
                 HoverHandler { id: npHover; cursorShape: Qt.PointingHandCursor }
                 TapHandler { onTapped: side.newProject() }
             }
-            IconButton { icon: "settings"; tip: qsTr("Settings: models and Git (Ctrl+Shift+S)"); onClicked: side.openSettings() }
+            IconButton { icon: "settings"; tip: qsTr("Settings: models and Git (Ctrl+,)"); onClicked: side.openSettings() }
         }
     }
 

@@ -43,13 +43,18 @@ ApplicationWindow {
         w.requestActivate()
     }
     // What stands beside the sidebar: "chat" (the open chat), "dashboard" (an overview across
-    // projects: its sidebar entry or Ctrl+Shift+H) or "operator" (the server's assistant: its
-    // entry or Ctrl+Shift+O, while the server has it). The app opens on the Dashboard. A page is
+    // projects: its sidebar entry or Ctrl+D) or "operator" (the server's assistant: its
+    // entry or Ctrl+O, while the server has it). The app opens on the Dashboard. A page is
     // a view over the work, not a chat: picking a chat, or switching projects, goes back
     // to the chat, but the chat the app opens by itself at start doesn't (backend.autoSelecting).
     property string view: "dashboard"
     property string shownProject: "" // the project last shown, to tell a switch from a refresh
     function toggleView(page) { view = view === page ? "chat" : page }
+    function openDashboard() {
+        if (!automations.opened) return toggleView("dashboard")
+        automations.pressEscape()
+        if (!automations.opened) view = "dashboard"
+    }
     // (a page takes the focus while it shows; hand it back when it closes, or the keyboard
     //  lands on a hidden item and typing goes nowhere until the chat is clicked)
     onViewChanged: {
@@ -68,7 +73,7 @@ ApplicationWindow {
     readonly property string openView: artifactViewer.visible ? "artifacts" : changesViewer.visible ? "changes"
                                      : pullsDialog.visible ? "pulls" : memoryDialog.visible ? "memory"
                                      : skillsDialog.visible ? "skills" : ""
-    // The projects sidebar, hidden or shown (Ctrl+Shift+B) as the user last left it
+    // The projects sidebar, hidden or shown (its button) as the user last left it
     property bool sidebarOpen: String(backend.pref("layout/sidebarOpen", true)) !== "false" // (QSettings may hand back text)
     readonly property int sidebarWidth: 264
     function toggleSidebar() {
@@ -82,7 +87,7 @@ ApplicationWindow {
     // while it can (760 + 48 = 808): clamp(264, chat area − 808, 320). The chat is never
     // narrower than it gets without the panel (636: the 900 px minimum with the sidebar), so
     // under 1164 px the sidebar yields: drawn hidden, its preference untouched, back by itself
-    // when there is room or a chat without the panel opens; its button and Ctrl+Shift+B then
+    // when there is room or a chat without the panel opens; its button then
     // show it over the chat (sidebarPeek). Under 744 px (a tiling window manager ignores
     // minimumWidth) the panel goes.
     readonly property bool panelShown: lean && view === "chat" && backend.threadId !== "" && width >= 744
@@ -234,44 +239,60 @@ ApplicationWindow {
     readonly property bool needsProvider: backend.connected && backend.providers.length === 0
     readonly property bool needsProject: backend.connected && backend.providers.length > 0 && backend.projects.length === 0
 
-    function cycleThread(step) {
-        if (win.popupShown) return // (not under a view or dialog: it belongs to the chat that shows)
-        // every chat visible in the sidebar: project chats, agents and opened archives
-        const ts = backend.threads.filter(r => r.threadId && (r.rowType === "project" || r.rowType === "agent" || r.rowType === "archived"))
-        if (!ts.length) return
-        const i = ts.findIndex(r => r.threadId === backend.threadId)
-        backend.selectThread(ts[(i + step + ts.length) % ts.length].threadId)
+    // What a Ctrl+P row does: the open project's views and the open chat's actions (the ••• menu's)
+    function runAction(what) {
+        const t = backend.thread
+        const views = ["pulls", "artifacts", "memory", "skills", "changes"]
+        if (views.indexOf(what) >= 0) {
+            if (backend.threadId === "") return
+            win.view = "chat" // (the views belong to the chat that shows)
+            Qt.callLater(() => win.inspect(what))
+        } else if (what === "tools") backend.openProjectSettings(backend.projectId, "network")
+        else if (what === "project") projectDlg.openFor(true)
+        else if (what === "coordinator") win.compose("", true)
+        else if (what === "model") picker.open()
+        else if (what === "timers") { win.view = "chat"; Qt.callLater(() => chat.openTimers()) }
+        else if (what === "operator") backend.askOperatorAbout(t.id)
+        else if (what === "stop") backend.stop(!(t.parent_id || ""))
     }
-
-    Shortcut { sequence: "F1"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: help.toggle() }
-    Shortcut { sequence: "Ctrl+/"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: help.toggle() }
+    // The window's keys (Ui.keys): a page's key does nothing while a dialog or view is over the
+    // window; the palettes' keys toggle them, one closing the other.
+    readonly property bool keysFree: !win.blocked && !win.popupShown
+    function togglePalette(p) {
+        const other = p === switcher ? actions : switcher
+        if (other.shown) other.close()
+        if (p.shown) { p.close(); return }
+        if (help.shown) help.toggle()
+        p.open()
+    }
     Shortcut { sequence: "Ctrl+Q"; context: Qt.ApplicationShortcut; onActivated: Qt.quit() }
-    Shortcut { sequence: Ui.keys.pickModel; context: Qt.ApplicationShortcut; enabled: !win.blocked && (backend.threadId !== "" && !(backend.thread.consult || "")); onActivated: picker.open() } // (a consult agent keeps its model)
-    Shortcut { sequence: "Ctrl+N"; context: Qt.ApplicationShortcut; enabled: !win.blocked && (!automations.opened && !projectDlg.opened); onActivated: projectDlg.openFor(false) }
-    Shortcut { sequence: "Ctrl+Shift+T"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: automations.opened ? automations.pressEscape() : automations.open() }
-    Shortcut { sequence: "Ctrl+Shift+H"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: win.toggleView("dashboard") }
-    Shortcut { sequence: "Ctrl+Shift+O"; context: Qt.ApplicationShortcut; enabled: !win.blocked && backend.operatorSupported; onActivated: win.toggleView("operator") }
-    Shortcut { sequence: "Ctrl+Shift+S"; context: Qt.ApplicationShortcut; onActivated: settings.openTab(0) }
-    Shortcut { sequence: Ui.keys.stop; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: backend.stop(false) }
-    Shortcut { sequence: Ui.keys.stopTree; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: backend.stop(true) }
-    Shortcut { sequence: "Ctrl+I"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: inbox.open() }
-    Shortcut { sequence: Ui.keys.projectSettings; context: Qt.ApplicationShortcut; enabled: !win.blocked && (backend.projectId !== "" && !projectDlg.opened); onActivated: projectDlg.openFor(true) }
-    Shortcut { sequence: "Ctrl+Shift+B"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: win.toggleSidebar() }
-    // the Overview panel's first row; again, the composer (off under a popup and without the panel)
+    // (from Automations too: it closes as on Esc, unsaved changes asking first)
+    Shortcut { sequence: Ui.keys.dashboard; context: Qt.ApplicationShortcut; enabled: win.keysFree || (!win.blocked && automations.opened); onActivated: win.openDashboard() }
+    Shortcut { sequence: Ui.keys.operator; context: Qt.ApplicationShortcut; enabled: win.keysFree && backend.operatorSupported; onActivated: win.toggleView("operator") }
+    Shortcut { sequence: Ui.keys.automations; context: Qt.ApplicationShortcut; enabled: !win.blocked && (automations.opened || !win.popupShown); onActivated: automations.opened ? automations.pressEscape() : automations.open() }
+    Shortcut { sequence: Ui.keys.machines; context: Qt.ApplicationShortcut; enabled: win.keysFree && backend.ownerSurface; onActivated: settings.openTab(4) }
+    // (Settings stays reachable while the window is blocked: the server's address is there)
+    Shortcut { sequence: Ui.keys.settings; context: Qt.ApplicationShortcut; enabled: !win.popupShown || win.blocked; onActivated: settings.openTab(0) }
     Shortcut {
-        sequence: "Ctrl+Shift+L"
+        sequence: Ui.keys.switcher
         context: Qt.ApplicationShortcut
-        enabled: !win.blocked && win.panelShown && !win.popupShown
-        onActivated: overview.activeFocus ? chat.composer.forceActiveFocus() : overview.focusFirst()
+        enabled: !win.blocked && (switcher.visible || actions.visible || !win.popupShown)
+        onActivated: win.togglePalette(switcher)
     }
-    Shortcut { sequence: Ui.keys.changes; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: win.inspect("changes") }
-    Shortcut { sequence: Ui.keys.artifacts; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: win.inspect("artifacts") }
-    Shortcut { sequence: Ui.keys.memory; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: win.inspect("memory") }
-    Shortcut { sequence: Ui.keys.skills; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: win.inspect("skills") }
-    Shortcut { sequence: Ui.keys.pulls; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: win.inspect("pulls") }
-    Shortcut { sequence: "Ctrl+Shift+F"; context: Qt.ApplicationShortcut; enabled: !win.blocked && (backend.projectId !== ""); onActivated: artifactsBrowser.opened ? artifactsBrowser.close() : artifactsBrowser.open() }
-    Shortcut { sequence: "Ctrl+Up"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: win.cycleThread(-1) }
-    Shortcut { sequence: "Ctrl+Down"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: win.cycleThread(1) }
+    Shortcut {
+        sequence: Ui.keys.actions
+        context: Qt.ApplicationShortcut
+        enabled: !win.blocked && backend.projectId !== "" && (switcher.visible || actions.visible || !win.popupShown)
+        onActivated: win.togglePalette(actions)
+    }
+    // Ctrl+? is Ctrl+Shift+/ on most layouts: Qt matches it as the shifted key
+    Shortcut {
+        sequences: [Ui.keys.help, "F1"]
+        context: Qt.ApplicationShortcut
+        enabled: !win.blocked && (help.visible || !win.popupShown)
+        onActivated: help.toggle()
+        onActivatedAmbiguously: help.toggle()
+    }
     // the server and this app can't work together (VersionBlock covers the window), or this
     // device isn't paired yet (the gate covers it): the shortcuts to what's under are off
     // (quitting and Settings stay)
@@ -282,7 +303,7 @@ ApplicationWindow {
     // large over it, one at a time). A page's own menu (the Dashboard's scope, Operator's
     // pickers) takes Esc for itself but leaves the window usable.
     readonly property var dialogs: [picker, settings, projectDlg, inbox, artifactsBrowser, automations, videoViewer, memoryViewer]
-    readonly property var popups: dialogs.concat([artifactViewer, changesViewer, pullsDialog, memoryDialog, skillsDialog])
+    readonly property var popups: dialogs.concat([artifactViewer, changesViewer, pullsDialog, memoryDialog, skillsDialog, switcher, actions])
     readonly property bool pageMenuOpen: dashboardPage.scopePopup.visible || operatorPage.menuOpen
     readonly property bool popupOpen: popups.some(p => p.opened) || pageMenuOpen || confirmDialog.opened
     // (also while one animates in or out)
@@ -292,7 +313,7 @@ ApplicationWindow {
         context: Qt.ApplicationShortcut
         // (not while the picture's save dialog is up: Esc is that dialog's, the viewer under it stays)
         enabled: !win.blocked && !win.popupOpen && !chat.skillListOpen && !imageSaver.visible && (help.visible || lightbox.visible || docViewer.shown || win.artifactOpen || win.view !== "chat" || win.sidebarPeek)
-        onActivated: help.visible ? help.toggle() : lightbox.visible ? lightbox.hide() : docViewer.shown ? docViewer.back() : win.sidebarPeek ? win.sidebarPeek = false : win.artifactOpen ? backend.closeArtifact() : win.view = "chat"
+        onActivated: help.shown ? help.toggle() : lightbox.visible ? lightbox.hide() : docViewer.shown ? docViewer.back() : win.sidebarPeek ? win.sidebarPeek = false : win.artifactOpen ? backend.closeArtifact() : win.view = "chat"
     }
 
     Connections {
@@ -504,6 +525,8 @@ ApplicationWindow {
     }
 
     ModelPicker { id: picker; objectName: "picker" }
+    ChatSwitcher { id: switcher }
+    ProjectActions { id: actions; onAct: (what) => win.runAction(what) }
     Settings { id: settings; objectName: "settings" }
     ProjectDialog { id: projectDlg; objectName: "projectDlg"; onCompose: (text) => win.compose(text, true) }
     InboxPopup { id: inbox; objectName: "inbox" }

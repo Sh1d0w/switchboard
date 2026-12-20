@@ -154,7 +154,7 @@ Item {
                         spacing: 1
                         Repeater {
                             model: [
-                                { key: "dup", icon: "copy", label: qsTr("Duplicate"), keys: "Ctrl+D" },
+                                { key: "dup", icon: "copy", label: qsTr("Duplicate"), keys: "" },
                                 { key: "pause", icon: (br.isNew ? ed.d.enabled : ed.live.enabled) ? "pause" : "play",
                                   label: (br.isNew ? ed.d.enabled : ed.live.enabled) ? qsTr("Pause") : qsTr("Resume"), keys: "" },
                                 { key: "runs", icon: "history", label: qsTr("Run history"), keys: "" },
@@ -405,7 +405,7 @@ Item {
                             onActivated: (i) => br.setProject(backend.projects[i].id)
                             HoverHandler { id: projHover }
                             ToolTip.visible: projHover.hovered && !br.isNew
-                            ToolTip.text: qsTr("An automation stays in its project. Duplicate it (Ctrl+D) to copy it to another.")
+                            ToolTip.text: qsTr("An automation stays in its project. Duplicate it (its menu) to copy it to another.")
                             ToolTip.delay: 400
                         }
                         Select {

@@ -3,7 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 // Operator: the server's own assistant (switchboard-core: docs/site/reference/operator.md), in
-// place of the chat while it shows (the sidebar's entry, Ctrl+Shift+O). A conversation is about
+// place of the chat while it shows (the sidebar's entry, Ctrl+O). A conversation is about
 // the server or one project (its scope, picked in the header: a new conversation in that
 // scope); the header's list reopens the older ones. Its transcript is the chat's rows
 // (backend.operatorChat), with Operator's own: a change it proposes (Approve / Deny), its health

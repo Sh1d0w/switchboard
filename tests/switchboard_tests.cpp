@@ -1195,6 +1195,14 @@ struct TempCache {
     }
 };
 
+// Runs `js` in the window's own scope (Main.qml's ids): what a removed key used to do.
+static void winDo(QQuickWindow *w, const char *js) {
+    QQmlExpression e(qmlContext(w), w, QString::fromLatin1(js));
+    e.evaluate();
+    if (e.hasError())
+        qWarning() << "winDo:" << e.error().toString();
+}
+
 struct AppHarness {
     QTemporaryDir themeDir;
     std::unique_ptr<Theme> theme;
@@ -5318,7 +5326,7 @@ private slots:
         QVERIFY(md.chatLinked(text).contains(">Fix chat follow<"));
     }
 
-    // The keyboard help (F1, Ctrl+/) fits the window: descriptions wrap inside the card, the card
+    // The keyboard help (Ctrl+?, F1) fits the window: descriptions wrap inside the card, the card
     // is no taller than the window, its list scrolls under a fixed title, and a click inside the
     // card leaves it open while one outside closes it. Pictures with SB_SHOTS.
     void helpOverlayFitsWindow() {
@@ -5354,7 +5362,7 @@ private slots:
 
             // every description wraps within its own width and stays inside the card's padding
             const auto descs = itemsNamed(card, "helpDesc");
-            QCOMPARE(descs.size(), 36); // (every row of the model)
+            QCOMPARE(descs.size(), 24); // (every row of the model)
             for (QQuickItem *d : descs) {
                 const QString t = d->property("text").toString();
                 QVERIFY2(d->property("contentWidth").toReal() <= d->width() + 0.5,
@@ -5388,6 +5396,262 @@ private slots:
             QTRY_COMPARE(help->opacity(), 0.0);
             QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
         }
+    }
+
+    // The window's keys (Ui.keys, switchboard-core: docs/site/guide/keyboard.md): Ctrl+E goes to
+    // any project's coordinator or an agent at work (a collapsed project's too), filtered as
+    // typed; Ctrl+P runs the open project's and chat's actions; Ctrl+D/O/A/M/, open the pages
+    // and Settings; Ctrl+? and F1 the cheat sheet. The keys the app had before do nothing.
+    void windowShortcutsAndPalettes() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        Backend &b = mw.backend;
+        auto chat = [&](const char *id, const char *project, const char *parent, const char *kind, const char *title, const char *status) {
+            b.m_threads.insert(id, QVariantMap{{"id", id}, {"project_id", project}, {"parent_id", parent}, {"kind", kind}, {"role", "coder"},
+                                               {"title", title}, {"status", status}, {"created", 1}, {"branch", "sb/x"}});
+        };
+        chat("h1", "pj_window", "main", "sub", "Fix the login form", "running");
+        chat("h3", "pj_window", "h1", "sub", "Check the edge cases", "running");
+        chat("w_main", "pj_two", "", "orchestrator", "Website chat", "idle");
+        chat("w1", "pj_two", "w_main", "sub", "Hero image", "running");
+        chat("w2", "pj_two", "w_main", "sub", "Old copy pass", "idle"); // (idle: not listed)
+        b.m_collapsed.insert("pj_two"); // (collapsed in the sidebar: still in the switcher)
+        b.m_server.insert("operator", true);
+        b.rebuildTree();
+        mw.custom = [](const MockGitHost::Req &r, int &, QByteArray &out) { // (a project the switcher opens)
+            const QString path = r.path.section('?', 0, 0);
+            if (r.method != "GET" || !path.startsWith("/projects/") || path.count('/') != 2)
+                return false;
+            const QString id = path.mid(10);
+            out = QJsonDocument(QJsonObject{{"project", QJsonObject{{"id", id}, {"name", id == "pj_two" ? "Website" : "Demo"}}}}).toJson();
+            return true;
+        };
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY(w);
+        auto *switcher = w->findChild<QObject *>("chatSwitcher");
+        auto *actions = w->findChild<QObject *>("projectActions");
+        QVERIFY(switcher && actions);
+        auto shown = [](QObject *p) { return p->property("visible").toBool(); };
+        auto rowTexts = [&](const char *name) {
+            QStringList out;
+            for (QQuickItem *r : rowsNamed(w->contentItem(), name))
+                out << QTextDocumentFragment::fromHtml(r->property("text").toString()).toPlainText();
+            return out;
+        };
+        QObject *composer = qvariant_cast<QObject *>(w->findChild<QObject *>("chatPane") ? w->findChild<QObject *>("chatPane")->property("composer") : QVariant());
+        QTRY_VERIFY(!composer || composer->property("activeFocus").toBool());
+
+        // ---- Ctrl+E, from the composer ----
+        QTest::keyClick(w, Qt::Key_E, Qt::ControlModifier);
+        QTRY_VERIFY(shown(switcher) && switcher->property("opened").toBool());
+        QTRY_COMPARE(rowTexts("switcherTitle"), (QStringList{"Coordinator", "Fix the login form", "Check the edge cases", "Coordinator", "Hero image"}));
+        QCOMPARE(rowTexts("switcherProject"), (QStringList{"DEMO", "WEBSITE"}));
+        QVERIFY(textsIn(w->contentItem()).contains("2 coordinators · 3 agents at work"));
+        mw.shot(w, "switcher");
+        // the row after the open chat (the coordinator) is selected; arrows move, Enter opens
+        QCOMPARE(switcher->property("current").toMap().value("threadId").toString(), QString("h1"));
+        QTest::keyClick(w, Qt::Key_Down);
+        QTest::keyClick(w, Qt::Key_Down);
+        QTest::keyClick(w, Qt::Key_Down);
+        QTest::keyClick(w, Qt::Key_Up);
+        QCOMPARE(switcher->property("current").toMap().value("threadId").toString(), QString("w_main"));
+        QTest::keyClick(w, Qt::Key_Return);
+        QTRY_COMPARE(b.threadId(), QString("w_main"));
+        QTRY_VERIFY(!shown(switcher));
+        b.selectThread("main");
+        QTRY_COMPARE(b.projectId(), mw.pid);
+        // the filter: a project's name keeps its whole project; a title, its row
+        QTest::keyClick(w, Qt::Key_E, Qt::ControlModifier);
+        for (const char c : {'w', 'e', 'b', 's'}) // (typed at once, while it fades in: none lost)
+            QTest::keyClick(w, c);
+        QTRY_VERIFY(switcher->property("opened").toBool());
+        QTRY_COMPARE(rowTexts("switcherTitle"), (QStringList{"Coordinator", "Hero image"}));
+        QVERIFY(textsIn(w->contentItem()).contains("2 of 5 match"));
+        for (int i = 0; i < 4; ++i)
+            QTest::keyClick(w, Qt::Key_Backspace);
+        mw.type(w, "edge");
+        QTRY_COMPARE(rowTexts("switcherTitle"), QStringList{"Check the edge cases"});
+        mw.shot(w, "switcher-filtered");
+        QTest::keyClick(w, Qt::Key_Return);
+        QTRY_COMPARE(b.threadId(), QString("h3"));
+        // nothing matches
+        QTest::keyClick(w, Qt::Key_E, Qt::ControlModifier);
+        QTRY_VERIFY(switcher->property("opened").toBool());
+        mw.type(w, "zzz");
+        QTRY_VERIFY(rowsNamed(w->contentItem(), "switcherRow").isEmpty());
+        QQuickItem *empty = rowsNamed(w->contentItem(), "paletteEmpty").value(0);
+        QVERIFY(empty && textsIn(empty).contains("No coordinator or agent matches"));
+        mw.shot(w, "switcher-empty");
+        QTest::keyClick(w, Qt::Key_Return); // (nothing to open)
+        QCOMPARE(b.threadId(), QString("h3"));
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!shown(switcher));
+
+        // ---- Ctrl+P: the actions, through the filter ----
+        b.selectThread("main");
+        QTRY_COMPARE(b.threadId(), QString("main"));
+        QTest::keyClick(w, Qt::Key_P, Qt::ControlModifier);
+        QTRY_VERIFY(actions->property("opened").toBool());
+        QStringList labels = rowTexts("actionLabel");
+        for (const char *l : {"Pull requests", "Artifacts", "Memory", "Skills", "Connected tools", "Project settings…", "Ask coordinator", "Switch model…", "Ask Operator about this chat"})
+            QVERIFY2(labels.contains(l), l);
+        QVERIFY(!labels.contains("Changes")); // (the coordinator has none)
+        QVERIFY(!labels.contains("Stop"));    // (nothing runs)
+        QVERIFY(textsIn(w->contentItem()).contains("Demo"));
+        mw.shot(w, "actions");
+        // Ctrl+E over it: one closes, the other opens
+        QTest::keyClick(w, Qt::Key_E, Qt::ControlModifier);
+        QTRY_VERIFY(switcher->property("opened").toBool());
+        QTRY_VERIFY(!shown(actions));
+        QTest::keyClick(w, Qt::Key_P, Qt::ControlModifier);
+        QTRY_VERIFY(actions->property("opened").toBool());
+        QTRY_VERIFY(!shown(switcher));
+        mw.type(w, "memo");
+        QTRY_COMPARE(rowTexts("actionLabel"), QStringList{"Memory"});
+        QTest::keyClick(w, Qt::Key_Return);
+        QObject *memory = w->findChild<QObject *>("memoryDialog");
+        QTRY_VERIFY(memory->property("opened").toBool());
+        // a page's key does nothing while a view is over the window
+        QTest::keyClick(w, Qt::Key_D, Qt::ControlModifier);
+        QTest::qWait(100);
+        QCOMPARE(w->property("view").toString(), QString("chat"));
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!memory->property("visible").toBool());
+        // from the Dashboard: the view opens over the chat
+        w->setProperty("view", "dashboard");
+        QTest::keyClick(w, Qt::Key_P, Qt::ControlModifier);
+        QTRY_VERIFY(actions->property("opened").toBool());
+        mw.type(w, "pull");
+        QTest::keyClick(w, Qt::Key_Return);
+        QObject *pulls = w->findChild<QObject *>("pullsDialog");
+        QTRY_VERIFY(pulls->property("opened").toBool());
+        QCOMPARE(w->property("view").toString(), QString("chat"));
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!pulls->property("visible").toBool());
+        // an agent at work: Changes and Stop
+        b.selectThread("h1");
+        QTRY_COMPARE(b.threadId(), QString("h1"));
+        QTest::keyClick(w, Qt::Key_P, Qt::ControlModifier);
+        QTRY_VERIFY(actions->property("opened").toBool());
+        QTRY_VERIFY2((labels = rowTexts("actionLabel")).contains("Changes") && labels.contains("Stop"), qPrintable(labels.join(",") + " " + b.thread().value("status").toString()));
+        mw.shot(w, "actions-agent");
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!shown(actions));
+
+        // ---- the pages and Settings ----
+        QTRY_VERIFY(!composer || composer->property("activeFocus").toBool());
+        QTest::keyClick(w, Qt::Key_D, Qt::ControlModifier);
+        QTRY_COMPARE(w->property("view").toString(), QString("dashboard"));
+        QTest::keyClick(w, Qt::Key_D, Qt::ControlModifier);
+        QTRY_COMPARE(w->property("view").toString(), QString("chat"));
+        QTest::keyClick(w, Qt::Key_O, Qt::ControlModifier);
+        QTRY_COMPARE(w->property("view").toString(), QString("operator"));
+        QTest::keyClick(w, Qt::Key_O, Qt::ControlModifier);
+        QTRY_COMPARE(w->property("view").toString(), QString("chat"));
+        QObject *settings = w->findChild<QObject *>("settings");
+        QTest::keyClick(w, Qt::Key_Comma, Qt::ControlModifier);
+        QTRY_VERIFY(settings->property("opened").toBool());
+        QCOMPARE(settings->property("tab").toInt(), 0);
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!settings->property("visible").toBool());
+        QTest::keyClick(w, Qt::Key_M, Qt::ControlModifier);
+        QTRY_VERIFY(settings->property("opened").toBool());
+        QCOMPARE(settings->property("tab").toInt(), 4); // Machines
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!settings->property("visible").toBool());
+        // Ctrl+A: select all in the composer; Automations from outside a text field
+        QObject *automations = w->findChild<QObject *>("automations");
+        if (composer) {
+            composer->setProperty("text", "draft text");
+            QTRY_VERIFY(composer->property("activeFocus").toBool());
+            QTest::keyClick(w, Qt::Key_A, Qt::ControlModifier);
+            QTest::qWait(100);
+            QCOMPARE(composer->property("selectedText").toString(), QString("draft text"));
+            QVERIFY(!automations->property("visible").toBool());
+            composer->setProperty("text", "");
+        }
+        w->setProperty("view", "dashboard");
+        QTRY_VERIFY(!composer || !composer->property("activeFocus").toBool());
+        w->contentItem()->forceActiveFocus();
+        QTest::keyClick(w, Qt::Key_A, Qt::ControlModifier);
+        QTRY_VERIFY(automations->property("opened").toBool());
+        // (again, in its search field: select all there; outside a field, closed)
+        QQuickItem *field = w->activeFocusItem();
+        if (field && field->inherits("QQuickTextInput")) {
+            QTest::keyClick(w, Qt::Key_A, Qt::ControlModifier);
+            QTest::qWait(100);
+            QVERIFY(automations->property("opened").toBool());
+        }
+        qvariant_cast<QQuickItem *>(automations->property("contentItem"))->forceActiveFocus();
+        QTest::keyClick(w, Qt::Key_A, Qt::ControlModifier);
+        QTRY_VERIFY(!automations->property("visible").toBool());
+        // Ctrl+D from Automations: it closes, the Dashboard shows
+        QTest::keyClick(w, Qt::Key_A, Qt::ControlModifier);
+        QTRY_VERIFY(automations->property("opened").toBool());
+        QTest::keyClick(w, Qt::Key_D, Qt::ControlModifier);
+        QTRY_VERIFY(!automations->property("visible").toBool());
+        QCOMPARE(w->property("view").toString(), QString("dashboard"));
+        w->setProperty("view", "chat");
+        QTRY_VERIFY(!w->property("popupShown").toBool());
+
+        // ---- the cheat sheet: Ctrl+? and F1 ----
+        // (Ctrl+Shift+/ on a US layout: the platform's key mapper offers it as Ctrl+?; the
+        //  offscreen one here doesn't, so the test sends what it offers)
+        QQuickItem *help = w->findChild<QQuickItem *>("helpCard");
+        QVERIFY(help);
+        auto helpShown = [&] { return help->parentItem()->opacity() > 0.99; };
+        auto helpGone = [&] { return help->parentItem()->opacity() < 0.01; };
+        QTest::keyClick(w, Qt::Key_Question, Qt::ControlModifier);
+        QTRY_VERIFY(helpShown());
+        const QString sheet = textsIn(help);
+        for (const char *t : {"Go to a coordinator or agent", "The project's and the chat's actions", "Dashboard: an overview across projects", "Machines (the server's owner)", "This help"})
+            QVERIFY2(sheet.contains(t), t);
+        for (const char *old : {"Ctrl+K", "Ctrl+Shift+D", "Ctrl+I", "Ctrl+N", "Ctrl+Shift+B"})
+            QVERIFY2(!sheet.split('\n').contains(old), old);
+        mw.shot(w, "help");
+        QTest::keyClick(w, Qt::Key_Question, Qt::ControlModifier);
+        QTRY_VERIFY(helpGone());
+        QTest::keyClick(w, Qt::Key_F1);
+        QTRY_VERIFY(helpShown());
+        QTest::keyClick(w, Qt::Key_F1);
+        QTRY_VERIFY(helpGone());
+
+        // ---- the old keys do nothing ----
+        const QString was = b.threadId();
+        for (auto [key, mods] : std::initializer_list<std::pair<Qt::Key, Qt::KeyboardModifiers>>{
+                 {Qt::Key_K, Qt::ControlModifier}, {Qt::Key_N, Qt::ControlModifier}, {Qt::Key_I, Qt::ControlModifier},
+                 {Qt::Key_Up, Qt::ControlModifier}, {Qt::Key_Down, Qt::ControlModifier}, {Qt::Key_Slash, Qt::ControlModifier},
+                 {Qt::Key_D, Qt::ControlModifier | Qt::ShiftModifier}, {Qt::Key_P, Qt::ControlModifier | Qt::ShiftModifier},
+                 {Qt::Key_A, Qt::ControlModifier | Qt::ShiftModifier}, {Qt::Key_M, Qt::ControlModifier | Qt::ShiftModifier},
+                 {Qt::Key_K, Qt::ControlModifier | Qt::ShiftModifier}, {Qt::Key_H, Qt::ControlModifier | Qt::ShiftModifier},
+                 {Qt::Key_O, Qt::ControlModifier | Qt::ShiftModifier}, {Qt::Key_T, Qt::ControlModifier | Qt::ShiftModifier},
+                 {Qt::Key_S, Qt::ControlModifier | Qt::ShiftModifier}, {Qt::Key_F, Qt::ControlModifier | Qt::ShiftModifier},
+                 {Qt::Key_B, Qt::ControlModifier | Qt::ShiftModifier}, {Qt::Key_L, Qt::ControlModifier | Qt::ShiftModifier}}) {
+            QTest::keyClick(w, key, mods);
+            QTest::qWait(60);
+            QVERIFY2(!w->property("popupShown").toBool() && helpGone() && w->property("view").toString() == "chat" && b.threadId() == was,
+                     qPrintable(QKeySequence(int(key) | int(mods)).toString()));
+        }
+        QVERIFY(w->property("sidebarOpen").toBool());
+
+        // ---- a device that isn't the owner's: Ctrl+M and Ctrl+O do nothing ----
+        DeviceToken::Record device;
+        device.token = "sbd_dev";
+        device.scope = "device";
+        b.m_device = device;
+        emit b.securityChanged();
+        emit b.serverChanged();
+        QTRY_VERIFY(!b.ownerSurface());
+        QTest::keyClick(w, Qt::Key_M, Qt::ControlModifier);
+        QTest::keyClick(w, Qt::Key_O, Qt::ControlModifier);
+        QTest::qWait(100);
+        QVERIFY(!settings->property("visible").toBool());
+        QCOMPARE(w->property("view").toString(), QString("chat"));
+        b.m_device = DeviceToken::Record{};
+        emit b.securityChanged();
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     }
 
     // The artifact fixture's document: the export plan in its real shape (record kinds, one
@@ -18214,7 +18478,7 @@ private slots:
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     }
 
-    // The Dashboard page (the sidebar entry above Automations, or Ctrl+Shift+H): one overview
+    // The Dashboard page (the sidebar entry above Automations, or Ctrl+D): one overview
     // across projects — the status board, who is on it now with their step, what needs you,
     // tasks in flight, machines, automations, pull requests and today's numbers. Selecting a
     // chat leaves it; Esc closes it. With SB_SHOTS set, a picture of it.
@@ -18654,7 +18918,7 @@ private slots:
 
         // a click on the chat that is already selected (h1, working, first in "Moving now")
         // still leaves the page: selectThread alone does nothing for the selected chat
-        QTest::keyClick(w, Qt::Key_H, Qt::ControlModifier | Qt::ShiftModifier);
+        QTest::keyClick(w, Qt::Key_D, Qt::ControlModifier);
         QTRY_VERIFY(page->isVisible());
         QCOMPARE(b.threadId(), QString("h1"));
         {
@@ -18677,7 +18941,7 @@ private slots:
         // The Dashboard is a page of its own, not an overlay: while it shows, no sidebar row is
         // the selected one, and clicking the open chat's own row (a selectThread that changes
         // nothing) still leaves the page for that chat
-        QTest::keyClick(w, Qt::Key_H, Qt::ControlModifier | Qt::ShiftModifier);
+        QTest::keyClick(w, Qt::Key_D, Qt::ControlModifier);
         QTRY_VERIFY(page->isVisible());
         {
             QStringList lit;
@@ -18707,8 +18971,8 @@ private slots:
         QTRY_VERIFY(chat->isVisible());
         QCOMPARE(b.threadId(), QString("h1"));
 
-        // Ctrl+Shift+H opens it again, Esc closes it
-        QTest::keyClick(w, Qt::Key_H, Qt::ControlModifier | Qt::ShiftModifier);
+        // Ctrl+D opens it again, Esc closes it
+        QTest::keyClick(w, Qt::Key_D, Qt::ControlModifier);
         QTRY_VERIFY(page->isVisible());
         QTest::keyClick(w, Qt::Key_Escape);
         QTRY_VERIFY(!page->isVisible());
@@ -18720,7 +18984,7 @@ private slots:
                          QString("composerInput")); // (the page gives the keyboard back)
         }
         // Esc with the scope menu open cancels the menu alone: the page stays under it
-        QTest::keyClick(w, Qt::Key_H, Qt::ControlModifier | Qt::ShiftModifier);
+        QTest::keyClick(w, Qt::Key_D, Qt::ControlModifier);
         QTRY_VERIFY(page->isVisible());
         QQuickItem *chip = findNamed(w->contentItem(), "scopeChip");
         QVERIFY(chip);
@@ -19662,7 +19926,7 @@ private slots:
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     }
 
-    // The window (Main.qml): the sidebar hides and comes back (Ctrl+Shift+B, its buttons), the side
+    // The window (Main.qml): the sidebar hides and comes back (its buttons), the side
     // panel's edge drags to resize it within limits (a double click: the default), and both stay
     // as the user left them for the next start. With SB_SHOTS set, pictures of each state.
     void windowSidebarHides() {
@@ -19699,9 +19963,9 @@ private slots:
         QTest::mouseClick(w, Qt::LeftButton, {}, centre(show)); // the way back
         QTRY_COMPARE(slot->width(), 264.0);
         QVERIFY(!show->isVisible());
-        QTest::keyClick(w, Qt::Key_B, Qt::ControlModifier | Qt::ShiftModifier);
+        winDo(w, "win.toggleSidebar()");
         QTRY_VERIFY(!slot->isVisible());
-        QTest::keyClick(w, Qt::Key_B, Qt::ControlModifier | Qt::ShiftModifier);
+        winDo(w, "win.toggleSidebar()");
         QTRY_COMPARE(slot->width(), 264.0);
         QCOMPARE(pref("sidebarOpen").toString(), QString("true"));
 
@@ -19713,7 +19977,7 @@ private slots:
         QTRY_COMPARE(slot->width(), 264.0);
 
         // ---- the next start: as the user left them ----
-        QTest::keyClick(w, Qt::Key_B, Qt::ControlModifier | Qt::ShiftModifier);
+        winDo(w, "win.toggleSidebar()");
         QTRY_VERIFY(!slot->isVisible());
         engine.reset();
         w = open(engine);
@@ -20207,9 +20471,9 @@ private slots:
 
     // Narrow windows: the panel is 320 wide while the transcript's column stays whole, 264
     // below; under 1164 the sidebar yields (drawn hidden, its preference untouched) and comes
-    // back by itself; while it has yielded, Ctrl+Shift+B shows it over the chat and Esc closes
-    // it; at 900 the chat keeps 636; under 744 the panel goes. Then the keyboard: Ctrl+Shift+L,
-    // the arrows, Enter, Esc; the shortcut is in the help.
+    // back by itself; while it has yielded, its button shows it over the chat and Esc closes
+    // it; at 900 the chat keeps 636; under 744 the panel goes. Then the keyboard: focusFirst,
+    // the arrows, Enter, Esc.
     void overviewPanelNarrowAndKeys() {
         MainWindowHarness mw;
         QVERIFY(mw.ready);
@@ -20246,7 +20510,7 @@ private slots:
         QCOMPARE(pref(), before);
         mw.shot(w, "overview-1100");
         // shown over the chat while yielded, then Esc
-        QTest::keyClick(w, Qt::Key_B, Qt::ControlModifier | Qt::ShiftModifier);
+        winDo(w, "win.toggleSidebar()");
         QTRY_VERIFY(peek->isVisible());
         QVERIFY(!slot->isVisible());
         QTRY_COMPARE(peek->childItems().last()->objectName(), QString("sidebar"));
@@ -20291,7 +20555,7 @@ private slots:
 
         // ---- the keyboard ----
         QTRY_VERIFY(!rowsNamed(panel, "overviewNeedRow").isEmpty());
-        QTest::keyClick(w, Qt::Key_L, Qt::ControlModifier | Qt::ShiftModifier);
+        winDo(w, "overview.activeFocus ? chat.composer.forceActiveFocus() : overview.focusFirst()");
         QTRY_VERIFY(rowsNamed(panel, "overviewNeedRow").value(0)->hasActiveFocus());
         QTest::keyClick(w, Qt::Key_Down);
         QTRY_VERIFY(rowsNamed(panel, "overviewNeedRow").value(1)->hasActiveFocus());
@@ -20309,26 +20573,21 @@ private slots:
         QTest::keyClick(w, Qt::Key_Escape); // back to the composer
         QObject *composer = qvariant_cast<QObject *>(chat->property("composer"));
         QTRY_VERIFY(composer->property("activeFocus").toBool());
-        QTest::keyClick(w, Qt::Key_L, Qt::ControlModifier | Qt::ShiftModifier);
+        winDo(w, "overview.activeFocus ? chat.composer.forceActiveFocus() : overview.focusFirst()");
         QTRY_VERIFY(rowsNamed(panel, "overviewNeedRow").value(0)->hasActiveFocus());
-        QTest::keyClick(w, Qt::Key_L, Qt::ControlModifier | Qt::ShiftModifier); // again: the composer
+        winDo(w, "overview.activeFocus ? chat.composer.forceActiveFocus() : overview.focusFirst()"); // again: the composer
         QTRY_VERIFY(composer->property("activeFocus").toBool());
-        QTest::keyClick(w, Qt::Key_L, Qt::ControlModifier | Qt::ShiftModifier);
+        winDo(w, "overview.activeFocus ? chat.composer.forceActiveFocus() : overview.focusFirst()");
         for (int i = 0; i < 4; ++i)
             QTest::keyClick(w, Qt::Key_Down);
         QTRY_VERIFY(first->hasActiveFocus());
         QTest::keyClick(w, Qt::Key_Return); // the row's click
         QTRY_COMPARE(b.threadId(), QString("h3"));
         QTRY_VERIFY(!panel->isVisible());
-        // the shortcut is in the help
-        QTest::keyClick(w, Qt::Key_F1);
-        QQuickItem *help = w->findChild<QQuickItem *>("helpCard");
-        QTRY_VERIFY(help && help->isVisible());
-        QVERIFY(textsIn(help).contains("Overview panel in the coordinator's chat"));
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     }
 
-    // Changes opens large over the window (its pill, Ctrl+Shift+D): the files in a column beside
+    // Changes opens large over the window (its pill, Ctrl+P): the files in a column beside
     // the diff, reviewed there; it closes on Esc (after a comment box and the line cursor) or
     // its own button, and opens again where it was.
     void changesOpenLarge() {
@@ -20356,7 +20615,7 @@ private slots:
         QQuickWindow *w = mw.open(engine);
         QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
         auto centre = [](QQuickItem *i) { return i->mapToScene(QPointF(i->width() / 2, i->height() / 2)).toPoint(); };
-        QTest::keyClick(w, Qt::Key_D, Qt::ControlModifier | Qt::ShiftModifier); // the Changes view, at once large
+        winDo(w, "win.inspect('changes')"); // the Changes view, at once large
         auto *viewer = w->findChild<QObject *>("changesViewer");
         QVERIFY(viewer);
         QTRY_VERIFY(viewer->property("opened").toBool());
@@ -20401,7 +20660,7 @@ private slots:
         QTRY_VERIFY(!viewer->property("visible").toBool());
         QCOMPARE(w->property("openView").toString(), QString());
         // opened again: on the file picked before (the view keeps its place)
-        QTest::keyClick(w, Qt::Key_D, Qt::ControlModifier | Qt::ShiftModifier);
+        winDo(w, "win.inspect('changes')");
         QTRY_VERIFY(viewer->property("opened").toBool());
         QCOMPARE(big->property("fileIndex").toInt(), 0);
         // its close button
@@ -20472,15 +20731,15 @@ private slots:
             const QString pullsTip = pulls->property("tip").toString();
             QVERIFY2(pullsTip.contains("portal #42 · Draft · Checks failing"), qPrintable(pullsTip));
             QVERIFY2(pullsTip.contains("1 open elsewhere in the project"), qPrintable(pullsTip));
-            QVERIFY(pullsTip.endsWith("(Ctrl+Shift+P)"));
+            QVERIFY2(!pullsTip.contains("Ctrl+"), qPrintable(pullsTip)); // (no key of its own: Ctrl+P names it)
             QCOMPARE(dockParts(arts), QStringList({"<layers>", "12"}));
-            QVERIFY(arts->property("tip").toString().contains("Ctrl+Shift+F"));
+            QVERIFY(arts->property("tip").toString().contains("the search in the Artifacts view"));
             shot("coordinator");
             shot("coordinator-hover", pulls);
             QTest::qWait(400);
             QCOMPARE(mw.host.count("GET", "/threads/main/changes"), 0); // (no changes to read)
             // its Changes shortcut says why there are none; nothing opens
-            QTest::keyClick(w, Qt::Key_D, Qt::ControlModifier | Qt::ShiftModifier);
+            winDo(w, "win.inspect('changes')");
             QTRY_VERIFY(toast->property("shown").toBool());
             QCOMPARE(toast->property("message").toString(), QString("The coordinator doesn't change code itself. Open one of its agents to see what it changed."));
             QCOMPARE(view(), QString());
@@ -20489,14 +20748,14 @@ private slots:
             toast->setProperty("shown", false);
             toast->setProperty("message", "");
             w->setProperty("view", "dashboard");
-            QTest::keyClick(w, Qt::Key_D, Qt::ControlModifier | Qt::ShiftModifier);
+            winDo(w, "win.inspect('changes')");
             QTest::qWait(100);
             QVERIFY(!toast->property("shown").toBool());
             QCOMPARE(toast->property("message").toString(), QString());
             w->setProperty("view", "chat");
-            QTest::keyClick(w, Qt::Key_S, Qt::ControlModifier | Qt::ShiftModifier); // (Settings)
+            QTest::keyClick(w, Qt::Key_Comma, Qt::ControlModifier); // (Settings)
             QTRY_VERIFY(w->property("popupOpen").toBool());
-            QTest::keyClick(w, Qt::Key_D, Qt::ControlModifier | Qt::ShiftModifier);
+            winDo(w, "win.inspect('changes')");
             QTest::qWait(100);
             QVERIFY(!toast->property("shown").toBool());
             QMetaObject::invokeMethod(w->findChild<QObject *>("settings"), "close");
@@ -20529,15 +20788,15 @@ private slots:
             QTRY_COMPARE(itemsNamed(w->contentItem(), "artifactRow").size(), 12);
             shot("coordinator-artifacts");
             // another view's key: that one instead; its own key: closed
-            QTest::keyClick(w, Qt::Key_M, Qt::ControlModifier | Qt::ShiftModifier);
+            winDo(w, "win.inspect('memory')");
             QTRY_COMPARE(view(), QString("memory"));
-            QTest::keyClick(w, Qt::Key_M, Qt::ControlModifier | Qt::ShiftModifier);
+            winDo(w, "win.inspect('memory')");
             QTRY_COMPARE(view(), QString());
             QTest::qWait(250);
             // (the coordinator's Changes key over a view: nothing, the view stays)
-            QTest::keyClick(w, Qt::Key_P, Qt::ControlModifier | Qt::ShiftModifier);
+            winDo(w, "win.inspect('pulls')");
             QTRY_COMPARE(view(), QString("pulls"));
-            QTest::keyClick(w, Qt::Key_D, Qt::ControlModifier | Qt::ShiftModifier);
+            winDo(w, "win.inspect('changes')");
             QTest::qWait(100);
             QCOMPARE(view(), QString("pulls"));
             esc();
@@ -20549,7 +20808,7 @@ private slots:
             QVERIFY(!changes->property("dim").toBool());
             const QString changesTip = changes->property("tip").toString();
             QVERIFY2(changesTip.contains("portal: 2 files  +42 −7") && changesTip.contains("infra: 1 file"), qPrintable(changesTip));
-            QVERIFY(changesTip.endsWith("(Ctrl+Shift+D)"));
+            QVERIFY2(!changesTip.contains("Ctrl+"), qPrintable(changesTip));
             QCOMPARE(dockParts(pulls), QStringList({"<git-pull-request-draft>", "#42", "<circle-x>"}));
             QVERIFY(pulls->property("tip").toString().contains("1 open elsewhere in the project"));
             // its Changes view shows the same answer: one request between them
@@ -20562,11 +20821,11 @@ private slots:
             QCOMPARE(mw.host.count("GET", "/threads/h1/changes"), 1);
             shot("agent-panel");
             // an agent's pull requests: every state, its title as before
-            QTest::keyClick(w, Qt::Key_P, Qt::ControlModifier | Qt::ShiftModifier); // (switches)
+            winDo(w, "win.inspect('pulls')"); // (switches)
             QTRY_COMPARE(view(), QString("pulls"));
             QCOMPARE(w->findChild<QObject *>("pullsDialog")->property("title").toString(), QString("Pull requests"));
             QVERIFY(!w->findChild<QObject *>("pullsDialog")->findChild<QObject *>("pullsPanel")->property("openOnly").toBool());
-            QTest::keyClick(w, Qt::Key_P, Qt::ControlModifier | Qt::ShiftModifier); // its own key: closed
+            winDo(w, "win.inspect('pulls')"); // its own key: closed
             QTRY_COMPARE(view(), QString());
             QTRY_VERIFY(!changes->property("active").toBool());
             QTest::qWait(250);
@@ -20608,7 +20867,7 @@ private slots:
             QVERIFY(dockParts(pulls).contains("<circle-x>"));
             qDebug() << "window 900: chat" << named("chatPane")->width() << "dock form" << dock->property("level").toInt();
             shot("agent-narrowest");
-            QTest::keyClick(w, Qt::Key_K, Qt::ControlModifier | Qt::ShiftModifier); // (Skills: by its key, or the ••• menu)
+            winDo(w, "win.inspect('skills')"); // (Skills: by its key, or the ••• menu)
             QTRY_COMPARE(view(), QString("skills"));
             shot("agent-skills-narrow");
             esc();
@@ -20832,7 +21091,7 @@ private slots:
         t.insert("status", "running");
         h.backend.m_threads.insert("th_a", t);
         emit h.backend.threadChanged();
-        QTRY_VERIFY(tip().endsWith("Updated after each turn.\n(Ctrl+Shift+D)"));
+        QTRY_VERIFY(tip().endsWith("Updated after each turn."));
         set("Review.comments = []");
 
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
@@ -20911,7 +21170,7 @@ private slots:
             return v;
         };
         auto reads = [&](const char *t) { return mw.host.count("GET", QString("/threads/%1/changes").arg(t)); };
-        auto changesKey = [&] { QTest::keyClick(w, Qt::Key_D, Qt::ControlModifier | Qt::ShiftModifier); };
+        auto changesKey = [&] { winDo(w, "win.inspect('changes')"); };
         QObject *toast = w->findChild<QObject *>("toast");
         QQuickItem *pill = named("dockChanges");
         auto *big = w->findChild<QQuickItem *>("bigChanges");
@@ -22716,7 +22975,7 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         mw.shot(w, "canvas-e2e-chat");
     }
 
-    // The Artifacts view (its pill, Ctrl+Shift+A): the project's artifacts listed on the left,
+    // The Artifacts view (its pill, Ctrl+P): the project's artifacts listed on the left,
     // the one picked on the right; closing it closes the artifact. A chat's card and the browser
     // open the same view on that artifact, with the list beside it.
     void artifactsViewListAndPreview() {
@@ -22746,7 +23005,7 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         auto *viewer = w->findChild<QObject *>("artifactViewer");
         QVERIFY(viewer);
         QVERIFY(!viewer->property("opened").toBool());
-        QTest::keyClick(w, Qt::Key_A, Qt::ControlModifier | Qt::ShiftModifier); // the Artifacts view: the list, none picked
+        winDo(w, "win.inspect('artifacts')"); // the Artifacts view: the list, none picked
         QTRY_VERIFY(viewer->property("opened").toBool());
         QCOMPARE(w->property("openView").toString(), QString("artifacts"));
         QTRY_COMPARE(named("artifactRow").size(), 1);
@@ -22778,7 +23037,7 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         // and it opens again: from the view's list, from the chat's card and from the browser,
         // every path lands in the same view
         QTest::qWait(250);
-        QTest::keyClick(w, Qt::Key_A, Qt::ControlModifier | Qt::ShiftModifier);
+        winDo(w, "win.inspect('artifacts')");
         QTRY_VERIFY(viewer->property("opened").toBool());
         QTest::qWait(250);
         QTest::mouseClick(w, Qt::LeftButton, {}, centre(named("artifactRow").first()));
@@ -22791,7 +23050,7 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         QTRY_COMPARE(mw.backend.artifact().value("id").toString(), QString("ar_0123456789"));
         QTest::mouseClick(w, Qt::LeftButton, {}, centre(named("artifactClose").first()));
         QTRY_VERIFY(!viewer->property("visible").toBool());
-        QTest::keyClick(w, Qt::Key_F, Qt::ControlModifier | Qt::ShiftModifier); // the browser
+        winDo(w, "artifactsBrowser.opened ? artifactsBrowser.close() : artifactsBrowser.open()"); // the browser
         QTRY_COMPARE(named("artifactBrowserRow").size(), 1);
         QTest::mouseClick(w, Qt::LeftButton, {}, centre(named("artifactBrowserRow").first()));
         QTRY_VERIFY(viewer->property("opened").toBool());
@@ -22852,10 +23111,10 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         QVERIFY(viewer && browser);
 
         // 1. the browser over the Artifacts view: a row's click opens that row only
-        QTest::keyClick(w, Qt::Key_A, Qt::ControlModifier | Qt::ShiftModifier);
+        winDo(w, "win.inspect('artifacts')");
         QTRY_VERIFY(viewer->property("opened").toBool());
         QTRY_COMPARE(named("artifactRow").size(), 12);
-        QTest::keyClick(w, Qt::Key_F, Qt::ControlModifier | Qt::ShiftModifier);
+        winDo(w, "artifactsBrowser.opened ? artifactsBrowser.close() : artifactsBrowser.open()");
         QTRY_VERIFY(browser->property("opened").toBool());
         QTRY_VERIFY(named("artifactBrowserRow").size() >= 4);
         QTest::qWait(300);
@@ -22883,7 +23142,7 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         QVERIFY(big);
         big->setProperty("editing", true);
         QVERIFY(browser->property("holdArtifact").toBool());
-        QTest::keyClick(w, Qt::Key_F, Qt::ControlModifier | Qt::ShiftModifier);
+        winDo(w, "artifactsBrowser.opened ? artifactsBrowser.close() : artifactsBrowser.open()");
         QTRY_VERIFY(browser->property("opened").toBool());
         QTest::qWait(300);
         QQuickItem *other = nullptr;
@@ -22948,7 +23207,7 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         QTRY_VERIFY(!viewer->property("visible").toBool());
 
         // 4. Pull requests: opening a chat from it closes the view
-        QTest::keyClick(w, Qt::Key_P, Qt::ControlModifier | Qt::ShiftModifier);
+        winDo(w, "win.inspect('pulls')");
         QTRY_COMPARE(w->property("openView").toString(), QString("pulls"));
         const auto panels = named("pullsPanel");
         QVERIFY(!panels.isEmpty());
@@ -22989,7 +23248,7 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         auto openFromList = [&] { // (the Artifacts view, then its row)
             if (!viewer->property("opened").toBool()) {
                 QTRY_VERIFY(!viewer->property("visible").toBool());
-                QTest::keyClick(w, Qt::Key_A, Qt::ControlModifier | Qt::ShiftModifier);
+                winDo(w, "win.inspect('artifacts')");
                 QTRY_VERIFY(viewer->property("opened").toBool());
                 QTest::qWait(250);
             }
@@ -29488,7 +29747,7 @@ Rectangle {
         auto *popup = w->findChild<QObject *>("memoryViewerPopup");
         QVERIFY(popup);
 
-        QTest::keyClick(w, Qt::Key_M, Qt::ControlModifier | Qt::ShiftModifier); // the Memory view
+        winDo(w, "win.inspect('memory')"); // the Memory view
         QTRY_VERIFY(findText("notes/testing.md"));
         // the user's rules first, then the facts, notes, the work log (newest first), the archive
         const QStringList order{"RULES.md", "MEMORY.md", "notes/testing.md", "work/2026-12.md", "work/2026-11.md", "archive/2026.md"};
@@ -32265,7 +32524,7 @@ Rectangle {
             QVERIFY(shown("ovTools")); // (no servers seeded: no count)
             QCOMPARE(row("ovTools")->property("detail").toString(), QString());
             // THIS CHAT: the routes; the timers are in the bar, so no row for them; nothing applies now
-            QVERIFY(!row("ovModel")); // (the model: the composer's chip and Ctrl+K only)
+            QVERIFY(!row("ovModel")); // (the model: the composer's chip and Ctrl+P only)
             QVERIFY(shown("ovProject"));
             QVERIFY(!shown("ovTimers"));
             QVERIFY(!shown("ovStop"));
@@ -32353,7 +32612,7 @@ Rectangle {
             QVERIFY(shown("ovTimers")); // (their chip left the bar: the row is their home)
             QCOMPARE(row("ovTimers")->property("detail").toString(), QString("2"));
             // the coordinator's Stop stops it with its agents (backend.stop(true)), as the bar's button
-            QCOMPARE(row("ovStop")->property("shortcut").toString(), QString("Ctrl+Shift+>"));
+            QCOMPARE(row("ovStop")->property("label").toString(), QString("Stop chat and its agents"));
             mw.shot(w, "header-760-menu");
             closePopup(menu);
             menu = openMenu();
@@ -32378,7 +32637,7 @@ Rectangle {
 
     // The ••• menu's rows do what they name, for the chat that's open: the views reach the
     // pane's inspect (Connected tools: the project's network settings); Stop stops a chat with
-    // its agents (Ctrl+Shift+>) and an agent alone (Ctrl+.), as the bar's button; Mark done and
+    // its agents and an agent alone, as the bar's button; Mark done and
     // End reach the server. WHERE IT RUNS names an agent's own branch, and why it started on its
     // machine only when the server chose the place. The keyboard: Down and Up move over the
     // rows that do something (one lit at a time), Enter runs one, Esc closes. A screen reader
@@ -32452,7 +32711,6 @@ Rectangle {
         QVERIFY(ov && menu);
         QTRY_VERIFY(menu->property("visible").toBool());
         QVERIFY(shown("ovStop"));
-        QCOMPARE(text("ovStop", "shortcut"), QString("Ctrl+Shift+>")); // (backend.stop(true): the chat and its agents)
         QCOMPARE(text("ovStop", "label"), QString("Stop chat and its agents"));
         QVERIFY(!row("ovModel")); // (the model: the composer's chip)
         QVERIFY(!shown("ovMarkDone"));
@@ -32515,7 +32773,6 @@ Rectangle {
         openMenu();
         QTRY_VERIFY(menu->property("visible").toBool());
         QVERIFY(shown("ovStop"));
-        QCOMPARE(text("ovStop", "shortcut"), QString("Ctrl+.")); // (backend.stop(false): the agent alone)
         QCOMPARE(text("ovStop", "label"), QString("Stop"));
         QVERIFY(!shown("ovProject"));
         QVERIFY(!shown("ovMarkDone")); // (working)
@@ -32563,7 +32820,7 @@ Rectangle {
         QTRY_VERIFY(menu->property("visible").toBool());
         QVERIFY(shown("ovEnd"));
         QVERIFY(!shown("ovModel"));
-        QCOMPARE(text("ovStop", "shortcut"), QString("Ctrl+."));
+        QCOMPARE(text("ovStop", "label"), QString("Stop"));
         h.click(row("ovEnd"));
         QTRY_VERIFY(posted("/threads/tc/end-consult", ""));
         QTRY_VERIFY(!menu->property("visible").toBool());
@@ -36344,7 +36601,7 @@ private:
 
 private slots:
     // Operator in the window: no entry and no key without the gate; with it the sidebar's entry
-    // (its badge the waiting proposals) and Ctrl+Shift+O open the page on a new conversation
+    // (its badge the waiting proposals) and Ctrl+O open the page on a new conversation
     // about the open project. A suggestion makes the conversation and sends it; Operator's
     // answer shows with no link out, its deep links as buttons (a draft fills that chat's
     // composer and sends nothing; a settings link opens the tab). Its health check's "look into
@@ -36388,7 +36645,7 @@ private slots:
         auto *entry = w->findChild<QQuickItem *>("operatorEntry");
         QVERIFY(entry);
         QVERIFY(!entry->isVisible());
-        QTest::keyClick(w, Qt::Key_O, Qt::ControlModifier | Qt::ShiftModifier);
+        QTest::keyClick(w, Qt::Key_O, Qt::ControlModifier);
         QTest::qWait(300);
         QCOMPARE(view(), QString("chat"));
         QCOMPARE(operatorAsked(), 0);
@@ -36483,8 +36740,8 @@ private slots:
         QTest::qWait(300);
         QVERIFY2(!input->property("text").toString().contains("Stray"), qPrintable(input->property("text").toString()));
         QVERIFY(w->property("pendingDraft").toMap().isEmpty());
-        // back (Ctrl+Shift+O): the same conversation; a settings link opens the tab
-        QTest::keyClick(w, Qt::Key_O, Qt::ControlModifier | Qt::ShiftModifier);
+        // back (Ctrl+O): the same conversation; a settings link opens the tab
+        QTest::keyClick(w, Qt::Key_O, Qt::ControlModifier);
         QTRY_COMPARE(view(), QString("operator"));
         QCOMPARE(b.operatorConversationId(), QString("op_new1"));
         QObject *settings = w->findChild<QObject *>("settings");
@@ -36650,7 +36907,7 @@ private slots:
         QCOMPARE(view(), QString("operator"));
         QTest::keyClick(w, Qt::Key_Escape);
         QTRY_COMPARE(view(), QString("chat"));
-        QTest::keyClick(w, Qt::Key_O, Qt::ControlModifier | Qt::ShiftModifier);
+        QTest::keyClick(w, Qt::Key_O, Qt::ControlModifier);
         QTRY_COMPARE(view(), QString("operator"));
         b.m_server.remove("operator");
         emit b.serverChanged();
@@ -36920,7 +37177,7 @@ private slots:
         b.m_server = QVariantMap{{"version", "1.5.0"}, {"api", 2}, {"api_min", 1}, {"operator", true}};
         emit b.serverChanged();
         QTRY_COMPARE(b.operatorConversations().size(), 2);
-        QTest::keyClick(w, Qt::Key_O, Qt::ControlModifier | Qt::ShiftModifier);
+        QTest::keyClick(w, Qt::Key_O, Qt::ControlModifier);
         QTRY_COMPARE(view(), QString("operator"));
         auto *page = w->findChild<QQuickItem *>("operatorPage");
         QTRY_VERIFY(page->isVisible());
@@ -37044,13 +37301,13 @@ private slots:
         // ---- a draft into the chat already open; a chat link ----
         b.selectThread("tdraft01");
         QTRY_COMPARE(view(), QString("chat"));
-        QTest::keyClick(w, Qt::Key_O, Qt::ControlModifier | Qt::ShiftModifier);
+        QTest::keyClick(w, Qt::Key_O, Qt::ControlModifier);
         QTRY_COMPARE(view(), QString("operator"));
         QVERIFY(b.openDeepLink("switchboard:draft/tdraft01?text=Second+try"));
         QTRY_COMPARE(view(), QString("chat"));
         QObject *chatInput = w->findChild<QQuickItem *>("chatPane")->property("composer").value<QObject *>();
         QTRY_COMPARE(chatInput->property("text").toString(), QString("Second try"));
-        QTest::keyClick(w, Qt::Key_O, Qt::ControlModifier | Qt::ShiftModifier);
+        QTest::keyClick(w, Qt::Key_O, Qt::ControlModifier);
         QTRY_COMPARE(view(), QString("operator"));
         QVERIFY(b.openDeepLink("switchboard:chat/tother01"));
         QTRY_COMPARE(view(), QString("chat"));

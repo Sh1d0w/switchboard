@@ -3438,7 +3438,7 @@ void Backend::rebuildTree() {
             return a.value("created").toLongLong() < b.value("created").toLongLong();
         });
 
-    QVariantList rows;
+    QVariantList rows, switchRows;
     const QVariantList projects = sortedProjects(m_projects);
     for (const auto &pv : std::as_const(projects)) {
         const QVariantMap p = pv.toMap();
@@ -3483,6 +3483,24 @@ void Backend::rebuildTree() {
                 working += st == "working";
                 needs += attention.value(c.value("id").toString());
             }
+        if (!mainId.isEmpty()) {
+            switchRows.append(QVariantMap{{"type", "coordinator"}, {"projectId", pid}, {"project", p.value("name")}, {"threadId", mainId},
+                                          {"agentState", mainState}, {"modelId", main.value("model_id")}, {"working", working}, {"attention", needs}});
+            for (const auto *list : {&active, &others})
+                for (const auto &c : *list) {
+                    const QString id = c.value("id").toString();
+                    const QString st = stateOf(c, attention.value(id));
+                    if (st != "working" && st != "needs" && st != "queued" && st != "waiting")
+                        continue;
+                    const QString title = c.value("title").toString();
+                    const QString parent = c.value("parent_id").toString();
+                    switchRows.append(QVariantMap{{"type", "agent"}, {"projectId", pid}, {"project", p.value("name")}, {"threadId", id},
+                                                  {"title", title.isEmpty() ? c.value("role").toString() : title}, {"role", c.value("role")},
+                                                  {"agentState", st}, {"depth", c.value("depth")}, {"consult", c.value("consult")},
+                                                  {"modelId", c.value("model_id")},
+                                                  {"under", parent == mainId || parent.isEmpty() ? QString() : chatTitle(parent)}});
+                }
+        }
         const bool expanded = !m_collapsed.contains(pid);
         rows.append(QVariantMap{{"key", "p:" + pid}, {"rowType", "project"}, {"projectId", pid}, {"threadId", mainId},
                                 {"title", p.value("name")}, {"agentState", mainState}, {"working", working}, {"attention", needs},
@@ -3567,6 +3585,7 @@ void Backend::rebuildTree() {
         }
     }
     m_threadModel.update(rows);
+    m_switchRows = switchRows;
     emit threadsChanged();
 }
 

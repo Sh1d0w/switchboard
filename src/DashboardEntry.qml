@@ -76,6 +76,6 @@ Rectangle {
     HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
     TapHandler { onTapped: entry.open() }
     ToolTip.visible: hover.hovered
-    ToolTip.text: qsTr("Overview of every project, agent and task (Ctrl+Shift+H)")
+    ToolTip.text: qsTr("Overview of every project, agent and task (Ctrl+D)")
     ToolTip.delay: 600
 }

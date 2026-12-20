@@ -173,7 +173,6 @@ Item {
             if (drafts > 0)
                 lines.push(drafts === 1 ? qsTr("1 comment in your review, not sent yet") : qsTr("%1 comments in your review, not sent yet").arg(drafts))
             if (working) lines.push(qsTr("Updated after each turn."))
-            lines.push(qsTr("(Ctrl+Shift+D)"))
             return lines.join("\n")
         }
         if (key === "pulls") {
@@ -195,21 +194,20 @@ Item {
                 for (const pr of troubledElsewhere.slice(0, 3)) lines.push(prLine(pr))
                 if (troubledElsewhere.length > 3) lines.push(qsTr("and %1 more").arg(troubledElsewhere.length - 3))
             }
-            lines.push(qsTr("(Ctrl+Shift+P)"))
             return lines.join("\n")
         }
         if (key === "artifacts") {
             const n = artifactCount
             if (!wholeProject)
-                return (n === 0 ? qsTr("Artifacts: none made in this chat yet (Ctrl+Shift+A).")
-                      : n === 1 ? qsTr("Artifacts: 1 made in this chat (Ctrl+Shift+A).")
-                      : qsTr("Artifacts: %1 made in this chat (Ctrl+Shift+A).").arg(n)) + " " + qsTr("The whole project's, to search and delete: Ctrl+Shift+F")
-            return (n === 0 ? qsTr("Artifacts: none in the project yet (Ctrl+Shift+A).")
-                  : n === 1 ? qsTr("Artifacts: 1 in the project (Ctrl+Shift+A).")
-                  : qsTr("Artifacts: %1 in the project (Ctrl+Shift+A).").arg(n)) + " " + qsTr("Search and delete: Ctrl+Shift+F")
+                return (n === 0 ? qsTr("Artifacts: none made in this chat yet.")
+                      : n === 1 ? qsTr("Artifacts: 1 made in this chat.")
+                      : qsTr("Artifacts: %1 made in this chat.").arg(n)) + " " + qsTr("The whole project's, to search and delete: the search in the Artifacts view")
+            return (n === 0 ? qsTr("Artifacts: none in the project yet.")
+                  : n === 1 ? qsTr("Artifacts: 1 in the project.")
+                  : qsTr("Artifacts: %1 in the project.").arg(n)) + " " + qsTr("Search and delete: the search in the Artifacts view")
         }
-        if (key === "memory") return qsTr("Project memory: rules, facts and notes agents read (Ctrl+Shift+M)")
-        return qsTr("Skills: run one with /name (Ctrl+Shift+K)")
+        if (key === "memory") return qsTr("Project memory: rules, facts and notes agents read")
+        return qsTr("Skills: run one with /name")
     }
 
     // In the header's row: icons with their counts (Changes, Pull requests, Artifacts); the

@@ -66,7 +66,7 @@ Rectangle {
     HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
     TapHandler { onTapped: entry.open() }
     ToolTip.visible: hover.hovered
-    ToolTip.text: entry.waiting > 0 ? qsTr("Ask the server's assistant · %n change(s) wait for you (Ctrl+Shift+O)", "", entry.waiting)
-                                    : qsTr("Ask the server's assistant about agents, models and machines (Ctrl+Shift+O)")
+    ToolTip.text: entry.waiting > 0 ? qsTr("Ask the server's assistant · %n change(s) wait for you (Ctrl+O)", "", entry.waiting)
+                                    : qsTr("Ask the server's assistant about agents, models and machines (Ctrl+O)")
     ToolTip.delay: 600
 }

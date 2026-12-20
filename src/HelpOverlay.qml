@@ -9,16 +9,18 @@ Rectangle {
     anchors.fill: parent
     color: Qt.rgba(0, 0, 0, 0.6)
     visible: opacity > 0
-    opacity: 0
+    // (asked to show: a press while it fades goes by this, not by the opacity on its way)
+    property bool shown: false
+    opacity: shown ? 1 : 0
     z: 150
     Behavior on opacity { NumberAnimation { duration: Ui.normal } }
-    function toggle() { opacity = opacity > 0 ? 0 : 1 }
+    function toggle() { shown = !shown }
     // a tap outside the card closes it (one inside, on the list or its scroll bar, doesn't)
     TapHandler {
         onTapped: (ev) => {
             const p = card.mapFromItem(help, ev.position)
             if (!card.contains(p))
-                help.opacity = 0
+                help.shown = false
         }
     }
     Rectangle {
@@ -53,11 +55,8 @@ Rectangle {
                     model: [[
                         [qsTr("Chat"), [
                             [["Enter", "Ctrl+Enter"], qsTr("Send message / send now, stopping the agent's current step")], ["Shift+Enter", qsTr("New line")],
-                            ["Ctrl+K", qsTr("Switch model")],
-                            ["Ctrl+.", qsTr("Stop this chat")], ["Ctrl+Shift+>", qsTr("Stop chat and its agents")],
                             ["/", qsTr("At the start of a message: an action (/compact, /clear) or one of the project's skills")]]],
                         [qsTr("Viewer"), [
-                            ["Ctrl+Shift+D", qsTr("Changes on the chat's branch")],
                             [[{ t: "", i: "arrow-up" }, { t: "", i: "arrow-down" }], qsTr("In Changes: move the line cursor (Shift: select lines)")],
                             [["C", "Enter"], qsTr("In Changes: comment on the line or lines")], [["N", "P"], qsTr("In Changes: next / previous comment")],
                             ["Ctrl+Enter", qsTr("In a comment: add it to your review (in the review's message: send it)")],
@@ -71,14 +70,14 @@ Rectangle {
                             [["N", "Enter", "Ctrl+Enter"], qsTr("The note field, add the note, send the changes")]]]
                     ], [
                         [qsTr("Navigate"), [
-                            ["Ctrl+N", qsTr("New project")], ["Ctrl+I", qsTr("Needs you")],
-                            [[{ t: "Ctrl+", i: "arrow-up" }, { t: "Ctrl+", i: "arrow-down" }], qsTr("Previous / next chat")],
-                            ["Ctrl+Shift+B", qsTr("Show or hide the sidebar")], ["Ctrl+Shift+L", qsTr("Overview panel in the coordinator's chat (again: back to the message)")],
-                            ["Ctrl+Shift+K", qsTr("Skills")], ["Ctrl+Shift+A", qsTr("Artifacts")], ["Ctrl+Shift+F", qsTr("Search and manage artifacts")], ["Ctrl+Shift+T", qsTr("Automations")], ["Ctrl+Shift+M", qsTr("Project memory")], ["Ctrl+Shift+P", qsTr("Pull requests")],
-                            ["Ctrl+Shift+H", qsTr("Dashboard: an overview across projects")],
-                            ["Ctrl+Shift+O", qsTr("Operator: ask the server's assistant (when the server has it)")],
-                            ["Ctrl+,", qsTr("Project settings")], ["Ctrl+Shift+S", qsTr("Settings: models and Git")],
-                            ["Esc", qsTr("Close panel or dialog (in a video first: the shape, the range, fullscreen)")], [["F1", "Ctrl+/"], qsTr("This help")], ["Ctrl+Q", qsTr("Quit")]]]
+                            ["Ctrl+E", qsTr("Go to a coordinator or agent: any project's, filtered as you type")],
+                            ["Ctrl+P", qsTr("The project's and the chat's actions: pull requests, artifacts, memory, skills, settings")],
+                            ["Ctrl+D", qsTr("Dashboard: an overview across projects")],
+                            ["Ctrl+O", qsTr("Operator: ask the server's assistant (when the server has it)")],
+                            ["Ctrl+A", qsTr("Automations (in a text field: select all)")],
+                            ["Ctrl+M", qsTr("Machines (the server's owner)")],
+                            ["Ctrl+,", qsTr("Settings")],
+                            ["Esc", qsTr("Close panel or dialog (in a video first: the shape, the range, fullscreen)")], [["Ctrl+?", "F1"], qsTr("This help")], ["Ctrl+Q", qsTr("Quit")]]]
                     ]]
                     delegate: ColumnLayout { // a column of groups
                         required property var modelData

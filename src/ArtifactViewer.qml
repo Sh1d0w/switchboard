@@ -10,7 +10,7 @@ import QtQuick.Layouts
 // the whole window with the artifact (fullWindow, the list hidden): the design canvas gets the
 // room of a canvas. Picking another row waits while an edit or canvas notes are unsaved. It
 // closes on Esc, a click outside or its close button (never while an edit is unsaved), and
-// takes the open artifact with it. Search across contents and delete: the browser (Ctrl+Shift+F).
+// takes the open artifact with it. Search across contents and delete: the browser (its search button).
 Popup {
     id: viewer
     readonly property bool artifactOpen: backend.artifact.id !== undefined
@@ -130,7 +130,7 @@ Popup {
                     IconButton {
                         objectName: "artifactsBrowse"
                         icon: "search"; iconSize: 14
-                        tip: qsTr("Search contents and delete artifacts (Ctrl+Shift+F)")
+                        tip: qsTr("Search contents and delete artifacts")
                         onClicked: viewer.browseRequested()
                     }
                     CloseButton { // (the artifact's own header has one when one shows)

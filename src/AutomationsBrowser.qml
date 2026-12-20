@@ -383,7 +383,6 @@ Popup {
     Shortcut { sequence: "Ctrl+N"; context: Qt.ApplicationShortcut; enabled: br.opened; onActivated: br.newAutomation() }
     Shortcut { sequence: "Ctrl+S"; context: Qt.ApplicationShortcut; enabled: br.opened; onActivated: br.save() }
     Shortcut { sequences: ["Ctrl+Return", "Ctrl+Enter"]; context: Qt.ApplicationShortcut; enabled: br.opened && !br.isNew && br.selectedId !== "" && !br.dirty; onActivated: editor.run() }
-    Shortcut { sequence: "Ctrl+D"; context: Qt.ApplicationShortcut; enabled: br.opened && br.draft !== null; onActivated: br.duplicate() }
     Shortcut { sequence: "Ctrl+F"; context: Qt.ApplicationShortcut; enabled: br.opened; onActivated: { search.forceActiveFocus(); search.selectAll() } }
 
     contentItem: ColumnLayout {

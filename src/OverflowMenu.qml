@@ -120,8 +120,7 @@ Item {
         exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Ui.fast } }
         background: Rectangle { radius: Math.max(Ui.radius, 8); color: Ui.raised; border.color: Ui.line }
 
-        // a row: icon, label, then its detail (a count, the effort), a trouble glyph, and the
-        // shortcut at the end. passive: a line of information (WHERE IT RUNS) — no hover, no click.
+        // a row: icon, label, then its detail (a count, the effort), and a trouble glyph. passive: a line of information (WHERE IT RUNS) — no hover, no click.
         component Row32: Rectangle {
             id: row
             property bool shown: true
@@ -130,7 +129,6 @@ Item {
             property bool mono: false        // the label in the mono font (a branch)
             property string detail: ""       // right of the label
             property bool detailMono: true   // (a count: mono; words: the body font)
-            property string shortcut: ""
             property bool trouble: false
             property color troubleTint: Ui.bad
             property bool danger: false
@@ -200,14 +198,6 @@ Item {
                     size: 13
                     color: row.troubleTint
                 }
-                Text {
-                    visible: row.shortcut !== ""
-                    Layout.alignment: Qt.AlignVCenter
-                    textFormat: Text.PlainText
-                    text: row.shortcut
-                    color: Ui.muted
-                    font.pixelSize: Ui.fontSmall - 1
-                }
             }
         }
         component Group: Text {
@@ -253,7 +243,6 @@ Item {
                 detail: btn.pullCount > 0 ? String(btn.pullCount) : ""
                 trouble: btn.pullTrouble
                 troubleTint: btn.pullTroubleTint
-                shortcut: Ui.keys.pulls
                 onActivated: { menu.close(); btn.inspectView("pulls") }
             }
             Row32 {
@@ -262,7 +251,6 @@ Item {
                 icon: "layers"
                 label: qsTr("Artifacts")
                 detail: btn.artifactCount > 0 ? String(btn.artifactCount) : ""
-                shortcut: Ui.keys.artifacts
                 onActivated: { menu.close(); btn.inspectView("artifacts") }
             }
             Row32 {
@@ -270,7 +258,6 @@ Item {
                 objectName: "ovMemory"
                 icon: "book-open"
                 label: qsTr("Memory")
-                shortcut: Ui.keys.memory
                 onActivated: { menu.close(); btn.inspectView("memory") }
             }
             Row32 {
@@ -278,7 +265,6 @@ Item {
                 objectName: "ovSkills"
                 icon: "wand-sparkles"
                 label: qsTr("Skills")
-                shortcut: Ui.keys.skills
                 onActivated: { menu.close(); btn.inspectView("skills") }
             }
             Row32 {
@@ -301,7 +287,6 @@ Item {
                 objectName: "ovProject"
                 icon: "settings"
                 label: qsTr("Project settings…")
-                shortcut: Ui.keys.projectSettings
                 shown: btn.projectShown
                 onActivated: { menu.close(); btn.editProject() }
             }
@@ -348,10 +333,9 @@ Item {
                 id: stopRow
                 objectName: "ovStop"
                 icon: "square"
-                // as the bar's Stop: an agent stops alone (Ctrl+.); another chat with its agents
-                // (Ctrl+Shift+>: ChatPane's backend.stop(!isHelper))
+                // as the bar's Stop: an agent stops alone; another chat with its agents
+                // (ChatPane's backend.stop(!isHelper))
                 label: btn.helper ? qsTr("Stop") : qsTr("Stop chat and its agents")
-                shortcut: btn.helper ? Ui.keys.stop : Ui.keys.stopTree
                 tip: btn.consult ? qsTr("Stop: ends this consult agent") : btn.helper ? qsTr("Stop this agent") : qsTr("Stop this chat and its agents")
                 danger: true
                 shown: btn.stopShown
@@ -416,6 +400,7 @@ Item {
         y: btn.height + 6
     }
     function openResources() { resourcesList.open() }
+    function openTimers() { timersList.open() }
     // what runs beside the chat, from the Resources row: the list the header's chip opens
     ResourcesList {
         id: resourcesList

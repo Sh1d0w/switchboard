@@ -1,6 +1,6 @@
 import QtQuick
 
-// A key or key combination, drawn as a small key cap: KeyCap { text: "Ctrl+K" }.
+// A key or key combination, drawn as a small key cap: KeyCap { text: "Ctrl+E" }.
 // An icon can stand for a key that has no good name, e.g. KeyCap { text: "Ctrl+"; icon: "arrow-up" }.
 Rectangle {
     id: cap
