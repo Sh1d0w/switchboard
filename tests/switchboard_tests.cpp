@@ -5419,6 +5419,14 @@ private slots:
         b.m_collapsed.insert("pj_two"); // (collapsed in the sidebar: still in the switcher)
         b.m_server.insert("operator", true);
         b.rebuildTree();
+        mw.custom = [](const MockGitHost::Req &r, int &, QByteArray &out) { // (a project the switcher opens)
+            const QString path = r.path.section('?', 0, 0);
+            if (r.method != "GET" || !path.startsWith("/projects/") || path.count('/') != 2)
+                return false;
+            const QString id = path.mid(10);
+            out = QJsonDocument(QJsonObject{{"project", QJsonObject{{"id", id}, {"name", id == "pj_two" ? "Website" : "Demo"}}}}).toJson();
+            return true;
+        };
         std::unique_ptr<QQmlApplicationEngine> engine;
         QQuickWindow *w = mw.open(engine);
         QVERIFY(w);

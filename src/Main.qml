@@ -258,7 +258,7 @@ ApplicationWindow {
         const other = p === switcher ? actions : switcher
         if (other.shown) other.close()
         if (p.shown) { p.close(); return }
-        if (help.visible) help.toggle()
+        if (help.shown) help.toggle()
         p.open()
     }
     Shortcut { sequence: "Ctrl+Q"; context: Qt.ApplicationShortcut; onActivated: Qt.quit() }
@@ -308,7 +308,7 @@ ApplicationWindow {
         context: Qt.ApplicationShortcut
         // (not while the picture's save dialog is up: Esc is that dialog's, the viewer under it stays)
         enabled: !win.blocked && !win.popupOpen && !chat.skillListOpen && !imageSaver.visible && (help.visible || lightbox.visible || docViewer.shown || win.artifactOpen || win.view !== "chat" || win.sidebarPeek)
-        onActivated: help.visible ? help.toggle() : lightbox.visible ? lightbox.hide() : docViewer.shown ? docViewer.back() : win.sidebarPeek ? win.sidebarPeek = false : win.artifactOpen ? backend.closeArtifact() : win.view = "chat"
+        onActivated: help.shown ? help.toggle() : lightbox.visible ? lightbox.hide() : docViewer.shown ? docViewer.back() : win.sidebarPeek ? win.sidebarPeek = false : win.artifactOpen ? backend.closeArtifact() : win.view = "chat"
     }
 
     Connections {

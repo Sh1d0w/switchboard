@@ -9,16 +9,18 @@ Rectangle {
     anchors.fill: parent
     color: Qt.rgba(0, 0, 0, 0.6)
     visible: opacity > 0
-    opacity: 0
+    // (asked to show: a press while it fades goes by this, not by the opacity on its way)
+    property bool shown: false
+    opacity: shown ? 1 : 0
     z: 150
     Behavior on opacity { NumberAnimation { duration: Ui.normal } }
-    function toggle() { opacity = opacity > 0 ? 0 : 1 }
+    function toggle() { shown = !shown }
     // a tap outside the card closes it (one inside, on the list or its scroll bar, doesn't)
     TapHandler {
         onTapped: (ev) => {
             const p = card.mapFromItem(help, ev.position)
             if (!card.contains(p))
-                help.opacity = 0
+                help.shown = false
         }
     }
     Rectangle {
