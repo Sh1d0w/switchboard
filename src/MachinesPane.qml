@@ -119,7 +119,7 @@ ColumnLayout {
                     readonly property var m: modelData
                     readonly property bool open: pane.editing === m.id
                     divider: true
-                    title: m.name
+                    title: m.id === "local" ? qsTr("Control Plane") : m.name
                     subtitle: pane.subtitle(m)
                     leadingWidth: 34
                     RowLayout { // what agents run there beside their chats (opens its Resources)
