@@ -234,10 +234,7 @@ ApplicationWindow {
     readonly property bool needsProvider: backend.connected && backend.providers.length === 0
     readonly property bool needsProject: backend.connected && backend.providers.length > 0 && backend.projects.length === 0
 
-    // The window's keys (Ui.keys): the pages, the two palettes, Settings and the cheat sheet.
-    // A page's key does nothing while a dialog or view is over the window; the palettes'
-    // keys toggle them, one closing the other.
-    // a Ctrl+P row: the open project's views and the open chat's actions (the ••• menu's)
+    // What a Ctrl+P row does: the open project's views and the open chat's actions (the ••• menu's)
     function runAction(what) {
         const t = backend.thread
         const views = ["pulls", "artifacts", "memory", "skills", "changes"]
@@ -253,6 +250,8 @@ ApplicationWindow {
         else if (what === "operator") backend.askOperatorAbout(t.id)
         else if (what === "stop") backend.stop(!(t.parent_id || ""))
     }
+    // The window's keys (Ui.keys): a page's key does nothing while a dialog or view is over the
+    // window; the palettes' keys toggle them, one closing the other.
     readonly property bool keysFree: !win.blocked && !win.popupShown
     function togglePalette(p) {
         const other = p === switcher ? actions : switcher
