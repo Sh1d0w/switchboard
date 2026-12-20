@@ -28523,6 +28523,8 @@ Rectangle {
             if (line.contains("Tailscale 1.82.5"))
                 withVersion++;
         QCOMPARE(withVersion, 2); // "This machine" and gpu-box; the third has no version and shows none
+        QVERIFY(h.texts().contains("Control Plane")); // the local machine's row, whatever the server sent
+        QVERIFY(!h.texts().contains("This machine"));
         QVERIFY(h.texts().contains("the server itself · Tailscale 1.82.5"));
         QVERIFY(h.texts().contains("32 CPUs · 128 GB · Tailscale 1.82.5")); // the name above says gpu-box: no repeat
         QVERIFY(!h.texts().contains("gpu-box · 32 CPUs"));

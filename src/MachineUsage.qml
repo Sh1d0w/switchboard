@@ -19,7 +19,7 @@ Sheet {
     readonly property bool live: usage !== null && err === ""
     readonly property var u: usage || ({ cpu: { load: [] }, memory: {}, disks: [{ roles: ["system"] }] })
 
-    title: machine ? machine.name : ""
+    title: machine ? (machine.id === "local" ? qsTr("Control Plane") : machine.name) : ""
     // (what the machine said when it connected, until it answers: the line stays put)
     // (the hostname only when it says more than the name above it)
     readonly property string hostname: { const h = usage ? usage.hostname : machine && machine.info ? machine.info.hostname : ""; return h && (!machine || h !== machine.name) ? h : "" }
