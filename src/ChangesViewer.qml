@@ -1,8 +1,8 @@
 import QtQuick
 import QtQuick.Controls
 
-// The open chat's changes, large over the window (the dock's Changes pill, Ctrl+P, a
-// file:line chip): the files in a column beside the diff, with room to read and review. It
+// The open chat's changes, large over the window (the dock's Changes pill, Ctrl+P's Changes
+// row, a file:line chip): the files in a column beside the diff, with room to read and review. It
 // closes on Esc, a click outside or its own button. A comment being written stays in Review.
 Popup {
     id: viewer

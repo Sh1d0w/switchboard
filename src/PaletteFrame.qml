@@ -40,15 +40,16 @@ Popup {
     signal chosen(var row)
     // (asked to show: unlike visible, false as soon as it starts closing)
     property bool shown: false
-    onAboutToShow: shown = true
-    onAboutToHide: shown = false
-
-    onOpened: {
+    // (reset and focused before the enter transition: keys typed while it fades in count)
+    onAboutToShow: {
+        shown = true
         filter.text = ""
-        filter.forceActiveFocus()
         list.currentIndex = Math.max(0, Math.min(rows.length - 1, startIndex))
         list.positionViewAtIndex(list.currentIndex, ListView.Contain)
+        filter.forceActiveFocus()
     }
+    onAboutToHide: shown = false
+    onOpened: if (!filter.activeFocus) filter.forceActiveFocus()
     onRowsChanged: if (opened && filter.text !== "") list.currentIndex = 0 // (filtered: its first match)
     // (chosen once it has closed: a view it opens keeps the focus the closing popup gives back)
     property var picked: null
@@ -82,6 +83,7 @@ Popup {
         Field {
             id: filter
             objectName: "paletteFilter"
+            focus: true
             Layout.fillWidth: true
             Layout.margins: 14
             Layout.topMargin: pal.header ? 10 : 14

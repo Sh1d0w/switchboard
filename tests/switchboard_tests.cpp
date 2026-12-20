@@ -5464,8 +5464,9 @@ private slots:
         QTRY_COMPARE(b.projectId(), mw.pid);
         // the filter: a project's name keeps its whole project; a title, its row
         QTest::keyClick(w, Qt::Key_E, Qt::ControlModifier);
+        for (const char c : {'w', 'e', 'b', 's'}) // (typed at once, while it fades in: none lost)
+            QTest::keyClick(w, c);
         QTRY_VERIFY(switcher->property("opened").toBool());
-        mw.type(w, "webs");
         QTRY_COMPARE(rowTexts("switcherTitle"), (QStringList{"Coordinator", "Hero image"}));
         QVERIFY(textsIn(w->contentItem()).contains("2 of 5 match"));
         for (int i = 0; i < 4; ++i)
@@ -5586,6 +5587,12 @@ private slots:
         qvariant_cast<QQuickItem *>(automations->property("contentItem"))->forceActiveFocus();
         QTest::keyClick(w, Qt::Key_A, Qt::ControlModifier);
         QTRY_VERIFY(!automations->property("visible").toBool());
+        // Ctrl+D from Automations: it closes, the Dashboard shows
+        QTest::keyClick(w, Qt::Key_A, Qt::ControlModifier);
+        QTRY_VERIFY(automations->property("opened").toBool());
+        QTest::keyClick(w, Qt::Key_D, Qt::ControlModifier);
+        QTRY_VERIFY(!automations->property("visible").toBool());
+        QCOMPARE(w->property("view").toString(), QString("dashboard"));
         w->setProperty("view", "chat");
         QTRY_VERIFY(!w->property("popupShown").toBool());
 

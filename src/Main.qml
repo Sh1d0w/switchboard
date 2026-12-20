@@ -50,6 +50,11 @@ ApplicationWindow {
     property string view: "dashboard"
     property string shownProject: "" // the project last shown, to tell a switch from a refresh
     function toggleView(page) { view = view === page ? "chat" : page }
+    function openDashboard() {
+        if (!automations.opened) return toggleView("dashboard")
+        automations.pressEscape()
+        if (!automations.opened) view = "dashboard"
+    }
     // (a page takes the focus while it shows; hand it back when it closes, or the keyboard
     //  lands on a hidden item and typing goes nowhere until the chat is clicked)
     onViewChanged: {
@@ -261,7 +266,8 @@ ApplicationWindow {
         p.open()
     }
     Shortcut { sequence: "Ctrl+Q"; context: Qt.ApplicationShortcut; onActivated: Qt.quit() }
-    Shortcut { sequence: Ui.keys.dashboard; context: Qt.ApplicationShortcut; enabled: win.keysFree; onActivated: win.toggleView("dashboard") }
+    // (from Automations too: it closes as on Esc, unsaved changes asking first)
+    Shortcut { sequence: Ui.keys.dashboard; context: Qt.ApplicationShortcut; enabled: win.keysFree || (!win.blocked && automations.opened); onActivated: win.openDashboard() }
     Shortcut { sequence: Ui.keys.operator; context: Qt.ApplicationShortcut; enabled: win.keysFree && backend.operatorSupported; onActivated: win.toggleView("operator") }
     Shortcut { sequence: Ui.keys.automations; context: Qt.ApplicationShortcut; enabled: !win.blocked && (automations.opened || !win.popupShown); onActivated: automations.opened ? automations.pressEscape() : automations.open() }
     Shortcut { sequence: Ui.keys.machines; context: Qt.ApplicationShortcut; enabled: win.keysFree && backend.ownerSurface; onActivated: settings.openTab(4) }

@@ -3,7 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 // Ctrl+E: go to any project's coordinator or one of its agents at work (working, needs you,
-// queued). One group per project, the open one first; the filter matches a chat's title and
+// queued, waiting on its agents). One group per project, the open one first; the filter matches a chat's title and
 // role, and a project's name lists that whole project. Enter opens the chat.
 PaletteFrame {
     id: sw

@@ -44,9 +44,9 @@ the labels you set.
 
 <img src="docs/images/dashboard.webp" width="100%" alt="The Dashboard: three tiles for what needs you, what's at work and what's done today; the feed with an urgent deploy alert; tasks moving now with their progress; the inbox; machines with their load; the pull requests across projects; today's cost, tokens and requests.">
 
-The **Dashboard** (Ctrl+Shift+H) shows what is running, who is waiting on you, each agent's
+The **Dashboard** (Ctrl+D) shows what is running, who is waiting on you, each agent's
 task list, your machines and today's spend. Questions, approvals and review comments wait in
-one inbox (Ctrl+I), on your phone too. What your agents and automations post — an alert, a
+one inbox, on your phone too. What your agents and automations post — an alert, a
 checklist, a digest — lands in the Dashboard's feed, pinned items first, alerts marked.
 
 ## One coordinator. Agents beside it.
@@ -87,7 +87,7 @@ marked is what it revises. Every version is kept.
 
 Run vLLM, llama.cpp or Ollama on your own GPU and work them like a frontier team, at your
 electricity bill instead of a per-token one. Anthropic, OpenAI, Google and OpenRouter sit beside
-your own server in the same list, and you can switch any chat's model as you go (Ctrl+K). Keys
+your own server in the same list, and you can switch any chat's model as you go (Ctrl+P → Switch model). Keys
 stay on your server; containers never see them.
 
 ## Your mesh, your machines
@@ -138,7 +138,7 @@ project's own, loaded when a task matches or started with a slash command.
 
 <img src="docs/images/operator.webp" width="100%" alt="Operator answering a health check and proposing a machine change as a card, with Approve and Deny.">
 
-**Operator**, the server's own assistant (Ctrl+Shift+O), reads the server for you — why an agent
+**Operator**, the server's own assistant (Ctrl+O), reads the server for you — why an agent
 is stuck, what the week cost, which models are slow — and proposes changes as cards you approve.
 It can even fix the project's build: it proposes a new bootstrap script, and the image rebuilds
 only once you approve it.
