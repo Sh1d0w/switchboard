@@ -55,6 +55,8 @@ class Backend : public QObject {
     // Every chat as the server holds it (status, project, machine, created/updated), for the
     // views that count across projects; the sidebar's ThreadModel rows stay the display model.
     Q_PROPERTY(QVariantList rawThreads READ rawThreads NOTIFY threadsChanged)
+    // Ctrl+E's list: every project's coordinator and its agents at work, collapsed or not
+    Q_PROPERTY(QVariantList switchRows READ switchRows NOTIFY threadsChanged)
     // Every project's spawns the agent limit refused, still pending (GET /pending-spawns): the
     // sidebar's pending rows, and the coordinator's Overview panel's (which can't read them from
     // the sidebar's rows: a collapsed project has none)
@@ -170,6 +172,7 @@ public:
     QVariantMap project() const { return m_project; }
     QVariantList threads() const { return m_threadModel.rows(); }
     QVariantList rawThreads() const;
+    QVariantList switchRows() const { return m_switchRows; }
     QVariantList pendingSpawns() const { return m_pendingSpawns; }
     ThreadModel *threadModel() { return &m_threadModel; }
     QString threadId() const { return m_threadId; }
@@ -1245,6 +1248,7 @@ private:
     QVariantMap m_threads; // id -> thread map
     QHash<QString, QVariantMap> m_drafts; // inbox id -> a question's unsent answer
     ThreadModel m_threadModel;
+    QVariantList m_switchRows;
     QTimer m_treeTimer;
     QString m_threadId;
     QVariantList m_todos, m_models, m_providers, m_inbox, m_artifacts, m_machines;

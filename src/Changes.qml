@@ -5,7 +5,7 @@ import QtQuick
 // and the large Changes view, so they make one request between them. Each
 // chat's last answer is kept while the app runs (the 24 read last): a chat opened again shows
 // its numbers at once, then reads them again in the background.
-// Read when a chat is opened (after a short wait, so cycling through chats with Ctrl+Up/Down
+// Read when a chat is opened (after a short wait, so going through chats quickly
 // doesn't read every one; an archived chat only when its Changes show), when its turn ends
 // (the branch is published then), on Refresh, when a view shows an answer older than 15 s
 // (or a failed or missing one), and after a reconnect when the open chat's read failed.

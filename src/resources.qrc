@@ -97,6 +97,9 @@
         <file>ZoneSelect.qml</file>
         <file>MiniSwitch.qml</file>
         <file>ModelPicker.qml</file>
+        <file>PaletteFrame.qml</file>
+        <file>ChatSwitcher.qml</file>
+        <file>ProjectActions.qml</file>
         <file>Settings.qml</file>
         <file>SettingsCard.qml</file>
         <file>SettingsSection.qml</file>

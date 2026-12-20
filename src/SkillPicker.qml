@@ -381,7 +381,7 @@ Item {
                 width: parent.width - 32
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
-                text: sp.matches.length > 0 ? qsTr("This project has no skills yet. Add them in the Skills panel (Ctrl+Shift+K).")
+                text: sp.matches.length > 0 ? qsTr("This project has no skills yet. Add them in the Skills panel (Ctrl+P, then Skills).")
                                             : qsTr("No action or skill “/%1”: sent like this, it's an ordinary message.").arg(sp.query)
                 color: Ui.muted
                 font.pixelSize: Ui.fontSmall + 1

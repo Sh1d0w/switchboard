@@ -62,12 +62,12 @@ Rectangle {
     TapHandler { enabled: !modelChip.locked; onTapped: modelChip.clicked() }
     ToolTip.visible: mHover.hovered
     ToolTip.text: modelChip.locked ? qsTr("The model this consult agent was asked of")
-                     : modelChip.effortLevels.length === 0 ? qsTr("Switch model (Ctrl+K)")
-                     : qsTr("Switch model or effort (Ctrl+K)")
+                     : modelChip.effortLevels.length === 0 ? qsTr("Switch model")
+                     : qsTr("Switch model or effort")
     ToolTip.delay: 500
     Accessible.role: locked ? Accessible.StaticText : Accessible.Button
     Accessible.name: !hasEffort ? qsTr("Model: %1").arg(modelText.text)
                                 : qsTr("Model: %1, reasoning effort: %2").arg(modelText.text).arg(effortText)
-    Accessible.description: locked ? "" : effortLevels.length === 0 ? qsTr("Switch model (Ctrl+K)") : qsTr("Switch model or effort (Ctrl+K)")
+    Accessible.description: locked ? "" : effortLevels.length === 0 ? qsTr("Switch model") : qsTr("Switch model or effort")
     Accessible.onPressAction: if (!locked) clicked()
 }

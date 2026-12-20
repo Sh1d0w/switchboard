@@ -12,7 +12,7 @@ import QtQuick.Layouts
 // Scopes: Agents and Pull requests are this chat's tree (as the dock's Pull requests pill
 // counts them); Needs you and Artifacts are the project's (an item with no chat, a sign-in,
 // belongs to the project, and the coordinator's Artifacts pill counts the project's).
-// Keyboard: Ctrl+Shift+L (Main) focuses the first row; Up and Down move across the sections'
+// Keyboard: Up and Down move across the sections'
 // rows and links, Home and End, Enter or Space acts, Esc goes back to the composer.
 // The contract for the other clients: switchboard-core: docs/site/reference/client-contract.md
 // ("The coordinator's Overview panel").
@@ -326,7 +326,7 @@ FocusScope {
                 tint: Ui.bad
                 count: panel.needs.length
                 linkText: qsTr("Inbox")
-                linkTip: qsTr("Every project's questions and approvals (Ctrl+I)")
+                linkTip: qsTr("Every project's questions and approvals")
                 onLinkClicked: panel.openInbox()
                 empty: panel.needs.length === 0
                 emptyText: qsTr("Nothing waiting on you.")
@@ -676,7 +676,7 @@ FocusScope {
                 tint: Ui.accent
                 count: backend.artifactsTotal
                 linkText: qsTr("All %1").arg(backend.artifactsTotal)
-                linkTip: qsTr("Every artifact of the project (Ctrl+Shift+A)")
+                linkTip: qsTr("Every artifact of the project")
                 onLinkClicked: panel.openArtifacts()
                 empty: panel.artifacts.length === 0
                 emptyText: qsTr("No artifacts yet. Plans, documents and designs the agents write show here, newest first.")

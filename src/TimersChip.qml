@@ -37,6 +37,7 @@ Chip {
     onTimersChanged: now = Date.now()
     Connections { target: backend; function onThreadSelected() { now = Date.now() } }
 
+    function openList() { list.open() }
     TimersList {
         id: list
         y: chip.height + 6

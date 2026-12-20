@@ -882,7 +882,7 @@ Popup {
                             divider: true
                             title: qsTr("Default effort")
                             description: qsTr("How hard its chats' models reason, for models with effort levels.")
-                            hint: qsTr("A chat can set its own in the model picker: click its model chip, or press Ctrl+K. A model without this level uses its own default; more effort is slower and costs more.")
+                            hint: qsTr("A chat can set its own in the model picker: click its model chip, or Switch model in Ctrl+P. A model without this level uses its own default; more effort is slower and costs more.")
                             controlWidth: 300
                             Select {
                                 id: effortSel
@@ -1179,7 +1179,7 @@ Popup {
                         description: dlg.mine.length === 0 ? qsTr("None yet: recurring work on a timetable")
                             : (dlg.mineOn.length === 1 ? qsTr("1 active") : qsTr("%1 active").arg(dlg.mineOn.length))
                               + (dlg.nextRun > 0 ? "  ·  " + schedule.nextText(dlg.nextRun, Date.now()) : "")
-                        hint: qsTr("An automation starts an agent with your instructions on a timetable, under the main chat or as a chat of its own. They're made and changed in Automations (Ctrl+Shift+T).")
+                        hint: qsTr("An automation starts an agent with your instructions on a timetable, under the main chat or as a chat of its own. They're made and changed in Automations (Ctrl+A).")
                         actions: PrimaryButton {
                             visible: dlg.mine.length > 0
                             text: qsTr("Open Automations")
