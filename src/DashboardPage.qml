@@ -793,7 +793,7 @@ Rectangle {
                         Text {
                             Layout.fillWidth: true
                             textFormat: Text.PlainText
-                            text: machRow.m.name || machRow.m.hostname || machRow.m.id
+                            text: machRow.m.id === "local" ? qsTr("Control Plane") : (machRow.m.name || machRow.m.hostname || machRow.m.id)
                             color: machRow.m.online ? Ui.strong : Ui.muted
                             font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono; font.weight: Font.DemiBold
                             elide: Text.ElideRight
