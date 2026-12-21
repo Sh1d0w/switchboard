@@ -1970,6 +1970,8 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
             m_items[row].meta.insert("message", p.value("message"));
             if (p.contains("automation_id"))
                 m_items[row].meta.insert("automation_id", p.value("automation_id"));
+            if (!text("workflow_id").isEmpty()) // a new workflow's id, once saved
+                m_items[row].meta.insert("workflow_id", p.value("workflow_id"));
         }
         update(row, live);
         return true;

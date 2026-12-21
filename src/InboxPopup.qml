@@ -133,9 +133,14 @@ Sheet {
                 readonly property bool notice: auto && req.action !== "automation_save"
                 // a bootstrap script: read (as a diff) and answered in its chat
                 readonly property bool boot: !!req && req.action === "bootstrap_save"
+                // a workflow: what it changes, answered here
+                readonly property bool wf: !!req && req.action === "workflow_save"
+                readonly property var wfProblems: wf && Array.isArray(req.problems) ? req.problems : []
+                readonly property var wfChanges: wf && req.changes ? req.changes.split("\n") : []
+                readonly property var wfGraph: { try { return wf ? JSON.parse(req.payload || "{}").graph || {} : {} } catch (e) { return {} } }
                 Text {
                     Layout.fillWidth: true
-                    visible: modelData.kind === "approval" && !(req && (req.action || "").startsWith("skill_")) && !col.auto && !col.mcp && !col.boot // a question's text is in its card
+                    visible: modelData.kind === "approval" && !(req && (req.action || "").startsWith("skill_")) && !col.auto && !col.mcp && !col.boot && !col.wf // a question's text is in its card
                     wrapMode: Text.Wrap
                     color: Ui.strong
                     font.pixelSize: Ui.fontBody
@@ -274,10 +279,59 @@ Sheet {
                 }
                 RowLayout {
                     Layout.fillWidth: true
-                    visible: modelData.kind === "approval" && !(col.req && (col.req.action || "").startsWith("skill_")) && !col.auto && !col.mcp && !col.boot
+                    visible: modelData.kind === "approval" && !(col.req && (col.req.action || "").startsWith("skill_")) && !col.auto && !col.mcp && !col.boot && !col.wf
                     spacing: 8
                     PrimaryButton { text: qsTr("Approve"); onClicked: backend.answer(modelData.id, "approve") }
                     PrimaryButton { text: qsTr("Deny"); quiet: true; onClicked: backend.answer(modelData.id, "deny") }
+                }
+                Text {
+                    visible: col.wf
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText // the agent's words
+                    wrapMode: Text.Wrap
+                    color: Ui.strong; font.pixelSize: Ui.fontBody
+                    text: !col.wf ? "" : col.req.op === "edit" ? qsTr("Approve a change to the workflow “%1” in %2").arg(col.req.name || "").arg(col.req.project || "")
+                                                               : qsTr("Approve a new workflow “%1” in %2").arg(col.req.name || "").arg(col.req.project || "")
+                }
+                Text {
+                    visible: col.wf && !!col.req.changes
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    color: Ui.text; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono
+                    text: col.wfChanges.slice(0, 8).join("\n")
+                }
+                Text {
+                    objectName: "workflowChangesMore"
+                    visible: col.wfChanges.length > 8
+                    textFormat: Text.PlainText
+                    color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+                    text: qsTr("+%n more", "", col.wfChanges.length - 8)
+                }
+                Repeater { // what keeps it from running: saved as a draft
+                    model: col.wfProblems.slice(0, 5)
+                    WorkflowProblemRow {
+                        required property var modelData
+                        problem: modelData
+                        graph: col.wfGraph
+                    }
+                }
+                Text {
+                    objectName: "workflowProblemsMore"
+                    visible: col.wfProblems.length > 5
+                    textFormat: Text.PlainText
+                    color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+                    text: qsTr("+%n more", "", col.wfProblems.length - 5)
+                }
+                RowLayout {
+                    visible: col.wf
+                    spacing: 8
+                    PrimaryButton { objectName: "workflowSave"; text: col.wfProblems.length > 0 ? qsTr("Save as draft") : qsTr("Save workflow"); onClicked: backend.answer(modelData.id, "approve") }
+                    PrimaryButton { text: qsTr("Decline"); quiet: true; onClicked: backend.answer(modelData.id, "deny") }
+                    PrimaryButton {
+                        text: qsTr("Open in chat"); flat: true; quiet: true
+                        onClicked: { backend.selectProject(modelData.project_id); backend.selectThread(modelData.thread_id); dlg.close() }
+                    }
                 }
                 Text {
                     visible: col.boot

@@ -34,10 +34,12 @@ Item {
     readonly property var skillPicker: skillLoader.item
     readonly property var mentionPicker: mentionLoader.item
     readonly property var artifactPicker: artifactLoader.item
+    readonly property var workflowPicker: workflowLoader.item
     readonly property bool skillListOpen: !!skillPicker && skillPicker.shown
     readonly property bool mentionListOpen: !!mentionPicker && mentionPicker.shown
     readonly property bool artifactListOpen: !!artifactPicker && artifactPicker.shown
-    readonly property bool listOpen: skillListOpen || mentionListOpen || artifactListOpen // Esc closes it, nothing else
+    readonly property bool workflowListOpen: !!workflowPicker && workflowPicker.shown
+    readonly property bool listOpen: skillListOpen || mentionListOpen || artifactListOpen || workflowListOpen // Esc closes it, nothing else
 
     // the message, as it is to be sent: its text, the permissions given with it, its files, its
     // @model tokens, and whether it goes now (Ctrl+Enter while working)
@@ -69,6 +71,10 @@ Item {
             return
         }
         if (skillPicker && skillPicker.takeTyped(text)) { // /compact, /clear: an action on the chat, not a message (files stay)
+            sendQueued = false
+            return
+        }
+        if (workflowPicker && workflowPicker.takeTyped(text)) { // $workflow task: a run starts, nothing is sent
             sendQueued = false
             return
         }
@@ -238,6 +244,7 @@ Item {
                     if (box.skillPicker && box.skillPicker.handleKey(e)) return // "/" opens the project's skills
                     if (box.mentionPicker && box.mentionPicker.handleKey(e)) return // "@" opens the models
                     if (box.artifactPicker && box.artifactPicker.handleKey(e)) return // "#" opens the project's artifacts
+                    if (box.workflowPicker && box.workflowPicker.handleKey(e)) return // "$" opens the project's workflows
                     if ((e.key === Qt.Key_Backspace || e.key === Qt.Key_Delete) && !field.readOnly) { // a token goes whole
                         const r = mentionTokens.deleteRange(field.cursorPosition, field.selectionStart, field.selectionEnd, e.key === Qt.Key_Backspace)
                         if (r.start >= 0) {
@@ -406,6 +413,15 @@ Item {
                 rivalAt: box.mentionPicker && box.mentionPicker.live ? box.mentionPicker.at : -1
             }
         }
+    }
+
+    Loader {
+        id: workflowLoader
+        parent: box.overlay
+        anchors.fill: parent
+        z: 10
+        active: box.extras && backend.workflowsSupported
+        sourceComponent: Component { WorkflowPicker { input: field; card: frame; locked: box.sendQueued } }
     }
 
     // A colour for the message, as its hex: for "@color" (replacing it), or for a colour's swatch

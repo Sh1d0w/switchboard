@@ -5523,11 +5523,11 @@ private slots:
             QVERIFY2(c.left() >= 0 && c.top() >= 0 && c.right() <= sz.width() && c.bottom() <= sz.height(),
                      qPrintable(tag + QString(": card %1,%2 %3x%4").arg(c.x()).arg(c.y()).arg(c.width()).arg(c.height())));
             QVERIFY2(card->width() <= 940, qPrintable(tag));
-            QCOMPARE(itemsNamed(card, "helpGroup").size(), 4); // Chat, Viewer, Video, Navigate
+            QCOMPARE(itemsNamed(card, "helpGroup").size(), 5); // Chat, Viewer, Video, Navigate, Control Room
 
             // every description wraps within its own width and stays inside the card's padding
             const auto descs = itemsNamed(card, "helpDesc");
-            QCOMPARE(descs.size(), 24); // (every row of the model)
+            QCOMPARE(descs.size(), 26); // (every row of the model)
             for (QQuickItem *d : descs) {
                 const QString t = d->property("text").toString();
                 QVERIFY2(d->property("contentWidth").toReal() <= d->width() + 0.5,
@@ -5714,6 +5714,16 @@ private slots:
         QTest::keyClick(w, Qt::Key_O, Qt::ControlModifier);
         QTRY_COMPARE(w->property("view").toString(), QString("operator"));
         QTest::keyClick(w, Qt::Key_O, Qt::ControlModifier);
+        QTRY_COMPARE(w->property("view").toString(), QString("chat"));
+        // Esc in a Control Room run: back to the runs first, then out to the chat
+        QObject *room = w->findChild<QObject *>("controlRoomPage");
+        w->setProperty("view", "controlroom");
+        QMetaObject::invokeMethod(room, "open", Q_ARG(QVariant, "run"), Q_ARG(QVariant, "wr_x"));
+        QTRY_VERIFY(room->property("runOpen").toBool());
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_COMPARE(room->property("runId").toString(), QString());
+        QCOMPARE(w->property("view").toString(), QString("controlroom"));
+        QTest::keyClick(w, Qt::Key_Escape);
         QTRY_COMPARE(w->property("view").toString(), QString("chat"));
         QObject *settings = w->findChild<QObject *>("settings");
         QTest::keyClick(w, Qt::Key_Comma, Qt::ControlModifier);
@@ -26039,6 +26049,230 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         delete root;
     }
 
+    // A proposed workflow in the inbox: its problems (block titles from the graph, five, then a
+    // count), its changes (eight, then a count), and "Save as draft" while there are problems.
+    void inboxWorkflowProposalListsItsProblems() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        Theme theme;
+        Markdown md(&theme);
+        PreviewSandbox preview;
+        Clipboard clipboard;
+        Backend backend("http://127.0.0.1:1");
+        QVariantList problems{QVariantMap{{"block", "b2"}, {"message", "no model set"}}, QVariantMap{{"edge", "e1"}, {"message", "goes nowhere"}}};
+        for (int i = 0; i < 5; ++i)
+            problems << QVariantMap{{"message", QString("problem %1").arg(i)}};
+        QStringList changes;
+        for (int i = 0; i < 10; ++i)
+            changes << QString("+ block %1").arg(i);
+        const QVariantMap graph{{"blocks", QVariantList{QVariantMap{{"id", "b2"}, {"kind", "agent"}, {"title", "Builder"}}}}};
+        auto body = [&](const QString &name, const QVariantList &ps, const QStringList &ch) {
+            return QString::fromUtf8(QJsonDocument(QJsonObject::fromVariantMap(QVariantMap{
+                {"action", "workflow_save"}, {"op", "create"}, {"name", name}, {"project", "app"}, {"changes", ch.join("\n")},
+                {"payload", QString::fromUtf8(QJsonDocument(QJsonObject::fromVariantMap(QVariantMap{{"name", name}, {"graph", graph}}))
+                                                  .toJson(QJsonDocument::Compact))},
+                {"problems", ps}})).toJson(QJsonDocument::Compact));
+        };
+        backend.m_inbox = {QVariantMap{{"id", "ib_draft"}, {"kind", "approval"}, {"project_id", "pj"}, {"thread_id", ""}, {"body", body("Draft", problems, changes)}},
+                           QVariantMap{{"id", "ib_ok"}, {"kind", "approval"}, {"project_id", "pj"}, {"thread_id", ""}, {"body", body("Ready", {}, {"+ Writer"})}}};
+        QStringList warnings;
+        QQuickView view;
+        QObject::connect(view.engine(), &QQmlEngine::warnings, [&](const QList<QQmlError> &ws) {
+            for (const auto &w : ws)
+                warnings << w.toString();
+        });
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.rootContext()->setContextProperty("swbctl", Swbctl::shared());
+        view.rootContext()->setContextProperty("markdown", &md);
+        view.rootContext()->setContextProperty("preview", &preview);
+        view.rootContext()->setContextProperty("clipboard", &clipboard);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        QQmlComponent c(view.engine());
+        c.setData("import QtQuick\nItem { width: 900; height: 800; property alias sheet: s\n InboxPopup { id: s } }", QUrl("qrc:/inboxtest.qml"));
+        QObject *root = c.create(view.rootContext());
+        QVERIFY2(root, qPrintable(c.errorString()));
+        view.setContent(QUrl(), &c, root);
+        view.resize(900, 800);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QObject *sheet = root->property("sheet").value<QObject *>();
+        QVERIFY(sheet);
+        QMetaObject::invokeMethod(sheet, "open");
+        QList<QQuickItem *> saves;
+        QTRY_COMPARE((saves = itemsNamed(view.contentItem(), "workflowSave")).size(), 2);
+        QStringList labels;
+        for (QQuickItem *s : saves)
+            labels << s->property("text").toString();
+        labels.sort();
+        QCOMPARE(labels, (QStringList{"Save as draft", "Save workflow"}));
+        const QList<QQuickItem *> rows = itemsNamed(view.contentItem(), "workflowProblem");
+        QCOMPARE(rows.size(), 5);
+        QCOMPARE(rows[0]->property("text").toString(), QString("Builder: no model set"));
+        QCOMPARE(rows[1]->property("text").toString(), QString("e1: goes nowhere"));
+        QCOMPARE(rows[2]->property("text").toString(), QString("problem 0"));
+        auto shownText = [&](const QString &name) {
+            QStringList t;
+            for (QQuickItem *i : itemsNamed(view.contentItem(), name))
+                if (i->isVisible())
+                    t << i->property("text").toString();
+            return t;
+        };
+        QCOMPARE(shownText("workflowProblemsMore"), QStringList{"+2 more"});
+        QCOMPARE(shownText("workflowChangesMore"), QStringList{"+2 more"});
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
+        delete root;
+    }
+
+    // The chat's card names a problem's block by title, and offers the Control Room only for an id.
+    void workflowCardProblemsAndOpen() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        Theme theme;
+        Backend backend("http://127.0.0.1:1");
+        QQmlEngine engine;
+        engine.addImageProvider("icon", new IconProvider);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        QQmlComponent c(&engine);
+        c.setData("import QtQuick\nWorkflowApproval { width: 600 }", QUrl("qrc:/wfcardtest.qml"));
+        const QVariantMap graph{{"blocks", QVariantList{QVariantMap{{"id", "b2"}, {"kind", "agent"}, {"title", "Builder"}}}}};
+        std::unique_ptr<QObject> card(c.createWithInitialProperties(
+            {{"status", "approved"}, {"meta", QVariantMap{{"outcome", "saved"}, {"workflow_id", ""}, {"graph", graph},
+                                                          {"problems", QVariantList{QVariantMap{{"block", "b2"}, {"message", "no model set"}}}}}}}));
+        QVERIFY2(card, qPrintable(c.errorString()));
+        auto *item = qobject_cast<QQuickItem *>(card.get());
+        QCOMPARE(itemsNamed(item, "workflowProblem").value(0)->property("text").toString(), QString("Builder: no model set"));
+        QCOMPARE(itemsNamed(item, "workflowOutcome").value(0)->property("text").toString(), QString("Saved"));
+        card->setProperty("meta", QVariantMap{{"outcome", "saved"}, {"workflow_id", "wf_1"}});
+        QCOMPARE(itemsNamed(item, "workflowOutcome").value(0)->property("text").toString(), QString("Saved · open it in the Control Room"));
+    }
+
+    // The Control Room's questions read newest first across runs, whatever order they come in.
+    void controlRoomQuestionsNewestFirst() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        Theme theme;
+        Markdown md(&theme);
+        Backend backend("http://127.0.0.1:1");
+        QQuickView view;
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.rootContext()->setContextProperty("markdown", &md);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        QQmlComponent c(view.engine());
+        c.setData("import QtQuick\nItem { width: 1100; height: 800; property alias room: r\n ControlRoomPage { id: r; anchors.fill: parent } }", QUrl("qrc:/crtest.qml"));
+        QObject *root = c.create(view.rootContext());
+        QVERIFY2(root, qPrintable(c.errorString()));
+        view.setContent(QUrl(), &c, root);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QObject *room = root->property("room").value<QObject *>();
+        auto q = [](const char *id, const char *run, qint64 created) {
+            return QVariantMap{{"id", id}, {"run_id", run}, {"kind", "needs_you"}, {"prompt", id}, {"created", created}};
+        };
+        const QVariantList runs{QVariantMap{{"id", "wr_a"}, {"status", "needs_you"}, {"project_id", "pj"}},
+                                QVariantMap{{"id", "wr_b"}, {"status", "needs_you"}, {"project_id", "pj"}}};
+        room->setProperty("cr", QVariantMap{{"live", runs}, {"recent", QVariantList{}}, {"counts", QVariantMap{}},
+                                            {"questions", QVariantList{q("wq_a1", "wr_a", 100), q("wq_a2", "wr_a", 300), q("wq_b1", "wr_b", 200)}}});
+        room->setProperty("section", "questions");
+        QStringList order;
+        QTRY_COMPARE(itemsNamed(view.contentItem(), "controlRoomQuestion").size(), 3);
+        for (QQuickItem *i : itemsNamed(view.contentItem(), "controlRoomQuestion"))
+            order << i->property("q").toMap().value("id").toString();
+        QCOMPARE(order, (QStringList{"wq_a2", "wq_b1", "wq_a1"}));
+        // All chats lists the chats' own questions, not the cards that stand for run questions
+        backend.m_inbox = {QVariantMap{{"id", "ib_agent"}, {"kind", "question"}, {"project_id", "pj"}, {"body", "Which?"}},
+                           QVariantMap{{"id", "ib_run"}, {"kind", "question"}, {"project_id", "pj"}, {"body", "wq_a1"},
+                                       {"ask", QVariantMap{{"kind", "choice"}, {"workflow_question", "wq_a1"}}}}};
+        emit backend.inboxChanged();
+        const QVariantList chat = room->property("chatQuestions").toList();
+        QCOMPARE(chat.size(), 1);
+        QCOMPARE(chat[0].toMap().value("id").toString(), QString("ib_agent"));
+        delete root;
+    }
+
+    // The Control Room's lists take the keys: Up/Down light a card, Enter opens it, Esc goes back.
+    void controlRoomKeys() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        Theme theme;
+        Markdown md(&theme);
+        Backend backend("http://127.0.0.1:1");
+        QQuickView view;
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.rootContext()->setContextProperty("markdown", &md);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        QQmlComponent c(view.engine());
+        c.setData("import QtQuick\nItem { width: 1100; height: 800; property alias room: r\n ControlRoomPage { id: r; anchors.fill: parent } }", QUrl("qrc:/crkeys.qml"));
+        QObject *root = c.create(view.rootContext());
+        QVERIFY2(root, qPrintable(c.errorString()));
+        view.setContent(QUrl(), &c, root);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        auto *room = qobject_cast<QQuickItem *>(root->property("room").value<QObject *>());
+        const QVariantList runs{QVariantMap{{"id", "wr_a"}, {"status", "running"}, {"project_id", "pj"}, {"task", "A"}},
+                                QVariantMap{{"id", "wr_b"}, {"status", "needs_you"}, {"project_id", "pj"}, {"task", "B"}}};
+        room->setProperty("cr", QVariantMap{{"live", runs}, {"recent", QVariantList{}}, {"counts", QVariantMap{}}, {"questions", QVariantList{}}});
+        QTRY_COMPARE(itemsNamed(view.contentItem(), "runCard").size(), 2);
+        room->forceActiveFocus();
+        QTRY_VERIFY(room->hasActiveFocus());
+        auto lit = [&] {
+            QStringList t;
+            for (QQuickItem *i : itemsNamed(view.contentItem(), "runCard"))
+                if (i->property("lit").toBool())
+                    t << i->property("run").toMap().value("id").toString();
+            return t;
+        };
+        QCOMPARE(lit(), QStringList{});
+        QTest::keyClick(&view, Qt::Key_Down);
+        QCOMPARE(lit(), QStringList{"wr_a"});
+        QTest::keyClick(&view, Qt::Key_Down);
+        QTest::keyClick(&view, Qt::Key_Down); // (stays on the last)
+        QCOMPARE(lit(), QStringList{"wr_b"});
+        QTest::keyClick(&view, Qt::Key_Return);
+        QCOMPARE(room->property("runId").toString(), QString("wr_b"));
+        room->setProperty("run", QVariantMap{{"id", "wr_b"}, {"status", "needs_you"}, {"task", "B"}, {"steps", QVariantList{}}});
+        QQuickItem *stop = itemsNamed(view.contentItem(), "crStopRun").value(0);
+        QVERIFY(stop && stop->isVisible());
+        QCOMPARE(stop->property("confirmText").toString(), QString("Stop every block?"));
+        QTest::mouseClick(&view, Qt::LeftButton, {}, stop->mapToScene(QPointF(stop->width() / 2, stop->height() / 2)).toPoint());
+        QTRY_VERIFY(stop->property("armed").toBool());
+        QVERIFY(room->property("runOpen").toBool()); // (the window's Esc brings it back: windowShortcutsAndPalettes)
+        QMetaObject::invokeMethod(room, "back");
+        QTRY_COMPARE(itemsNamed(view.contentItem(), "runCard").size(), 2);
+        QVERIFY(!stop->property("armed").toBool()); // (the next run's Stop doesn't come back armed)
+        QCOMPARE(lit(), QStringList{}); // (back on the list: the pointer leads again)
+        QTRY_VERIFY(room->hasActiveFocus());
+        QTest::keyClick(&view, Qt::Key_Up);
+        QCOMPARE(lit(), QStringList{"wr_b"});
+        // a live reload reorders the list: the light stays on its run
+        room->setProperty("cr", QVariantMap{{"live", QVariantList{runs[1], runs[0]}}, {"recent", QVariantList{}}, {"counts", QVariantMap{}},
+                                            {"questions", QVariantList{QVariantMap{{"id", "wq_1"}, {"run_id", "wr_a"}, {"prompt", "Ship?"}, {"options", QVariantList{QVariantMap{{"id", "yes"}, {"label", "Yes"}}}}}}}});
+        QTRY_COMPARE(lit(), QStringList{"wr_b"});
+        QCOMPARE(room->property("cursor").toInt(), 0);
+        // a run opened from Questions goes back to Questions
+        QMetaObject::invokeMethod(room, "open", Q_ARG(QVariant, "questions"), Q_ARG(QVariant, ""));
+        QTRY_COMPARE(itemsNamed(view.contentItem(), "controlRoomQuestion").size(), 1);
+        QTRY_VERIFY(room->hasActiveFocus());
+        QTest::keyClick(&view, Qt::Key_Down);
+        QTest::keyClick(&view, Qt::Key_Return);
+        QCOMPARE(room->property("runId").toString(), QString("wr_a"));
+        QMetaObject::invokeMethod(room, "back");
+        QCOMPARE(room->property("section").toString(), QString("questions"));
+        // the editor's close gives the list its keys back
+        room->setProperty("workflows", QVariantList{QVariantMap{{"id", "wf_x"}, {"name", "X"}, {"slug", "x"}, {"project_id", "pj"}, {"rev", 1}}});
+        QMetaObject::invokeMethod(room, "open", Q_ARG(QVariant, "workflow"), Q_ARG(QVariant, "wf_x"));
+        QObject *editor = view.rootObject()->findChild<QObject *>("workflowEditor");
+        QVERIFY(editor);
+        QMetaObject::invokeMethod(editor, "closed");
+        QTRY_COMPARE(room->property("editId").toString(), QString());
+        QTRY_VERIFY(room->hasActiveFocus());
+        QTest::keyClick(&view, Qt::Key_Down);
+        QCOMPARE(room->property("cursorId").toString(), QString("wf_x"));
+        delete root;
+    }
+
     // An answer marks its question's card, which keeps the options and the choice.
     void answerShowsOnItsQuestion() {
         ChatModel m;
@@ -27898,6 +28132,14 @@ Rectangle {
         QCOMPARE(m.items()[4].status, QString("declined"));
         QCOMPARE(m.items()[4].meta.value("outcome").toString(), QString("replaced"));
         QCOMPARE(m.items()[4].meta.value("automation_id").toString(), QString("au_2"));
+        // a new workflow's card learns its id once saved; a failed edit keeps the one it had
+        m.apply(ev(9, "approval", {{"id", "ib_6"}, {"action", "workflow_save"}, {"op", "create"}, {"workflow_id", ""}}));
+        m.apply(ev(10, "approval_resolved", {{"id", "ib_6"}, {"approved", true}, {"action", "workflow_save"}, {"outcome", "saved"}, {"workflow_id", "wf_x"}}));
+        QCOMPARE(m.items()[5].meta.value("workflow_id").toString(), QString("wf_x"));
+        m.apply(ev(11, "approval", {{"id", "ib_7"}, {"action", "workflow_save"}, {"op", "edit"}, {"workflow_id", "wf_y"}}));
+        m.apply(ev(12, "approval_resolved", {{"id", "ib_7"}, {"approved", true}, {"action", "workflow_save"}, {"outcome", "failed"}, {"workflow_id", ""}}));
+        QCOMPARE(m.items()[6].meta.value("workflow_id").toString(), QString("wf_y"));
+        QCOMPARE(m.items()[6].meta.value("outcome").toString(), QString("failed"));
     }
 
     // The editor's timetable control: a loaded cron opens on its preset, switching presets
