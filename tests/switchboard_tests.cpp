@@ -29689,8 +29689,6 @@ Rectangle {
         qApp->removeEventFilter(&momentum);
     }
 
-    // A description taller than the view's cap: the wheel over it scrolls the page to its end,
-    // then the request; a line under it says there's more.
     // Real CI names, several failing, a narrow panel: every gate chip stays inside the strip,
     // its label whole.
     void pullDetailGateChipsFit() {
@@ -29711,7 +29709,8 @@ Rectangle {
                                              {"reviews", QJsonArray{}}, {"threads", QJsonArray{}}, {"unresolved", 1}, {"related", QJsonArray{}},
                                              {"agent", QJsonObject{{"thread_id", "th_a"}, {"title", "Fix login"}, {"status", "idle"}, {"advisor", "none"}}},
                                              {"gates", QJsonArray{QJsonObject{{"key", "open"}, {"ok", true}, {"label", "Open"}},
-                                                                  QJsonObject{{"key", "checks"}, {"ok", false}, {"label", "Checks passing"}},
+                                                                  QJsonObject{{"key", "checks"}, {"ok", false}, {"label", "Checks passing"},
+                                                                              {"detail", "failing: The app's tests (Qt 6, offscreen), Shell scripts, Android instrumentation (API 34)"}},
                                                                   QJsonObject{{"key", "conflict"}, {"ok", true}, {"label", "No conflicts"}},
                                                                   QJsonObject{{"key", "advisor"}, {"ok", true}, {"label", "No advisor set"}},
                                                                   QJsonObject{{"key", "changes"}, {"ok", true}, {"label", "No changes requested"}},
@@ -29729,22 +29728,27 @@ Rectangle {
         QVERIFY(strip);
         const double right = strip->mapToScene(QPointF(strip->width(), 0)).x();
         int chips = 0;
-        QString checks;
+        QString checks, tip;
         for (QQuickItem *c : strip->childItems()) {
             if (c->objectName() != "pullGate")
                 continue;
             ++chips;
             const QString text = c->property("text").toString();
-            if (text.startsWith("Checks"))
+            if (text.startsWith("Checks")) {
                 checks = text;
+                tip = c->property("tip").toString();
+            }
             QVERIFY2(c->mapToScene(QPointF(c->width(), 0)).x() <= right + 0.5, qPrintable(text));
             QVERIFY2(c->width() >= c->implicitWidth(), qPrintable(text));
         }
         QCOMPARE(chips, 5);
         QCOMPARE(checks, QString("Checks 1/4 · 3 failing"));
+        QCOMPARE(tip, QString("failing: The app's tests (Qt 6, offscreen), Shell scripts, Android instrumentation (API 34)"));
         h.shot("pull-detail-gates-narrow");
     }
 
+    // A description taller than the view's cap: the wheel over it scrolls the page to its end,
+    // then the request; a line under it says there's more.
     void pullDetailTallDescriptionScrolls() {
         MockGitHost host;
         QString html;

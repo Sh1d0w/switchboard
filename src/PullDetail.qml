@@ -116,7 +116,7 @@ Item {
     function gateText(g) {
         if (g.key === "checks" && pv) {
             const n = runs.length
-            const why = failing.length === 1 ? " · " + failing[0].name : failing.length > 1 ? " · " + qsTr("%1 failing").arg(failing.length) : ""
+            const why = failing.length === 1 ? " · " + failing[0].name : failing.length > 1 ? " · " + qsTr("%n failing", "", failing.length) : ""
             return n > 0 ? qsTr("Checks %1/%2").arg(passed.length).arg(n) + why : qsTr("Checks")
         }
         if (g.key === "threads" && pv)
@@ -253,7 +253,7 @@ Item {
                     turning: !modelData.ok && modelData.key === "checks" && pd.pending.length > 0 && !pd.failing.length
                     text: pd.gateText(modelData)
                     tint: modelData.ok ? Ui.ok : modelData.key === "advisor" || modelData.key === "draft" ? Ui.warn : Ui.bad
-                    tip: modelData.key === "checks" && pd.failing.length > 1 ? qsTr("Failing: %1").arg(pd.failing.map(r => r.name).join(", ")) : modelData.detail || ""
+                    tip: modelData.detail || ""
                     maximumWidth: gates.width // (a single very long run name elides; the tip has it)
                 }
             }
