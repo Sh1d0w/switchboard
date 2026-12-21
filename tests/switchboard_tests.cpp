@@ -29691,6 +29691,60 @@ Rectangle {
 
     // A description taller than the view's cap: the wheel over it scrolls the page to its end,
     // then the request; a line under it says there's more.
+    // Real CI names, several failing, a narrow panel: every gate chip stays inside the strip,
+    // its label whole.
+    void pullDetailGateChipsFit() {
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &body) {
+            if (r.path != "/projects/pj/pulls/portal/42/preview" || r.method != "GET")
+                return false;
+            QJsonArray runs;
+            for (const char *n : {"The app's tests (Qt 6, offscreen)", "Shell scripts", "Android instrumentation (API 34)"})
+                runs.append(QJsonObject{{"name", n}, {"status", "failing"}, {"seconds", 372}});
+            runs.append(QJsonObject{{"name", "build"}, {"status", "passing"}, {"seconds", 61}});
+            body = QJsonDocument(QJsonObject{{"repo", "portal"}, {"number", 42}, {"kind", "pull_request"}, {"title", "Fix the login redirect loop"}, {"state", "open"},
+                                             {"draft", false}, {"branch", "sb/fix-login"}, {"base", "main"}, {"head_sha", "7be0d13f42"}, {"description_html", ""},
+                                             {"additions", 12}, {"deletions", 3}, {"changed_files", 1}, {"files_truncated", false}, {"url", "https://example.invalid/portal/pull/42"},
+                                             {"commits", QJsonArray{QJsonObject{{"sha", "7be0d13f42"}, {"title", "Stop the redirect loop"}, {"author", "sb-agent"}}}},
+                                             {"files", QJsonArray{QJsonObject{{"path", "src/auth.ts"}, {"additions", 12}, {"deletions", 3}}}},
+                                             {"checks", QJsonObject{{"state", "failing"}, {"runs", runs}}},
+                                             {"reviews", QJsonArray{}}, {"threads", QJsonArray{}}, {"unresolved", 1}, {"related", QJsonArray{}},
+                                             {"agent", QJsonObject{{"thread_id", "th_a"}, {"title", "Fix login"}, {"status", "idle"}, {"advisor", "none"}}},
+                                             {"gates", QJsonArray{QJsonObject{{"key", "open"}, {"ok", true}, {"label", "Open"}},
+                                                                  QJsonObject{{"key", "checks"}, {"ok", false}, {"label", "Checks passing"}},
+                                                                  QJsonObject{{"key", "conflict"}, {"ok", true}, {"label", "No conflicts"}},
+                                                                  QJsonObject{{"key", "advisor"}, {"ok", true}, {"label", "No advisor set"}},
+                                                                  QJsonObject{{"key", "changes"}, {"ok", true}, {"label", "No changes requested"}},
+                                                                  QJsonObject{{"key", "threads"}, {"ok", false}, {"label", "Threads resolved"}}}},
+                                             {"mergeable", false}, {"blocked", "Checks passing"}}).toJson();
+            return true;
+        };
+        AppHarness h(host.url(), "dark", 560, 640);
+        h.backend.m_projectId = "pj";
+        QVERIFY2(h.load(R"(Rectangle { color: Ui.sidebar
+            PullDetail { objectName: "pd"; anchors.fill: parent; repo: "portal"; number: 42 } })"), qPrintable(h.warnings.join("\n")));
+        QMetaObject::invokeMethod(h.find("pd"), "load", Q_ARG(QVariant, false));
+        QTRY_VERIFY(h.texts().contains("Fix the login redirect loop"));
+        auto strip = qobject_cast<QQuickItem *>(h.find("pullGates"));
+        QVERIFY(strip);
+        const double right = strip->mapToScene(QPointF(strip->width(), 0)).x();
+        int chips = 0;
+        QString checks;
+        for (QQuickItem *c : strip->childItems()) {
+            if (c->objectName() != "pullGate")
+                continue;
+            ++chips;
+            const QString text = c->property("text").toString();
+            if (text.startsWith("Checks"))
+                checks = text;
+            QVERIFY2(c->mapToScene(QPointF(c->width(), 0)).x() <= right + 0.5, qPrintable(text));
+            QVERIFY2(c->width() >= c->implicitWidth(), qPrintable(text));
+        }
+        QCOMPARE(chips, 5);
+        QCOMPARE(checks, QString("Checks 1/4 · 3 failing"));
+        h.shot("pull-detail-gates-narrow");
+    }
+
     void pullDetailTallDescriptionScrolls() {
         MockGitHost host;
         QString html;
