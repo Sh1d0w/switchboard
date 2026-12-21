@@ -59,7 +59,9 @@ Item {
     Loader {
         anchors.fill: parent
         active: pp.detail !== null
+        onLoaded: item.forceActiveFocus() // (else Esc goes to the dialog and closes it)
         sourceComponent: PullDetail {
+            objectName: "pullDetail"
             repo: pp.detail.repo
             number: pp.detail.number
             row: pp.detail.row

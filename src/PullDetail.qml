@@ -26,7 +26,7 @@ Item {
     property bool merging: false
     property bool confirming: false // the merge's confirm step, where the method is picked
     property bool confirmArmed: false // (the confirm sits where the click that opened it was: a double-click mustn't merge)
-    onConfirmingChanged: { confirmArmed = false; if (confirming) armConfirm.restart() }
+    onConfirmingChanged: { confirmArmed = false; if (confirming) { armConfirm.restart(); forceActiveFocus() } } // (focus: Esc must reach the confirm step, not the page)
     property string mergeError: ""
     property string pendingLink: ""
     property double now: Date.now()

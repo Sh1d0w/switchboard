@@ -21120,6 +21120,22 @@ private slots:
             const QString summary = itemsNamed(w->contentItem(), "pullsSummary").value(0)->property("text").toString();
             QVERIFY2(summary == "1 open", qPrintable(summary)); // (this chat's tree, open only: no merged or closed)
             shot("coordinator-panel");
+            // Esc steps out of a request's confirm step, then back to the list, then closes the view
+            QMetaObject::invokeMethod(pp, "openDetail", Q_ARG(QVariant, "portal"), Q_ARG(QVariant, 42));
+            QObject *pd = nullptr;
+            QTRY_VERIFY((pd = pp->findChild<QObject *>("pullDetail")));
+            pd->setProperty("confirming", true);
+            QTRY_VERIFY(pd->property("activeFocus").toBool());
+            QTest::keyClick(w, Qt::Key_Escape);
+            QTRY_VERIFY(!pd->property("confirming").toBool());
+            QVERIFY(pp->property("detail").isValid() && !pp->property("detail").isNull());
+            QTest::keyClick(w, Qt::Key_Escape);
+            QTRY_VERIFY(pp->property("detail").isNull());
+            QVERIFY(pullsDlg->property("visible").toBool());
+            QTest::keyClick(w, Qt::Key_Escape);
+            QTRY_COMPARE(view(), QString());
+            click(pulls);
+            QTRY_COMPARE(view(), QString("pulls"));
             // a click outside it (the header's Artifacts pill) closes it, and reaches nothing under it
             click(arts);
             QTRY_COMPARE(view(), QString());
