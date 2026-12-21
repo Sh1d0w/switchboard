@@ -417,7 +417,8 @@ Item {
         readonly property var agents: ((run.graph || {}).blocks || []).filter(b => b.kind === "agent")
         readonly property var doneBlocks: {
             const s = {}
-            for (const st of run.steps || []) if (st.status === "done" && !st.stale_by) s[st.block_id] = true
+            const ids = agents.map(b => b.id)
+            for (const st of run.steps || []) if (st.status === "done" && !st.stale_by && ids.includes(st.block_id)) s[st.block_id] = true
             return Object.keys(s).length
         }
         readonly property var current: (run.steps || []).filter(s => s.status === "running" || s.status === "needs_you" || s.status === "waiting").map(s => {

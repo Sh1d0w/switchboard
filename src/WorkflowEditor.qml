@@ -313,7 +313,11 @@ FocusScope {
                             Text { textFormat: Text.PlainText; text: ed.wf ? qsTr("Start it with $%1 in a chat of %2").arg(ed.wf.slug).arg(ed.projectName) : ""
                                    color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; Layout.fillWidth: true; wrapMode: Text.Wrap }
                             FieldLabel { text: qsTr("Description") }
-                            Field { Layout.fillWidth: true; text: ed.description; onEditingFinished: ed.setMeta("description", text) }
+                            Field {
+                                Layout.fillWidth: true; text: ed.description; onEditingFinished: ed.setMeta("description", text)
+                                onTextChanged: if (!activeFocus) cursorPosition = 0 // shows its start, not its end
+                                onActiveFocusChanged: if (!activeFocus) cursorPosition = 0
+                            }
                             FieldLabel { text: ed.problems.length ? qsTr("What keeps it from running") : qsTr("Checks"); Layout.topMargin: 6 }
                             Text { visible: ed.problems.length === 0; textFormat: Text.PlainText; text: qsTr("No problems: one start, every outcome routed, loops capped."); color: Ui.ok; font.pixelSize: Ui.fontSmall + 1; Layout.fillWidth: true; wrapMode: Text.Wrap }
                             Repeater {

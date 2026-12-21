@@ -60,9 +60,27 @@ Flickable {
     boundsBehavior: Flickable.StopAtBounds
     contentWidth: Math.max(width, plane.extent.w)
     contentHeight: Math.max(height, plane.extent.h)
-    ScrollBar.horizontal: ScrollBar {}
+    ScrollBar.horizontal: ScrollBar { // shown while blocks are off to the side
+        policy: g.contentWidth > g.width ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded
+        contentItem: Rectangle { implicitHeight: 5; radius: 2.5; color: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.45) }
+        background: Item {}
+    }
     ScrollBar.vertical: ScrollBar {}
     interactive: !drags.dragging
+
+    // scrolled to the graph once it has blocks: they often sit well below and right of 0, 0
+    property bool framed: false
+    onBlocksChanged: if (blocks.length === 0) framed = false; else if (!framed) Qt.callLater(frame)
+    onHeightChanged: if (blocks.length > 0 && !framed) Qt.callLater(frame)
+    function frame() {
+        if (height <= 0 || blocks.length === 0) return
+        let x0 = Infinity, y0 = Infinity
+        for (const b of blocks) { x0 = Math.min(x0, b.x || 0); y0 = Math.min(y0, b.y || 0) }
+        const top = plane.extent.h - y0 // the graph's height, its loops included
+        contentX = Math.max(0, Math.min(x0 - 24, contentWidth - width))
+        contentY = Math.max(0, Math.min(y0 - Math.max(24, (height - top) / 2), contentHeight - height))
+        framed = true
+    }
 
     Item {
         id: plane
