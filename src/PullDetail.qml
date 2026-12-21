@@ -72,8 +72,8 @@ Item {
         if (!sec) return ""
         return sec < 60 ? qsTr("%1s").arg(sec) : qsTr("%1m %2s").arg(Math.floor(sec / 60)).arg(String(sec % 60).padStart(2, "0"))
     }
-    property string projectId: backend.projectId // (taken once: the open project may change under the detail)
-    Component.onCompleted: { projectId = backend.projectId; load(false) }
+    property string projectId
+    Component.onCompleted: { projectId = backend.projectId; load(false) } // (taken once: the open project may change under the detail)
     onCanMergeChanged: if (!canMerge) confirming = false
     function path() { return "/projects/" + pd.projectId + "/pulls/" + encodeURIComponent(pd.repo) + "/" + pd.number }
     function load(refresh) {
@@ -154,6 +154,7 @@ Item {
     // a push, a check or a review while the user reads: seen on the next look (the server
     // reads the host again only when the request changed there)
     Timer { interval: 30000; repeat: true; running: pd.visible && pd.open && !pd.merging; onTriggered: pd.load(false) }
+    onVisibleChanged: if (visible && pv && open && !merging) load(false) // (back from another view: read it now, not in 30 s)
     Timer { interval: 30000; repeat: true; running: pd.visible; onTriggered: pd.now = Date.now() }
     Timer { id: armConfirm; interval: Qt.styleHints.mouseDoubleClickInterval + 100; onTriggered: pd.confirmArmed = true }
 

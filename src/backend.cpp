@@ -2214,12 +2214,16 @@ void Backend::fetchMedia(const QString &path, const QByteArray &range, QObject *
     if (QString err; !m_baseChecked || !serverOk(&err) || !path.startsWith("/api/v1/") || gate(path.mid(7)) != Gate::Go)
         return void(QTimer::singleShot(0, ctx, [done] { done(0, {}, nullptr); }));
     QNetworkRequest req = serverRequest(QUrl(dialBase() + path));
-    req.setTransferTimeout(60000); // (no bytes for a minute; a long video streams on)
     if (!range.isEmpty())
         req.setRawHeader("Range", range);
     QNetworkReply *reply = m_net.get(req);
     reply->setReadBufferSize(MediaStream::kLow);
     connect(ctx, &QObject::destroyed, reply, [reply] { reply->abort(); reply->deleteLater(); });
+    // a minute for the headers; then no timeout, as a paused video stops reading for as long as it likes
+    auto *headTimer = new QTimer(reply);
+    headTimer->setSingleShot(true);
+    connect(headTimer, &QTimer::timeout, reply, [reply] { if (!reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt()) reply->abort(); });
+    headTimer->start(60000);
     auto stream = std::make_shared<QPointer<MediaStream>>();
     auto pump = [reply, stream] {
         MediaStream *s = *stream;
@@ -2227,7 +2231,9 @@ void Backend::fetchMedia(const QString &path, const QByteArray &range, QObject *
             s->append(reply->read(4 * MediaStream::kLow - s->buffered()));
     };
     auto pending = std::make_shared<std::function<void(int, const QByteArray &, MediaStream *)>>(std::move(done));
-    auto head = [reply, ctx, stream, pump, pending] {
+    static const QRegularExpression asked(R"(^bytes=(\d+)-)");
+    const qint64 from = asked.match(QString::fromLatin1(range)).captured(1).toLongLong();
+    auto head = [reply, ctx, stream, pump, pending, from] {
         if (!*pending)
             return;
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
@@ -2237,11 +2243,15 @@ void Backend::fetchMedia(const QString &path, const QByteArray &range, QObject *
         if ((status != 200 && status != 206) || reply->error() != QNetworkReply::NoError)
             return d(status ? status : 502, {}, nullptr);
         qint64 start = 0, total = reply->header(QNetworkRequest::ContentLengthHeader).toLongLong();
-        if (status == 206) { // bytes first-last/total
+        if (status == 206) { // bytes first-last/total; a part the page can't be given as asked is refused
             static const QRegularExpression re(R"(^bytes (\d+)-\d+/(\d+)$)");
             const auto m = re.match(QString::fromLatin1(reply->rawHeader("Content-Range")));
-            start = m.hasMatch() ? m.captured(1).toLongLong() : 0;
-            total = m.hasMatch() ? m.captured(2).toLongLong() : 0;
+            if (!m.hasMatch() || m.captured(1).toLongLong() > from) {
+                reply->abort();
+                return d(502, {}, nullptr);
+            }
+            start = m.captured(1).toLongLong();
+            total = m.captured(2).toLongLong();
         }
         auto *s = new MediaStream(start, total, ctx);
         *stream = s;

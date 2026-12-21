@@ -5024,6 +5024,72 @@ private slots:
         QTRY_VERIFY(called);
         QCOMPARE(status, 403);
         QVERIFY(!got);
+
+        // a part that isn't where the page asked (an unknown total, a later start) is refused
+        for (const char *cr : {"Content-Range: bytes 4-9/*\r\n", "Content-Range: bytes 4-9/10\r\n"}) {
+            host.custom = [&host, cr](const MockGitHost::Req &r, int &status, QByteArray &body) {
+                if (!r.path.endsWith("/media"))
+                    return false;
+                status = 206, body = "456789", host.headers = cr;
+                return true;
+            };
+            called = false;
+            backend.fetchMedia("/api/v1/projects/pj/pulls/app/7/media?u=z", "bytes=2-", &job, [&](int s, const QByteArray &, MediaStream *b) { called = true; status = s; got = b; });
+            QTRY_VERIFY(called);
+            QVERIFY2(status == 502 && !got, cr);
+        }
+
+        // a host that ignored the Range: the stream skips to where the page asked
+        host.custom = [&host](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (!r.path.endsWith("/media"))
+                return false;
+            status = 200, body = "0123456789", host.headers = {};
+            return true;
+        };
+        got = nullptr;
+        backend.fetchMedia("/api/v1/projects/pj/pulls/app/7/media?u=w", "bytes=4-", &job, [&](int s, const QByteArray &, MediaStream *b) { status = s; got = b; });
+        QTRY_VERIFY(got);
+        QCOMPARE(status, 200);
+        QVERIFY(got->seek(4));
+        all.clear();
+        QTRY_VERIFY((all += got->readAll(), all.size() >= 6 || got->atEnd()));
+        QCOMPARE(all, QByteArray("456789"));
+    }
+
+    // A slow reader gets a large body whole and in order, with at most a few MB held.
+    void fetchMediaHoldsBackForASlowReader() {
+        QByteArray big(9 << 20, Qt::Uninitialized);
+        for (int i = 0; i < big.size(); ++i)
+            big[i] = char(i * 7 + i / 4096);
+        MockGitHost host;
+        host.custom = [&big](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (!r.path.endsWith("/media"))
+                return false;
+            status = 200, body = big;
+            return true;
+        };
+        Backend backend(host.url());
+        QObject job;
+        QPointer<MediaStream> got;
+        backend.fetchMedia("/api/v1/projects/pj/pulls/app/7/media?u=x", {}, &job, [&](int, const QByteArray &, MediaStream *b) { got = b; });
+        QTRY_VERIFY(got);
+        QByteArray all;
+        char chunk[256 << 10];
+        qint64 most = 0;
+        QElapsedTimer t;
+        t.start();
+        while (all.size() < big.size() && t.elapsed() < 30000) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            most = qMax(most, got->buffered());
+            const qint64 n = got->read(chunk, sizeof chunk);
+            if (n < 0)
+                break;
+            all.append(chunk, int(n));
+        }
+        QCOMPARE(all.size(), big.size());
+        QVERIFY(all == big);
+        QVERIFY2(most <= 4 * MediaStream::kLow, QByteArray::number(most));
+        QTRY_VERIFY(got->atEnd());
     }
 
     void previewSandboxAllowsOnlyItsOwnPages() {

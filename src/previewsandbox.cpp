@@ -135,7 +135,7 @@ bool MediaStream::atEnd() const {
 
 qint64 MediaStream::bytesAvailable() const {
     QMutexLocker l(&m_mu);
-    return m_buf.size() + QIODevice::bytesAvailable();
+    return qMax<qint64>(0, m_buf.size() - m_skip);
 }
 
 qint64 MediaStream::readData(char *data, qint64 max) {
@@ -154,7 +154,7 @@ qint64 MediaStream::readData(char *data, qint64 max) {
     const bool failed = n == 0 && m_done && (!m_ok || m_skip > 0 || !isSequential());
     const bool ended = n == 0 && m_done;
     l.unlock();
-    if (ask && wantMore)
+    if (ask) // (wantMore is read on the main thread only)
         QMetaObject::invokeMethod(this, [this] { if (wantMore) wantMore(); }, Qt::QueuedConnection);
     return failed || ended ? -1 : n;
 }
