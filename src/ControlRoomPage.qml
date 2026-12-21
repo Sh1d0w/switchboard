@@ -23,7 +23,8 @@ Item {
 
     readonly property var runs: (cr.live || []).concat(cr.recent || []).filter(r => projectFilter === "" || r.project_id === projectFilter)
     readonly property var questions: (cr.questions || []).filter(q => projectFilter === "" || runs.some(r => r.id === q.run_id))
-    readonly property var chatQuestions: backend.inbox.filter(i => i.kind === "question" && (projectFilter === "" || i.project_id === projectFilter))
+    // a run question's inbox card (ask.workflow_question) is left out: its question is listed above
+    readonly property var chatQuestions: backend.inbox.filter(i => i.kind === "question" && !(i.ask && i.ask.workflow_question) && (projectFilter === "" || i.project_id === projectFilter))
     readonly property var shownWorkflows: workflows.filter(w => projectFilter === "" || w.project_id === projectFilter)
 
     function newestFirst(qs) { return qs.slice().sort((a, b) => (b.created || 0) - (a.created || 0) || (a.id < b.id ? 1 : -1)) }

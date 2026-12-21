@@ -25807,6 +25807,14 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         for (QQuickItem *i : itemsNamed(view.contentItem(), "controlRoomQuestion"))
             order << i->property("q").toMap().value("id").toString();
         QCOMPARE(order, (QStringList{"wq_a2", "wq_b1", "wq_a1"}));
+        // All chats lists the chats' own questions, not the cards that stand for run questions
+        backend.m_inbox = {QVariantMap{{"id", "ib_agent"}, {"kind", "question"}, {"project_id", "pj"}, {"body", "Which?"}},
+                           QVariantMap{{"id", "ib_run"}, {"kind", "question"}, {"project_id", "pj"}, {"body", "wq_a1"},
+                                       {"ask", QVariantMap{{"kind", "choice"}, {"workflow_question", "wq_a1"}}}}};
+        emit backend.inboxChanged();
+        const QVariantList chat = room->property("chatQuestions").toList();
+        QCOMPARE(chat.size(), 1);
+        QCOMPARE(chat[0].toMap().value("id").toString(), QString("ib_agent"));
         delete root;
     }
 
