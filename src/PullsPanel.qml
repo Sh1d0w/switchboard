@@ -66,7 +66,7 @@ Item {
             onBack: pp.detail = null
             onChatOpened: pp.chatOpened()
             onOpenOther: (repo, number) => pp.openDetail(repo, number)
-            Keys.onEscapePressed: (e) => { pp.detail = null; e.accepted = true }
+            Keys.onEscapePressed: (e) => { if (!stepBack()) pp.detail = null; e.accepted = true }
         }
     }
 

@@ -77,7 +77,7 @@ Item {
     onCanMergeChanged: if (!canMerge) confirming = false
     function path() { return "/projects/" + pd.projectId + "/pulls/" + encodeURIComponent(pd.repo) + "/" + pd.number }
     function load(refresh) {
-        if (pd.repo === "" || pd.loading) return
+        if (pd.repo === "" || pd.projectId === "" || pd.loading) return // (the change handlers run before onCompleted takes the project)
         pd.loading = true
         const want = pd.repo + "#" + pd.number
         backend.request("GET", path() + "/preview" + (refresh ? "?refresh=1" : ""), null, (err, data) => {
@@ -114,6 +114,11 @@ Item {
         pd.seen = pd.pv.head_sha
         pd.confirming = false
         pd.jump(commitsSec)
+    }
+    function stepBack() { // Esc steps back out of the confirm step before it closes the request
+        if (!confirming) return false
+        confirming = false
+        return true
     }
     function jump(item) { flick.contentY = Math.max(0, Math.min(item.y, flick.contentHeight - flick.height)) }
     function gateText(g) {
@@ -185,10 +190,10 @@ Item {
                         font.pixelSize: Ui.fontLarge
                         font.weight: Font.DemiBold
                     }
-                    Chip {
-                        visible: !!pd.pv
+                    Chip { // (an open request's state is in its gates; the chip says only draft, merged or closed)
+                        visible: !!pd.pv && (pd.pv.state !== "open" || !!pd.pv.draft)
                         readonly property var look: pd.pv ? Ui.prLook(pd.pv.state, !!pd.pv.draft) : ({ text: "", tint: Ui.muted })
-                        text: pd.pv && pd.pv.state === "open" && !pd.pv.draft ? qsTr("Ready for review") : look.text
+                        text: look.text
                         tint: look.tint
                         filled: true
                         ink: Ui.light ? Ui.ink(tint) : Qt.lighter(tint, 1.15)
@@ -302,7 +307,7 @@ Item {
                     readonly property bool current: jumps.at === index
                     width: jl.implicitWidth + 20
                     height: 30
-                    radius: Math.max(Ui.smallRadius, 6)
+                    radius: Ui.smallRadius
                     color: jh.hovered ? Ui.selection : "transparent"
                     Text {
                         id: jl
@@ -353,7 +358,7 @@ Item {
                     x: 16
                     y: 12
                     width: flick.width - 32
-                    spacing: 18
+                    spacing: 20
 
                     // ---- overview: the description, as the host renders it
                     ColumnLayout {
@@ -367,7 +372,7 @@ Item {
                             readonly property bool has: !!pd.pv && (pd.pv.description_html || "").trim() !== ""
                             readonly property real overflow: has ? Math.max(0, desc.contentsSize.height - height) : 0 // (past the cap the page scrolls itself)
                             implicitHeight: has ? Math.max(60, Math.min(desc.contentsSize.height, 4000)) : empty.implicitHeight
-                            Text { id: empty; visible: !parent.has; text: qsTr("No description."); color: Ui.muted; font.pixelSize: Ui.fontBody; textFormat: Text.PlainText }
+                            Text { id: empty; visible: !parent.has; text: qsTr("No description"); color: Ui.muted; font.pixelSize: Ui.fontBody; textFormat: Text.PlainText }
                             SandboxView {
                                 id: desc
                                 objectName: "pullDescription"
@@ -474,7 +479,7 @@ Item {
                             Layout.fillWidth: true
                             wrapMode: Text.Wrap
                             textFormat: Text.PlainText
-                            text: pd.pv && pd.pv.checks.note ? pd.pv.checks.note : qsTr("No checks ran on this commit.")
+                            text: pd.pv && pd.pv.checks.note ? pd.pv.checks.note : qsTr("No checks ran on this commit")
                             color: Ui.muted
                             font.pixelSize: Ui.fontBody
                         }
@@ -565,7 +570,7 @@ Item {
                         }
                         Text {
                             visible: !!pd.pv && (pd.pv.reviews || []).length === 0 && (pd.pv.threads || []).length === 0
-                            text: pd.pv && pd.pv.threads_note ? pd.pv.threads_note : qsTr("No reviews yet.")
+                            text: pd.pv && pd.pv.threads_note ? pd.pv.threads_note : qsTr("No reviews yet")
                             color: Ui.muted; font.pixelSize: Ui.fontBody; textFormat: Text.PlainText
                         }
                         Repeater {
@@ -617,8 +622,8 @@ Item {
                                         Rectangle {
                                             Layout.alignment: Qt.AlignTop
                                             width: 24; height: 24; radius: 12
-                                            color: Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.18)
-                                            Text { anchors.centerIn: parent; text: (modelData.author || "?").charAt(0).toUpperCase(); color: Ui.agent; font.pixelSize: Ui.fontSmall; font.weight: Font.DemiBold; textFormat: Text.PlainText }
+                                            color: Ui.raised
+                                            Text { anchors.centerIn: parent; text: (modelData.author || "?").charAt(0).toUpperCase(); color: Ui.muted; font.pixelSize: Ui.fontSmall; font.weight: Font.DemiBold; textFormat: Text.PlainText }
                                         }
                                         ColumnLayout {
                                             Layout.fillWidth: true
@@ -662,12 +667,6 @@ Item {
                                         }
                                     }
                                 }
-                                PrimaryButton {
-                                    visible: !!pd.pv && (backend.threads, backend.chatTitle(pd.pv.agent.thread_id) !== "")
-                                    quiet: true
-                                    text: qsTr("Open chat")
-                                    onClicked: { backend.selectThread(pd.pv.agent.thread_id); pd.chatOpened() }
-                                }
                             }
                         }
                     }
@@ -689,7 +688,7 @@ Item {
                                     required property var modelData
                                     Layout.fillWidth: true
                                     implicitHeight: rl.implicitHeight + 16
-                                    Rectangle { anchors.fill: parent; anchors.margins: 3; radius: 6; color: rh.hovered && !rr.modelData.current ? Ui.selection : "transparent" }
+                                    Rectangle { anchors.fill: parent; anchors.margins: 4; radius: Ui.smallRadius; color: rh.hovered && !rr.modelData.current ? Ui.selection : "transparent" }
                                     RowLayout {
                                         id: rl
                                         anchors.left: parent.left
@@ -840,7 +839,6 @@ Item {
                     enabled: pd.canMerge
                     busy: pd.merging
                     icon: "git-merge"
-                    tone: Ui.ok
                     text: mb.mode === "confirm" ? qsTr("Confirm merge")
                         : mb.mode === "ready" || mb.mode === "merging" ? pd.methodAt(pd.short(pd.pv ? pd.pv.head_sha : "")) : qsTr("Merge")
                     onClicked: {

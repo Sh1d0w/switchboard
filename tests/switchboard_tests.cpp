@@ -9586,6 +9586,16 @@ private slots:
         h.click(qobject_cast<QQuickItem *>(h.find("mergeCancel")));
         QTRY_COMPARE(button()->property("text").toString(), QString("Merge at 9d2a4f0"));
 
+        // Esc leaves the confirm step first; with nothing to step out of it's the panel's
+        QVariant stepped;
+        h.click(button());
+        QTRY_VERIFY(method()->isVisible());
+        QMetaObject::invokeMethod(pd, "stepBack", Q_RETURN_ARG(QVariant, stepped));
+        QVERIFY(stepped.toBool());
+        QTRY_VERIFY(!method()->isVisible());
+        QMetaObject::invokeMethod(pd, "stepBack", Q_RETURN_ARG(QVariant, stepped));
+        QVERIFY(!stepped.toBool());
+
         // a double-click on the button opens the confirm step and merges nothing
         {
             const QPoint at = button()->mapToScene(QPointF(button()->width() / 2, button()->height() / 2)).toPoint();
