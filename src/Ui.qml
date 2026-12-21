@@ -277,7 +277,8 @@ QtObject {
                          automation_save: qsTr("an automation"), automation_failed: qsTr("a failed automation"),
                          automations_paused: qsTr("paused automations"), bootstrap_save: qsTr("the bootstrap script"),
                          mcp_call: qsTr("a tool call"), tool: qsTr("a command"), skill_save: qsTr("a skill"),
-                         skill_import: qsTr("a skill"), skill_delete: qsTr("deleting a skill") })
+                         skill_import: qsTr("a skill"), skill_delete: qsTr("deleting a skill"),
+                         workflow_save: qsTr("a workflow") })
         return qsTr("Approval · %1").arg(names[action] || action)
     }
     // Its checks (GitHub check runs and statuses, GitLab's pipeline) on the latest commit.

@@ -16,6 +16,7 @@ Item {
     readonly property bool menuOpen: scopeMenu.visible || convMenu.visible // (Esc closes them first)
     signal openSettings() // Settings → Operator
     signal openThread(string id)
+    signal openControlRoom()
 
     readonly property var conv: backend.operatorConversation
     readonly property bool running: !!conv.running
@@ -83,6 +84,15 @@ Item {
                     color: Ui.strong
                     font.pixelSize: Ui.fontBody + 3
                     font.weight: Font.DemiBold
+                }
+                Segmented {
+                    objectName: "operatorTabs"
+                    cellMin: 112
+                    visible: backend.workflowsSupported
+                    small: true
+                    options: [{ key: "conv", label: qsTr("Conversations") }, { key: "cr", label: qsTr("Control Room") }]
+                    current: "conv"
+                    onPicked: k => { if (k === "cr") page.openControlRoom() }
                 }
                 Chip { // the scope: picking another starts a new conversation there
                     id: scopeChip

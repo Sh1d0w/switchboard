@@ -309,6 +309,7 @@ public:
     // The server has Operator (/whoami "operator": true): without it nothing of it shows and
     // no /operator route is called.
     Q_PROPERTY(bool operatorSupported READ operatorSupported NOTIFY serverChanged)
+    Q_PROPERTY(bool workflowsSupported READ workflowsSupported NOTIFY serverChanged)
     // the open conversation's transcript (the chat's row delegates show it)
     Q_PROPERTY(ChatModel *operatorChat READ operatorChat CONSTANT)
     // {enabled, model_id, model_ok, model_local, daily_cap, used_today, proposable}; {} until read
@@ -605,6 +606,8 @@ public:
     Q_INVOKABLE void approveAlways(const QString &inboxId);
     // Opens Settings on a tab (an inbox item's "Sign in" opens Connections).
     Q_INVOKABLE void openSettings(int tab) { emit settingsRequested(tab); }
+    // what: "runs", "questions", "workflows", "run" or "workflow" (id: the run's or the workflow's)
+    Q_INVOKABLE void openControlRoom(const QString &what, const QString &id) { emit controlRoomRequested(what, id); }
     // a project's settings, on one section (a project's own connected tools: "network")
     Q_INVOKABLE void openProjectSettings(const QString &projectId, const QString &section) { emit projectSettingsRequested(projectId, section); }
     // Settings → Machines, with that machine's sheet open on a tab ("usage", "storage", "resources")
@@ -871,6 +874,7 @@ public:
     // the server's flag and this device's scope: the Operator routes are the Owner's, and a
     // Device-scope device never opens them (the tab stays out of its way, the stream stays shut)
     bool operatorSupported() const { return m_server.value("operator").toBool() && ownerSurface(); }
+    bool workflowsSupported() const { return m_server.value("workflows").toBool(); }
     ChatModel *operatorChat() { return &m_opChat; }
     QVariantMap operatorSettings() const { return m_opSettings; }
     QVariantList operatorConversations() const;
@@ -1004,6 +1008,9 @@ signals:
     void mainErrorChanged();
     void toast(const QString &message);
     void automationsChanged();
+    // workflow, workflow_run, workflow_step, workflow_question: the Control Room and the editor reload
+    void workflowEvent(const QString &type, const QVariantMap &payload);
+    void controlRoomRequested(const QString &what, const QString &id);
     void feedChanged();
     // an automation changed or one of its runs moved on (the popup reloads its runs)
     void automationEvent(const QString &id, const QString &action);

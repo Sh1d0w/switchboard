@@ -382,6 +382,7 @@ ApplicationWindow {
                     onOpenAutomations: automations.open()
                     onOpenDashboard: { win.sidebarPeek = false; win.toggleView("dashboard") }
                     onOpenOperator: { win.sidebarPeek = false; win.toggleView("operator") }
+                    onOpenControlRoom: { win.sidebarPeek = false; win.toggleView("controlroom") }
                     view: win.view
                     onHide: win.toggleSidebar()
                 }
@@ -417,6 +418,15 @@ ApplicationWindow {
                 visible: win.view === "operator"
                 onOpenSettings: settings.openTab(11)
                 onOpenThread: (threadId) => { win.view = "chat"; backend.selectThread(threadId) }
+                onOpenControlRoom: win.view = "controlroom"
+            }
+            ControlRoomPage {
+                id: controlRoomPage
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                visible: win.view === "controlroom"
+                onOpenThread: (threadId) => { win.view = "chat"; backend.selectThread(threadId) }
+                onOpenOperator: win.view = "operator"
             }
             OverviewPanel {
                 id: overview
@@ -535,7 +545,8 @@ ApplicationWindow {
         function onSettingsRequested(tab) { if (tab === 1) settings.openPart(1, "tools"); else settings.openTab(tab) }
         // (Operator gone from the server, /whoami says: its page goes with it)
         function onServerChanged() { if (win.view === "operator" && !backend.operatorSupported) win.view = "chat" }
-        function onOperatorRequested() { win.view = "operator" } // (a conversation was made for a chat: it shows)
+        function onOperatorRequested() { win.view = "operator" }
+        function onControlRoomRequested() { win.view = "controlroom" } // (a conversation was made for a chat: it shows)
         // a deep link's draft: that chat, the text in its composer (never sent from here)
         function onDraftRequested(threadId, text) {
             if (backend.threadId === threadId) {
