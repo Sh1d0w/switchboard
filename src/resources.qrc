@@ -81,6 +81,7 @@
         <file>DocumentViewer.qml</file>
         <file>ArtifactViewer.qml</file>
         <file>PullsPanel.qml</file>
+        <file>PullDetail.qml</file>
         <file>PrStatusChips.qml</file>
         <file>ArtifactsBrowser.qml</file>
         <file>AutomationsBrowser.qml</file>

@@ -25,6 +25,7 @@
 #include "swbctl.h"
 #include "uploads.h"
 
+class MediaStream;
 class QNetworkReply;
 class QJSEngine;
 class LoopbackAuth;
@@ -155,6 +156,8 @@ class Backend : public QObject {
     Q_PROPERTY(bool resourcesSupported READ resourcesSupported NOTIFY machinesChanged)
     // Whether the server has the project's feed: /whoami's "feed" (additive: no level for it).
     Q_PROPERTY(bool feedSupported READ feedSupported NOTIFY serverChanged)
+    // Whether the server previews and merges requests: /whoami's "pull_preview" (additive).
+    Q_PROPERTY(bool pullPreviewSupported READ pullPreviewSupported NOTIFY serverChanged)
     Q_PROPERTY(QVariantList resources READ resources NOTIFY resourcesChanged)
     // the machines' shared items (the VM image…), by machine and id
     Q_PROPERTY(QVariantList resourceShared READ resourceShared NOTIFY resourcesChanged)
@@ -206,6 +209,7 @@ public:
     QVariantList timers() const { return m_timers; }
     bool resourcesSupported() const;
     bool feedSupported() const;
+    bool pullPreviewSupported() const;
     QVariantList resources() const { return m_resources.values(); }
     QVariantList resourceShared() const { return m_resShared.values(); }
     double resourceOffset() const { return double(m_resOffset); }
@@ -857,6 +861,10 @@ public:
     Q_INVOKABLE void request(const QString &method, const QString &path, const QVariant &body, const QJSValue &callback);
     // GET a body that isn't JSON (a skill's file) as text: callback(err, text)
     Q_INVOKABLE void requestText(const QString &path, const QJSValue &callback);
+    // A request's media for the preview sandbox (path: /api/v1/projects/…/media?u=…), with
+    // this app's auth and the page's Range: done(status, content type, the body as it
+    // streams; null when it failed), once the headers are in. ctx owns the stream.
+    void fetchMedia(const QString &path, const QByteArray &range, QObject *ctx, std::function<void(int, const QByteArray &, MediaStream *)> done);
     // The same, with the HTTP status first: callback(status, error, data) (0: not reached).
     Q_INVOKABLE void requestStatus(const QString &method, const QString &path, const QVariant &body, const QJSValue &callback);
     // A push or PR approval's staged commit, as the server will publish it on approval (read

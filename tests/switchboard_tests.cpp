@@ -77,6 +77,7 @@
 #include <QImage>
 #include <QMimeData>
 #include <QWheelEvent>
+#include <QStyleHints>
 #include <QJSValue>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -4927,6 +4928,170 @@ private slots:
         r->deleteLater();
     }
 
+    void previewSandboxMediaOnlyForPrPages() {
+        PreviewSandbox sb;
+        const QString media = "/api/v1/projects/pj/pulls/app/7/media?u=https%3A%2F%2Fgithub.com%2Fuser-attachments%2Fassets%2Fa1";
+        const QString other = "/api/v1/projects/pj/pulls/app/7/media?u=https%3A%2F%2Fgithub.com%2Fuser-attachments%2Fassets%2Fb2";
+        QVERIFY(!sb.prPageLinks(media));
+        sb.page("<p><img src=\"" + other + "\"></p>", "html"); // (an artifact naming it doesn't count)
+        QVERIFY(!sb.prPageLinks(other));
+        sb.page("<p><img src=\"" + media + "\" alt=\"x\"></p>", "pr");
+        QVERIFY(sb.prPageLinks(media));
+        QVERIFY(!sb.prPageLinks(other));
+        QVERIFY(!sb.prPageLinks(media.left(media.size() - 1))); // (a prefix of a linked URL doesn't count)
+    }
+
+    // A request's media streams to WebEngine as it arrives, at the file's own positions: the
+    // part a Range asked for, a skip when the host sent it from 0, a cut transfer failing.
+    void mediaStreamPositions() {
+        QObject owner;
+        auto *part = new MediaStream(4, 10, &owner);
+        QVERIFY(!part->isSequential());
+        QCOMPARE(part->size(), 10);
+        QVERIFY(part->seek(4));
+        char buf[16];
+        QCOMPARE(part->read(buf, 16), 0); // (nothing yet: wait for readyRead)
+        part->append("456");
+        part->append("789");
+        part->finish(true);
+        QCOMPARE(part->read(buf, 16), 6);
+        QCOMPARE(QByteArray(buf, 6), QByteArray("456789"));
+        QVERIFY(part->atEnd());
+
+        auto *whole = new MediaStream(0, 10, &owner); // (asked from 6, the host sent all of it)
+        QVERIFY(whole->seek(6));
+        QVERIFY(!whole->seek(-1));
+        whole->append("0123");
+        QCOMPARE(whole->read(buf, 16), 0);
+        whole->append("456789");
+        QCOMPARE(whole->read(buf, 16), 4);
+        QCOMPARE(QByteArray(buf, 4), QByteArray("6789"));
+        QVERIFY(whole->atEnd());
+
+        auto *cut = new MediaStream(0, 10, &owner);
+        cut->append("01");
+        cut->finish(false);
+        QCOMPARE(cut->read(buf, 16), 2);
+        QCOMPARE(cut->read(buf, 16), -1);
+        QVERIFY(!cut->atEnd());
+
+        auto *unsized = new MediaStream(0, 0, &owner);
+        QVERIFY(unsized->isSequential());
+        unsized->append("ab");
+        QVERIFY(!unsized->atEnd());
+        unsized->finish(true);
+        QCOMPARE(unsized->read(buf, 16), 2);
+        QCOMPARE(unsized->read(buf, 16), -1);
+        QVERIFY(unsized->atEnd());
+    }
+
+    // fetchMedia sends the page's Range and hands over the stream once the headers are in.
+    void fetchMediaStreamsTheRange() {
+        MockGitHost host;
+        host.custom = [&host](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (!r.path.endsWith("/media"))
+                return false;
+            status = 206;
+            body = "456789";
+            host.headers = "Content-Range: bytes 4-9/10\r\n";
+            return true;
+        };
+        Backend backend(host.url());
+        QObject job;
+        int status = -1;
+        QPointer<MediaStream> got;
+        backend.fetchMedia("/api/v1/projects/pj/pulls/app/7/media?u=x", "bytes=4-", &job, [&](int s, const QByteArray &, MediaStream *b) { status = s; got = b; });
+        QTRY_COMPARE(status, 206);
+        QVERIFY(got);
+        QCOMPARE(host.log.last().headers.value("Range"), QString("bytes=4-"));
+        QCOMPARE(got->size(), 10);
+        QVERIFY(got->seek(4));
+        QByteArray all;
+        QTRY_VERIFY((all += got->readAll(), all.size() == 6));
+        QCOMPARE(all, QByteArray("456789"));
+        QTRY_VERIFY(got->atEnd());
+
+        host.custom = [](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (!r.path.endsWith("/media"))
+                return false;
+            status = 403, body = "{\"error\":\"not one of the attachment URLs\"}";
+            return true;
+        };
+        status = -1;
+        got = nullptr;
+        bool called = false;
+        backend.fetchMedia("/api/v1/projects/pj/pulls/app/7/media?u=y", {}, &job, [&](int s, const QByteArray &, MediaStream *b) { called = true; status = s; got = b; });
+        QTRY_VERIFY(called);
+        QCOMPARE(status, 403);
+        QVERIFY(!got);
+
+        // a part that isn't where the page asked (an unknown total, a later start) is refused
+        for (const char *cr : {"Content-Range: bytes 4-9/*\r\n", "Content-Range: bytes 4-9/10\r\n"}) {
+            host.custom = [&host, cr](const MockGitHost::Req &r, int &status, QByteArray &body) {
+                if (!r.path.endsWith("/media"))
+                    return false;
+                status = 206, body = "456789", host.headers = cr;
+                return true;
+            };
+            called = false;
+            backend.fetchMedia("/api/v1/projects/pj/pulls/app/7/media?u=z", "bytes=2-", &job, [&](int s, const QByteArray &, MediaStream *b) { called = true; status = s; got = b; });
+            QTRY_VERIFY(called);
+            QVERIFY2(status == 502 && !got, cr);
+        }
+
+        // a host that ignored the Range: the stream skips to where the page asked
+        host.custom = [&host](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (!r.path.endsWith("/media"))
+                return false;
+            status = 200, body = "0123456789", host.headers = {};
+            return true;
+        };
+        got = nullptr;
+        backend.fetchMedia("/api/v1/projects/pj/pulls/app/7/media?u=w", "bytes=4-", &job, [&](int s, const QByteArray &, MediaStream *b) { status = s; got = b; });
+        QTRY_VERIFY(got);
+        QCOMPARE(status, 200);
+        QVERIFY(got->seek(4));
+        all.clear();
+        QTRY_VERIFY((all += got->readAll(), all.size() >= 6 || got->atEnd()));
+        QCOMPARE(all, QByteArray("456789"));
+    }
+
+    // A slow reader gets a large body whole and in order, with at most a few MB held.
+    void fetchMediaHoldsBackForASlowReader() {
+        QByteArray big(9 << 20, Qt::Uninitialized);
+        for (int i = 0; i < big.size(); ++i)
+            big[i] = char(i * 7 + i / 4096);
+        MockGitHost host;
+        host.custom = [&big](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (!r.path.endsWith("/media"))
+                return false;
+            status = 200, body = big;
+            return true;
+        };
+        Backend backend(host.url());
+        QObject job;
+        QPointer<MediaStream> got;
+        backend.fetchMedia("/api/v1/projects/pj/pulls/app/7/media?u=x", {}, &job, [&](int, const QByteArray &, MediaStream *b) { got = b; });
+        QTRY_VERIFY(got);
+        QByteArray all;
+        char chunk[256 << 10];
+        qint64 most = 0;
+        QElapsedTimer t;
+        t.start();
+        while (all.size() < big.size() && t.elapsed() < 30000) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            most = qMax(most, got->buffered());
+            const qint64 n = got->read(chunk, sizeof chunk);
+            if (n < 0)
+                break;
+            all.append(chunk, int(n));
+        }
+        QCOMPARE(all.size(), big.size());
+        QVERIFY(all == big);
+        QVERIFY2(most <= 4 * MediaStream::kLow, QByteArray::number(most));
+        QTRY_VERIFY(got->atEnd());
+    }
+
     void previewSandboxAllowsOnlyItsOwnPages() {
         QVERIFY(PreviewSandbox::allowed(QUrl("sbpreview://page/0b6c2d1e")));
         QVERIFY(PreviewSandbox::allowed(QUrl("sbpreview://page/mermaid.min.js")));
@@ -9225,7 +9390,16 @@ private slots:
     // The Pull requests panel: by helper, the open chat's tree (or the project's, the tree
     // first), each row with its state and status; empty states that say what to expect.
     void pullsPanelGroupsByHelper() {
+        QTemporaryDir themeDir;
+        Theme theme(themeDir.path());
+        Markdown md(&theme);
+        PreviewSandbox preview;
+        Clipboard clipboard;
         QmlHarness h(520, 760);
+        h.view.rootContext()->setContextProperty("theme", &theme);
+        h.view.rootContext()->setContextProperty("markdown", &md);
+        h.view.rootContext()->setContextProperty("preview", &preview);
+        h.view.rootContext()->setContextProperty("clipboard", &clipboard);
         stubPulls(h.backend);
         h.backend.m_threadId = "th_main"; // the coordinator: its helpers' requests
         QVERIFY(h.load("import QtQuick\nRectangle { color: Ui.sidebar; PullsPanel { objectName: \"pp\"; anchors.fill: parent } }"));
@@ -9273,6 +9447,19 @@ private slots:
         QCOMPARE(itemsNamed(h.view.contentItem(), "pullRow").size(), 5);
         QCOMPARE(itemsNamed(h.view.contentItem(), "pullsHelper").value(0)->property("text").toString(), QString("Fix login"));
         h.shot("pulls-project");
+        // a row opens the request on the host, or its preview once the server has them
+        const qsizetype opened = m_opened.size();
+        h.click(itemsNamed(h.view.contentItem(), "pullRow").value(0));
+        QTRY_COMPARE(m_opened.size(), opened + 1);
+        QVERIFY(pp->property("detail").isNull());
+        h.backend.m_server.insert("pull_preview", true);
+        emit h.backend.serverChanged();
+        h.click(itemsNamed(h.view.contentItem(), "pullRow").value(0));
+        QTRY_VERIFY(!pp->property("detail").isNull());
+        QCOMPARE(m_opened.size(), opened + 1);
+        pp->setProperty("detail", QVariant::fromValue(nullptr));
+        h.backend.m_server.remove("pull_preview");
+        emit h.backend.serverChanged();
         // nothing in this chat's tree: the way to the rest
         pp->setProperty("scope", "chat");
         h.backend.m_threadId = "th_lone";
@@ -9285,6 +9472,166 @@ private slots:
         emit h.backend.pullsChanged();
         QTRY_VERIFY(h.texts().contains("No pull requests yet"));
         QVERIFY(h.texts().contains("Agents open a draft when their work is ready"));
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
+    // A request previewed (PullDetail): gates and the failing check, then green; a push while
+    // the user reads holds the merge until they look; the merge goes at the head they saw, and a
+    // refusal says why.
+    void pullDetailMergesOnlyTheSeenHead() {
+        MockGitHost host;
+        QString head = "7be0d13f42", checks = "failing";
+        bool merged = false, down = false;
+        int refuse = 0;
+        auto preview = [&] {
+            const bool green = checks == "passing";
+            QJsonArray gates{QJsonObject{{"key", "open"}, {"ok", !merged}, {"label", "Open"}},
+                             QJsonObject{{"key", "checks"}, {"ok", green}, {"label", "Checks passing"}},
+                             QJsonObject{{"key", "advisor"}, {"ok", true}, {"label", "No advisor set"}},
+                             QJsonObject{{"key", "threads"}, {"ok", true}, {"label", "Threads resolved"}}};
+            QJsonObject run{{"name", "ui-tests"}, {"status", checks}, {"seconds", 372}};
+            if (!green)
+                run.insert("annotations", QJsonArray{QJsonObject{{"path", "tests/ui/tst_wrap.qml"}, {"line", 88}, {"message", "line width 1312 > 1180"}}});
+            return QJsonObject{{"repo", "portal"}, {"number", 42}, {"kind", "pull_request"}, {"title", "Fix the login redirect loop"}, {"state", merged ? "merged" : "open"},
+                               {"draft", false}, {"branch", "sb/fix-login"}, {"base", "main"}, {"head_sha", head}, {"description_html", ""},
+                               {"additions", 12}, {"deletions", 3}, {"changed_files", 1}, {"files_truncated", false}, {"url", "https://example.invalid/portal/pull/42"},
+                               {"commits", QJsonArray{QJsonObject{{"sha", head}, {"title", "Stop the redirect loop"}, {"author", "sb-agent"}}}},
+                               {"files", QJsonArray{QJsonObject{{"path", "src/auth.ts"}, {"additions", 12}, {"deletions", 3}}}},
+                               {"checks", QJsonObject{{"state", checks}, {"runs", QJsonArray{run, QJsonObject{{"name", "build"}, {"status", "passing"}, {"seconds", 61}}}}}},
+                               {"reviews", QJsonArray{}}, {"threads", QJsonArray{}}, {"unresolved", 0}, {"related", QJsonArray{}},
+                               {"agent", QJsonObject{{"thread_id", "th_a"}, {"title", "Fix login"}, {"status", "idle"}, {"advisor", "none"}}},
+                               {"gates", gates}, {"mergeable", green && !merged}, {"blocked", green ? "" : "Checks passing: failing: ui-tests"}};
+        };
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.path == "/projects/pj/pulls/portal/42/preview" && r.method == "GET") {
+                if (down) {
+                    status = 502;
+                    body = "{\"error\":\"the host did not answer\"}";
+                    return true;
+                }
+                body = QJsonDocument(preview()).toJson();
+                return true;
+            }
+            if (r.path == "/projects/pj/pulls/portal/42/merge" && r.method == "POST") {
+                if (refuse-- > 0) {
+                    status = 409;
+                    body = QJsonDocument(QJsonObject{{"error", "the branch moved: review the new commit first"}, {"preview", preview()}}).toJson();
+                    return true;
+                }
+                merged = true;
+                body = QJsonDocument(preview()).toJson();
+                return true;
+            }
+            return false;
+        };
+        AppHarness h(host.url(), "dark", 900, 760);
+        h.backend.m_projectId = "pj";
+        QVERIFY2(h.load(R"(Rectangle { color: Ui.sidebar
+            PullDetail { objectName: "pd"; anchors.fill: parent; repo: "portal"; number: 42 } })"), qPrintable(h.warnings.join("\n")));
+        QObject *pd = h.find("pd");
+        QVERIFY(pd);
+        QMetaObject::invokeMethod(pd, "load", Q_ARG(QVariant, false));
+        QTRY_VERIFY(h.texts().contains("Fix the login redirect loop"));
+        auto bar = [&] { return h.find("mergeBarText")->property("text").toString(); };
+        auto button = [&] { return qobject_cast<QQuickItem *>(h.find("mergeButton")); };
+        QVERIFY(h.texts().contains("Checks 1/2 · ui-tests"));
+        QVERIFY(h.texts().contains("No advisor set"));
+        QVERIFY(h.texts().contains("tests/ui/tst_wrap.qml:88"));
+        QVERIFY2(bar().contains("Can't merge yet: ui-tests failing"), qPrintable(bar()));
+        QVERIFY(!button()->isEnabled());
+        h.shot("pull-detail-blocked");
+
+        // green, then a push lands before the click: the merge waits for a look at it
+        checks = "passing";
+        QMetaObject::invokeMethod(pd, "load", Q_ARG(QVariant, true));
+        QTRY_VERIFY(button()->isEnabled());
+        QVERIFY2(bar().contains("All 3 gates green. Merges exactly") && bar().contains("7be0d13"), qPrintable(bar()));
+
+        // a failed poll keeps the preview on screen and says why; the next one clears it
+        auto pollError = [&] { return qobject_cast<QQuickItem *>(h.find("pullPollError")); };
+        QVERIFY(!pollError()->isVisible());
+        down = true;
+        QMetaObject::invokeMethod(pd, "load", Q_ARG(QVariant, true));
+        QTRY_VERIFY(pollError()->isVisible());
+        QVERIFY(h.texts().contains("Fix the login redirect loop"));
+        down = false;
+        QMetaObject::invokeMethod(pd, "load", Q_ARG(QVariant, true));
+        QTRY_VERIFY(!pollError()->isVisible());
+
+        // the project is the one it opened in, even when the app switches project
+        h.backend.m_projectId = "other";
+        head = "9d2a4f0e88";
+        QMetaObject::invokeMethod(pd, "load", Q_ARG(QVariant, true));
+        QTRY_VERIFY2(bar().contains("7be0d13") && bar().contains("9d2a4f0"), qPrintable(bar()));
+        QVERIFY(!button()->isEnabled());
+        auto review = qobject_cast<QQuickItem *>(h.find("reviewNewCommit"));
+        QVERIFY(review && review->isVisible());
+        h.shot("pull-detail-moved");
+        h.click(review);
+        QTRY_VERIFY(button()->isEnabled());
+        for (const MockGitHost::Req &r : host.log)
+            QVERIFY2(!r.path.contains("/projects/other/"), qPrintable(r.path));
+
+        QCOMPARE(button()->property("text").toString(), QString("Squash and merge at 9d2a4f0"));
+
+        // the click opens the confirm step, where the method is picked; cancel sends nothing
+        auto method = [&] { return qobject_cast<QQuickItem *>(h.find("mergeMethod")); };
+        QVERIFY(!method()->isVisible());
+        h.click(button());
+        QTRY_VERIFY2(bar().contains("Merge #42 into main at exactly") && bar().contains("9d2a4f0"), qPrintable(bar()));
+        QVERIFY(method()->isVisible());
+        QCOMPARE(button()->property("text").toString(), QString("Confirm merge"));
+        pd->setProperty("method", "merge");
+        h.shot("pull-detail-confirm");
+        h.click(qobject_cast<QQuickItem *>(h.find("mergeCancel")));
+        QTRY_COMPARE(button()->property("text").toString(), QString("Merge at 9d2a4f0"));
+
+        // Esc leaves the confirm step first; with nothing to step out of it's the panel's
+        QVariant stepped;
+        h.click(button());
+        QTRY_VERIFY(method()->isVisible());
+        QMetaObject::invokeMethod(pd, "stepBack", Q_RETURN_ARG(QVariant, stepped));
+        QVERIFY(stepped.toBool());
+        QTRY_VERIFY(!method()->isVisible());
+        QMetaObject::invokeMethod(pd, "stepBack", Q_RETURN_ARG(QVariant, stepped));
+        QVERIFY(!stepped.toBool());
+
+        // a double-click on the button opens the confirm step and merges nothing
+        {
+            const QPoint at = button()->mapToScene(QPointF(button()->width() / 2, button()->height() / 2)).toPoint();
+            QTest::mouseMove(&h.view, at);
+            stepPause();
+            QTest::mouseDClick(&h.view, Qt::LeftButton, {}, at);
+            QTRY_VERIFY(method()->isVisible());
+            QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 300);
+            QVERIFY(!merged);
+            for (const MockGitHost::Req &r : host.log)
+                QVERIFY2(r.method != "POST", "a double-click merged");
+            stepPause();
+            h.click(qobject_cast<QQuickItem *>(h.find("mergeCancel")));
+            QTRY_COMPARE(button()->property("text").toString(), QString("Merge at 9d2a4f0"));
+        }
+
+        // a refusal from the server: said, and the preview read again
+        refuse = 1;
+        h.click(button());
+        QTRY_VERIFY(method()->isVisible());
+        QTRY_VERIFY(pd->property("confirmArmed").toBool());
+        h.click(button());
+        QTRY_VERIFY(h.texts().contains("the branch moved"));
+        QVERIFY(!merged);
+        h.click(button());
+        QTRY_VERIFY(method()->isVisible());
+        QTRY_VERIFY(pd->property("confirmArmed").toBool());
+        h.click(button());
+        QTRY_VERIFY(merged);
+        QStringList posts;
+        for (const MockGitHost::Req &r : host.log)
+            if (r.method == "POST")
+                posts << r.body.value("sha").toString() + " " + r.body.value("method").toString();
+        QCOMPARE(posts, (QStringList{"9d2a4f0e88 merge", "9d2a4f0e88 merge"}));
+        QTRY_VERIFY2(bar().contains("Merged"), qPrintable(bar()));
+        h.shot("pull-detail-merged");
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
@@ -20773,6 +21120,22 @@ private slots:
             const QString summary = itemsNamed(w->contentItem(), "pullsSummary").value(0)->property("text").toString();
             QVERIFY2(summary == "1 open", qPrintable(summary)); // (this chat's tree, open only: no merged or closed)
             shot("coordinator-panel");
+            // Esc steps out of a request's confirm step, then back to the list, then closes the view
+            QMetaObject::invokeMethod(pp, "openDetail", Q_ARG(QVariant, "portal"), Q_ARG(QVariant, 42));
+            QObject *pd = nullptr;
+            QTRY_VERIFY((pd = pp->findChild<QObject *>("pullDetail")));
+            pd->setProperty("confirming", true);
+            QTRY_VERIFY(pd->property("activeFocus").toBool());
+            QTest::keyClick(w, Qt::Key_Escape);
+            QTRY_VERIFY(!pd->property("confirming").toBool());
+            QVERIFY(pp->property("detail").isValid() && !pp->property("detail").isNull());
+            QTest::keyClick(w, Qt::Key_Escape);
+            QTRY_VERIFY(pp->property("detail").isNull());
+            QVERIFY(pullsDlg->property("visible").toBool());
+            QTest::keyClick(w, Qt::Key_Escape);
+            QTRY_COMPARE(view(), QString());
+            click(pulls);
+            QTRY_COMPARE(view(), QString("pulls"));
             // a click outside it (the header's Artifacts pill) closes it, and reaches nothing under it
             click(arts);
             QTRY_COMPARE(view(), QString());
@@ -29522,6 +29885,139 @@ Rectangle {
             QTRY_VERIFY(!momentum.gliding());
         }
         qApp->removeEventFilter(&momentum);
+    }
+
+    // Real CI names, several failing, a narrow panel: every gate chip stays inside the strip,
+    // its label whole.
+    void pullDetailGateChipsFit() {
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &body) {
+            if (r.path != "/projects/pj/pulls/portal/42/preview" || r.method != "GET")
+                return false;
+            QJsonArray runs;
+            for (const char *n : {"The app's tests (Qt 6, offscreen)", "Shell scripts", "Android instrumentation (API 34)"})
+                runs.append(QJsonObject{{"name", n}, {"status", "failing"}, {"seconds", 372}});
+            runs.append(QJsonObject{{"name", "build"}, {"status", "passing"}, {"seconds", 61}});
+            body = QJsonDocument(QJsonObject{{"repo", "portal"}, {"number", 42}, {"kind", "pull_request"}, {"title", "Fix the login redirect loop"}, {"state", "open"},
+                                             {"draft", false}, {"branch", "sb/fix-login"}, {"base", "main"}, {"head_sha", "7be0d13f42"}, {"description_html", ""},
+                                             {"additions", 12}, {"deletions", 3}, {"changed_files", 1}, {"files_truncated", false}, {"url", "https://example.invalid/portal/pull/42"},
+                                             {"commits", QJsonArray{QJsonObject{{"sha", "7be0d13f42"}, {"title", "Stop the redirect loop"}, {"author", "sb-agent"}}}},
+                                             {"files", QJsonArray{QJsonObject{{"path", "src/auth.ts"}, {"additions", 12}, {"deletions", 3}}}},
+                                             {"checks", QJsonObject{{"state", "failing"}, {"runs", runs}}},
+                                             {"reviews", QJsonArray{}}, {"threads", QJsonArray{}}, {"unresolved", 1}, {"related", QJsonArray{}},
+                                             {"agent", QJsonObject{{"thread_id", "th_a"}, {"title", "Fix login"}, {"status", "idle"}, {"advisor", "none"}}},
+                                             {"gates", QJsonArray{QJsonObject{{"key", "open"}, {"ok", true}, {"label", "Open"}},
+                                                                  QJsonObject{{"key", "checks"}, {"ok", false}, {"label", "Checks passing"},
+                                                                              {"detail", "failing: The app's tests (Qt 6, offscreen), Shell scripts, Android instrumentation (API 34)"}},
+                                                                  QJsonObject{{"key", "conflict"}, {"ok", true}, {"label", "No conflicts"}},
+                                                                  QJsonObject{{"key", "advisor"}, {"ok", true}, {"label", "No advisor set"}},
+                                                                  QJsonObject{{"key", "changes"}, {"ok", true}, {"label", "No changes requested"}},
+                                                                  QJsonObject{{"key", "threads"}, {"ok", false}, {"label", "Threads resolved"}}}},
+                                             {"mergeable", false}, {"blocked", "Checks passing"}}).toJson();
+            return true;
+        };
+        AppHarness h(host.url(), "dark", 560, 640);
+        h.backend.m_projectId = "pj";
+        QVERIFY2(h.load(R"(Rectangle { color: Ui.sidebar
+            PullDetail { objectName: "pd"; anchors.fill: parent; repo: "portal"; number: 42 } })"), qPrintable(h.warnings.join("\n")));
+        QMetaObject::invokeMethod(h.find("pd"), "load", Q_ARG(QVariant, false));
+        QTRY_VERIFY(h.texts().contains("Fix the login redirect loop"));
+        auto strip = qobject_cast<QQuickItem *>(h.find("pullGates"));
+        QVERIFY(strip);
+        const double right = strip->mapToScene(QPointF(strip->width(), 0)).x();
+        int chips = 0;
+        QString checks, tip;
+        for (QQuickItem *c : strip->childItems()) {
+            if (c->objectName() != "pullGate")
+                continue;
+            ++chips;
+            const QString text = c->property("text").toString();
+            if (text.startsWith("Checks")) {
+                checks = text;
+                tip = c->property("tip").toString();
+            }
+            QVERIFY2(c->mapToScene(QPointF(c->width(), 0)).x() <= right + 0.5, qPrintable(text));
+            QVERIFY2(c->width() >= c->implicitWidth(), qPrintable(text));
+        }
+        QCOMPARE(chips, 5);
+        QCOMPARE(checks, QString("Checks 1/4 · 3 failing"));
+        QCOMPARE(tip, QString("failing: The app's tests (Qt 6, offscreen), Shell scripts, Android instrumentation (API 34)"));
+        h.shot("pull-detail-gates-narrow");
+    }
+
+    // A description taller than the view's cap: the wheel over it scrolls the page to its end,
+    // then the request; a line under it says there's more.
+    void pullDetailTallDescriptionScrolls() {
+        MockGitHost host;
+        QString html;
+        for (int i = 0; i < 300; ++i)
+            html += QString("<p style=\"margin:0;height:30px\">Step %1: move the %2 table to the new schema and check its row count.</p>")
+                        .arg(i + 1).arg(QStringList{"accounts", "sessions", "invoices", "audit_log", "webhooks"}.at(i % 5));
+        host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &body) {
+            if (r.path != "/projects/pj/pulls/portal/42/preview" || r.method != "GET")
+                return false;
+            body = QJsonDocument(QJsonObject{{"repo", "portal"}, {"number", 42}, {"kind", "pull_request"}, {"title", "Migrate the billing tables"}, {"state", "open"},
+                                             {"draft", false}, {"branch", "sb/billing-schema"}, {"base", "main"}, {"head_sha", "7be0d13f42"}, {"description_html", html},
+                                             {"additions", 412}, {"deletions", 88}, {"changed_files", 1}, {"files_truncated", false}, {"url", "https://example.invalid/portal/pull/42"},
+                                             {"commits", QJsonArray{QJsonObject{{"sha", "7be0d13f42"}, {"title", "Move the billing tables"}, {"author", "sb-agent"}}}},
+                                             {"files", QJsonArray{QJsonObject{{"path", "db/migrations/0042_billing.sql"}, {"additions", 412}, {"deletions", 88}}}},
+                                             {"checks", QJsonObject{{"state", "passing"}, {"runs", QJsonArray{QJsonObject{{"name", "build"}, {"status", "passing"}, {"seconds", 61}}}}}},
+                                             {"reviews", QJsonArray{}}, {"threads", QJsonArray{}}, {"unresolved", 0}, {"related", QJsonArray{}},
+                                             {"agent", QJsonObject{{"thread_id", "th_a"}, {"title", "Billing schema"}, {"status", "idle"}, {"advisor", "none"}}},
+                                             {"gates", QJsonArray{QJsonObject{{"key", "open"}, {"ok", true}, {"label", "Open"}},
+                                                                  QJsonObject{{"key", "checks"}, {"ok", true}, {"label", "Checks passing"}}}},
+                                             {"mergeable", true}, {"blocked", ""}}).toJson();
+            return true;
+        };
+        AppHarness h(host.url(), "dark", 900, 760);
+        h.backend.m_projectId = "pj";
+        QVERIFY2(h.load(R"(Rectangle { color: Ui.sidebar
+            PullDetail { objectName: "pd"; anchors.fill: parent; repo: "portal"; number: 42 } })"), qPrintable(h.warnings.join("\n")));
+        QObject *pd = h.find("pd");
+        QMetaObject::invokeMethod(pd, "load", Q_ARG(QVariant, false));
+        auto desc = qobject_cast<QQuickItem *>(h.find("pullDescription"));
+        QVERIFY(desc);
+        QTRY_VERIFY_WITH_TIMEOUT(desc->property("contentsSize").toSizeF().height() > 8000, 20000);
+        QTRY_COMPARE(desc->height(), 4000.0);
+        QTRY_VERIFY_WITH_TIMEOUT(!desc->property("covered").toBool(), 5000);
+        QQuickItem *flick = desc;
+        while (flick && !flick->inherits("QQuickFlickable"))
+            flick = flick->parentItem();
+        QVERIFY(flick);
+        const QPointF at = desc->mapToScene(QPointF(desc->width() / 2, 0)) + QPointF(0, 60);
+        QVERIFY(at.y() < 700);
+        auto wheel = [&](int angle) {
+            QWheelEvent e(at, h.view.mapToGlobal(at), {}, {0, angle}, Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+            QCoreApplication::sendEvent(&h.view, &e);
+        };
+        auto pageY = [&] { return desc->property("scrollPosition").toPointF().y(); };
+        // down: the page first, the request stays
+        for (int i = 0; i < 5; ++i)
+            wheel(-120);
+        QTRY_VERIFY(pageY() > 300);
+        QCOMPARE(flick->property("contentY").toDouble(), 0.0);
+        auto hint = qobject_cast<QQuickItem *>(h.find("descContinues"));
+        QVERIFY(hint && hint->isVisible());
+        h.shot("pull-detail-tall-description");
+        // to the page's end, then the request moves
+        const double over = desc->property("contentsSize").toSizeF().height() - desc->height();
+        for (int i = 0; i < 200 && pageY() < over - 1; ++i) {
+            wheel(-1200);
+            QTest::qWait(20);
+        }
+        QTRY_VERIFY2(pageY() >= over - 1, qPrintable(QString::number(pageY())));
+        wheel(-120);
+        QTRY_VERIFY(flick->property("contentY").toDouble() > 0);
+        for (int i = 0; i < 100 && hint->mapToScene(QPointF(0, hint->height())).y() > 560; ++i) {
+            wheel(-120);
+            QTest::qWait(5);
+        }
+        h.shot("pull-detail-tall-description-end");
+        // up over the page: the page scrolls back, the request stays
+        const double flickY = flick->property("contentY").toDouble();
+        wheel(120);
+        QTRY_VERIFY(pageY() < over - 1);
+        QCOMPARE(flick->property("contentY").toDouble(), flickY);
     }
 
     // The same swipe in an HTML artifact (WebEngine scrolls by the angle, never the pixels):

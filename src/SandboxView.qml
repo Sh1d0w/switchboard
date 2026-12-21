@@ -19,7 +19,7 @@ import QtWebEngine
 // again: the frame it had is gone by then, and it showed black until the page changed.
 WebEngineView {
     id: view
-    property string kind: "html"   // html | mermaid
+    property string kind: "html"   // html | mermaid | pr (a request's description: the app's look, its media)
     property string source: ""
     readonly property bool themedPage: kind === "html" && preview.optsIn(source)
     readonly property bool covered: cover.opacity > 0 // (tests: the page isn't shown yet)
@@ -34,7 +34,7 @@ WebEngineView {
     property string keyToken: "" // the key script's lines for the page loaded last (keyScript)
 
     profile: preview.profile
-    backgroundColor: kind === "mermaid" || themedPage ? Ui.bg : "white"
+    backgroundColor: kind === "mermaid" || kind === "pr" || themedPage ? Ui.bg : "white"
     settings.localContentCanAccessRemoteUrls: false
     settings.localContentCanAccessFileUrls: false
     settings.localStorageEnabled: false

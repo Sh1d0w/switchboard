@@ -52,10 +52,30 @@ Item {
         return qsTr("checked %1").arg(new Date(ms).toLocaleDateString(Qt.locale(), Locale.ShortFormat))
     }
     function known(id) { return (backend.threads, backend.chatTitle(id) !== "") }
+    property var detail: null // { repo, number, row }: the request opened in full
+    function openDetail(repo, number) { pp.detail = { repo: repo, number: number, row: backend.pulls.find(p => p.repo === repo && p.number === number) || null } }
+    onVisibleChanged: if (!visible) detail = null
+
+    Loader {
+        anchors.fill: parent
+        active: pp.detail !== null
+        onLoaded: item.forceActiveFocus() // (else Esc goes to the dialog and closes it)
+        sourceComponent: PullDetail {
+            objectName: "pullDetail"
+            repo: pp.detail.repo
+            number: pp.detail.number
+            row: pp.detail.row
+            onBack: pp.detail = null
+            onChatOpened: pp.chatOpened()
+            onOpenOther: (repo, number) => pp.openDetail(repo, number)
+            Keys.onEscapePressed: (e) => { if (!stepBack()) pp.detail = null; e.accepted = true }
+        }
+    }
 
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
+        visible: pp.detail === null
 
         RowLayout { // what's shown, and which
             Layout.fillWidth: true
@@ -220,13 +240,20 @@ Item {
                                             tint: rowItem.status.tint
                                             ink: Ui.light ? Ui.ink(tint) : filled ? Qt.lighter(tint, 1.15) : tint
                                         }
-                                        actionsWidth: lr.hovered ? 56 : 0 // (the chip keeps the row's edge until the actions show)
+                                        actionsWidth: lr.hovered ? 84 : 0 // (the chip keeps the row's edge until the actions show)
                                         actions: [
                                             CopyButton {
                                                 objectName: "pullCopyLink"
                                                 visible: lr.hovered && !!rowItem.modelData.url
                                                 text: rowItem.modelData.url || ""
                                                 icon: "link"; word: qsTr("Copy link")
+                                            },
+                                            IconButton {
+                                                objectName: "pullOpenBrowser"
+                                                visible: lr.hovered && !!rowItem.modelData.url
+                                                icon: "external-link"
+                                                tip: qsTr("Open on GitHub/GitLab")
+                                                onClicked: backend.openLink(rowItem.modelData.url)
                                             },
                                             IconButton {
                                                 objectName: "pullOpenChat"
@@ -240,8 +267,11 @@ Item {
                                     ToolTip.visible: lr.hovered && rowItem.tip !== ""
                                     ToolTip.text: rowItem.tip
                                     ToolTip.delay: 600
-                                    HoverHandler { cursorShape: rowItem.modelData.url ? Qt.PointingHandCursor : Qt.ArrowCursor }
-                                    TapHandler { onTapped: if (rowItem.modelData.url) backend.openLink(rowItem.modelData.url) }
+                                    HoverHandler { cursorShape: Qt.PointingHandCursor }
+                                    TapHandler {
+                                        onTapped: backend.pullPreviewSupported ? pp.openDetail(rowItem.modelData.repo, rowItem.modelData.number)
+                                                                               : rowItem.modelData.url && backend.openLink(rowItem.modelData.url)
+                                    }
                                 }
                             }
                         }
