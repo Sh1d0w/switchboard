@@ -17,6 +17,7 @@ PrimaryButton {
     Component.onCompleted: idleText = text
     onArmedChanged: text = armed ? confirmText : idleText
     onConfirmTextChanged: if (armed) text = confirmText
+    onVisibleChanged: if (!visible) armed = false // (a hidden view reused for the next item mustn't come back armed)
     onClicked: {
         if (armed) { if (Date.now() - armedAt >= 500) { armed = false; confirmed() } }
         else { armed = true; armedAt = Date.now(); disarm.restart() }

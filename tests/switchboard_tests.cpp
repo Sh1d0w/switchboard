@@ -5358,11 +5358,11 @@ private slots:
             QVERIFY2(c.left() >= 0 && c.top() >= 0 && c.right() <= sz.width() && c.bottom() <= sz.height(),
                      qPrintable(tag + QString(": card %1,%2 %3x%4").arg(c.x()).arg(c.y()).arg(c.width()).arg(c.height())));
             QVERIFY2(card->width() <= 940, qPrintable(tag));
-            QCOMPARE(itemsNamed(card, "helpGroup").size(), 4); // Chat, Viewer, Video, Navigate
+            QCOMPARE(itemsNamed(card, "helpGroup").size(), 5); // Chat, Viewer, Video, Navigate, Control Room
 
             // every description wraps within its own width and stays inside the card's padding
             const auto descs = itemsNamed(card, "helpDesc");
-            QCOMPARE(descs.size(), 24); // (every row of the model)
+            QCOMPARE(descs.size(), 26); // (every row of the model)
             for (QQuickItem *d : descs) {
                 const QString t = d->property("text").toString();
                 QVERIFY2(d->property("contentWidth").toReal() <= d->width() + 0.5,
@@ -25873,13 +25873,40 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         QQuickItem *stop = itemsNamed(view.contentItem(), "crStopRun").value(0);
         QVERIFY(stop && stop->isVisible());
         QCOMPARE(stop->property("confirmText").toString(), QString("Stop every block?"));
+        QTest::mouseClick(&view, Qt::LeftButton, {}, stop->mapToScene(QPointF(stop->width() / 2, stop->height() / 2)).toPoint());
+        QTRY_VERIFY(stop->property("armed").toBool());
         QVERIFY(room->property("runOpen").toBool()); // (the window's Esc brings it back: windowShortcutsAndPalettes)
-        QMetaObject::invokeMethod(room, "open", Q_ARG(QVariant, "runs"), Q_ARG(QVariant, ""));
+        QMetaObject::invokeMethod(room, "back");
         QTRY_COMPARE(itemsNamed(view.contentItem(), "runCard").size(), 2);
+        QVERIFY(!stop->property("armed").toBool()); // (the next run's Stop doesn't come back armed)
         QCOMPARE(lit(), QStringList{}); // (back on the list: the pointer leads again)
         QTRY_VERIFY(room->hasActiveFocus());
         QTest::keyClick(&view, Qt::Key_Up);
         QCOMPARE(lit(), QStringList{"wr_b"});
+        // a live reload reorders the list: the light stays on its run
+        room->setProperty("cr", QVariantMap{{"live", QVariantList{runs[1], runs[0]}}, {"recent", QVariantList{}}, {"counts", QVariantMap{}},
+                                            {"questions", QVariantList{QVariantMap{{"id", "wq_1"}, {"run_id", "wr_a"}, {"prompt", "Ship?"}, {"options", QVariantList{QVariantMap{{"id", "yes"}, {"label", "Yes"}}}}}}}});
+        QTRY_COMPARE(lit(), QStringList{"wr_b"});
+        QCOMPARE(room->property("cursor").toInt(), 0);
+        // a run opened from Questions goes back to Questions
+        QMetaObject::invokeMethod(room, "open", Q_ARG(QVariant, "questions"), Q_ARG(QVariant, ""));
+        QTRY_COMPARE(itemsNamed(view.contentItem(), "controlRoomQuestion").size(), 1);
+        QTRY_VERIFY(room->hasActiveFocus());
+        QTest::keyClick(&view, Qt::Key_Down);
+        QTest::keyClick(&view, Qt::Key_Return);
+        QCOMPARE(room->property("runId").toString(), QString("wr_a"));
+        QMetaObject::invokeMethod(room, "back");
+        QCOMPARE(room->property("section").toString(), QString("questions"));
+        // the editor's close gives the list its keys back
+        room->setProperty("workflows", QVariantList{QVariantMap{{"id", "wf_x"}, {"name", "X"}, {"slug", "x"}, {"project_id", "pj"}, {"rev", 1}}});
+        QMetaObject::invokeMethod(room, "open", Q_ARG(QVariant, "workflow"), Q_ARG(QVariant, "wf_x"));
+        QObject *editor = view.rootObject()->findChild<QObject *>("workflowEditor");
+        QVERIFY(editor);
+        QMetaObject::invokeMethod(editor, "closed");
+        QTRY_COMPARE(room->property("editId").toString(), QString());
+        QTRY_VERIFY(room->hasActiveFocus());
+        QTest::keyClick(&view, Qt::Key_Down);
+        QCOMPARE(room->property("cursorId").toString(), QString("wf_x"));
         delete root;
     }
 

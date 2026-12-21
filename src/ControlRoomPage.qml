@@ -21,7 +21,6 @@ Item {
     property var run: null
     property string error: ""
     property bool keyed: false      // the keys lead: the cursor's card is lit
-    property int cursor: -1
 
     readonly property var runs: (cr.live || []).concat(cr.recent || []).filter(r => projectFilter === "" || r.project_id === projectFilter)
     readonly property var questions: (cr.questions || []).filter(q => projectFilter === "" || runs.some(r => r.id === q.run_id))
@@ -41,25 +40,32 @@ Item {
         backend.request("GET", "/workflow-runs/" + id, null, (err, d) => { if (!err && d && room.runId === id) room.run = d })
     }
     function open(what, id) {
-        if (what === "run") { section = "runs"; editId = ""; run = null; runId = id; loadRun() }
+        if (what === "run") { if (runId === "") backTo = editId !== "" ? "workflows" : section; section = "runs"; editId = ""; run = null; runId = id; loadRun() }
         else if (what === "workflow") { section = "workflows"; runId = ""; editId = id }
         else { section = what || "runs"; runId = ""; editId = "" }
-        keyed = false; cursor = -1
+        keyed = false; cursorId = ""
         Qt.callLater(takeKeys)
     }
-    function takeKeys() { if (visible && editId === "") forceActiveFocus() }
+    property string backTo: "runs" // (where a run's Esc and back arrow return: the list it was opened from)
+    function back() { open(backTo, "") }
+    property bool popupOpen: false
+    function takeKeys() { if (visible && editId === "" && !popupOpen) forceActiveFocus() }
 
     // Up/Down move through the section's cards, Enter opens one, Esc goes back
     readonly property var keyList: runId !== "" || editId !== "" ? [] : section === "runs" ? runs : section === "questions" ? newestFirst(questions) : shownWorkflows
     readonly property var keyCards: section === "runs" ? runCards : section === "questions" ? questionCards : workflowRows
+    property string cursorId: "" // (by id: live reloads reorder the lists)
+    readonly property int cursor: keyed && cursorId !== "" ? keyList.findIndex(x => x.id === cursorId) : -1
     function step(d) {
         if (keyList.length === 0) return
-        cursor = !keyed || cursor < 0 ? (d > 0 ? 0 : keyList.length - 1) : Math.max(0, Math.min(keyList.length - 1, cursor + d))
+        const i = cursor < 0 ? (d > 0 ? 0 : keyList.length - 1) : Math.max(0, Math.min(keyList.length - 1, cursor + d))
+        cursorId = keyList[i].id
         keyed = true
-        const it = keyCards.itemAt(cursor)
+        const it = keyCards.itemAt(i)
         if (!it) return
         const y = it.mapToItem(body, 0, 0).y + body.y
-        if (y < scroller.contentY) scroller.contentY = Math.max(0, y - 12)
+        if (i === 0) scroller.contentY = 0
+        else if (y < scroller.contentY || it.height > scroller.height) scroller.contentY = Math.max(0, y - 12)
         else if (y + it.height > scroller.contentY + scroller.height) scroller.contentY = y + it.height - scroller.height + 12
     }
     function openCursor() {
@@ -222,7 +228,7 @@ Item {
                 anchors.fill: parent
                 visible: room.editId !== ""
                 workflowId: room.editId
-                onClosed: { room.editId = ""; room.reload() }
+                onClosed: { room.open("workflows", ""); room.reload() }
                 onRun: (id) => startPop.openFor(id)
             }
 
@@ -279,7 +285,7 @@ Item {
                         Layout.fillWidth: true
                         run: room.run
                         questions: room.run ? room.newestFirst(room.questions.filter(q => q.run_id === room.run.id)) : []
-                        onBack: room.open("runs", "")
+                        onBack: room.back()
                         onOpenThread: (id) => room.openThread(id)
                         onAnswer: (q, o, n) => room.answer(q, o, n)
                         onCancel: backend.request("POST", "/workflow-runs/" + room.runId + "/cancel", {}, (err) => { if (err) backend.toast(err); room.reload() })
@@ -488,7 +494,7 @@ Item {
             Text { textFormat: Text.PlainText; visible: rc.agents.length > 0; text: rc.doneBlocks + "/" + rc.agents.length; color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono }
             Tag { text: rc.look.t; tone: rc.look.c }
         }
-        HoverHandler { id: rh; cursorShape: Qt.PointingHandCursor }
+        HoverHandler { id: rh; cursorShape: Qt.PointingHandCursor; onHoveredChanged: if (hovered) room.keyed = false }
         TapHandler { onTapped: rc.open() }
     }
 
@@ -632,8 +638,12 @@ Item {
                            text: sc.modelData.headline || ""; color: Ui.text; font.pixelSize: Ui.fontBody }
                     Repeater {
                         model: sc.modelData.issues || []
-                        Text { required property string modelData; Layout.fillWidth: true; textFormat: Text.PlainText; wrapMode: Text.Wrap
-                               text: "•  " + modelData; color: Ui.warn; font.pixelSize: Ui.fontSmall + 1 }
+                        RowLayout {
+                            required property string modelData
+                            Layout.fillWidth: true; spacing: 6
+                            Icon { name: "triangle-alert"; size: 13; color: Ui.warn; Layout.alignment: Qt.AlignTop; Layout.topMargin: 1 }
+                            Text { Layout.fillWidth: true; textFormat: Text.PlainText; wrapMode: Text.Wrap; text: parent.modelData; color: Ui.warn; font.pixelSize: Ui.fontSmall + 1 }
+                        }
                     }
                     Text { visible: !!sc.modelData.note; Layout.fillWidth: true; textFormat: Text.PlainText; wrapMode: Text.Wrap
                            text: qsTr("Your note: %1").arg(sc.modelData.note || ""); color: Ui.muted; font.pixelSize: Ui.fontSmall + 1 }
@@ -678,7 +688,7 @@ Item {
             PrimaryButton { text: qsTr("Edit"); icon: "pencil"; quiet: true; onClicked: wr.edit() }
             PrimaryButton { objectName: "wfRun"; text: qsTr("Run"); icon: "play"; enabled: wr.runnable; onClicked: wr.run() }
         }
-        HoverHandler { id: wh; cursorShape: Qt.PointingHandCursor }
+        HoverHandler { id: wh; cursorShape: Qt.PointingHandCursor; onHoveredChanged: if (hovered) room.keyed = false }
         TapHandler { onTapped: wr.edit() }
     }
 }

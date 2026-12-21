@@ -322,13 +322,11 @@ FocusScope {
                             Text { visible: ed.problems.length === 0; textFormat: Text.PlainText; text: qsTr("No problems: one start, every outcome routed, loops capped."); color: Ui.ok; font.pixelSize: Ui.fontSmall + 1; Layout.fillWidth: true; wrapMode: Text.Wrap }
                             Repeater {
                                 model: ed.problems
-                                Text {
+                                WorkflowProblemRow {
                                     required property var modelData
-                                    Layout.fillWidth: true
-                                    textFormat: Text.PlainText; wrapMode: Text.Wrap
-                                    text: "•  " + (modelData.block ? (ed.g.blocks.find(b => b.id === modelData.block) || {}).title + ": " : "") + modelData.message
-                                    color: Ui.warn; font.pixelSize: Ui.fontSmall + 1
-                                    TapHandler { onTapped: if (modelData.block) ed.selected = modelData.block }
+                                    problem: modelData
+                                    graph: ed.g
+                                    TapHandler { onTapped: if (parent.modelData.block) ed.selected = parent.modelData.block }
                                 }
                             }
                             Text { Layout.topMargin: 10; Layout.fillWidth: true; textFormat: Text.PlainText; wrapMode: Text.Wrap; color: Ui.muted; font.pixelSize: Ui.fontSmall
@@ -538,8 +536,7 @@ FocusScope {
                             }
                             Repeater { // this block's problems
                                 model: ed.problems.filter(p => p.block === bcol.b.id)
-                                Text { required property var modelData; Layout.fillWidth: true; textFormat: Text.PlainText; wrapMode: Text.Wrap
-                                       text: "•  " + modelData.message; color: Ui.warn; font.pixelSize: Ui.fontSmall + 1 }
+                                WorkflowProblemRow { required property var modelData; problem: ({ message: modelData.message }) }
                             }
                         }
                     }
