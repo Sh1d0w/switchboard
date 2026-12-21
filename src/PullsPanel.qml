@@ -266,7 +266,10 @@ Item {
                                     ToolTip.text: rowItem.tip
                                     ToolTip.delay: 600
                                     HoverHandler { cursorShape: Qt.PointingHandCursor }
-                                    TapHandler { onTapped: pp.openDetail(rowItem.modelData.repo, rowItem.modelData.number) }
+                                    TapHandler {
+                                        onTapped: backend.pullPreviewSupported ? pp.openDetail(rowItem.modelData.repo, rowItem.modelData.number)
+                                                                               : rowItem.modelData.url && backend.openLink(rowItem.modelData.url)
+                                    }
                                 }
                             }
                         }

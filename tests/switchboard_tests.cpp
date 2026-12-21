@@ -4927,6 +4927,19 @@ private slots:
         r->deleteLater();
     }
 
+    void previewSandboxMediaOnlyForPrPages() {
+        PreviewSandbox sb;
+        const QString media = "/api/v1/projects/pj/pulls/app/7/media?u=https%3A%2F%2Fgithub.com%2Fuser-attachments%2Fassets%2Fa1";
+        const QString other = "/api/v1/projects/pj/pulls/app/7/media?u=https%3A%2F%2Fgithub.com%2Fuser-attachments%2Fassets%2Fb2";
+        QVERIFY(!sb.prPageLinks(media));
+        sb.page("<p><img src=\"" + other + "\"></p>", "html"); // (an artifact naming it doesn't count)
+        QVERIFY(!sb.prPageLinks(other));
+        sb.page("<p><img src=\"" + media + "\" alt=\"x\"></p>", "pr");
+        QVERIFY(sb.prPageLinks(media));
+        QVERIFY(!sb.prPageLinks(other));
+        QVERIFY(!sb.prPageLinks(media.left(media.size() - 1))); // (a prefix of a linked URL doesn't count)
+    }
+
     void previewSandboxAllowsOnlyItsOwnPages() {
         QVERIFY(PreviewSandbox::allowed(QUrl("sbpreview://page/0b6c2d1e")));
         QVERIFY(PreviewSandbox::allowed(QUrl("sbpreview://page/mermaid.min.js")));
@@ -9225,7 +9238,16 @@ private slots:
     // The Pull requests panel: by helper, the open chat's tree (or the project's, the tree
     // first), each row with its state and status; empty states that say what to expect.
     void pullsPanelGroupsByHelper() {
+        QTemporaryDir themeDir;
+        Theme theme(themeDir.path());
+        Markdown md(&theme);
+        PreviewSandbox preview;
+        Clipboard clipboard;
         QmlHarness h(520, 760);
+        h.view.rootContext()->setContextProperty("theme", &theme);
+        h.view.rootContext()->setContextProperty("markdown", &md);
+        h.view.rootContext()->setContextProperty("preview", &preview);
+        h.view.rootContext()->setContextProperty("clipboard", &clipboard);
         stubPulls(h.backend);
         h.backend.m_threadId = "th_main"; // the coordinator: its helpers' requests
         QVERIFY(h.load("import QtQuick\nRectangle { color: Ui.sidebar; PullsPanel { objectName: \"pp\"; anchors.fill: parent } }"));
@@ -9273,6 +9295,19 @@ private slots:
         QCOMPARE(itemsNamed(h.view.contentItem(), "pullRow").size(), 5);
         QCOMPARE(itemsNamed(h.view.contentItem(), "pullsHelper").value(0)->property("text").toString(), QString("Fix login"));
         h.shot("pulls-project");
+        // a row opens the request on the host, or its preview once the server has them
+        const qsizetype opened = m_opened.size();
+        h.click(itemsNamed(h.view.contentItem(), "pullRow").value(0));
+        QTRY_COMPARE(m_opened.size(), opened + 1);
+        QVERIFY(pp->property("detail").isNull());
+        h.backend.m_server.insert("pull_preview", true);
+        emit h.backend.serverChanged();
+        h.click(itemsNamed(h.view.contentItem(), "pullRow").value(0));
+        QTRY_VERIFY(!pp->property("detail").isNull());
+        QCOMPARE(m_opened.size(), opened + 1);
+        pp->setProperty("detail", QVariant::fromValue(nullptr));
+        h.backend.m_server.remove("pull_preview");
+        emit h.backend.serverChanged();
         // nothing in this chat's tree: the way to the rest
         pp->setProperty("scope", "chat");
         h.backend.m_threadId = "th_lone";
@@ -9364,18 +9399,36 @@ private slots:
         h.click(review);
         QTRY_VERIFY(button()->isEnabled());
 
+        QCOMPARE(button()->property("text").toString(), QString("Squash and merge at 9d2a4f0"));
+
+        // the click opens the confirm step, where the method is picked; cancel sends nothing
+        auto method = [&] { return qobject_cast<QQuickItem *>(h.find("mergeMethod")); };
+        QVERIFY(!method()->isVisible());
+        h.click(button());
+        QTRY_VERIFY2(bar().contains("Merge #42 into main at exactly") && bar().contains("9d2a4f0"), qPrintable(bar()));
+        QVERIFY(method()->isVisible());
+        QCOMPARE(button()->property("text").toString(), QString("Confirm merge"));
+        pd->setProperty("method", "merge");
+        h.shot("pull-detail-confirm");
+        h.click(qobject_cast<QQuickItem *>(h.find("mergeCancel")));
+        QTRY_COMPARE(button()->property("text").toString(), QString("Merge at 9d2a4f0"));
+
         // a refusal from the server: said, and the preview read again
         refuse = 1;
         h.click(button());
+        QTRY_VERIFY(method()->isVisible());
+        h.click(button());
         QTRY_VERIFY(h.texts().contains("the branch moved"));
         QVERIFY(!merged);
+        h.click(button());
+        QTRY_VERIFY(method()->isVisible());
         h.click(button());
         QTRY_VERIFY(merged);
         QStringList posts;
         for (const MockGitHost::Req &r : host.log)
             if (r.method == "POST")
                 posts << r.body.value("sha").toString() + " " + r.body.value("method").toString();
-        QCOMPARE(posts, (QStringList{"9d2a4f0e88 squash", "9d2a4f0e88 squash"}));
+        QCOMPARE(posts, (QStringList{"9d2a4f0e88 merge", "9d2a4f0e88 merge"}));
         QTRY_VERIFY2(bar().contains("Merged"), qPrintable(bar()));
         h.shot("pull-detail-merged");
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));

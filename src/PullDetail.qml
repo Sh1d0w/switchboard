@@ -24,6 +24,7 @@ Item {
     property string seen: "" // the head the user has looked at
     property string method: "squash"
     property bool merging: false
+    property bool confirming: false // the merge's confirm step, where the method is picked
     property string mergeError: ""
     property string pendingLink: ""
     property double now: Date.now()
@@ -31,6 +32,12 @@ Item {
     readonly property bool open: !!pv && pv.state === "open"
     readonly property bool moved: open && seen !== "" && pv.head_sha !== seen
     readonly property bool canMerge: open && pv.mergeable && !moved && !merging
+    readonly property var methods: pv && pv.kind === "merge_request"
+        ? [{ key: "merge", label: qsTr("Merge commit") }, { key: "squash", label: qsTr("Squash and merge") }]
+        : [{ key: "merge", label: qsTr("Merge commit") }, { key: "squash", label: qsTr("Squash and merge") }, { key: "rebase", label: qsTr("Rebase and merge") }]
+    function methodAt(sha) {
+        return ({ merge: qsTr("Merge at %1"), squash: qsTr("Squash and merge at %1"), rebase: qsTr("Rebase and merge at %1") }[method] || qsTr("Merge at %1")).arg(sha)
+    }
     readonly property var commits: pv ? (pv.commits || []).slice().reverse() : [] // newest first
     readonly property var runs: pv && pv.checks ? (pv.checks.runs || []) : []
     readonly property var failing: runs.filter(r => r.status === "failing")
@@ -73,7 +80,7 @@ Item {
             pd.loading = false
             pd.now = Date.now()
             if (err) {
-                pd.error = /not found|404/i.test(err) && !pd.pv ? qsTr("This server can't preview requests yet: update it to see them here.") : err
+                pd.error = err
                 return
             }
             pd.error = ""
@@ -83,6 +90,7 @@ Item {
     }
     function merge() {
         if (!pd.canMerge) return
+        pd.confirming = false
         pd.merging = true
         pd.mergeError = ""
         const want = pd.repo + "#" + pd.number
@@ -99,6 +107,7 @@ Item {
     }
     function reviewNew() {
         pd.seen = pd.pv.head_sha
+        pd.confirming = false
         pd.jump(commitsSec)
     }
     function jump(item) { flick.contentY = Math.max(0, Math.min(item.y, flick.contentHeight - flick.height)) }
@@ -123,10 +132,11 @@ Item {
                                    : pending.length ? qsTr("checks still running") : qsTr("no passing checks")); break
             case "conflict": out.push(qsTr("conflicts with %1").arg(pv.base)); break
             case "draft": out.push(qsTr("still a draft")); break
-            case "advisor": out.push(pv.agent.advisor === "running" ? qsTr("the advisor is still reviewing") : qsTr("no advisor review yet")); break
-            case "changes": out.push(qsTr("changes requested")); break
-            case "threads": out.push(pv.unresolved === 1 ? qsTr("1 open thread") : qsTr("%1 open threads").arg(pv.unresolved)); break
-            default: out.push(g.label)
+            case "advisor": out.push(pv.agent.advisor === "running" ? qsTr("the advisor is still reviewing")
+                                     : pv.agent.advisor === "stale" ? qsTr("the advisor reviewed an older commit") : qsTr("no advisor review yet")); break
+            case "changes": out.push(pv.reviews_note ? pv.reviews_note : qsTr("changes requested")); break
+            case "threads": out.push(pv.threads_note ? pv.threads_note : pv.unresolved === 1 ? qsTr("1 open thread") : qsTr("%1 open threads").arg(pv.unresolved)); break
+            default: out.push(g.detail || g.label)
             }
         }
         return out.join(", ")
@@ -134,7 +144,7 @@ Item {
 
     onRepoChanged: reset()
     onNumberChanged: reset()
-    function reset() { pv = null; error = ""; seen = ""; mergeError = ""; pendingLink = ""; merging = false; loading = false; flick.contentY = 0; load(false) }
+    function reset() { pv = null; error = ""; seen = ""; mergeError = ""; pendingLink = ""; merging = false; confirming = false; method = "squash"; loading = false; flick.contentY = 0; load(false) }
     Component.onCompleted: load(false)
     // a push, a check or a review while the user reads: seen on the next look (the server
     // reads the host again only when the request changed there)
@@ -610,7 +620,7 @@ Item {
                                         text: {
                                             if (!pd.pv) return ""
                                             const a = pd.pv.agent
-                                            const adv = { reviewed: qsTr("advisor reviewed"), running: qsTr("advisor reviewing"), missing: qsTr("no advisor review yet"), none: qsTr("no advisor in this project") }[a.advisor] || ""
+                                            const adv = { reviewed: qsTr("advisor reviewed"), running: qsTr("advisor reviewing"), missing: qsTr("no advisor review yet"), stale: qsTr("advisor reviewed an older commit"), none: qsTr("no advisor in this project") }[a.advisor] || ""
                                             return [a.role, a.status, adv].filter(x => x).join("  ·  ")
                                         }
                                     }
@@ -712,10 +722,10 @@ Item {
                 anchors.rightMargin: 12
                 spacing: 10
                 readonly property string mode: !pd.pv ? "" : pd.pv.state === "merged" ? "merged" : pd.pv.state !== "open" ? "closed"
-                                              : pd.moved ? "moved" : pd.merging ? "merging" : pd.pv.mergeable ? "ready" : "blocked"
+                                              : pd.moved ? "moved" : pd.merging ? "merging" : !pd.pv.mergeable ? "blocked" : pd.confirming ? "confirm" : "ready"
                 Icon {
-                    name: mb.mode === "merged" ? "git-merge" : mb.mode === "ready" ? "shield-check" : mb.mode === "moved" ? "git-commit-horizontal" : mb.mode === "closed" ? "circle-x" : mb.mode === "merging" ? "loader" : "triangle-alert"
-                    color: mb.mode === "merged" || mb.mode === "ready" ? Ui.ok : mb.mode === "moved" ? Ui.warn : mb.mode === "blocked" ? Ui.bad : Ui.muted
+                    name: mb.mode === "merged" || mb.mode === "confirm" ? "git-merge" : mb.mode === "ready" ? "shield-check" : mb.mode === "moved" ? "git-commit-horizontal" : mb.mode === "closed" ? "circle-x" : mb.mode === "merging" ? "loader" : "triangle-alert"
+                    color: mb.mode === "merged" || mb.mode === "ready" || mb.mode === "confirm" ? Ui.ok : mb.mode === "moved" ? Ui.warn : mb.mode === "blocked" ? Ui.bad : Ui.muted
                     size: 18
                 }
                 ColumnLayout {
@@ -741,6 +751,7 @@ Item {
                                 return qsTr("New commit since you opened this: %1 → %2").arg(code(pd.short(pd.seen))).arg(code(pd.short(p.head_sha))) + (c ? " “" + esc(c.title) + "”" : "")
                             }
                             case "merging": return qsTr("Merging at %1…").arg(code(pd.short(p.head_sha)))
+                            case "confirm": return qsTr("Merge #%1 into %2 at exactly %3?").arg(pd.number).arg(esc(p.base)).arg(code(pd.short(p.head_sha)))
                             case "ready": return qsTr("All %1 gates green. Merges exactly %2; refused if the branch moves.").arg(p.gates.filter(g => g.key !== "open").length).arg(code(pd.short(p.head_sha)))
                             default: return qsTr("Can't merge yet: %1.").arg(esc(pd.blockers() || p.blocked || qsTr("a gate is red")))
                             }
@@ -755,18 +766,17 @@ Item {
                         color: pd.mergeError !== "" ? Ui.bad : Ui.muted
                         text: pd.mergeError !== "" ? pd.mergeError
                             : mb.mode === "moved" ? (pd.pv.checks.state === "passing" ? qsTr("You merge what you've seen: look at the new commit first.") : qsTr("Waiting for checks on %1. You merge what you've seen: look at the new commit first.").arg(pd.short(pd.pv.head_sha)))
+                            : mb.mode === "confirm" ? qsTr("Pick how it merges. Nothing else merges with it.")
                             : mb.mode === "blocked" && pd.pv.agent.title ? qsTr("The agent on it: %1").arg(pd.pv.agent.title)
                             : ""
                     }
                 }
                 Segmented {
                     objectName: "mergeMethod"
-                    visible: mb.mode === "ready" || mb.mode === "blocked" || mb.mode === "merging"
+                    visible: mb.mode === "confirm"
                     small: true
-                    cellMin: 62
-                    enabled: !pd.merging
-                    options: pd.pv && pd.pv.kind === "merge_request" ? [{ key: "merge", label: qsTr("Merge") }, { key: "squash", label: qsTr("Squash") }]
-                                                                     : [{ key: "merge", label: qsTr("Merge") }, { key: "squash", label: qsTr("Squash") }, { key: "rebase", label: qsTr("Rebase") }]
+                    cellMin: 144
+                    options: pd.methods
                     current: pd.method
                     onPicked: (k) => pd.method = k
                 }
@@ -777,14 +787,22 @@ Item {
                     onClicked: pd.reviewNew()
                 }
                 PrimaryButton {
+                    objectName: "mergeCancel"
+                    visible: mb.mode === "confirm"
+                    quiet: true
+                    text: qsTr("Cancel")
+                    onClicked: pd.confirming = false
+                }
+                PrimaryButton {
                     objectName: "mergeButton"
-                    visible: mb.mode === "ready" || mb.mode === "blocked" || mb.mode === "merging" || mb.mode === "moved"
+                    visible: mb.mode === "ready" || mb.mode === "blocked" || mb.mode === "merging" || mb.mode === "moved" || mb.mode === "confirm"
                     enabled: pd.canMerge
                     busy: pd.merging
                     icon: "git-merge"
                     tone: Ui.ok
-                    text: mb.mode === "ready" || mb.mode === "merging" ? qsTr("Merge #%1 at %2").arg(pd.number).arg(pd.short(pd.pv ? pd.pv.head_sha : "")) : qsTr("Merge")
-                    onClicked: pd.merge()
+                    text: mb.mode === "confirm" ? qsTr("Confirm merge")
+                        : mb.mode === "ready" || mb.mode === "merging" ? pd.methodAt(pd.short(pd.pv ? pd.pv.head_sha : "")) : qsTr("Merge")
+                    onClicked: mb.mode === "confirm" ? pd.merge() : pd.confirming = true
                 }
             }
         }

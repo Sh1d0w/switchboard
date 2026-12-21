@@ -49,11 +49,12 @@ public:
             return;
         }
         if (PreviewSandbox::mediaPath(path)) {
-            if (!m_sandbox->m_fetch)
+            // (no Referer reaches a scheme handler: what a "pr" page links is what may load)
+            const QString target = path + "?" + job->requestUrl().query(QUrl::FullyEncoded);
+            if (!m_sandbox->m_fetch || !m_sandbox->prPageLinks(target))
                 return job->fail(QWebEngineUrlRequestJob::UrlNotFound);
-            // (only a "pr" page's policy lets it load these: the others allow data: only)
             QPointer<QWebEngineUrlRequestJob> guard(job); // (the page may go before the answer)
-            m_sandbox->m_fetch(path + "?" + job->requestUrl().query(QUrl::FullyEncoded), job, [guard](int status, const QByteArray &type, const QByteArray &body) {
+            m_sandbox->m_fetch(target, job, [guard](int status, const QByteArray &type, const QByteArray &body) {
                 if (!guard)
                     return;
                 if (status != 200 || !(type.startsWith("image/") || type.startsWith("video/")))
@@ -96,6 +97,14 @@ void PreviewSandbox::registerScheme() {
 bool PreviewSandbox::allowed(const QUrl &url) {
     const QString scheme = url.scheme();
     return scheme == "data" || scheme == "about" || (scheme == kScheme && url.host() == "page");
+}
+
+bool PreviewSandbox::prPageLinks(const QString &target) const {
+    const QByteArray t = ("\"" + target + "\"").toUtf8();
+    for (const auto &p : m_pages)
+        if (p.second == "pr" && p.first.contains(t))
+            return true;
+    return false;
 }
 
 bool PreviewSandbox::mediaPath(const QString &path) {

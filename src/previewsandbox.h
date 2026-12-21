@@ -54,6 +54,7 @@ public:
     using MediaFetch = std::function<void(const QString &path, QObject *ctx, std::function<void(int, const QByteArray &, const QByteArray &)> done)>;
     void setMediaFetch(MediaFetch f) { m_fetch = std::move(f); }
     static bool mediaPath(const QString &path); // a server path a "pr" page may load
+    bool prPageLinks(const QString &target) const; // whether a stored "pr" page links this path?query
 
 private:
     friend class PreviewSchemeHandler;
