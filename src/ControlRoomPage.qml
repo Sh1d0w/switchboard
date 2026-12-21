@@ -277,6 +277,7 @@ Item {
                         model: room.section === "questions" ? room.newestFirst(room.questions) : []
                         QuestionCard {
                             required property var modelData
+                            objectName: "controlRoomQuestion"
                             Layout.fillWidth: true
                             q: modelData
                             onAnswer: (o, n) => room.answer(modelData, o, n)

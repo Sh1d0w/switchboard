@@ -82,18 +82,10 @@ Rectangle {
         }
         Repeater { // what keeps it from running: saved as a draft
             model: card.problems
-            RowLayout {
+            WorkflowProblemRow {
                 required property var modelData
-                Layout.fillWidth: true
-                spacing: 6
-                Icon { name: "triangle-alert"; size: 13; color: Ui.warn; Layout.alignment: Qt.AlignTop; Layout.topMargin: 1 }
-                Text {
-                    Layout.fillWidth: true
-                    textFormat: Text.PlainText
-                    text: (modelData.block ? modelData.block + ": " : modelData.edge ? modelData.edge + ": " : "") + (modelData.message || "")
-                    color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
-                    wrapMode: Text.Wrap
-                }
+                problem: modelData
+                graph: card.meta.graph
             }
         }
         RowLayout {
@@ -110,6 +102,7 @@ Rectangle {
             visible: !card.pending
             spacing: 6
             readonly property string outcome: card.meta.outcome || (card.status === "approved" ? "saved" : card.status === "declined" ? "declined" : "")
+            readonly property bool canOpen: outcome === "saved" && !!card.meta.workflow_id
             Icon {
                 name: parent.outcome === "saved" ? "check" : "x"
                 size: 13
@@ -119,14 +112,15 @@ Rectangle {
             Text {
                 textFormat: Text.PlainText
                 readonly property string outcome: parent.outcome
-                text: outcome === "saved" ? qsTr("Saved · open it in the Control Room")
+                objectName: "workflowOutcome"
+                text: outcome === "saved" ? (parent.canOpen ? qsTr("Saved · open it in the Control Room") : qsTr("Saved"))
                     : outcome === "stale" ? qsTr("Not saved: the workflow was saved after the agent read it")
                     : outcome === "failed" ? qsTr("Not saved: %1").arg(card.meta.message || "")
                     : outcome === "declined" ? qsTr("Declined") : qsTr("Answered")
                 color: outcome === "saved" ? Ui.ok : Ui.muted
                 font.pixelSize: Ui.fontSmall + 1
-                TapHandler { enabled: parent.outcome === "saved"; onTapped: backend.openControlRoom("workflow", card.meta.workflow_id || "") }
-                HoverHandler { enabled: parent.outcome === "saved"; cursorShape: Qt.PointingHandCursor }
+                TapHandler { enabled: parent.parent.canOpen; onTapped: backend.openControlRoom("workflow", card.meta.workflow_id) }
+                HoverHandler { enabled: parent.parent.canOpen; cursorShape: Qt.PointingHandCursor }
             }
         }
     }
