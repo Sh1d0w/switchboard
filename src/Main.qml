@@ -313,7 +313,7 @@ ApplicationWindow {
         context: Qt.ApplicationShortcut
         // (not while the picture's save dialog is up: Esc is that dialog's, the viewer under it stays)
         enabled: !win.blocked && !win.popupOpen && !chat.skillListOpen && !imageSaver.visible && (help.visible || lightbox.visible || docViewer.shown || win.artifactOpen || win.view !== "chat" || win.sidebarPeek)
-        onActivated: help.shown ? help.toggle() : lightbox.visible ? lightbox.hide() : docViewer.shown ? docViewer.back() : win.sidebarPeek ? win.sidebarPeek = false : win.artifactOpen ? backend.closeArtifact() : win.view = "chat"
+        onActivated: help.shown ? help.toggle() : lightbox.visible ? lightbox.hide() : docViewer.shown ? docViewer.back() : win.sidebarPeek ? win.sidebarPeek = false : win.artifactOpen ? backend.closeArtifact() : controlRoomPage.runOpen ? controlRoomPage.open("runs", "") : win.view = "chat"
     }
 
     Connections {

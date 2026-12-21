@@ -20,6 +20,8 @@ Item {
     property var workflows: []
     property var run: null
     property string error: ""
+    property bool keyed: false      // the keys lead: the cursor's card is lit
+    property int cursor: -1
 
     readonly property var runs: (cr.live || []).concat(cr.recent || []).filter(r => projectFilter === "" || r.project_id === projectFilter)
     readonly property var questions: (cr.questions || []).filter(q => projectFilter === "" || runs.some(r => r.id === q.run_id))
@@ -42,7 +44,35 @@ Item {
         if (what === "run") { section = "runs"; editId = ""; run = null; runId = id; loadRun() }
         else if (what === "workflow") { section = "workflows"; runId = ""; editId = id }
         else { section = what || "runs"; runId = ""; editId = "" }
+        keyed = false; cursor = -1
+        Qt.callLater(takeKeys)
     }
+    function takeKeys() { if (visible && editId === "") forceActiveFocus() }
+
+    // Up/Down move through the section's cards, Enter opens one, Esc goes back
+    readonly property var keyList: runId !== "" || editId !== "" ? [] : section === "runs" ? runs : section === "questions" ? newestFirst(questions) : shownWorkflows
+    readonly property var keyCards: section === "runs" ? runCards : section === "questions" ? questionCards : workflowRows
+    function step(d) {
+        if (keyList.length === 0) return
+        cursor = !keyed || cursor < 0 ? (d > 0 ? 0 : keyList.length - 1) : Math.max(0, Math.min(keyList.length - 1, cursor + d))
+        keyed = true
+        const it = keyCards.itemAt(cursor)
+        if (!it) return
+        const y = it.mapToItem(body, 0, 0).y + body.y
+        if (y < scroller.contentY) scroller.contentY = Math.max(0, y - 12)
+        else if (y + it.height > scroller.contentY + scroller.height) scroller.contentY = y + it.height - scroller.height + 12
+    }
+    function openCursor() {
+        const x = keyList[cursor]
+        if (!keyed || !x) return
+        if (section === "workflows") open("workflow", x.id)
+        else open("run", section === "runs" ? x.id : x.run_id)
+    }
+    Keys.onUpPressed: (e) => { if (activeFocus) step(-1); else e.accepted = false }
+    Keys.onDownPressed: (e) => { if (activeFocus) step(1); else e.accepted = false }
+    Keys.onReturnPressed: (e) => { if (activeFocus) openCursor(); else e.accepted = false }
+    Keys.onEnterPressed: (e) => { if (activeFocus) openCursor(); else e.accepted = false }
+    readonly property bool runOpen: visible && runId !== "" && editId === "" // (the window's Esc: back to the runs)
     function startRun(wf, task) {
         backend.request("POST", "/workflows/" + wf + "/runs", { task: task }, (err, d) => {
             if (err) { backend.toast(qsTr("The run didn't start: %1").arg(err)); return }
@@ -66,7 +96,7 @@ Item {
         return d.toLocaleTimeString(Qt.locale(), "HH:mm")
     }
 
-    onVisibleChanged: if (visible) reload()
+    onVisibleChanged: if (visible) { reload(); Qt.callLater(takeKeys) }
     Component.onCompleted: if (visible) reload()
     Timer { id: soon; interval: 250; onTriggered: room.reload() }
     Connections {
@@ -222,7 +252,7 @@ Item {
                             Text {
                                 required property var modelData
                                 textFormat: Text.PlainText
-                                text: modelData[1] + " · " + ((room.cr.counts || {})[modelData[0]] || 0)
+                                text: modelData[1] + " " + ((room.cr.counts || {})[modelData[0]] || 0)
                                 color: modelData[0] === "needs_you" && (room.cr.counts || {}).needs_you ? Ui.warn : Ui.muted
                                 font.pixelSize: Ui.fontSmall + 1
                                 Layout.leftMargin: 10
@@ -237,8 +267,10 @@ Item {
                         text: qsTr("Start one with Run a workflow, or type $ in a chat's message box and pick a workflow: your message is its task.")
                     }
                     Repeater {
+                        id: runCards
                         model: room.section === "runs" && room.runId === "" ? room.runs : []
-                        RunCard { required property var modelData; run: modelData; Layout.fillWidth: true; onOpen: room.open("run", modelData.id) }
+                        RunCard { required property var modelData; required property int index; run: modelData; lit: room.keyed && room.cursor === index
+                                  Layout.fillWidth: true; onOpen: room.open("run", modelData.id) }
                     }
 
                     // ---- one run ----
@@ -275,9 +307,12 @@ Item {
                         text: qsTr("Approvals, loops that reached their cap and blocks that need a hand show here.")
                     }
                     Repeater {
+                        id: questionCards
                         model: room.section === "questions" ? room.newestFirst(room.questions) : []
                         QuestionCard {
                             required property var modelData
+                            required property int index
+                            lit: room.keyed && room.cursor === index
                             objectName: "controlRoomQuestion"
                             Layout.fillWidth: true
                             q: modelData
@@ -359,9 +394,12 @@ Item {
                         text: qsTr("Start from Feature dev (plan, approve, build, test and review in parallel, verify), or ask your coordinator to draft one.")
                     }
                     Repeater {
+                        id: workflowRows
                         model: room.section === "workflows" ? room.shownWorkflows : []
                         WorkflowRow {
                             required property var modelData
+                            required property int index
+                            lit: room.keyed && room.cursor === index
                             Layout.fillWidth: true
                             wf: modelData
                             project: room.projectName(modelData.project_id)
@@ -415,6 +453,7 @@ Item {
     component RunCard: Rectangle {
         id: rc
         property var run: ({})
+        property bool lit: false
         signal open()
         readonly property var look: room.statusLook(run.status)
         readonly property var agents: ((run.graph || {}).blocks || []).filter(b => b.kind === "agent")
@@ -430,7 +469,7 @@ Item {
         implicitHeight: rcol.implicitHeight + 26
         radius: Ui.cardRadius
         color: rh.hovered ? Qt.lighter(Ui.surface, 1.04) : Ui.surface
-        border.color: run.status === "needs_you" ? Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.5) : Ui.line
+        border.color: lit ? Ui.accent : run.status === "needs_you" ? Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.5) : Ui.line
         Rectangle { x: 0; y: 10; width: 3; height: parent.height - 20; radius: 1.5; color: rc.look.c }
         RowLayout {
             id: rcol
@@ -457,6 +496,7 @@ Item {
         id: qc
         property var q: ({})
         property bool compact: false
+        property bool lit: false
         signal answer(string option, string note)
         signal openRun()
         signal openThread(string id)
@@ -464,7 +504,7 @@ Item {
         implicitHeight: qcol.implicitHeight + 28
         radius: Ui.cardRadius
         color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.05)
-        border.color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.4)
+        border.color: lit ? Ui.accent : Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.4)
         ColumnLayout {
             id: qcol
             x: 16; y: 14; width: parent.width - 32
@@ -527,8 +567,9 @@ Item {
                        text: rv.run ? [rv.run.name + " rev " + rv.run.rev, rv.run.project, rv.run.gen > 0 ? qsTr("pass %1").arg(rv.run.gen + 1) : "", rv.run.error].filter(x => !!x).join("  ·  ") : "" }
             }
             Tag { text: rv.look.t; tone: rv.look.c }
-            PrimaryButton { visible: !!rv.run && !!rv.run.host_thread; text: qsTr("Run chat"); quiet: true; onClicked: rv.openThread(rv.run.host_thread) }
-            PrimaryButton { visible: !!rv.run && (rv.run.status === "running" || rv.run.status === "needs_you"); text: qsTr("Stop run"); quiet: true; tone: Ui.bad; onClicked: rv.cancel() }
+            PrimaryButton { visible: !!rv.run && !!rv.run.host_thread; icon: "message-square"; text: qsTr("Run chat"); quiet: true; onClicked: rv.openThread(rv.run.host_thread) }
+            ConfirmButton { objectName: "crStopRun"; visible: !!rv.run && (rv.run.status === "running" || rv.run.status === "needs_you"); icon: "square"
+                            text: qsTr("Stop run"); confirmText: qsTr("Stop every block?"); flat: false; onConfirmed: rv.cancel() }
         }
         Repeater {
             model: rv.questions
@@ -581,10 +622,10 @@ Item {
                         Text { textFormat: Text.PlainText; text: rv.titleOf(sc.modelData.block_id); color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
                         Text { textFormat: Text.PlainText; text: qsTr("pass %1").arg(sc.modelData.pass) + (sc.modelData.generation > 0 ? " · " + qsTr("loop %1").arg(sc.modelData.generation) : "")
                                color: Ui.muted; font.pixelSize: Ui.fontSmall }
-                        Text { visible: !!sc.modelData.outcome; textFormat: Text.PlainText; text: "→ " + sc.modelData.outcome; color: Ui.text; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
+                        Icon { visible: !!sc.modelData.outcome && sc.modelData.block_id !== "start"; name: "arrow-right"; size: 12; color: Ui.muted }
+                        Text { visible: !!sc.modelData.outcome && sc.modelData.block_id !== "start"; textFormat: Text.PlainText; text: sc.modelData.outcome || ""; color: Ui.text; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
                         Item { Layout.fillWidth: true }
-                        Text { visible: !!sc.modelData.stale_by; textFormat: Text.PlainText; text: qsTr("outdated by a loop"); color: Ui.muted; font.pixelSize: Ui.fontSmall }
-                        Tag { text: sc.modelData.status === "waiting" ? qsTr("Waiting") : sc.look.t; tone: sc.look.c }
+                        Tag { text: sc.modelData.stale_by ? qsTr("Outdated") : sc.modelData.status === "waiting" ? qsTr("Waiting") : sc.look.t; tone: sc.look.c }
                         PrimaryButton { visible: !!sc.modelData.thread_id; text: qsTr("Open chat"); flat: true; quiet: true; implicitHeight: 26; onClicked: rv.openThread(sc.modelData.thread_id) }
                     }
                     Text { visible: !!sc.modelData.headline; Layout.fillWidth: true; textFormat: Text.PlainText /* agent-written */; wrapMode: Text.Wrap
@@ -605,6 +646,7 @@ Item {
         id: wr
         property var wf: ({})
         property string project: ""
+        property bool lit: false
         signal edit()
         signal run()
         readonly property var agents: ((wf.graph || {}).blocks || []).filter(b => b.kind === "agent")
@@ -613,7 +655,7 @@ Item {
         implicitHeight: wcol.implicitHeight + 26
         radius: Ui.cardRadius
         color: wh.hovered ? Qt.lighter(Ui.surface, 1.04) : Ui.surface
-        border.color: Ui.line
+        border.color: lit ? Ui.accent : Ui.line
         RowLayout {
             id: wcol
             x: 18; y: 13; width: parent.width - 36
@@ -625,7 +667,7 @@ Item {
                 RowLayout {
                     spacing: 8
                     Text { textFormat: Text.PlainText; text: wr.wf.name || ""; color: Ui.strong; font.pixelSize: Ui.fontBody + 1; font.weight: Font.DemiBold }
-                    Text { textFormat: Text.PlainText; text: "$" + (wr.wf.slug || ""); color: Ui.accent; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono }
+                    Text { visible: !!wr.wf.slug; textFormat: Text.PlainText; text: "$" + (wr.wf.slug || ""); color: Ui.accent; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono }
                     Text { textFormat: Text.PlainText; text: [wr.project, qsTr("rev %1").arg(wr.wf.rev)].join("  ·  "); color: Ui.muted; font.pixelSize: Ui.fontSmall + 1 }
                 }
                 Text { Layout.fillWidth: true; textFormat: Text.PlainText; elide: Text.ElideRight
@@ -636,6 +678,7 @@ Item {
             PrimaryButton { text: qsTr("Edit"); icon: "pencil"; quiet: true; onClicked: wr.edit() }
             PrimaryButton { objectName: "wfRun"; text: qsTr("Run"); icon: "play"; enabled: wr.runnable; onClicked: wr.run() }
         }
-        HoverHandler { id: wh }
+        HoverHandler { id: wh; cursorShape: Qt.PointingHandCursor }
+        TapHandler { onTapped: wr.edit() }
     }
 }

@@ -5550,6 +5550,16 @@ private slots:
         QTRY_COMPARE(w->property("view").toString(), QString("operator"));
         QTest::keyClick(w, Qt::Key_O, Qt::ControlModifier);
         QTRY_COMPARE(w->property("view").toString(), QString("chat"));
+        // Esc in a Control Room run: back to the runs first, then out to the chat
+        QObject *room = w->findChild<QObject *>("controlRoomPage");
+        w->setProperty("view", "controlroom");
+        QMetaObject::invokeMethod(room, "open", Q_ARG(QVariant, "run"), Q_ARG(QVariant, "wr_x"));
+        QTRY_VERIFY(room->property("runOpen").toBool());
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_COMPARE(room->property("runId").toString(), QString());
+        QCOMPARE(w->property("view").toString(), QString("controlroom"));
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_COMPARE(w->property("view").toString(), QString("chat"));
         QObject *settings = w->findChild<QObject *>("settings");
         QTest::keyClick(w, Qt::Key_Comma, Qt::ControlModifier);
         QTRY_VERIFY(settings->property("opened").toBool());
@@ -25815,6 +25825,61 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         const QVariantList chat = room->property("chatQuestions").toList();
         QCOMPARE(chat.size(), 1);
         QCOMPARE(chat[0].toMap().value("id").toString(), QString("ib_agent"));
+        delete root;
+    }
+
+    // The Control Room's lists take the keys: Up/Down light a card, Enter opens it, Esc goes back.
+    void controlRoomKeys() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        Theme theme;
+        Markdown md(&theme);
+        Backend backend("http://127.0.0.1:1");
+        QQuickView view;
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.rootContext()->setContextProperty("markdown", &md);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        QQmlComponent c(view.engine());
+        c.setData("import QtQuick\nItem { width: 1100; height: 800; property alias room: r\n ControlRoomPage { id: r; anchors.fill: parent } }", QUrl("qrc:/crkeys.qml"));
+        QObject *root = c.create(view.rootContext());
+        QVERIFY2(root, qPrintable(c.errorString()));
+        view.setContent(QUrl(), &c, root);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        auto *room = qobject_cast<QQuickItem *>(root->property("room").value<QObject *>());
+        const QVariantList runs{QVariantMap{{"id", "wr_a"}, {"status", "running"}, {"project_id", "pj"}, {"task", "A"}},
+                                QVariantMap{{"id", "wr_b"}, {"status", "needs_you"}, {"project_id", "pj"}, {"task", "B"}}};
+        room->setProperty("cr", QVariantMap{{"live", runs}, {"recent", QVariantList{}}, {"counts", QVariantMap{}}, {"questions", QVariantList{}}});
+        QTRY_COMPARE(itemsNamed(view.contentItem(), "runCard").size(), 2);
+        room->forceActiveFocus();
+        QTRY_VERIFY(room->hasActiveFocus());
+        auto lit = [&] {
+            QStringList t;
+            for (QQuickItem *i : itemsNamed(view.contentItem(), "runCard"))
+                if (i->property("lit").toBool())
+                    t << i->property("run").toMap().value("id").toString();
+            return t;
+        };
+        QCOMPARE(lit(), QStringList{});
+        QTest::keyClick(&view, Qt::Key_Down);
+        QCOMPARE(lit(), QStringList{"wr_a"});
+        QTest::keyClick(&view, Qt::Key_Down);
+        QTest::keyClick(&view, Qt::Key_Down); // (stays on the last)
+        QCOMPARE(lit(), QStringList{"wr_b"});
+        QTest::keyClick(&view, Qt::Key_Return);
+        QCOMPARE(room->property("runId").toString(), QString("wr_b"));
+        room->setProperty("run", QVariantMap{{"id", "wr_b"}, {"status", "needs_you"}, {"task", "B"}, {"steps", QVariantList{}}});
+        QQuickItem *stop = itemsNamed(view.contentItem(), "crStopRun").value(0);
+        QVERIFY(stop && stop->isVisible());
+        QCOMPARE(stop->property("confirmText").toString(), QString("Stop every block?"));
+        QVERIFY(room->property("runOpen").toBool()); // (the window's Esc brings it back: windowShortcutsAndPalettes)
+        QMetaObject::invokeMethod(room, "open", Q_ARG(QVariant, "runs"), Q_ARG(QVariant, ""));
+        QTRY_COMPARE(itemsNamed(view.contentItem(), "runCard").size(), 2);
+        QCOMPARE(lit(), QStringList{}); // (back on the list: the pointer leads again)
+        QTRY_VERIFY(room->hasActiveFocus());
+        QTest::keyClick(&view, Qt::Key_Up);
+        QCOMPARE(lit(), QStringList{"wr_b"});
         delete root;
     }
 
