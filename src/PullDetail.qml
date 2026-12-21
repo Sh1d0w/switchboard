@@ -347,8 +347,10 @@ Item {
                         spacing: 8
                         SectionLabel { text: qsTr("Description") }
                         Item {
+                            id: descBox
                             Layout.fillWidth: true
                             readonly property bool has: !!pd.pv && (pd.pv.description_html || "").trim() !== ""
+                            readonly property real overflow: has ? Math.max(0, desc.contentsSize.height - height) : 0 // (past the cap the page scrolls itself)
                             implicitHeight: has ? Math.max(60, Math.min(desc.contentsSize.height, 4000)) : empty.implicitHeight
                             Text { id: empty; visible: !parent.has; text: qsTr("No description."); color: Ui.muted; font.pixelSize: Ui.fontBody; textFormat: Text.PlainText }
                             SandboxView {
@@ -361,13 +363,30 @@ Item {
                                 source: parent.has ? pd.page(pd.pv.description_html) : ""
                                 onLinkRequested: (url) => pd.pendingLink = url
                             }
-                            Item { // the wheel scrolls the request, not the page (it's never taller than it shows)
+                            Item { // the wheel scrolls the page while it can, then the request
                                 anchors.fill: parent
                                 WheelHandler {
                                     id: wheel
-                                    onWheel: (e) => flick.contentY = Math.max(0, Math.min(flick.contentY - e.angleDelta.y * 0.8, flick.contentHeight - flick.height))
+                                    onWheel: (e) => {
+                                        const dy = -e.angleDelta.y * 0.8
+                                        const y = desc.scrollPosition.y, over = descBox.overflow
+                                        if (over > 0 && ((dy > 0 && y < over - 0.5) || (dy < 0 && y > 0.5)))
+                                            desc.runJavaScript("window.scrollBy(0," + Math.round(dy) + ")")
+                                        else
+                                            flick.contentY = Math.max(0, Math.min(flick.contentY + dy, flick.contentHeight - flick.height))
+                                    }
                                 }
                             }
+                        }
+                        Text {
+                            objectName: "descContinues"
+                            visible: descBox.overflow > 0
+                            Layout.fillWidth: true
+                            text: qsTr("The description is longer than its box: scroll over it to read the rest.")
+                            color: Ui.muted
+                            font.pixelSize: Ui.fontSmall
+                            wrapMode: Text.Wrap
+                            textFormat: Text.PlainText
                         }
                     }
 

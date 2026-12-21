@@ -29689,6 +29689,81 @@ Rectangle {
         qApp->removeEventFilter(&momentum);
     }
 
+    // A description taller than the view's cap: the wheel over it scrolls the page to its end,
+    // then the request; a line under it says there's more.
+    void pullDetailTallDescriptionScrolls() {
+        MockGitHost host;
+        QString html;
+        for (int i = 0; i < 300; ++i)
+            html += QString("<p style=\"margin:0;height:30px\">Step %1: move the %2 table to the new schema and check its row count.</p>")
+                        .arg(i + 1).arg(QStringList{"accounts", "sessions", "invoices", "audit_log", "webhooks"}.at(i % 5));
+        host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &body) {
+            if (r.path != "/projects/pj/pulls/portal/42/preview" || r.method != "GET")
+                return false;
+            body = QJsonDocument(QJsonObject{{"repo", "portal"}, {"number", 42}, {"kind", "pull_request"}, {"title", "Migrate the billing tables"}, {"state", "open"},
+                                             {"draft", false}, {"branch", "sb/billing-schema"}, {"base", "main"}, {"head_sha", "7be0d13f42"}, {"description_html", html},
+                                             {"additions", 412}, {"deletions", 88}, {"changed_files", 1}, {"files_truncated", false}, {"url", "https://example.invalid/portal/pull/42"},
+                                             {"commits", QJsonArray{QJsonObject{{"sha", "7be0d13f42"}, {"title", "Move the billing tables"}, {"author", "sb-agent"}}}},
+                                             {"files", QJsonArray{QJsonObject{{"path", "db/migrations/0042_billing.sql"}, {"additions", 412}, {"deletions", 88}}}},
+                                             {"checks", QJsonObject{{"state", "passing"}, {"runs", QJsonArray{QJsonObject{{"name", "build"}, {"status", "passing"}, {"seconds", 61}}}}}},
+                                             {"reviews", QJsonArray{}}, {"threads", QJsonArray{}}, {"unresolved", 0}, {"related", QJsonArray{}},
+                                             {"agent", QJsonObject{{"thread_id", "th_a"}, {"title", "Billing schema"}, {"status", "idle"}, {"advisor", "none"}}},
+                                             {"gates", QJsonArray{QJsonObject{{"key", "open"}, {"ok", true}, {"label", "Open"}},
+                                                                  QJsonObject{{"key", "checks"}, {"ok", true}, {"label", "Checks passing"}}}},
+                                             {"mergeable", true}, {"blocked", ""}}).toJson();
+            return true;
+        };
+        AppHarness h(host.url(), "dark", 900, 760);
+        h.backend.m_projectId = "pj";
+        QVERIFY2(h.load(R"(Rectangle { color: Ui.sidebar
+            PullDetail { objectName: "pd"; anchors.fill: parent; repo: "portal"; number: 42 } })"), qPrintable(h.warnings.join("\n")));
+        QObject *pd = h.find("pd");
+        QMetaObject::invokeMethod(pd, "load", Q_ARG(QVariant, false));
+        auto desc = qobject_cast<QQuickItem *>(h.find("pullDescription"));
+        QVERIFY(desc);
+        QTRY_VERIFY_WITH_TIMEOUT(desc->property("contentsSize").toSizeF().height() > 8000, 20000);
+        QTRY_COMPARE(desc->height(), 4000.0);
+        QTRY_VERIFY_WITH_TIMEOUT(!desc->property("covered").toBool(), 5000);
+        QQuickItem *flick = desc;
+        while (flick && !flick->inherits("QQuickFlickable"))
+            flick = flick->parentItem();
+        QVERIFY(flick);
+        const QPointF at = desc->mapToScene(QPointF(desc->width() / 2, 0)) + QPointF(0, 60);
+        QVERIFY(at.y() < 700);
+        auto wheel = [&](int angle) {
+            QWheelEvent e(at, h.view.mapToGlobal(at), {}, {0, angle}, Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+            QCoreApplication::sendEvent(&h.view, &e);
+        };
+        auto pageY = [&] { return desc->property("scrollPosition").toPointF().y(); };
+        // down: the page first, the request stays
+        for (int i = 0; i < 5; ++i)
+            wheel(-120);
+        QTRY_VERIFY(pageY() > 300);
+        QCOMPARE(flick->property("contentY").toDouble(), 0.0);
+        auto hint = qobject_cast<QQuickItem *>(h.find("descContinues"));
+        QVERIFY(hint && hint->isVisible());
+        h.shot("pull-detail-tall-description");
+        // to the page's end, then the request moves
+        const double over = desc->property("contentsSize").toSizeF().height() - desc->height();
+        for (int i = 0; i < 200 && pageY() < over - 1; ++i) {
+            wheel(-1200);
+            QTest::qWait(20);
+        }
+        QTRY_VERIFY2(pageY() >= over - 1, qPrintable(QString::number(pageY())));
+        wheel(-120);
+        QTRY_VERIFY(flick->property("contentY").toDouble() > 0);
+        for (int i = 0; i < 100 && hint->mapToScene(QPointF(0, hint->height())).y() > 560; ++i) {
+            wheel(-120);
+            QTest::qWait(5);
+        }
+        h.shot("pull-detail-tall-description-end");
+        // up over the page: the page scrolls back, the request stays
+        const double flickY = flick->property("contentY").toDouble();
+        wheel(120);
+        QTRY_VERIFY(pageY() < over - 1);
+        QCOMPARE(flick->property("contentY").toDouble(), flickY);
+    }
+
     // The same swipe in an HTML artifact (WebEngine scrolls by the angle, never the pixels):
     // the page moves as far as a native list, during the swipe and in the glide.
     void touchpadSwipeInWebView() {
