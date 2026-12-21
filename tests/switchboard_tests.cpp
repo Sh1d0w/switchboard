@@ -27535,6 +27535,14 @@ Rectangle {
         QCOMPARE(m.items()[4].status, QString("declined"));
         QCOMPARE(m.items()[4].meta.value("outcome").toString(), QString("replaced"));
         QCOMPARE(m.items()[4].meta.value("automation_id").toString(), QString("au_2"));
+        // a new workflow's card learns its id once saved; a failed edit keeps the one it had
+        m.apply(ev(9, "approval", {{"id", "ib_6"}, {"action", "workflow_save"}, {"op", "create"}, {"workflow_id", ""}}));
+        m.apply(ev(10, "approval_resolved", {{"id", "ib_6"}, {"approved", true}, {"action", "workflow_save"}, {"outcome", "saved"}, {"workflow_id", "wf_x"}}));
+        QCOMPARE(m.items()[5].meta.value("workflow_id").toString(), QString("wf_x"));
+        m.apply(ev(11, "approval", {{"id", "ib_7"}, {"action", "workflow_save"}, {"op", "edit"}, {"workflow_id", "wf_y"}}));
+        m.apply(ev(12, "approval_resolved", {{"id", "ib_7"}, {"approved", true}, {"action", "workflow_save"}, {"outcome", "failed"}, {"workflow_id", ""}}));
+        QCOMPARE(m.items()[6].meta.value("workflow_id").toString(), QString("wf_y"));
+        QCOMPARE(m.items()[6].meta.value("outcome").toString(), QString("failed"));
     }
 
     // The editor's timetable control: a loaded cron opens on its preset, switching presets

@@ -26,6 +26,7 @@ Item {
     readonly property var chatQuestions: backend.inbox.filter(i => i.kind === "question" && (projectFilter === "" || i.project_id === projectFilter))
     readonly property var shownWorkflows: workflows.filter(w => projectFilter === "" || w.project_id === projectFilter)
 
+    function newestFirst(qs) { return qs.slice().sort((a, b) => (b.created || 0) - (a.created || 0) || (a.id < b.id ? 1 : -1)) }
     function projectName(id) { return (backend.projects.find(p => p.id === id) || {}).name || "" }
     function reload() {
         backend.request("GET", "/control-room", null, (err, d) => { if (!err && d) { room.cr = d; room.error = "" } else if (err) room.error = err })
@@ -244,7 +245,7 @@ Item {
                         visible: room.section === "runs" && room.runId !== ""
                         Layout.fillWidth: true
                         run: room.run
-                        questions: room.run ? room.questions.filter(q => q.run_id === room.run.id) : []
+                        questions: room.run ? room.newestFirst(room.questions.filter(q => q.run_id === room.run.id)) : []
                         onBack: room.open("runs", "")
                         onOpenThread: (id) => room.openThread(id)
                         onAnswer: (q, o, n) => room.answer(q, o, n)
@@ -273,7 +274,7 @@ Item {
                         text: qsTr("Approvals, loops that reached their cap and blocks that need a hand show here.")
                     }
                     Repeater {
-                        model: room.section === "questions" ? room.questions.slice().reverse() : []
+                        model: room.section === "questions" ? room.newestFirst(room.questions) : []
                         QuestionCard {
                             required property var modelData
                             Layout.fillWidth: true

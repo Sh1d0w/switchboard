@@ -135,6 +135,7 @@ Sheet {
                 readonly property bool boot: !!req && req.action === "bootstrap_save"
                 // a workflow: what it changes, answered here
                 readonly property bool wf: !!req && req.action === "workflow_save"
+                readonly property var wfProblems: wf && Array.isArray(req.problems) ? req.problems : []
                 Text {
                     Layout.fillWidth: true
                     visible: modelData.kind === "approval" && !(req && (req.action || "").startsWith("skill_")) && !col.auto && !col.mcp && !col.boot && !col.wf // a question's text is in its card
@@ -298,10 +299,32 @@ Sheet {
                     color: Ui.text; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono
                     text: col.wf ? (col.req.changes || "").split("\n").slice(0, 8).join("\n") : ""
                 }
+                Repeater { // what keeps it from running: saved as a draft (an older server's body has none)
+                    model: col.wfProblems.slice(0, 5)
+                    RowLayout {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        spacing: 6
+                        Icon { name: "triangle-alert"; size: 13; color: Ui.warn; Layout.alignment: Qt.AlignTop; Layout.topMargin: 1 }
+                        Text {
+                            Layout.fillWidth: true
+                            textFormat: Text.PlainText
+                            text: (modelData.block ? modelData.block + ": " : modelData.edge ? modelData.edge + ": " : "") + (modelData.message || "")
+                            color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+                            wrapMode: Text.Wrap
+                        }
+                    }
+                }
+                Text {
+                    visible: col.wfProblems.length > 5
+                    textFormat: Text.PlainText
+                    color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+                    text: qsTr("+%n more", "", col.wfProblems.length - 5)
+                }
                 RowLayout {
                     visible: col.wf
                     spacing: 8
-                    PrimaryButton { text: qsTr("Save workflow"); onClicked: backend.answer(modelData.id, "approve") }
+                    PrimaryButton { text: col.wfProblems.length > 0 ? qsTr("Save as draft") : qsTr("Save workflow"); onClicked: backend.answer(modelData.id, "approve") }
                     PrimaryButton { text: qsTr("Decline"); quiet: true; onClicked: backend.answer(modelData.id, "deny") }
                     PrimaryButton {
                         text: qsTr("Open in chat"); flat: true; quiet: true
