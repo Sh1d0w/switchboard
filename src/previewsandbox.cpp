@@ -32,6 +32,14 @@ public:
 };
 } // namespace
 
+static QByteArray rangeOf(const QWebEngineUrlRequestJob *job) {
+    const auto h = job->requestHeaders();
+    for (auto it = h.cbegin(); it != h.cend(); ++it)
+        if (it.key().compare("range", Qt::CaseInsensitive) == 0)
+            return it.value();
+    return {};
+}
+
 // Serves stored pages, with the content security policy as a response header, and the
 // bundled mermaid script.
 class PreviewSchemeHandler : public QWebEngineUrlSchemeHandler {
@@ -39,11 +47,11 @@ public:
     PreviewSchemeHandler(PreviewSandbox *sandbox) : QWebEngineUrlSchemeHandler(sandbox), m_sandbox(sandbox) {}
     void requestStarted(QWebEngineUrlRequestJob *job) override {
         const QString path = job->requestUrl().path();
-        auto *buf = new QBuffer(job);
         if (path == "/mermaid.min.js") {
             QFile f(":/preview/mermaid.min.js");
             if (!f.open(QIODevice::ReadOnly))
                 return job->fail(QWebEngineUrlRequestJob::UrlNotFound);
+            auto *buf = new QBuffer(job);
             buf->setData(f.readAll());
             job->reply("text/javascript", buf);
             return;
@@ -54,20 +62,19 @@ public:
             if (!m_sandbox->m_fetch || !m_sandbox->prPageLinks(target))
                 return job->fail(QWebEngineUrlRequestJob::UrlNotFound);
             QPointer<QWebEngineUrlRequestJob> guard(job); // (the page may go before the answer)
-            m_sandbox->m_fetch(target, job, [guard](int status, const QByteArray &type, const QByteArray &body) {
+            m_sandbox->m_fetch(target, rangeOf(job), job, [guard](int status, const QByteArray &type, MediaStream *body) {
                 if (!guard)
                     return;
-                if (status != 200 || !(type.startsWith("image/") || type.startsWith("video/")))
+                if (!body || (status != 200 && status != 206) || !(type.startsWith("image/") || type.startsWith("video/")))
                     return guard->fail(QWebEngineUrlRequestJob::RequestFailed);
-                auto *b = new QBuffer(guard);
-                b->setData(body);
-                guard->reply(type, b);
+                guard->reply(type, body);
             });
             return;
         }
         const auto it = m_sandbox->m_pages.constFind(path.mid(1));
         if (it == m_sandbox->m_pages.constEnd())
             return job->fail(QWebEngineUrlRequestJob::UrlNotFound);
+        auto *buf = new QBuffer(job);
         buf->setData(it->first);
         QMultiMap<QByteArray, QByteArray> headers;
         headers.insert("Content-Security-Policy", PreviewSandbox::csp(it->second));
@@ -78,6 +85,79 @@ public:
 private:
     PreviewSandbox *m_sandbox;
 };
+
+MediaStream::MediaStream(qint64 start, qint64 total, QObject *parent) : QIODevice(parent), m_start(start), m_total(total) {
+    open(QIODevice::ReadOnly | QIODevice::Unbuffered);
+    if (!isSequential())
+        QIODevice::seek(start);
+}
+
+void MediaStream::append(const QByteArray &data) {
+    {
+        QMutexLocker l(&m_mu);
+        m_buf += data;
+        m_asked = false;
+    }
+    emit readyRead();
+}
+
+void MediaStream::finish(bool ok) {
+    {
+        QMutexLocker l(&m_mu);
+        m_done = true;
+        m_ok = ok;
+    }
+    emit readyRead();
+    emit readChannelFinished();
+}
+
+qint64 MediaStream::buffered() const {
+    QMutexLocker l(&m_mu);
+    return m_buf.size();
+}
+
+bool MediaStream::seek(qint64 pos) {
+    if (isSequential() || pos < m_start || pos > m_total)
+        return false;
+    QMutexLocker l(&m_mu);
+    m_skip = pos - m_start; // (a host that ignored the Range sent it from 0)
+    m_start = pos;
+    l.unlock();
+    return QIODevice::seek(pos);
+}
+
+bool MediaStream::atEnd() const {
+    if (!isSequential())
+        return pos() >= m_total;
+    QMutexLocker l(&m_mu);
+    return m_done && m_ok && m_buf.isEmpty();
+}
+
+qint64 MediaStream::bytesAvailable() const {
+    QMutexLocker l(&m_mu);
+    return m_buf.size() + QIODevice::bytesAvailable();
+}
+
+qint64 MediaStream::readData(char *data, qint64 max) {
+    QMutexLocker l(&m_mu);
+    if (m_skip > 0) {
+        const qint64 n = qMin<qint64>(m_skip, m_buf.size());
+        m_buf.remove(0, n);
+        m_skip -= n;
+    }
+    const qint64 n = m_skip > 0 ? 0 : qMin<qint64>(max, m_buf.size());
+    memcpy(data, m_buf.constData(), size_t(n));
+    m_buf.remove(0, n);
+    const bool ask = !m_done && !m_asked && m_buf.size() < kLow;
+    if (ask)
+        m_asked = true;
+    const bool failed = n == 0 && m_done && (!m_ok || m_skip > 0 || !isSequential());
+    const bool ended = n == 0 && m_done;
+    l.unlock();
+    if (ask && wantMore)
+        QMetaObject::invokeMethod(this, [this] { if (wantMore) wantMore(); }, Qt::QueuedConnection);
+    return failed || ended ? -1 : n;
+}
 
 void PreviewSandbox::registerScheme() {
     QWebEngineUrlScheme s(kScheme);

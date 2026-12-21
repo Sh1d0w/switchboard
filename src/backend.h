@@ -25,6 +25,7 @@
 #include "swbctl.h"
 #include "uploads.h"
 
+class MediaStream;
 class QNetworkReply;
 class QJSEngine;
 class LoopbackAuth;
@@ -861,8 +862,9 @@ public:
     // GET a body that isn't JSON (a skill's file) as text: callback(err, text)
     Q_INVOKABLE void requestText(const QString &path, const QJSValue &callback);
     // A request's media for the preview sandbox (path: /api/v1/projects/…/media?u=…), with
-    // this app's auth: done(status, content type, bytes), at most 50 MB.
-    void fetchMedia(const QString &path, QObject *ctx, std::function<void(int, const QByteArray &, const QByteArray &)> done);
+    // this app's auth and the page's Range: done(status, content type, the body as it
+    // streams; null when it failed), once the headers are in. ctx owns the stream.
+    void fetchMedia(const QString &path, const QByteArray &range, QObject *ctx, std::function<void(int, const QByteArray &, MediaStream *)> done);
     // The same, with the HTTP status first: callback(status, error, data) (0: not reached).
     Q_INVOKABLE void requestStatus(const QString &method, const QString &path, const QVariant &body, const QJSValue &callback);
     // A push or PR approval's staged commit, as the server will publish it on approval (read

@@ -1,12 +1,46 @@
 #pragma once
 
 #include <QHash>
+#include <QIODevice>
+#include <QMutex>
 #include <QObject>
 #include <QQuickWebEngineProfile>
 #include <QVariantMap>
 #include <functional>
 
 class Theme;
+
+// A media body as it arrives, for a scheme handler's reply: filled on the main thread,
+// read by WebEngine on its IO thread. With the full size known it is a random-access
+// device whose positions are the file's own, starting at `start` (the part the server
+// sent), so WebEngine answers a Range itself (206 and Content-Range). A seek before
+// `start` fails; one after it skips. wantMore asks the main thread for the next bytes,
+// so a slow reader doesn't keep the whole file in memory.
+class MediaStream : public QIODevice {
+public:
+    MediaStream(qint64 start, qint64 total, QObject *parent);
+    void append(const QByteArray &data); // main thread
+    void finish(bool ok);                // main thread: the end, or a failed transfer
+    qint64 buffered() const;
+    std::function<void()> wantMore;      // run on the main thread when the buffer runs low
+    static constexpr qint64 kLow = 1 << 20;
+
+    bool isSequential() const override { return m_total <= 0; }
+    qint64 size() const override { return m_total > 0 ? m_total : 0; }
+    bool seek(qint64 pos) override;
+    bool atEnd() const override;
+    qint64 bytesAvailable() const override;
+
+protected:
+    qint64 readData(char *data, qint64 max) override;
+    qint64 writeData(const char *, qint64) override { return -1; }
+
+private:
+    mutable QMutex m_mu;
+    QByteArray m_buf;
+    qint64 m_start, m_total, m_skip = 0;
+    bool m_done = false, m_ok = true, m_asked = false;
+};
 
 // The web profile for HTML and diagram previews of agent-written artifacts, which are
 // untrusted. Pages are served from the private sbpreview: scheme with a strict content
@@ -50,8 +84,10 @@ public:
     // loaded) wherever it is opened. The same on Android (exportHtml).
     Q_INVOKABLE static QString exportPage(const QString &html);
 
-    // Fetches a server path for a "pr" page (with the app's auth): done(status, type, body).
-    using MediaFetch = std::function<void(const QString &path, QObject *ctx, std::function<void(int, const QByteArray &, const QByteArray &)> done)>;
+    // Fetches a server path for a "pr" page (with the app's auth and the page's Range), once
+    // its headers are in: done(status, type, body as it streams; null when it failed).
+    using MediaDone = std::function<void(int, const QByteArray &, MediaStream *)>;
+    using MediaFetch = std::function<void(const QString &path, const QByteArray &range, QObject *ctx, MediaDone done)>;
     void setMediaFetch(MediaFetch f) { m_fetch = std::move(f); }
     static bool mediaPath(const QString &path); // a server path a "pr" page may load
     bool prPageLinks(const QString &target) const; // whether a stored "pr" page links this path?query

@@ -86,7 +86,7 @@ int main(int argc, char *argv[]) {
     // Objects QML uses are declared before the engine, so they outlive it.
     Markdown markdown(&theme);
     PreviewSandbox preview;
-    preview.setMediaFetch([&backend](const QString &path, QObject *ctx, auto done) { backend.fetchMedia(path, ctx, std::move(done)); });
+    preview.setMediaFetch([&backend](const QString &path, const QByteArray &range, QObject *ctx, auto done) { backend.fetchMedia(path, range, ctx, std::move(done)); });
     Schedule schedule; // the automations editor's timetable logic
     Clipboard clipboard;
 

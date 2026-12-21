@@ -72,7 +72,10 @@ Item {
         if (!sec) return ""
         return sec < 60 ? qsTr("%1s").arg(sec) : qsTr("%1m %2s").arg(Math.floor(sec / 60)).arg(String(sec % 60).padStart(2, "0"))
     }
-    function path() { return "/projects/" + backend.projectId + "/pulls/" + encodeURIComponent(pd.repo) + "/" + pd.number }
+    property string projectId: backend.projectId // (taken once: the open project may change under the detail)
+    Component.onCompleted: { projectId = backend.projectId; load(false) }
+    onCanMergeChanged: if (!canMerge) confirming = false
+    function path() { return "/projects/" + pd.projectId + "/pulls/" + encodeURIComponent(pd.repo) + "/" + pd.number }
     function load(refresh) {
         if (pd.repo === "" || pd.loading) return
         pd.loading = true
@@ -148,7 +151,6 @@ Item {
     onRepoChanged: reset()
     onNumberChanged: reset()
     function reset() { pv = null; error = ""; seen = ""; mergeError = ""; pendingLink = ""; merging = false; confirming = false; method = "squash"; loading = false; flick.contentY = 0; load(false) }
-    Component.onCompleted: load(false)
     // a push, a check or a review while the user reads: seen on the next look (the server
     // reads the host again only when the request changed there)
     Timer { interval: 30000; repeat: true; running: pd.visible && pd.open && !pd.merging; onTriggered: pd.load(false) }
@@ -257,6 +259,15 @@ Item {
                     maximumWidth: gates.width // (a single very long run name elides; the tip has it)
                 }
             }
+        }
+
+        ErrorBanner { // a failed re-read while the last answer stays on screen
+            objectName: "pullPollError"
+            Layout.leftMargin: 16
+            Layout.rightMargin: 16
+            Layout.topMargin: 8
+            text: pd.pv ? pd.error : ""
+            onDismissed: pd.error = ""
         }
 
         Row { // jump bar
@@ -777,7 +788,11 @@ Item {
                             }
                             case "merging": return qsTr("Merging at %1…").arg(code(pd.short(p.head_sha)))
                             case "confirm": return qsTr("Merge #%1 into %2 at exactly %3?").arg(pd.number).arg(esc(p.base)).arg(code(pd.short(p.head_sha)))
-                            case "ready": return qsTr("All %1 gates green. Merges exactly %2; refused if the branch moves.").arg(p.gates.filter(g => g.key !== "open").length).arg(code(pd.short(p.head_sha)))
+                            case "ready": {
+                                const n = p.gates.filter(g => g.key !== "open").length
+                                return (n === 1 ? qsTr("The gate is green. Merges exactly %1; refused if the branch moves.").arg(code(pd.short(p.head_sha)))
+                                                : qsTr("All %1 gates green. Merges exactly %2; refused if the branch moves.").arg(n).arg(code(pd.short(p.head_sha))))
+                            }
                             default: return qsTr("Can't merge yet: %1.").arg(esc(pd.blockers() || p.blocked || qsTr("a gate is red")))
                             }
                         }

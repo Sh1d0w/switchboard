@@ -4941,6 +4941,91 @@ private slots:
         QVERIFY(!sb.prPageLinks(media.left(media.size() - 1))); // (a prefix of a linked URL doesn't count)
     }
 
+    // A request's media streams to WebEngine as it arrives, at the file's own positions: the
+    // part a Range asked for, a skip when the host sent it from 0, a cut transfer failing.
+    void mediaStreamPositions() {
+        QObject owner;
+        auto *part = new MediaStream(4, 10, &owner);
+        QVERIFY(!part->isSequential());
+        QCOMPARE(part->size(), 10);
+        QVERIFY(part->seek(4));
+        char buf[16];
+        QCOMPARE(part->read(buf, 16), 0); // (nothing yet: wait for readyRead)
+        part->append("456");
+        part->append("789");
+        part->finish(true);
+        QCOMPARE(part->read(buf, 16), 6);
+        QCOMPARE(QByteArray(buf, 6), QByteArray("456789"));
+        QVERIFY(part->atEnd());
+
+        auto *whole = new MediaStream(0, 10, &owner); // (asked from 6, the host sent all of it)
+        QVERIFY(whole->seek(6));
+        QVERIFY(!whole->seek(-1));
+        whole->append("0123");
+        QCOMPARE(whole->read(buf, 16), 0);
+        whole->append("456789");
+        QCOMPARE(whole->read(buf, 16), 4);
+        QCOMPARE(QByteArray(buf, 4), QByteArray("6789"));
+        QVERIFY(whole->atEnd());
+
+        auto *cut = new MediaStream(0, 10, &owner);
+        cut->append("01");
+        cut->finish(false);
+        QCOMPARE(cut->read(buf, 16), 2);
+        QCOMPARE(cut->read(buf, 16), -1);
+        QVERIFY(!cut->atEnd());
+
+        auto *unsized = new MediaStream(0, 0, &owner);
+        QVERIFY(unsized->isSequential());
+        unsized->append("ab");
+        QVERIFY(!unsized->atEnd());
+        unsized->finish(true);
+        QCOMPARE(unsized->read(buf, 16), 2);
+        QCOMPARE(unsized->read(buf, 16), -1);
+        QVERIFY(unsized->atEnd());
+    }
+
+    // fetchMedia sends the page's Range and hands over the stream once the headers are in.
+    void fetchMediaStreamsTheRange() {
+        MockGitHost host;
+        host.custom = [&host](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (!r.path.endsWith("/media"))
+                return false;
+            status = 206;
+            body = "456789";
+            host.headers = "Content-Range: bytes 4-9/10\r\n";
+            return true;
+        };
+        Backend backend(host.url());
+        QObject job;
+        int status = -1;
+        QPointer<MediaStream> got;
+        backend.fetchMedia("/api/v1/projects/pj/pulls/app/7/media?u=x", "bytes=4-", &job, [&](int s, const QByteArray &, MediaStream *b) { status = s; got = b; });
+        QTRY_COMPARE(status, 206);
+        QVERIFY(got);
+        QCOMPARE(host.log.last().headers.value("Range"), QString("bytes=4-"));
+        QCOMPARE(got->size(), 10);
+        QVERIFY(got->seek(4));
+        QByteArray all;
+        QTRY_VERIFY((all += got->readAll(), all.size() == 6));
+        QCOMPARE(all, QByteArray("456789"));
+        QTRY_VERIFY(got->atEnd());
+
+        host.custom = [](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (!r.path.endsWith("/media"))
+                return false;
+            status = 403, body = "{\"error\":\"not one of the attachment URLs\"}";
+            return true;
+        };
+        status = -1;
+        got = nullptr;
+        bool called = false;
+        backend.fetchMedia("/api/v1/projects/pj/pulls/app/7/media?u=y", {}, &job, [&](int s, const QByteArray &, MediaStream *b) { called = true; status = s; got = b; });
+        QTRY_VERIFY(called);
+        QCOMPARE(status, 403);
+        QVERIFY(!got);
+    }
+
     void previewSandboxAllowsOnlyItsOwnPages() {
         QVERIFY(PreviewSandbox::allowed(QUrl("sbpreview://page/0b6c2d1e")));
         QVERIFY(PreviewSandbox::allowed(QUrl("sbpreview://page/mermaid.min.js")));
@@ -9330,7 +9415,7 @@ private slots:
     void pullDetailMergesOnlyTheSeenHead() {
         MockGitHost host;
         QString head = "7be0d13f42", checks = "failing";
-        bool merged = false;
+        bool merged = false, down = false;
         int refuse = 0;
         auto preview = [&] {
             const bool green = checks == "passing";
@@ -9353,6 +9438,11 @@ private slots:
         };
         host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
             if (r.path == "/projects/pj/pulls/portal/42/preview" && r.method == "GET") {
+                if (down) {
+                    status = 502;
+                    body = "{\"error\":\"the host did not answer\"}";
+                    return true;
+                }
                 body = QJsonDocument(preview()).toJson();
                 return true;
             }
@@ -9389,7 +9479,21 @@ private slots:
         checks = "passing";
         QMetaObject::invokeMethod(pd, "load", Q_ARG(QVariant, true));
         QTRY_VERIFY(button()->isEnabled());
-        QVERIFY2(bar().contains("Merges exactly") && bar().contains("7be0d13"), qPrintable(bar()));
+        QVERIFY2(bar().contains("All 3 gates green. Merges exactly") && bar().contains("7be0d13"), qPrintable(bar()));
+
+        // a failed poll keeps the preview on screen and says why; the next one clears it
+        auto pollError = [&] { return qobject_cast<QQuickItem *>(h.find("pullPollError")); };
+        QVERIFY(!pollError()->isVisible());
+        down = true;
+        QMetaObject::invokeMethod(pd, "load", Q_ARG(QVariant, true));
+        QTRY_VERIFY(pollError()->isVisible());
+        QVERIFY(h.texts().contains("Fix the login redirect loop"));
+        down = false;
+        QMetaObject::invokeMethod(pd, "load", Q_ARG(QVariant, true));
+        QTRY_VERIFY(!pollError()->isVisible());
+
+        // the project is the one it opened in, even when the app switches project
+        h.backend.m_projectId = "other";
         head = "9d2a4f0e88";
         QMetaObject::invokeMethod(pd, "load", Q_ARG(QVariant, true));
         QTRY_VERIFY2(bar().contains("7be0d13") && bar().contains("9d2a4f0"), qPrintable(bar()));
@@ -9399,6 +9503,8 @@ private slots:
         h.shot("pull-detail-moved");
         h.click(review);
         QTRY_VERIFY(button()->isEnabled());
+        for (const MockGitHost::Req &r : host.log)
+            QVERIFY2(!r.path.contains("/projects/other/"), qPrintable(r.path));
 
         QCOMPARE(button()->property("text").toString(), QString("Squash and merge at 9d2a4f0"));
 

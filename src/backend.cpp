@@ -2,6 +2,7 @@
 #include "hexcolors.h"
 #include "mentions.h"
 #include "posterimage.h"
+#include "previewsandbox.h"
 #include "semver.h"
 #include "videoreview.h"
 #include <QJsonArray>
@@ -2209,19 +2210,54 @@ void Backend::requestText(const QString &path, const QJSValue &callback) {
     });
 }
 
-void Backend::fetchMedia(const QString &path, QObject *ctx, std::function<void(int, const QByteArray &, const QByteArray &)> done) {
+void Backend::fetchMedia(const QString &path, const QByteArray &range, QObject *ctx, std::function<void(int, const QByteArray &, MediaStream *)> done) {
     if (QString err; !m_baseChecked || !serverOk(&err) || !path.startsWith("/api/v1/") || gate(path.mid(7)) != Gate::Go)
-        return void(QTimer::singleShot(0, ctx, [done] { done(0, {}, {}); }));
+        return void(QTimer::singleShot(0, ctx, [done] { done(0, {}, nullptr); }));
     QNetworkRequest req = serverRequest(QUrl(dialBase() + path));
-    req.setTransferTimeout(60000);
+    req.setTransferTimeout(60000); // (no bytes for a minute; a long video streams on)
+    if (!range.isEmpty())
+        req.setRawHeader("Range", range);
     QNetworkReply *reply = m_net.get(req);
-    connect(ctx, &QObject::destroyed, reply, &QNetworkReply::abort);
-    connect(reply, &QNetworkReply::finished, ctx, [reply, done] {
-        reply->deleteLater();
+    reply->setReadBufferSize(MediaStream::kLow);
+    connect(ctx, &QObject::destroyed, reply, [reply] { reply->abort(); reply->deleteLater(); });
+    auto stream = std::make_shared<QPointer<MediaStream>>();
+    auto pump = [reply, stream] {
+        MediaStream *s = *stream;
+        if (s && s->buffered() < 4 * MediaStream::kLow && reply->bytesAvailable() > 0)
+            s->append(reply->read(4 * MediaStream::kLow - s->buffered()));
+    };
+    auto pending = std::make_shared<std::function<void(int, const QByteArray &, MediaStream *)>>(std::move(done));
+    auto head = [reply, ctx, stream, pump, pending] {
+        if (!*pending)
+            return;
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        if (reply->error() != QNetworkReply::NoError)
-            return done(status ? status : 502, {}, {});
-        done(status, reply->header(QNetworkRequest::ContentTypeHeader).toByteArray(), reply->read(50 << 20));
+        if (!status && reply->isRunning())
+            return;
+        auto d = std::exchange(*pending, nullptr);
+        if ((status != 200 && status != 206) || reply->error() != QNetworkReply::NoError)
+            return d(status ? status : 502, {}, nullptr);
+        qint64 start = 0, total = reply->header(QNetworkRequest::ContentLengthHeader).toLongLong();
+        if (status == 206) { // bytes first-last/total
+            static const QRegularExpression re(R"(^bytes (\d+)-\d+/(\d+)$)");
+            const auto m = re.match(QString::fromLatin1(reply->rawHeader("Content-Range")));
+            start = m.hasMatch() ? m.captured(1).toLongLong() : 0;
+            total = m.hasMatch() ? m.captured(2).toLongLong() : 0;
+        }
+        auto *s = new MediaStream(start, total, ctx);
+        *stream = s;
+        s->wantMore = pump;
+        d(status, reply->header(QNetworkRequest::ContentTypeHeader).toByteArray(), s);
+        pump();
+    };
+    connect(reply, &QNetworkReply::metaDataChanged, ctx, head);
+    connect(reply, &QNetworkReply::readyRead, ctx, [head, pump] { head(); pump(); });
+    connect(reply, &QNetworkReply::finished, ctx, [reply, stream, head, pump] { // (the reply stays until ctx goes: the stream drains it)
+        head();
+        if (MediaStream *s = *stream) {
+            const bool ok = reply->error() == QNetworkReply::NoError;
+            s->wantMore = [reply, s, ok, pump] { pump(); if (!reply->bytesAvailable()) s->finish(ok); };
+            s->wantMore();
+        }
     });
 }
 
