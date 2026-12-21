@@ -2209,6 +2209,22 @@ void Backend::requestText(const QString &path, const QJSValue &callback) {
     });
 }
 
+void Backend::fetchMedia(const QString &path, QObject *ctx, std::function<void(int, const QByteArray &, const QByteArray &)> done) {
+    if (QString err; !m_baseChecked || !serverOk(&err) || !path.startsWith("/api/v1/") || gate(path.mid(7)) != Gate::Go)
+        return void(QTimer::singleShot(0, ctx, [done] { done(0, {}, {}); }));
+    QNetworkRequest req = serverRequest(QUrl(dialBase() + path));
+    req.setTransferTimeout(60000);
+    QNetworkReply *reply = m_net.get(req);
+    connect(ctx, &QObject::destroyed, reply, &QNetworkReply::abort);
+    connect(reply, &QNetworkReply::finished, ctx, [reply, done] {
+        reply->deleteLater();
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (reply->error() != QNetworkReply::NoError)
+            return done(status ? status : 502, {}, {});
+        done(status, reply->header(QNetworkRequest::ContentTypeHeader).toByteArray(), reply->read(50 << 20));
+    });
+}
+
 void Backend::approvalDiff(const QString &itemId, const QString &commit, const QJSValue &callback) {
     QJSValue fn = callback;
     const QString path = "/inbox/" + QString::fromLatin1(QUrl::toPercentEncoding(itemId)) + "/diff";

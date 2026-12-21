@@ -9288,6 +9288,99 @@ private slots:
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
+    // A request previewed (PullDetail): gates and the failing check, then green; a push while
+    // the user reads holds the merge until they look; the merge goes at the head they saw, and a
+    // refusal says why.
+    void pullDetailMergesOnlyTheSeenHead() {
+        MockGitHost host;
+        QString head = "7be0d13f42", checks = "failing";
+        bool merged = false;
+        int refuse = 0;
+        auto preview = [&] {
+            const bool green = checks == "passing";
+            QJsonArray gates{QJsonObject{{"key", "open"}, {"ok", !merged}, {"label", "Open"}},
+                             QJsonObject{{"key", "checks"}, {"ok", green}, {"label", "Checks passing"}},
+                             QJsonObject{{"key", "advisor"}, {"ok", true}, {"label", "No advisor set"}},
+                             QJsonObject{{"key", "threads"}, {"ok", true}, {"label", "Threads resolved"}}};
+            QJsonObject run{{"name", "ui-tests"}, {"status", checks}, {"seconds", 372}};
+            if (!green)
+                run.insert("annotations", QJsonArray{QJsonObject{{"path", "tests/ui/tst_wrap.qml"}, {"line", 88}, {"message", "line width 1312 > 1180"}}});
+            return QJsonObject{{"repo", "portal"}, {"number", 42}, {"kind", "pull_request"}, {"title", "Fix the login redirect loop"}, {"state", merged ? "merged" : "open"},
+                               {"draft", false}, {"branch", "sb/fix-login"}, {"base", "main"}, {"head_sha", head}, {"description_html", ""},
+                               {"additions", 12}, {"deletions", 3}, {"changed_files", 1}, {"files_truncated", false}, {"url", "https://example.invalid/portal/pull/42"},
+                               {"commits", QJsonArray{QJsonObject{{"sha", head}, {"title", "Stop the redirect loop"}, {"author", "sb-agent"}}}},
+                               {"files", QJsonArray{QJsonObject{{"path", "src/auth.ts"}, {"additions", 12}, {"deletions", 3}}}},
+                               {"checks", QJsonObject{{"state", checks}, {"runs", QJsonArray{run, QJsonObject{{"name", "build"}, {"status", "passing"}, {"seconds", 61}}}}}},
+                               {"reviews", QJsonArray{}}, {"threads", QJsonArray{}}, {"unresolved", 0}, {"related", QJsonArray{}},
+                               {"agent", QJsonObject{{"thread_id", "th_a"}, {"title", "Fix login"}, {"status", "idle"}, {"advisor", "none"}}},
+                               {"gates", gates}, {"mergeable", green && !merged}, {"blocked", green ? "" : "Checks passing: failing: ui-tests"}};
+        };
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.path == "/projects/pj/pulls/portal/42/preview" && r.method == "GET") {
+                body = QJsonDocument(preview()).toJson();
+                return true;
+            }
+            if (r.path == "/projects/pj/pulls/portal/42/merge" && r.method == "POST") {
+                if (refuse-- > 0) {
+                    status = 409;
+                    body = QJsonDocument(QJsonObject{{"error", "the branch moved: review the new commit first"}, {"preview", preview()}}).toJson();
+                    return true;
+                }
+                merged = true;
+                body = QJsonDocument(preview()).toJson();
+                return true;
+            }
+            return false;
+        };
+        AppHarness h(host.url(), "dark", 900, 760);
+        h.backend.m_projectId = "pj";
+        QVERIFY2(h.load(R"(Rectangle { color: Ui.sidebar
+            PullDetail { objectName: "pd"; anchors.fill: parent; repo: "portal"; number: 42 } })"), qPrintable(h.warnings.join("\n")));
+        QObject *pd = h.find("pd");
+        QVERIFY(pd);
+        QMetaObject::invokeMethod(pd, "load", Q_ARG(QVariant, false));
+        QTRY_VERIFY(h.texts().contains("Fix the login redirect loop"));
+        auto bar = [&] { return h.find("mergeBarText")->property("text").toString(); };
+        auto button = [&] { return qobject_cast<QQuickItem *>(h.find("mergeButton")); };
+        QVERIFY(h.texts().contains("Checks 1/2 · ui-tests"));
+        QVERIFY(h.texts().contains("No advisor set"));
+        QVERIFY(h.texts().contains("tests/ui/tst_wrap.qml:88"));
+        QVERIFY2(bar().contains("Can't merge yet: ui-tests failing"), qPrintable(bar()));
+        QVERIFY(!button()->isEnabled());
+        h.shot("pull-detail-blocked");
+
+        // green, then a push lands before the click: the merge waits for a look at it
+        checks = "passing";
+        QMetaObject::invokeMethod(pd, "load", Q_ARG(QVariant, true));
+        QTRY_VERIFY(button()->isEnabled());
+        QVERIFY2(bar().contains("Merges exactly") && bar().contains("7be0d13"), qPrintable(bar()));
+        head = "9d2a4f0e88";
+        QMetaObject::invokeMethod(pd, "load", Q_ARG(QVariant, true));
+        QTRY_VERIFY2(bar().contains("7be0d13") && bar().contains("9d2a4f0"), qPrintable(bar()));
+        QVERIFY(!button()->isEnabled());
+        auto review = qobject_cast<QQuickItem *>(h.find("reviewNewCommit"));
+        QVERIFY(review && review->isVisible());
+        h.shot("pull-detail-moved");
+        h.click(review);
+        QTRY_VERIFY(button()->isEnabled());
+
+        // a refusal from the server: said, and the preview read again
+        refuse = 1;
+        h.click(button());
+        QTRY_VERIFY(h.texts().contains("the branch moved"));
+        QVERIFY(!merged);
+        h.click(button());
+        QTRY_VERIFY(merged);
+        QStringList posts;
+        for (const MockGitHost::Req &r : host.log)
+            if (r.method == "POST")
+                posts << r.body.value("sha").toString() + " " + r.body.value("method").toString();
+        QCOMPARE(posts, (QStringList{"9d2a4f0e88 squash", "9d2a4f0e88 squash"}));
+        QTRY_VERIFY2(bar().contains("Merged"), qPrintable(bar()));
+        h.shot("pull-detail-merged");
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
     // The request's card in the chat: its state and status as chips, "by" the helper in the
     // coordinator's chat, and changed in place by a pr_status.
     void pullRequestCardShowsItsStatus() {

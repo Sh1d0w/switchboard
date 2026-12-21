@@ -4,6 +4,7 @@
 #include <QObject>
 #include <QQuickWebEngineProfile>
 #include <QVariantMap>
+#include <functional>
 
 class Theme;
 
@@ -20,8 +21,9 @@ public:
     explicit PreviewSandbox(QObject *parent = nullptr) : QObject(parent) {}
     QQuickWebEngineProfile *profile();
 
-    // Stores a page to show and returns its URL. kind is "html" or "mermaid" (whose page
-    // may load the bundled mermaid script).
+    // Stores a page to show and returns its URL. kind is "html", "mermaid" (whose page may
+    // load the bundled mermaid script) or "pr" (a request's description: no scripts; its
+    // images and videos are the server's /api/v1/…/media, fetched through fetchMedia).
     Q_INVOKABLE QUrl page(const QString &html, const QString &kind);
 
     // The app's theme for HTML pages that ask for it, with
@@ -48,8 +50,14 @@ public:
     // loaded) wherever it is opened. The same on Android (exportHtml).
     Q_INVOKABLE static QString exportPage(const QString &html);
 
+    // Fetches a server path for a "pr" page (with the app's auth): done(status, type, body).
+    using MediaFetch = std::function<void(const QString &path, QObject *ctx, std::function<void(int, const QByteArray &, const QByteArray &)> done)>;
+    void setMediaFetch(MediaFetch f) { m_fetch = std::move(f); }
+    static bool mediaPath(const QString &path); // a server path a "pr" page may load
+
 private:
     friend class PreviewSchemeHandler;
+    MediaFetch m_fetch;
     QQuickWebEngineProfile *m_profile = nullptr;
     QHash<QString, QPair<QByteArray, QString>> m_pages; // id -> html, kind (latest few)
     QStringList m_order;

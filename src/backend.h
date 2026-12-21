@@ -857,6 +857,9 @@ public:
     Q_INVOKABLE void request(const QString &method, const QString &path, const QVariant &body, const QJSValue &callback);
     // GET a body that isn't JSON (a skill's file) as text: callback(err, text)
     Q_INVOKABLE void requestText(const QString &path, const QJSValue &callback);
+    // A request's media for the preview sandbox (path: /api/v1/projects/…/media?u=…), with
+    // this app's auth: done(status, content type, bytes), at most 50 MB.
+    void fetchMedia(const QString &path, QObject *ctx, std::function<void(int, const QByteArray &, const QByteArray &)> done);
     // The same, with the HTTP status first: callback(status, error, data) (0: not reached).
     Q_INVOKABLE void requestStatus(const QString &method, const QString &path, const QVariant &body, const QJSValue &callback);
     // A push or PR approval's staged commit, as the server will publish it on approval (read

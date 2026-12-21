@@ -11,6 +11,7 @@
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <QMultiMap>
+#include <QPointer>
 #include <QUrl>
 #include <QUuid>
 #include <QWebEngineUrlRequestInterceptor>
@@ -47,6 +48,22 @@ public:
             job->reply("text/javascript", buf);
             return;
         }
+        if (PreviewSandbox::mediaPath(path)) {
+            if (!m_sandbox->m_fetch)
+                return job->fail(QWebEngineUrlRequestJob::UrlNotFound);
+            // (only a "pr" page's policy lets it load these: the others allow data: only)
+            QPointer<QWebEngineUrlRequestJob> guard(job); // (the page may go before the answer)
+            m_sandbox->m_fetch(path + "?" + job->requestUrl().query(QUrl::FullyEncoded), job, [guard](int status, const QByteArray &type, const QByteArray &body) {
+                if (!guard)
+                    return;
+                if (status != 200 || !(type.startsWith("image/") || type.startsWith("video/")))
+                    return guard->fail(QWebEngineUrlRequestJob::RequestFailed);
+                auto *b = new QBuffer(guard);
+                b->setData(body);
+                guard->reply(type, b);
+            });
+            return;
+        }
         const auto it = m_sandbox->m_pages.constFind(path.mid(1));
         if (it == m_sandbox->m_pages.constEnd())
             return job->fail(QWebEngineUrlRequestJob::UrlNotFound);
@@ -81,7 +98,16 @@ bool PreviewSandbox::allowed(const QUrl &url) {
     return scheme == "data" || scheme == "about" || (scheme == kScheme && url.host() == "page");
 }
 
+bool PreviewSandbox::mediaPath(const QString &path) {
+    static const QRegularExpression re(R"(^/api/v1/projects/[^/]+/pulls/[^/]+/\d+/media$)");
+    return re.match(path).hasMatch();
+}
+
 QByteArray PreviewSandbox::csp(const QString &kind) {
+    if (kind == "pr") // (the host's rendering, sanitised by the server: nothing of its own runs; media via the app)
+        return "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; font-src data:; "
+               "media-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'; child-src 'none'; "
+               "worker-src 'none'; object-src 'none'; manifest-src 'none'";
     // HTML runs its own inline code only, without eval (as on Android, so a page behaves the
     // same on both); a diagram page also loads the bundled mermaid.
     const QByteArray scripts = kind == "mermaid" ? "'self' 'unsafe-inline'" : "'unsafe-inline'";
@@ -217,7 +243,7 @@ QQuickWebEngineProfile *PreviewSandbox::profile() {
 
 QUrl PreviewSandbox::page(const QString &html, const QString &kind) {
     const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    m_pages.insert(id, {html.toUtf8(), kind == "mermaid" ? "mermaid" : "html"});
+    m_pages.insert(id, {html.toUtf8(), kind == "mermaid" || kind == "pr" ? kind : "html"});
     m_order.append(id);
     while (m_order.size() > 4) // older pages are no longer shown
         m_pages.remove(m_order.takeFirst());
