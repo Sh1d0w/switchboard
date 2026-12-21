@@ -25,6 +25,8 @@ Item {
     property string method: "squash"
     property bool merging: false
     property bool confirming: false // the merge's confirm step, where the method is picked
+    property bool confirmArmed: false // (the confirm sits where the click that opened it was: a double-click mustn't merge)
+    onConfirmingChanged: { confirmArmed = false; if (confirming) armConfirm.restart() }
     property string mergeError: ""
     property string pendingLink: ""
     property double now: Date.now()
@@ -150,6 +152,7 @@ Item {
     // reads the host again only when the request changed there)
     Timer { interval: 30000; repeat: true; running: pd.visible && pd.open && !pd.merging; onTriggered: pd.load(false) }
     Timer { interval: 30000; repeat: true; running: pd.visible; onTriggered: pd.now = Date.now() }
+    Timer { id: armConfirm; interval: Qt.styleHints.mouseDoubleClickInterval + 100; onTriggered: pd.confirmArmed = true }
 
     ColumnLayout {
         anchors.fill: parent
@@ -802,7 +805,12 @@ Item {
                     tone: Ui.ok
                     text: mb.mode === "confirm" ? qsTr("Confirm merge")
                         : mb.mode === "ready" || mb.mode === "merging" ? pd.methodAt(pd.short(pd.pv ? pd.pv.head_sha : "")) : qsTr("Merge")
-                    onClicked: mb.mode === "confirm" ? pd.merge() : pd.confirming = true
+                    onClicked: {
+                        if (mb.mode !== "confirm")
+                            pd.confirming = true
+                        else if (pd.confirmArmed)
+                            pd.merge()
+                    }
                 }
             }
         }

@@ -77,6 +77,7 @@
 #include <QImage>
 #include <QMimeData>
 #include <QWheelEvent>
+#include <QStyleHints>
 #include <QJSValue>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -9413,15 +9414,33 @@ private slots:
         h.click(qobject_cast<QQuickItem *>(h.find("mergeCancel")));
         QTRY_COMPARE(button()->property("text").toString(), QString("Merge at 9d2a4f0"));
 
+        // a double-click on the button opens the confirm step and merges nothing
+        {
+            const QPoint at = button()->mapToScene(QPointF(button()->width() / 2, button()->height() / 2)).toPoint();
+            QTest::mouseMove(&h.view, at);
+            stepPause();
+            QTest::mouseDClick(&h.view, Qt::LeftButton, {}, at);
+            QTRY_VERIFY(method()->isVisible());
+            QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 300);
+            QVERIFY(!merged);
+            for (const MockGitHost::Req &r : host.log)
+                QVERIFY2(r.method != "POST", "a double-click merged");
+            stepPause();
+            h.click(qobject_cast<QQuickItem *>(h.find("mergeCancel")));
+            QTRY_COMPARE(button()->property("text").toString(), QString("Merge at 9d2a4f0"));
+        }
+
         // a refusal from the server: said, and the preview read again
         refuse = 1;
         h.click(button());
         QTRY_VERIFY(method()->isVisible());
+        QTRY_VERIFY(pd->property("confirmArmed").toBool());
         h.click(button());
         QTRY_VERIFY(h.texts().contains("the branch moved"));
         QVERIFY(!merged);
         h.click(button());
         QTRY_VERIFY(method()->isVisible());
+        QTRY_VERIFY(pd->property("confirmArmed").toBool());
         h.click(button());
         QTRY_VERIFY(merged);
         QStringList posts;
