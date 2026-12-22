@@ -416,7 +416,7 @@ Item {
                             readonly property bool missing: (ed.d.model || "") !== "" && !usable.some(m => m.id === ed.d.model)
                             readonly property var models: missing ? usable.concat([{ id: ed.d.model, missing: true }]) : usable
                             model: [qsTr("Project default (%1)").arg(ed.project.default_model ? backend.modelLabel(ed.project.default_model) : qsTr("none"))]
-                                   .concat(models.map(m => backend.chosenModelLabel(m.id)))
+                                   .concat(models.map(m => m.missing && backend.modelsLoaded ? qsTr("%1 (not available)").arg(backend.modelLabel(m.id)) : backend.modelLabel(m.id)))
                             currentIndex: (ed.d.model || "") === "" ? 0 : models.findIndex(m => m.id === ed.d.model) + 1
                             onActivated: (i) => br.setField("model", i === 0 ? "" : models[i - 1].id)
                         }

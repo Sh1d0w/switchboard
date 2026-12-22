@@ -49,7 +49,11 @@ Popup {
         enabled: picker.opened
         function onModelsChanged() {
             const id = picker.targetId
-            Qt.callLater(() => { const i = picker.rows.findIndex(r => r.id === id); if (i >= 0) { list.currentIndex = i; picker.follow() } })
+            Qt.callLater(() => { // (not there, or the list only now arrived: the chat's own model)
+                const at = [id, picker.current].map(x => picker.rows.findIndex(r => r.id === x)).find(i => i >= 0)
+                list.currentIndex = at === undefined ? 0 : at
+                picker.follow()
+            })
         }
     }
     readonly property var target: (backend.models, backend.models.find(m => m.id === targetId) || null)

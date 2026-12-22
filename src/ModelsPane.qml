@@ -785,12 +785,14 @@ ColumnLayout {
                     Layout.preferredWidth: 220
                     readonly property var ids: pane.withSaved(backend.advisorModels, pane.advisor)
                     model: [qsTr("None")].concat(ids.slice(1).map(id => (backend.providers, backend.chosenModelLabel(id))))
-                    // shows what's saved: when it loads or changes, and when the list of models
-                    // changes (a new list starts at 0, "None", which Use would then save)
-                    function sync() { currentIndex = Math.max(0, ids.indexOf(pane.advisor)) }
+                    // shows what's picked, else saved: when it loads or changes, and when the list of
+                    // models changes (a new list starts at 0, "None", which Use would then save)
+                    property var pick: null
+                    onActivated: (i) => pick = ids[i]
+                    function sync() { currentIndex = Math.max(0, ids.indexOf(pick ?? pane.advisor)) }
                     Component.onCompleted: sync()
                     onModelChanged: sync() // (after the list reset the index)
-                    Connections { target: pane; function onAdvisorChanged() { advisorModel.sync() } }
+                    Connections { target: pane; function onAdvisorChanged() { advisorModel.pick = null; advisorModel.sync() } }
                 }
                 PrimaryButton {
                     text: qsTr("Use")
@@ -804,6 +806,7 @@ ColumnLayout {
                             pane.err = e || ""
                             if (!e) {
                                 pane.advisor = r.model || ""
+                                advisorModel.pick = null
                                 advisorModel.sync()
                                 backend.toast(pane.advisor ? qsTr("Chats now consult %1").arg(backend.modelLabel(pane.advisor))
                                                            : qsTr("No default advisor"))
@@ -834,7 +837,11 @@ ColumnLayout {
                     readonly property var ids: pane.withSaved(backend.ownCallModels, pane.memSearch.embedding_model || "")
                     model: [qsTr("Keywords only")].concat(ids.slice(1).map(id => (backend.providers, backend.chosenModelLabel(id))))
                     // (as the advisor's: kept in step with what's saved, not reset by a new list)
-                    function sync() { currentIndex = Math.max(0, ids.indexOf(pane.memSearch.embedding_model || "")) }
+                    property var pick: null
+                    onActivated: (i) => pick = ids[i]
+                    readonly property string saved: pane.memSearch.embedding_model || ""
+                    onSavedChanged: pick = null
+                    function sync() { currentIndex = Math.max(0, ids.indexOf(pick ?? saved)) }
                     Component.onCompleted: sync()
                     onModelChanged: sync() // (after the list reset the index)
                     Connections { target: pane; function onMemSearchChanged() { embModel.sync() } }

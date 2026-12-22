@@ -17250,6 +17250,15 @@ private slots:
         emit h.backend.modelsChanged();
         QCoreApplication::processEvents();
         QCOMPARE(sel->property("currentIndex").toInt(), 2); // still b, not "None"
+        // one picked and not saved yet stays too, until another is saved
+        sel->setProperty("currentIndex", 1);
+        QMetaObject::invokeMethod(sel, "activated", Q_ARG(int, 1));
+        h.backend.m_models.prepend(QVariantMap{{"id", "pv/d"}, {"name", "d"}, {"provider_id", "pv"}, {"caps", QVariantMap{}}});
+        emit h.backend.modelsChanged();
+        QCoreApplication::processEvents();
+        QCOMPARE(sel->property("displayText").toString(), QString("a"));
+        mp->setProperty("advisor", "pv/c");
+        QCOMPARE(sel->property("displayText").toString(), QString("c"));
     }
 
     // Settings → Models: the providers open collapsed (a count, no models), a click on the
@@ -33651,6 +33660,14 @@ Rectangle {
         QTRY_COMPARE(patches.size(), 2);
         QCOMPARE(patches[1]["default_model"].toString(), QString("pv/gpt-5"));
         QVERIFY(!patches[1].contains("advisor") && !patches[1].contains("fallback_model"));
+
+        // none set: the first model shows, and saving something else doesn't set it
+        QTRY_VERIFY(!pd->property("visible").toBool());
+        h.backend.m_project.remove("default_model");
+        QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
+        QMetaObject::invokeMethod(pd, "save");
+        QTRY_COMPARE(patches.size(), 3);
+        QVERIFY(!patches[2].contains("default_model"));
         QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
     }
 
@@ -34530,6 +34547,24 @@ Rectangle {
         QTRY_COMPARE(mp->property("highlightedId").toString(), current);
         QCOMPARE(mp->property("targetId").toString(), current);
         QVERIFY(h.texts().contains("claude-opus-6"));
+
+        // the highlighted one went: the chat's own again
+        const QVariantList all = h.backend.m_models;
+        mp->setProperty("targetId", "pv_w/gone");
+        emit h.backend.modelsChanged();
+        QTRY_COMPARE(mp->property("targetId").toString(), current);
+        // opened before the list came: the chat's own once it's there
+        QMetaObject::invokeMethod(mp, "close");
+        QTRY_VERIFY(!mp->property("visible").toBool());
+        h.backend.m_models.clear();
+        emit h.backend.modelsChanged();
+        QMetaObject::invokeMethod(mp, "open");
+        QTRY_VERIFY(mp->property("opened").toBool());
+        QCOMPARE(mp->property("targetId").toString(), QString());
+        h.backend.m_models = all;
+        emit h.backend.modelsChanged();
+        QTRY_COMPARE(mp->property("targetId").toString(), current);
+        QCOMPARE(mp->property("highlightedId").toString(), current);
         QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
     }
 

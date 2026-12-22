@@ -601,9 +601,10 @@ void Backend::loadShared(const QString &path, std::function<void(const QString &
     }
     call("GET", path + query, {}, [this, path, apply](const QString &err, const QVariant &data) {
         m_loads[path].busy = false;
+        const QString next = std::exchange(m_loads[path].query, {});
         apply(err, data);
         if (std::exchange(m_loads[path].again, false)) // (re-looked up: apply may have loaded others)
-            loadShared(path, apply, std::exchange(m_loads[path].query, {}));
+            loadShared(path, apply, next);
     });
 }
 

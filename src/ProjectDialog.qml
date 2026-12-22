@@ -203,6 +203,7 @@ Popup {
         // (only what differs from the project's: the server refuses a model that's gone, and what
         //  another device set meanwhile stays)
         if (editing) for (const k of modelKeys) if (b[k] === stored[k]) delete b[k]
+        if (editing && modelChoice === "") delete b.default_model // (none set: the one shown is only what chats fall back to)
         saving = true
         const path = editing ? "/projects/" + backend.projectId : "/projects"
         const done = (e, r) => {
