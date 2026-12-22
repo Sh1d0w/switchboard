@@ -112,14 +112,15 @@ Popup {
     ]
     readonly property var current: sections.find(s => s.key === section) || sections[1]
 
-    property var resyncs: ({}) // project id + "/" + repository → { busy, ok, message }: Resync's answers since the app started
+    property var resyncs: ({}) // project id + "/" + repository → { busy, ok, message, problems }: Resync's answers since the app started
     function resync(name) {
         const pid = backend.projectId, key = pid + "/" + name
         if ((resyncs[key] || {}).busy) return
         const put = r => dlg.resyncs = Object.assign({}, dlg.resyncs, { [key]: r })
         put({ busy: true })
         backend.request("POST", "/projects/" + pid + "/repos/" + encodeURIComponent(name) + "/resync", {}, (e, r) => {
-            put({ ok: !e, message: e || (r && r.message) || "" })
+            const cap = s => s.charAt(0).toUpperCase() + s.slice(1)
+            put({ ok: !e, message: cap(e || (r && r.message) || ""), problems: ((!e && r && r.problems) || []).map(cap).join("\n") })
             if (backend.projectId === pid) backend.reloadProject()
         })
     }
@@ -521,11 +522,12 @@ Popup {
                                         tip: repo.problem
                                     }, Chip {
                                         objectName: "repoMirror"
+                                        width: Math.ceil(implicitWidth) // (the chip's clip would cut its right border)
                                         visible: repo.mirrorBad
                                         icon: "triangle-alert"
                                         text: repo.mirror.state === "missing" ? qsTr("Server copy missing") : qsTr("Server copy damaged")
                                         tint: Ui.warn
-                                        tip: repo.mirror.message || ""
+                                        tip: (m => m.charAt(0).toUpperCase() + m.slice(1))(repo.mirror.message || "")
                                     }, Chip {
                                         text: repo.connection ? Ui.connLabel(repo.connection) : qsTr("Git URL")
                                         tip: !repo.connection ? qsTr("Repository by URL") : repo.kind === "github" ? qsTr("From GitHub") : repo.kind === "gitlab" ? qsTr("From GitLab") : qsTr("From a connection")
@@ -585,9 +587,9 @@ Popup {
                                             Icon {
                                                 anchors.centerIn: parent
                                                 visible: !repo.resynced.busy
-                                                name: repo.resynced.ok ? "circle-check" : "triangle-alert"
+                                                name: repo.resynced.ok && !repo.resynced.problems ? "circle-check" : "triangle-alert"
                                                 size: 13
-                                                color: repo.resynced.ok ? Ui.ok : Ui.bad
+                                                color: !repo.resynced.ok ? Ui.bad : repo.resynced.problems ? Ui.warn : Ui.ok
                                             }
                                         }
                                         Text {
@@ -596,7 +598,8 @@ Popup {
                                             Layout.fillWidth: true
                                             text: repo.resynced.busy ? qsTr("Resyncing. A large repository takes a few minutes.")
                                                 : !repo.resynced.ok ? qsTr("Resync failed: %1").arg(repo.resynced.message || "")
-                                                : repo.resynced.message ? qsTr("Resynced: %1").arg(repo.resynced.message) : qsTr("Resynced: the server's copy is complete")
+                                                : (repo.resynced.message ? qsTr("Resynced: %1").arg(repo.resynced.message) : qsTr("Resynced: The server's copy is complete"))
+                                                  + (repo.resynced.problems ? "\n" + repo.resynced.problems : "")
                                             color: repo.resynced.ok === false ? Ui.bad : Ui.muted
                                             font.pixelSize: Ui.fontSmall
                                             wrapMode: Text.Wrap

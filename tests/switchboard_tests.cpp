@@ -15713,7 +15713,7 @@ private slots:
                     body = R"x({"error":"the shared copy of web is damaged and can't be repaired without losing work that isn't on its remote: sb/main (1f2e3d4c5b)"})x";
                 } else {
                     mirrors["api"] = QVariantMap{{"state", "ok"}, {"message", "it was damaged, and was repaired"}};
-                    body = R"({"state":"ok","message":"it was damaged, and was repaired"})";
+                    body = R"({"state":"ok","message":"it was damaged, and was repaired","problems":["Couldn't update api: the remote didn't answer"]})";
                 }
                 return true;
             }
@@ -15749,16 +15749,16 @@ private slots:
         emit h.backend.projectChanged();
         QTRY_COMPARE(shown("repoResync").size(), 3);
         QCOMPARE(shown("repoMirror").size(), 2);
-        QCOMPARE(shown("repoMirror")[0]->property("tip").toString(), QString("the commit of refs/heads/develop is missing"));
+        QCOMPARE(shown("repoMirror")[0]->property("tip").toString(), QString("The commit of refs/heads/develop is missing"));
         QCOMPARE(shown("repoResyncResult").size(), 0);
         h.shot("repo-resync-state");
         h.click(shown("repoResync")[0]);
         QTRY_COMPARE(shown("repoResyncResult").size(), 1);
-        QTRY_COMPARE(shown("repoResyncResult")[0]->property("text").toString(), QString("Resynced: it was damaged, and was repaired"));
+        QTRY_COMPARE(shown("repoResyncResult")[0]->property("text").toString(), QString("Resynced: It was damaged, and was repaired\nCouldn't update api: the remote didn't answer"));
         QTRY_COMPARE(shown("repoMirror").size(), 1); // (the project is read again)
         h.click(shown("repoResync")[1]);
         QTRY_COMPARE(shown("repoResyncResult").size(), 2);
-        QTRY_VERIFY(shown("repoResyncResult")[1]->property("text").toString().startsWith("Resync failed: the shared copy of web is damaged"));
+        QTRY_VERIFY(shown("repoResyncResult")[1]->property("text").toString().startsWith("Resync failed: The shared copy of web is damaged"));
         QCOMPARE(asked, QStringList({"/projects/pj/repos/api/resync", "/projects/pj/repos/web/resync"}));
         QCOMPARE(h.eval(pd, "dirty").toBool(), false);
         h.shot("repo-resync-result");
@@ -30098,19 +30098,19 @@ Rectangle {
         QTRY_VERIFY(h.texts().contains("Fix the login redirect loop"));
         auto strip = qobject_cast<QQuickItem *>(h.find("pullGates"));
         QVERIFY(strip);
-        const double right = strip->mapToScene(QPointF(strip->width(), 0)).x();
+        auto right = [&] { return strip->mapToScene(QPointF(strip->width(), 0)).x(); };
         int chips = 0;
         QString checks, tip;
         for (QQuickItem *c : strip->childItems()) {
             if (c->objectName() != "pullGate")
                 continue;
             ++chips;
+            QTRY_VERIFY(c->mapToScene(QPointF(c->width(), 0)).x() <= right() + 0.5); // (the strip is laid out a frame later)
             const QString text = c->property("text").toString();
             if (text.startsWith("Checks")) {
                 checks = text;
                 tip = c->property("tip").toString();
             }
-            QVERIFY2(c->mapToScene(QPointF(c->width(), 0)).x() <= right + 0.5, qPrintable(text));
             QVERIFY2(c->width() >= c->implicitWidth(), qPrintable(text));
         }
         QCOMPARE(chips, 5);
