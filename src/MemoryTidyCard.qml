@@ -28,13 +28,10 @@ Rectangle {
             if (e) { err = e; return }
             s = r
             when.currentIndex = Math.max(0, schedules.indexOf(r.schedule))
-            const mi = backend.models.findIndex(m => m.id === r.model)
-            model.currentIndex = mi + 1
         })
     }
-    function save() {
-        const body = { schedule: schedules[when.currentIndex], model: model.currentIndex > 0 ? backend.models[model.currentIndex - 1].id : "" }
-        backend.request("PUT", "/projects/" + backend.projectId + "/memory-tidy", body, (e) => { err = e || ""; load() })
+    function save(change) {
+        backend.request("PUT", "/projects/" + backend.projectId + "/memory-tidy", change, (e) => { err = e || ""; load() })
     }
     function tidyNow() {
         starting = true
@@ -90,7 +87,7 @@ Rectangle {
                 icon: "sliders-horizontal"
                 tip: qsTr("How often, and on which model")
                 active: card.settingsOpen
-                onClicked: card.settingsOpen = !card.settingsOpen
+                onClicked: { card.settingsOpen = !card.settingsOpen; if (card.settingsOpen) backend.reloadModels() }
             }
             PrimaryButton {
                 text: qsTr("Tidy memory now")
@@ -120,18 +117,29 @@ Rectangle {
             Text { textFormat: Text.PlainText; text: qsTr("Runs"); color: Ui.text; font.pixelSize: Ui.fontSmall + 1 }
             Select {
                 id: when
+                objectName: "tidySchedule"
                 Layout.fillWidth: true
                 model: [qsTr("Weekly"), qsTr("Monthly"), qsTr("Only when I ask")]
-                onActivated: card.save()
+                onActivated: (i) => card.save({ schedule: card.schedules[i] })
             }
             Text { textFormat: Text.PlainText; text: qsTr("Model"); color: Ui.text; font.pixelSize: Ui.fontSmall + 1 }
             Select {
                 id: model
+                objectName: "tidyModel"
                 Layout.fillWidth: true
+                readonly property string saved: card.s.model || ""
+                readonly property var ids: { // (the saved one too when the list lacks it)
+                    const all = [""].concat(backend.models.map(m => m.id))
+                    return all.indexOf(saved) >= 0 ? all : all.concat([saved])
+                }
+                function sync() { currentIndex = Math.max(0, ids.indexOf(card.s.model || "")) }
                 model: [backend.project && backend.project.default_model
                         ? qsTr("The project's model (%1)").arg(backend.modelLabel(backend.project.default_model))
-                        : qsTr("The project's model")].concat(backend.models.map(m => backend.modelLabel(m.id)))
-                onActivated: card.save()
+                        : qsTr("The project's model")].concat(ids.slice(1).map(id => (backend.providers, backend.chosenModelLabel(id))))
+                onModelChanged: sync() // (a new list starts at 0)
+                Component.onCompleted: sync()
+                Connections { target: card; function onSChanged() { model.sync() } }
+                onActivated: (i) => card.save({ model: ids[i] })
             }
         }
         Text {

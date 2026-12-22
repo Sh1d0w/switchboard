@@ -585,23 +585,26 @@ void Backend::sendAt(const QString &base, const QString &dial, const QString &me
     });
 }
 
-void Backend::loadShared(const QString &path, std::function<void(const QString &, const QVariant &)> apply) {
+void Backend::loadShared(const QString &path, std::function<void(const QString &, const QVariant &)> apply, const QString &query) {
     {
         SharedLoad &s = m_loads[path];
         if (s.busy) { // (its answer serves this asker too; again after it only if it may be stale)
-            if (s.sentAt != m_changes)
+            if (s.sentAt != m_changes || !query.isEmpty())
                 s.again = true;
+            if (!query.isEmpty())
+                s.query = query;
             return;
         }
         s.busy = true;
         s.again = false;
         s.sentAt = m_changes;
     }
-    call("GET", path, {}, [this, path, apply](const QString &err, const QVariant &data) {
+    call("GET", path + query, {}, [this, path, apply](const QString &err, const QVariant &data) {
         m_loads[path].busy = false;
+        const QString next = std::exchange(m_loads[path].query, {});
         apply(err, data);
         if (std::exchange(m_loads[path].again, false)) // (re-looked up: apply may have loaded others)
-            loadShared(path, apply);
+            loadShared(path, apply, next);
     });
 }
 
@@ -3092,19 +3095,20 @@ QString Backend::machineName(const QString &machineId) const {
     return machineId;
 }
 
-void Backend::loadModels() {
+// A list that came back the same is no change: the views showing it stay as they are.
+void Backend::loadModels(bool fresh) {
     loadShared("/models", [this](const QString &err, const QVariant &data) {
-        if (err.isEmpty()) {
-            m_models = data.toList();
-            m_modelsLoaded = true;
-            emit modelsChanged();
-        }
-    });
+        if (!err.isEmpty() || data.typeId() != QMetaType::QVariantList || (m_modelsLoaded && data.toList() == m_models))
+            return;
+        m_models = data.toList();
+        m_modelsLoaded = true;
+        emit modelsChanged();
+    }, fresh ? QStringLiteral("?fresh=1") : QString());
     loadShared("/providers", [this](const QString &err, const QVariant &data) {
-        if (err.isEmpty()) {
-            m_providers = data.toList();
-            emit modelsChanged();
-        }
+        if (!err.isEmpty() || data.typeId() != QMetaType::QVariantList || data.toList() == m_providers)
+            return;
+        m_providers = data.toList();
+        emit modelsChanged();
     });
 }
 
@@ -5798,6 +5802,11 @@ QString Backend::modelLabel(const QString &modelId) const {
     return provider.isEmpty() ? name : provider + QStringLiteral(" · ") + name;
 }
 
+QString Backend::chosenModelLabel(const QString &modelId) const {
+    const QString label = modelLabel(modelId);
+    return m_modelsLoaded && modelInfo(modelId).isEmpty() ? tr("%1 (not available)").arg(label) : label;
+}
+
 // ---------- live events (SSE) ----------
 
 void Backend::openStream() {
@@ -5879,6 +5888,7 @@ void Backend::resync() {
     loadFeed(m_feedProject); // (a feed event missed while the stream was away isn't replayed)
     loadResources(); // (what changed while the stream was away: the events are ephemeral)
     loadUploadLimits(); // (the server may have been updated meanwhile)
+    loadModels(); // (and its models with it; their events aren't replayed)
     call("GET", "/projects", {}, [this](const QString &err, const QVariant &data) {
         if (!err.isEmpty()) { // (the per-project views say so instead of waiting for a list that never came)
             m_projectsFailed = true;

@@ -274,6 +274,12 @@ ColumnLayout {
     signal addRequested()
     onAddRequested: if (pane.kind !== "openrouter") pname.forceActiveFocus()
 
+    // a Select's ids: none, the models, and the saved one when it isn't among them (it shows as
+    // the choice all the same: as none, Use would then save that)
+    function withSaved(models, saved) {
+        const ids = [""].concat(models.map(m => m.id))
+        return ids.indexOf(saved) >= 0 ? ids : ids.concat([saved])
+    }
     property var memSearch: ({})
     property bool memBusy: false
     function loadMemSearch() { backend.request("GET", "/memory-search", null, (e, r) => pane.memSearch = e ? {} : r) }
@@ -777,14 +783,16 @@ ColumnLayout {
                     id: advisorModel
                     objectName: "advisorDefault"
                     Layout.preferredWidth: 220
-                    readonly property var ids: [""].concat(backend.advisorModels.map(m => m.id))
-                    model: [qsTr("None")].concat(backend.advisorModels.map(m => backend.modelLabel(m.id)))
-                    // shows what's saved: when it loads or changes, and when the list of models
-                    // changes (a new list starts at 0, "None", which Use would then save)
-                    function sync() { currentIndex = Math.max(0, ids.indexOf(pane.advisor)) }
+                    readonly property var ids: pane.withSaved(backend.advisorModels, pane.advisor)
+                    model: [qsTr("None")].concat(ids.slice(1).map(id => (backend.providers, backend.chosenModelLabel(id))))
+                    // shows what's picked, else saved: when it loads or changes, and when the list of
+                    // models changes (a new list starts at 0, "None", which Use would then save)
+                    property var pick: null
+                    onActivated: (i) => pick = ids[i]
+                    function sync() { currentIndex = Math.max(0, ids.indexOf(pick ?? pane.advisor)) }
                     Component.onCompleted: sync()
                     onModelChanged: sync() // (after the list reset the index)
-                    Connections { target: pane; function onAdvisorChanged() { advisorModel.sync() } }
+                    Connections { target: pane; function onAdvisorChanged() { advisorModel.pick = null; advisorModel.sync() } }
                 }
                 PrimaryButton {
                     text: qsTr("Use")
@@ -798,6 +806,7 @@ ColumnLayout {
                             pane.err = e || ""
                             if (!e) {
                                 pane.advisor = r.model || ""
+                                advisorModel.pick = null
                                 advisorModel.sync()
                                 backend.toast(pane.advisor ? qsTr("Chats now consult %1").arg(backend.modelLabel(pane.advisor))
                                                            : qsTr("No default advisor"))
@@ -825,10 +834,14 @@ ColumnLayout {
                     objectName: "embeddingModel"
                     Layout.preferredWidth: 220
                     // (not a subscription's models: they answer agents only)
-                    readonly property var ids: [""].concat(backend.ownCallModels.map(m => m.id))
-                    model: [qsTr("Keywords only")].concat(backend.ownCallModels.map(m => backend.modelLabel(m.id)))
+                    readonly property var ids: pane.withSaved(backend.ownCallModels, pane.memSearch.embedding_model || "")
+                    model: [qsTr("Keywords only")].concat(ids.slice(1).map(id => (backend.providers, backend.chosenModelLabel(id))))
                     // (as the advisor's: kept in step with what's saved, not reset by a new list)
-                    function sync() { currentIndex = Math.max(0, ids.indexOf(pane.memSearch.embedding_model || "")) }
+                    property var pick: null
+                    onActivated: (i) => pick = ids[i]
+                    readonly property string saved: pane.memSearch.embedding_model || ""
+                    onSavedChanged: pick = null
+                    function sync() { currentIndex = Math.max(0, ids.indexOf(pick ?? saved)) }
                     Component.onCompleted: sync()
                     onModelChanged: sync() // (after the list reset the index)
                     Connections { target: pane; function onMemSearchChanged() { embModel.sync() } }

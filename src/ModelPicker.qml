@@ -30,6 +30,7 @@ Popup {
         .map(m => Object.assign({ group: (backend.providers, backend.modelLabel(m.id).split(" · ")[0]) }, m))
 
     onOpened: {
+        backend.reloadModels()
         filter.text = ""
         filter.forceActiveFocus()
         list.currentIndex = Math.max(0, rows.findIndex(r => r.id === current))
@@ -43,6 +44,18 @@ Popup {
     // the row below the list must stay put while the mouse travels to it) ----
     property string targetId: ""
     function follow() { targetId = highlightedId } // (the keys moved the choice)
+    Connections { // the list changed while it's open: the choice stays on its model, not its row
+        target: backend
+        enabled: picker.opened
+        function onModelsChanged() {
+            const id = picker.targetId
+            Qt.callLater(() => { // (not there, or the list only now arrived: the chat's own model)
+                const at = [id, picker.current].map(x => picker.rows.findIndex(r => r.id === x)).find(i => i >= 0)
+                list.currentIndex = at === undefined ? 0 : at
+                picker.follow()
+            })
+        }
+    }
     readonly property var target: (backend.models, backend.models.find(m => m.id === targetId) || null)
     readonly property var efforts: (target && target.caps && target.caps.efforts) || []
     // the row's room is kept whenever some model has levels, so nothing moves as the choice does
