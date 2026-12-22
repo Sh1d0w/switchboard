@@ -26105,7 +26105,8 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         const QString push = QString(R"({"action":"push_branch","repo":"app","chat_branch":"sb/x","key":"ap_1","commit":"%1"})").arg(a);
         const QString tool = R"({"action":"tool","kind":"execute","title":"ls","detail":"ls"})";
         backend.m_inbox = {QVariantMap{{"id", "ib_push"}, {"kind", "approval"}, {"project_id", "pj"}, {"thread_id", ""}, {"body", push}},
-                           QVariantMap{{"id", "ib_tool"}, {"kind", "approval"}, {"project_id", "pj"}, {"thread_id", ""}, {"body", tool}}};
+                           QVariantMap{{"id", "ib_tool"}, {"kind", "approval"}, {"project_id", "pj"}, {"thread_id", ""}, {"body", tool}},
+                           QVariantMap{{"id", "ib_wf"}, {"kind", "approval"}, {"project_id", "pj"}, {"thread_id", ""}, {"body", R"({"action":"workflow_save","op":"create","name":"Ship it"})"}}};
         QStringList warnings;
         QQuickView view;
         QObject::connect(view.engine(), &QQmlEngine::warnings, [&](const QList<QQmlError> &ws) {
@@ -26132,7 +26133,7 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         QVERIFY(sheet);
         QMetaObject::invokeMethod(sheet, "open");
         QList<QQuickItem *> diffs;
-        QTRY_COMPARE((diffs = itemsNamed(view.contentItem(), "inboxStagedDiff")).size(), 2);
+        QTRY_COMPARE((diffs = itemsNamed(view.contentItem(), "inboxStagedDiff")).size(), 3);
         for (QQuickItem *d : diffs) QVERIFY(!d->isVisible()); // folded under Details
         for (QQuickItem *c : itemsNamed(view.contentItem(), "inboxCard"))
             if (itemsNamed(c, "inboxDetails").value(0) && itemsNamed(c, "inboxDetails").value(0)->isVisible())
@@ -26146,6 +26147,17 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
             QCOMPARE(d->property("commit").toString(), a);
         }
         QCOMPARE(shown, 1); // the push's, not the command's (the chat's card: sidebarAndChatPaneLoad)
+        // a 1.14 server's proposal to save a workflow: only declined
+        QStringList texts;
+        std::function<void(QQuickItem *)> collect = [&](QQuickItem *i) {
+            if (i->isVisible() && !i->property("text").toString().isEmpty()) texts << i->property("text").toString();
+            for (QQuickItem *k : i->childItems()) collect(k);
+        };
+        const auto cards = itemsNamed(view.contentItem(), "inboxCard");
+        QCOMPARE(cards.size(), 3);
+        collect(cards[2]);
+        QVERIFY2(texts.contains("Proposed a workflow (removed feature)"), qPrintable(texts.join(" | ")));
+        QVERIFY(texts.contains("Deny") && !texts.contains("Approve"));
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
         delete root;
     }
