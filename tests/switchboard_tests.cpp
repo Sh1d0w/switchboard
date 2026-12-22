@@ -92,6 +92,7 @@
 #include <QQuickView>
 #include <QQmlComponent>
 #include <QTcpServer>
+#include <QThreadPool>
 
 // Stand-ins for the desktop's notification service and the chime (notifier.h): what was shown
 // (every show, in order, and what's on screen now) and closed, and how often it chimed.
@@ -300,7 +301,8 @@ struct QmlHarness {
         stepPause();
     }
     void click(QQuickItem *item) {
-        settledOn(view, item, 2000);
+        if (!settledOn(view, item, 2000))
+            qWarning("click: %s still moving after 2 s", qPrintable(item->objectName()));
         const QPoint at = item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint();
         QTest::mouseMove(&view, at);
         QTest::mouseClick(&view, Qt::LeftButton, {}, at);
@@ -754,7 +756,8 @@ struct GitSettingsHarness {
     // pause false: the first of two quick clicks (a recording's pause between them would let the
     // first one's answer arrive and take the button away)
     void click(QQuickItem *item, bool pause = true) {
-        settledOn(view, item, 2000); // (a step that just opened has moved things)
+        if (!settledOn(view, item, 2000))
+            qWarning("click: %s still moving after 2 s", qPrintable(item->objectName())); // (a step that just opened has moved things)
         const QPoint at = item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint();
         QTest::mouseMove(&view, at);
         QTest::mouseClick(&view, Qt::LeftButton, {}, at);
@@ -1303,7 +1306,8 @@ struct AppHarness {
             stepPause();
     }
     void click(QQuickItem *item) {
-        settledOn(view, item, 2000);
+        if (!settledOn(view, item, 2000))
+            qWarning("click: %s still moving after 2 s", qPrintable(item->objectName()));
         const QPoint at = item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint();
         QTest::mouseMove(&view, at);
         QTest::mouseClick(&view, Qt::LeftButton, {}, at);
@@ -2959,6 +2963,14 @@ private slots:
         QVERIFY(QDir().mkpath(tmp.path() + "/dl"));
         writeFile(tmp.path() + "/dl/" + asset, good, false);
         writeFile(tmp.path() + "/dl/" + asset + ".sig", "{\"sig\":1}"); // (not a release's signature: not kept)
+        // stopped while the file is being hashed: the hash's answer is dropped, nothing is placed
+        sw->chooseFile(QUrl::fromLocalFile(tmp.path() + "/dl/" + asset));
+        QCOMPARE(sw->state(), QString("checking"));
+        sw->cancel();
+        QThreadPool::globalInstance()->waitForDone();
+        QCoreApplication::processEvents();
+        QVERIFY(sw->state() != "ready" && sw->state() != "checking");
+        QVERIFY(!QFileInfo::exists(target));
         sw->chooseFile(QUrl::fromLocalFile(tmp.path() + "/dl/" + asset));
         QTRY_COMPARE(sw->state(), QString("ready"));
         QCOMPARE(sw->program(), target);
@@ -4152,6 +4164,44 @@ private slots:
             delete owner; // (returns at once: the app isn't held while swbctl cleans up)
             QTRY_COMPARE(readFile(cleaned), QByteArray("done\n"));
         }
+        // a hash whose owner is gone by its end: the file is freed, nobody is answered
+        {
+            writeFile(tmp.path() + "/big", QByteArray(8 << 20, 'x'), false);
+            auto *f = new QFile(tmp.path() + "/big");
+            QVERIFY(f->open(QIODevice::ReadOnly));
+            QPointer<QFile> fileAlive(f);
+            auto *ctx = new QObject;
+            bool answered = false;
+            sha256OffThread(f, ctx, [&answered](const QByteArray &) { answered = true; });
+            delete ctx;
+            QThreadPool::globalInstance()->waitForDone();
+            QTRY_VERIFY(!fileAlive);
+            QVERIFY(!answered);
+            QByteArray sum;
+            auto *g = new QFile(tmp.path() + "/big");
+            QVERIFY(g->open(QIODevice::ReadOnly));
+            QObject alive;
+            sha256OffThread(g, &alive, [&sum](const QByteArray &s) { sum = s; });
+            QTRY_VERIFY(!sum.isEmpty());
+            QCOMPARE(sum, QCryptographicHash::hash(QByteArray(8 << 20, 'x'), QCryptographicHash::Sha256).toHex());
+            QCOMPARE(g->pos(), 0);
+            delete g;
+        }
+        // one left cleaning up when the app quits: the quit waits for it too
+        const QString cleaned2 = tmp.path() + "/cleaned2";
+        writeFile(tmp.path() + "/cleanup2", "#!/bin/sh\ntrap 'sleep 0.5; echo done > " + cleaned2.toUtf8() + "; exit 0' TERM\n" + hello + "while :; do sleep 0.1; done\n", true);
+        {
+            auto *owner = new QObject;
+            auto *r = new SwbctlRun(tmp.path() + "/cleanup2", {}, 0, 0, owner);
+            bool said = false;
+            QObject::connect(r, &SwbctlRun::event, r, [&said] { said = true; });
+            r->start();
+            QTRY_VERIFY(said);
+            delete owner;
+            QVERIFY(!QFileInfo::exists(cleaned2));
+            SwbctlRun::quitting();
+            QCOMPARE(readFile(cleaned2), QByteArray("done\n"));
+        }
     }
 
     // Update server checks what it uploads against the pin: the file swbctl fetched for the
@@ -5249,6 +5299,16 @@ private slots:
         QVERIFY(js("document.getElementById('sb-theme') === null").toBool());
         QCOMPARE(sv->property("backgroundColor").value<QColor>(), QColor("white"));
         h.shot("html-artifact-unthemed");
+
+        // a page's link is offered only on a click: its script's own navigation and window.open aren't
+        QSignalSpy offered(sv, SIGNAL(linkRequested(QString)));
+        QVERIFY(js("document.body.insertAdjacentHTML('afterbegin', '<a id=\"go\" href=\"https://example.com/clicked\" "
+                   "style=\"position:fixed;left:0;top:0;width:200px;height:200px;display:block\">go</a>'); true").toBool());
+        QVERIFY(js("location.href = 'https://example.com/script'; window.open('https://example.com/popup'); true").toBool());
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, QPoint(100, 100));
+        QTRY_VERIFY_WITH_TIMEOUT(offered.count() > 0, 5000);
+        QCOMPARE(offered.count(), 1);
+        QCOMPARE(offered.at(0).at(0).toString(), QString("https://example.com/clicked"));
 
         // a theme change that comes as a new page starts loading (the old one still shown, with
         // no theme in it) reaches the new page once it has loaded: it isn't spent on the old one

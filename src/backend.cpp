@@ -366,9 +366,7 @@ static QVariantMap newestProject(const QVariantList &list) {
     return best < 0 ? QVariantMap{} : list.at(best).toMap();
 }
 
-// then(f's SHA-256 in hex, "" when unreadable) on ctx's thread, f read from its start and left
-// there; f is the caller's until then, and isn't touched meanwhile
-static void sha256OffThread(QFile *f, QObject *ctx, std::function<void(const QByteArray &)> then) {
+void sha256OffThread(QFile *f, QObject *ctx, std::function<void(const QByteArray &)> then) {
     QPointer<QObject> alive(ctx);
     QThreadPool::globalInstance()->start([f, alive, then] {
         QCryptographicHash h(QCryptographicHash::Sha256);

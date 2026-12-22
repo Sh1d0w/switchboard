@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QHash>
+#include <QElapsedTimer>
 #include <QIODevice>
 #include <QMutex>
 #include <QObject>
@@ -52,8 +53,12 @@ class PreviewSandbox : public QObject {
     Q_OBJECT
     Q_PROPERTY(QQuickWebEngineProfile *profile READ profile CONSTANT)
 public:
-    explicit PreviewSandbox(QObject *parent = nullptr) : QObject(parent) {}
+    explicit PreviewSandbox(QObject *parent = nullptr);
     QQuickWebEngineProfile *profile();
+
+    // Whether the user pressed a key, a button or the screen in the last second: WebEngine
+    // doesn't say whether a navigation came from a gesture, so a page's link is offered only then.
+    Q_INVOKABLE bool userJustActed() const { return m_lastInput.isValid() && m_lastInput.elapsed() < 1000; }
 
     // Stores a page to show and returns its URL. kind is "html", "mermaid" (whose page may
     // load the bundled mermaid script) or "pr" (a request's description: no scripts; its
@@ -92,8 +97,12 @@ public:
     static bool mediaPath(const QString &path); // a server path a "pr" page may load
     bool prPageLinks(const QString &target) const; // whether a stored "pr" page links this path?query
 
+protected:
+    bool eventFilter(QObject *o, QEvent *e) override;
+
 private:
     friend class PreviewSchemeHandler;
+    QElapsedTimer m_lastInput;
     MediaFetch m_fetch;
     QQuickWebEngineProfile *m_profile = nullptr;
     QHash<QString, QPair<QByteArray, QString>> m_pages; // id -> html, kind (latest few)

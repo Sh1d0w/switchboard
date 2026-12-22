@@ -440,15 +440,16 @@ void Swbctl::matchesAsync(const QString &path, std::function<void(bool)> then) {
         return then(true);
     const QByteArray want = a->sha256;
     const bool isTarget = path == target();
+    const int gen = m_gen;
     QPointer<Swbctl> self(this);
-    QThreadPool::globalInstance()->start([self, path, key, want, isTarget, then] {
+    QThreadPool::globalInstance()->start([self, path, key, want, isTarget, gen, then] {
         QFile f(path);
         QCryptographicHash h(QCryptographicHash::Sha256);
         const bool ok = f.open(QIODevice::ReadOnly) && h.addData(&f) && h.result().toHex() == want;
-        QMetaObject::invokeMethod(qApp, [self, key, ok, isTarget, then] {
+        QMetaObject::invokeMethod(qApp, [self, key, ok, isTarget, gen, then] {
             if (!self)
                 return;
-            if (ok && isTarget)
+            if (ok && isTarget && gen == self->m_gen)
                 self->m_goodStat = key;
             then(ok);
         }, Qt::QueuedConnection);

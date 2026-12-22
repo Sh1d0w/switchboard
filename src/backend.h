@@ -39,6 +39,11 @@ class LoopbackAuth;
 #define SB_VERSION "dev"
 #endif
 
+class QFile;
+// then(f's SHA-256 in hex, "" when unreadable) on the main thread, f read from its start and left
+// there; f is the caller's until then. ctx gone by then: f is deleted and then never runs.
+void sha256OffThread(QFile *f, QObject *ctx, std::function<void(const QByteArray &)> then);
+
 class Backend : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool connected READ connected NOTIFY connectedChanged)

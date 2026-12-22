@@ -338,15 +338,14 @@ WebEngineView {
         if (request.isMainFrame && u.startsWith(view.pageUrl.toString().replace(/#.*$/, "") + "#"))
             return // a link within the page (a plan's "see Risks"): it only scrolls, nothing loads
         request.reject()
-        if (/^https?:\/\//.test(u) && request.isMainFrame)
-            view.linkRequested(u)
-        // another artifact (a plan's link to its spec): only on a click, never a script's own
-        else if (/^artifact:/i.test(u) && request.isMainFrame && request.navigationType === WebEngineNavigationRequest.LinkClickedNavigation)
+        // a web or artifact link: only right after the user's own input, never a script's own (it
+        // could raise or swap the offer unasked; WebEngine calls a script's navigation a link click too)
+        if (/^(https?:\/\/|artifact:)/i.test(u) && request.isMainFrame && request.navigationType === WebEngineNavigationRequest.LinkClickedNavigation && preview.userJustActed())
             view.linkRequested(u)
     }
     onNewWindowRequested: (request) => {
         const u = request.requestedUrl.toString()
-        if (/^https?:\/\//.test(u))
+        if (/^https?:\/\//.test(u) && request.userInitiated)
             view.linkRequested(u)
     }
     onPermissionRequested: (permission) => permission.deny()
