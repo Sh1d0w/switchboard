@@ -6999,6 +6999,42 @@ private slots:
         QVERIFY(csp.contains("connect-src 'none'") && csp.contains("script-src 'unsafe-inline'"));
     }
 
+    // An HTML artifact's link is offered (the bar under the page) only when the user clicks it:
+    // the page's own script navigating, at load or later, raises nothing.
+    void artifactPanelOffersOnlyClickedLinks() {
+        PreviewSandbox preview;
+        QmlHarness h(900, 560);
+        Markdown md(&h.theme);
+        h.view.rootContext()->setContextProperty("markdown", &md);
+        h.view.rootContext()->setContextProperty("preview", &preview);
+        QVERIFY2(h.load("import QtQuick\nRectangle { color: Ui.bg; ArtifactPanel { objectName: \"big\"; anchors.fill: parent } }"),
+                 qPrintable(h.warnings.join("\n")));
+        auto *big = h.find("big");
+        QVERIFY(big);
+        const QString page = "<!doctype html><html><body style=\"margin:0;padding:24px;font:16px sans-serif;background:#f6f3ec;color:#1b2a22\">"
+                             "<h1 style=\"margin:0 0 8px\">Fernwood field guide</h1><p style=\"margin:0\">Trails, maps and the autumn opening times.</p>"
+                             "<a href=\"https://example.com/fernwood-guide\" style=\"position:fixed;left:24px;top:120px;width:240px;height:48px;"
+                             "line-height:48px;text-align:center;background:#2d6a4f;color:#fff;border-radius:6px;text-decoration:none\">Read the full guide</a>"
+                             "<script>setTimeout(function () { location.href = 'https://example.com/redirect' }, 300)</script>"
+                             "</body></html>";
+        h.backend.m_artifact = QVariantMap{{"id", "ar_guide"}, {"kind", "html"}, {"title", "Fernwood field guide"},
+                                           {"content", page}, {"version", 1}, {"latest", 1}};
+        emit h.backend.artifactChanged();
+        auto *loader = big->findChild<QQuickItem *>("artifactPage");
+        QVERIFY(loader);
+        QTRY_VERIFY_WITH_TIMEOUT(loader->property("item").value<QQuickItem *>(), 5000);
+        auto *sv = loader->property("item").value<QQuickItem *>();
+        QTRY_VERIFY_WITH_TIMEOUT(!sv->property("covered").toBool() && !sv->property("loading").toBool(), 15000);
+        QTest::qWait(1000); // (the page's own redirect has fired by now: a negative check)
+        QCOMPARE(big->property("pendingLink").toString(), QString());
+        h.shot("artifact-link-not-offered");
+        const QPoint at = sv->mapToScene(QPointF(24 + 120, 120 + 24)).toPoint();
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, at);
+        QTRY_COMPARE_WITH_TIMEOUT(big->property("pendingLink").toString(), QString("https://example.com/fernwood-guide"), 5000);
+        QTest::qWait(300);
+        h.shot("artifact-link-offered");
+    }
+
     // Download, each kind: HTML and a design canvas as the page (with the sandbox's policy), a
     // plan as its page or its Markdown, Markdown as is, code with its own extension, a diagram as
     // a standalone picture or its Mermaid source; an older version shown is the one saved, named
