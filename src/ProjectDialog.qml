@@ -112,6 +112,18 @@ Popup {
     ]
     readonly property var current: sections.find(s => s.key === section) || sections[1]
 
+    property var resyncs: ({}) // project id + "/" + repository → { busy, ok, message }: Resync's answers since the app started
+    function resync(name) {
+        const pid = backend.projectId, key = pid + "/" + name
+        if ((resyncs[key] || {}).busy) return
+        const put = r => dlg.resyncs = Object.assign({}, dlg.resyncs, { [key]: r })
+        put({ busy: true })
+        backend.request("POST", "/projects/" + pid + "/repos/" + encodeURIComponent(name) + "/resync", {}, (e, r) => {
+            put({ ok: !e, message: e || (r && r.message) || "" })
+            if (backend.projectId === pid) backend.reloadProject()
+        })
+    }
+
     function openFor(edit) {
         editing = edit
         err = ""
@@ -485,6 +497,11 @@ Popup {
                                     readonly property string kind: !connection ? "" : connection.kind
                                     // the server's repository policy refuses it (saved before the policy, or since)
                                     readonly property string problem: dlg.editing ? ((dlg.p.repo_problems || {})[rname] || "") : ""
+                                    // the server's shared copy of it (nothing to resync before it's saved, or on a server without Resync)
+                                    readonly property bool saved: dlg.editing && !!dlg.p.repo_mirrors && (dlg.p.repos || []).some(r => r.name === rname)
+                                    readonly property var mirror: saved ? (dlg.p.repo_mirrors[rname] || {}) : ({})
+                                    readonly property bool mirrorBad: mirror.state === "missing" || mirror.state === "damaged"
+                                    readonly property var resynced: saved ? (dlg.resyncs[backend.projectId + "/" + rname] || {}) : ({})
                                     divider: index > 0
                                     title: rname
                                     subtitle: url
@@ -503,16 +520,31 @@ Popup {
                                         tint: Ui.warn
                                         tip: repo.problem
                                     }, Chip {
+                                        objectName: "repoMirror"
+                                        visible: repo.mirrorBad
+                                        icon: "triangle-alert"
+                                        text: repo.mirror.state === "missing" ? qsTr("Server copy missing") : qsTr("Server copy damaged")
+                                        tint: Ui.warn
+                                        tip: repo.mirror.message || ""
+                                    }, Chip {
                                         text: repo.connection ? Ui.connLabel(repo.connection) : qsTr("Git URL")
                                         tip: !repo.connection ? qsTr("Repository by URL") : repo.kind === "github" ? qsTr("From GitHub") : repo.kind === "gitlab" ? qsTr("From GitLab") : qsTr("From a connection")
                                     }]
-                                    actionsWidth: 32
-                                    actions: IconButton {
+                                    actionsWidth: 62
+                                    actions: [IconButton {
+                                        objectName: "repoResync"
+                                        visible: repo.saved
+                                        enabled: !repo.resynced.busy
+                                        opacity: enabled ? 1 : 0.4
+                                        icon: "refresh-cw"
+                                        tip: qsTr("Resync: check the server's shared copy and repair it")
+                                        onClicked: dlg.resync(repo.rname)
+                                    }, IconButton {
                                         icon: "trash-2"
                                         hoverTint: Ui.bad
                                         tip: qsTr("Remove")
                                         onClicked: repoRows.remove(repo.index)
-                                    }
+                                    }]
                                     RowLayout { // the branch the project works on in it ("": the default branch)
                                         Layout.fillWidth: true
                                         Layout.leftMargin: 48
@@ -538,6 +570,36 @@ Popup {
                                             color: Ui.muted
                                             font.pixelSize: Ui.fontSmall
                                             elide: Text.ElideRight
+                                        }
+                                    }
+                                    RowLayout { // Resync's answer, as the server gave it
+                                        visible: repo.resynced.busy === true || repo.resynced.ok !== undefined
+                                        Layout.fillWidth: true
+                                        Layout.leftMargin: 48
+                                        spacing: 8
+                                        Item {
+                                            Layout.preferredWidth: 13
+                                            Layout.preferredHeight: 16
+                                            Layout.alignment: Qt.AlignTop
+                                            Spinner { anchors.centerIn: parent; visible: running; running: repo.resynced.busy === true; size: 13; tint: Ui.accent }
+                                            Icon {
+                                                anchors.centerIn: parent
+                                                visible: !repo.resynced.busy
+                                                name: repo.resynced.ok ? "circle-check" : "triangle-alert"
+                                                size: 13
+                                                color: repo.resynced.ok ? Ui.ok : Ui.bad
+                                            }
+                                        }
+                                        Text {
+                                            objectName: "repoResyncResult"
+                                            textFormat: Text.PlainText
+                                            Layout.fillWidth: true
+                                            text: repo.resynced.busy ? qsTr("Resyncing. A large repository takes a few minutes.")
+                                                : !repo.resynced.ok ? qsTr("Resync failed: %1").arg(repo.resynced.message || "")
+                                                : repo.resynced.message ? qsTr("Resynced: %1").arg(repo.resynced.message) : qsTr("Resynced: the server's copy is complete")
+                                            color: repo.resynced.ok === false ? Ui.bad : Ui.muted
+                                            font.pixelSize: Ui.fontSmall
+                                            wrapMode: Text.Wrap
                                         }
                                     }
                                 }
