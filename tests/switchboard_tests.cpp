@@ -32914,6 +32914,77 @@ Rectangle {
         QCOMPARE(ModelNames::contextText(0), QString());
     }
 
+    // a setting's model field: short names, a search, a fold that isn't a choice, and what a
+    // narrow field gives up first
+    void modelSelectField() {
+        AppHarness h("http://127.0.0.1:9", "dark", 700, 640);
+        QVariantList models;
+        for (const QString &p : {QString("max"), QString("work")})
+            for (const char *n : {"claude-fable-5-2", "claude-opus-5-6", "claude-opus-4-8"})
+                models << QVariantMap{{"id", p + "/" + n}, {"provider_id", p}, {"name", n}, {"caps", QVariantMap{{"context", 1000000}}}};
+        h.backend.m_models = models;
+        h.backend.m_providers = {QVariantMap{{"id", "max"}, {"name", "Personal"}, {"kind", "claude-subscription"}}, QVariantMap{{"id", "work"}, {"name", "Anthropic Work"}, {"kind", "anthropic"}}};
+        h.backend.m_modelsLoaded = true;
+        QVERIFY2(h.load("Item { ModelSelect { property string got: \"-\"; objectName: \"sel\"; x: 20; y: 20; width: 300; models: backend.models; choices: [{ id: \"\", name: \"None\" }]; value: \"max/claude-opus-5-6\"; onPicked: (id) => { got = id; value = id } } }"), qPrintable(h.warnings.join("\n")));
+        QObject *sel = h.find("sel");
+        auto got = [&] { return sel->property("got").toString(); };
+        QCOMPARE(sel->property("displayText").toString(), QString("Opus 5.6 · Personal"));
+
+        auto open = [&] { QMetaObject::invokeMethod(sel, "clicked"); QTRY_VERIFY(h.showing("modelSearch") != nullptr); QTRY_VERIFY(h.showing("modelSearch")->hasActiveFocus()); };
+        open();
+        QTRY_COMPARE(h.showing("modelCount")->property("text").toString(), QString("6"));
+        QTRY_VERIFY(h.texts().contains("1 older model"));
+        // Enter on the fold opens it and picks nothing
+        h.key(Qt::Key_Down);
+        h.key(Qt::Key_Down);
+        h.key(Qt::Key_Return);
+        QTRY_VERIFY(h.texts().contains("Hide older models"));
+        QVERIFY(h.showing("modelSearch"));
+        QCOMPARE(got(), QString("-"));
+        // a search picks by name and account
+        h.type("fable work");
+        QTRY_COMPARE(h.showing("modelCount")->property("text").toString(), QString("1 of 6"));
+        h.key(Qt::Key_Return);
+        QCOMPARE(got(), QString("work/claude-fable-5-2"));
+        QTRY_VERIFY(!h.showing("modelSearch"));
+        QCOMPARE(sel->property("displayText").toString(), QString("Fable 5.2 · Anthropic Work"));
+        // the setting's own choice; Esc changes nothing
+        open();
+        h.type("none");
+        h.key(Qt::Key_Return);
+        QCOMPARE(got(), QString(""));
+        QTRY_VERIFY(!h.showing("modelSearch"));
+        open();
+        h.key(Qt::Key_Down);
+        h.key(Qt::Key_Escape);
+        QTRY_VERIFY(!h.showing("modelSearch"));
+        QCOMPARE(got(), QString(""));
+        // a model the server lost says so
+        sel->setProperty("value", "max/claude-opus-6");
+        QCOMPARE(sel->property("displayText").toString(), QString("Opus 6 · not available"));
+        QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
+    }
+
+    void modelTextGivesUpTheAccountFirst() {
+        AppHarness h("http://127.0.0.1:9", "dark", 700, 200);
+        QVERIFY2(h.load("Item { ModelText { objectName: \"mt\"; nameObject: \"n\"; width: 400; name: \"Opus 5.6\"; account: \"Claude Work Subscription\" } }"), qPrintable(h.warnings.join("\n")));
+        QObject *mt = h.find("mt");
+        QVERIFY(!mt->property("cut").toBool());
+        mt->setProperty("width", 150);
+        QVERIFY(h.showing("nAccount")->property("truncated").toBool());
+        QVERIFY(!h.showing("n")->property("truncated").toBool());
+        mt->setProperty("width", 80);
+        QVERIFY(!h.showing("nAccount"));
+        QVERIFY(!h.showing("n")->property("truncated").toBool());
+        QVERIFY(mt->property("cut").toBool());
+        // a choice's note drops the account before it's cut: "Server default · Opus 5.6"
+        mt->setProperty("name", "Default");
+        mt->setProperty("account", "Opus 5.6 · Claude Work Subscription");
+        mt->setProperty("width", 160);
+        QCOMPARE(h.showing("nAccount")->property("text").toString(), QString("Opus 5.6"));
+        QVERIFY(!h.showing("nAccount")->property("truncated").toBool());
+    }
+
     void effortInModelPicker() {
         MockGitHost host;
         QList<QJsonObject> patches;

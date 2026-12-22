@@ -67,7 +67,7 @@ Popup {
         models: backend.models.filter(m => !(m.caps && m.caps.embedding === true))
         value: picker.current
         steady: picker.anchored
-        bodyMax: Math.max(140, Math.min(360, picker.room - 100 - (effortBox.visible ? effortBox.implicitHeight + 23 : 0)))
+        bodyMax: Math.max(140, Math.min(360, picker.room - 106 - (effortBox.visible ? effortBox.implicitHeight + 23 : 0)))
         note: qsTr("Switching writes a handoff summary and starts a new session. Files and branch stay as they are.")
         // ← and → choose the effort while the search is empty, Alt+← and Alt+→ always (else
         // they move in it)
@@ -108,6 +108,8 @@ Popup {
                     objectName: "effortRow"
                     visible: picker.efforts.length > 0
                     Layout.fillWidth: true
+                    Layout.leftMargin: -5 // (six levels need the room)
+                    Layout.rightMargin: -5
                     small: true
                     meters: true
                     meterDefault: picker.projectLevel

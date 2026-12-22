@@ -31,14 +31,15 @@ Rectangle {
     Behavior on color { ColorAnimation { duration: Ui.fast } }
     Row {
         id: mrow
-        anchors.centerIn: parent
+        x: 10
+        anchors.verticalCenter: parent.verticalCenter
         spacing: 7
         Rectangle { width: 6; height: 6; radius: 3; color: Ui.ok; anchors.verticalCenter: parent.verticalCenter }
         ModelText {
             id: modelText
             nameObject: "modelChipText"
             anchors.verticalCenter: parent.verticalCenter
-            width: Math.max(0, Math.min(implicitWidth, modelChip.width - modelChip.besides))
+            width: fit(Math.max(0, Math.min(implicitWidth, modelChip.width - modelChip.besides)))
             pixelSize: Ui.fontSmall + 1
             readonly property string modelId: modelChip.t.model_id || backend.project.default_model || ""
             readonly property var parts: (backend.models, backend.providers, backend.modelParts(modelId))

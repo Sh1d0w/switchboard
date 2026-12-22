@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Controls.Basic as B
 import QtQuick.Layouts
 
 // The list every model picker opens (the chat's ModelPicker, a setting's ModelSelect): a search
@@ -76,10 +77,11 @@ ColumnLayout {
         const r = i < pins.length ? pins[i] : rows[i - pins.length]
         if (!r) return
         if (r.type !== "older") { picked(r.id); return }
-        const y = list.contentY
+        const y = list.contentY - list.originY // (the row stays where it was pressed)
         unfolded = r.open ? unfolded.filter(g => g !== r.group) : unfolded.concat([r.group])
+        list.positionViewAtBeginning()
         list.forceLayout()
-        list.contentY = Math.max(list.originY, Math.min(y, Math.max(list.originY, list.originY + list.contentHeight - list.height)))
+        list.contentY = list.originY + Math.max(0, Math.min(y, list.contentHeight - list.height))
         at = i
     }
     Connections { // the models changed under it: the highlight stays on its model, not on its row
@@ -118,7 +120,7 @@ ColumnLayout {
         readonly property bool lit: ml.at === index + offset
         height: 32
         radius: Math.max(Ui.smallRadius, 5)
-        color: lit ? Ui.selection : "transparent"
+        color: lit ? Ui.accentSoft : "transparent"
         Accessible.role: Accessible.ListItem
         Accessible.name: older ? olderText.text : [modelData.name, modelData.account || "", modelData.note || modelData.context || ""].filter(s => s).join(", ")
         Accessible.selected: chosen
@@ -172,7 +174,7 @@ ColumnLayout {
                 tint: Ui.warn
                 tip: qsTr("Not tested yet: chats on it can't see images until it is (Settings → Models → Test)")
             }
-            Chip { visible: mr.modelData.embedding === true; text: qsTr("embeddings"); tint: Ui.blue }
+            Chip { visible: mr.modelData.embedding === true; text: qsTr("embeddings"); tint: Ui.link }
             Chip { visible: mr.modelData.chatOnly === true; text: qsTr("chat only"); tint: Ui.warn; tip: qsTr("It can't use tools, so it can't run an agent") }
             Text {
                 visible: text !== ""
@@ -192,7 +194,7 @@ ColumnLayout {
         Layout.fillWidth: true
         implicitHeight: 42
         Icon { x: 14; anchors.verticalCenter: parent.verticalCenter; name: "search"; size: 15; color: Ui.muted }
-        TextField {
+        B.TextField {
             id: filter
             objectName: "modelSearch"
             anchors.left: parent.left
@@ -254,7 +256,7 @@ ColumnLayout {
         Layout.fillHeight: true
         Layout.leftMargin: 5
         Layout.rightMargin: 5
-        Layout.topMargin: ml.searching ? 5 : 0
+        Layout.topMargin: 5
         Layout.bottomMargin: 5
         readonly property real beside: (pinned.visible ? pinned.implicitHeight + 11 : 0) + (keys.visible && ml.note === "" ? foot.implicitHeight + 1 : 0)
         readonly property real wanted: Math.min(ml.bodyMax - beside, nothing.visible ? 64 : contentHeight)
@@ -301,7 +303,12 @@ ColumnLayout {
             }
         }
         delegate: ModelRow { width: ListView.view ? ListView.view.width : 0; offset: ml.pins.length }
-        ScrollBar.vertical: ScrollBar { policy: list.contentHeight > list.height + 1 ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff }
+        B.ScrollBar.vertical: B.ScrollBar { // (slim: clear of the rows' text)
+            id: bar
+            policy: list.contentHeight > list.height + 1 ? B.ScrollBar.AsNeeded : B.ScrollBar.AlwaysOff
+            padding: 1
+            contentItem: Rectangle { implicitWidth: 4; radius: 2; color: Ui.muted; opacity: bar.active || bar.hovered ? 0.7 : 0.35 }
+        }
         Text {
             id: nothing
             visible: ml.rows.length === 0 && ml.pins.length === 0

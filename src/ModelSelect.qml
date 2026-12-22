@@ -91,7 +91,7 @@ B.AbstractButton {
             choices: c.choices
             value: c.value
             steady: pop.above
-            bodyMax: Math.max(140, Math.min(360, pop.room - 44))
+            bodyMax: Math.max(140, Math.min(360, pop.room - 54))
             onPicked: (id) => { pop.close(); if (id !== c.value) c.picked(id) }
         }
         background: Rectangle { radius: Math.max(Ui.radius, 6); color: Ui.raised; border.color: Ui.line }

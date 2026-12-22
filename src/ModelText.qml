@@ -11,11 +11,16 @@ Item {
     property string nameObject: ""
     readonly property string note: gone ? qsTr("not available") : account
     readonly property string full: note === "" ? name : name + " · " + note
-    readonly property bool cut: nameText.truncated || (note !== "" && (!noteText.visible || noteText.truncated))
+    readonly property bool cut: nameText.truncated || (note !== "" && (!noteText.visible || noteText.truncated || noteShown !== note))
+    // (a note that is itself "Opus 5.6 · Work" drops its account before it shortens)
+    readonly property string noteShown: noteSize.advanceWidth <= room ? note : note.split(" · ")[0]
+    TextMetrics { id: noteSize; font: noteText.font; text: mt.note }
     readonly property real gap: 5
     readonly property real nameWidth: nameText.implicitWidth
+    // the width it uses of what it's offered: the name alone when the account doesn't fit
+    function fit(offered) { return offered < Math.ceil(nameWidth) + dot.implicitWidth + 2 * gap + Math.min(36, noteSize.advanceWidth) ? Math.min(Math.ceil(nameWidth), offered) : offered }
     readonly property real room: width - nameText.implicitWidth - dot.implicitWidth - 2 * gap
-    implicitWidth: Math.ceil(nameText.implicitWidth + (note === "" ? 0 : dot.implicitWidth + 2 * gap + noteText.implicitWidth))
+    implicitWidth: Math.ceil(nameText.implicitWidth + (note === "" ? 0 : dot.implicitWidth + 2 * gap + noteSize.advanceWidth + 1))
     implicitHeight: nameText.implicitHeight
     Text {
         id: nameText
@@ -42,7 +47,7 @@ Item {
         visible: mt.note !== "" && (mt.room >= 36 || mt.room >= implicitWidth)
         width: Math.max(0, Math.min(Math.ceil(implicitWidth), mt.room))
         textFormat: Text.PlainText
-        text: mt.note
+        text: mt.noteShown
         color: mt.gone ? Ui.warn : Ui.muted
         font.pixelSize: mt.pixelSize
         elide: Text.ElideRight
