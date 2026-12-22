@@ -1,0 +1,15 @@
+# Keeps the pinned action commits in .github/ current (one grouped PR a month, releases 7 days
+# old). Qt and swbctl are pinned by hand (bin/bump-swbctl, swbctl.lock).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: "chore(ci)"

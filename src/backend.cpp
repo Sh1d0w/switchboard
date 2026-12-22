@@ -42,6 +42,8 @@
 #include <QVideoSink>
 #include <QBuffer>
 #include <QCryptographicHash>
+#include <QPointer>
+#include <QThreadPool>
 #include <QLocale>
 #include <QTimeZone>
 #include <algorithm>
@@ -362,6 +364,21 @@ static QVariantMap newestProject(const QVariantList &list) {
         }
     }
     return best < 0 ? QVariantMap{} : list.at(best).toMap();
+}
+
+void sha256OffThread(QFile *f, QObject *ctx, std::function<void(const QByteArray &)> then) {
+    QPointer<QObject> alive(ctx);
+    QThreadPool::globalInstance()->start([f, alive, then] {
+        QCryptographicHash h(QCryptographicHash::Sha256);
+        const QByteArray sum = f->seek(0) && h.addData(f) && f->seek(0) ? h.result().toHex() : QByteArray();
+        QMetaObject::invokeMethod(qApp, [f, alive, then, sum] {
+            if (!alive) {
+                delete f;
+                return;
+            }
+            then(sum);
+        }, Qt::QueuedConnection);
+    });
 }
 
 static QString configDir() {
@@ -2690,71 +2707,77 @@ void Backend::updateServer(const QJSValue &callback) {
             // SHA-256 are the lock's, and the bytes checked are the bytes uploaded; its signature
             // names that very file (the server checks the signature itself).
             auto *bin = new QFile(binary);
-            QByteArray sigBytes, binSum;
-            if (sw->pinned()) {
-                const auto a = sw->lock().assets.constFind("swbctl-linux-" + arch);
-                if (a == sw->lock().assets.constEnd()) {
-                    delete bin;
-                    return finish(tr("This app pins no Switchboard %1 for the server's CPU (%2).").arg(pin, arch));
-                }
-                QCryptographicHash h(QCryptographicHash::Sha256);
-                if (!bin->open(QIODevice::ReadOnly) || bin->size() != a->size || !h.addData(bin) || h.result().toHex() != a->sha256 || !bin->seek(0)) {
-                    delete bin;
-                    return finish(tr("The Switchboard %1 swbctl fetched for the server isn't the file this app pins (its SHA-256 or size differs): nothing was uploaded.").arg(pin));
-                }
-                binSum = a->sha256;
-                QFile f(sig);
-                QByteArray manifest, line;
-                if (sig.isEmpty() || !f.open(QIODevice::ReadOnly) || !Swbctl::parseUpdateSig(sigBytes = f.read((1 << 20) + 1), &manifest, &line) ||
-                    !Swbctl::checkManifest(manifest, line, sw->lock(), "swbctl-linux-" + arch).isEmpty()) {
-                    delete bin;
-                    return finish(tr("The signature of Switchboard %1 swbctl fetched for the server doesn't name the file this app pins: nothing was uploaded.").arg(pin));
-                }
-            } else if (QCryptographicHash h(QCryptographicHash::Sha256); !bin->open(QIODevice::ReadOnly) || !h.addData(bin) || !bin->seek(0)) { // (SB_SWBCTL, development: as it fetched it)
+            if (!bin->open(QIODevice::ReadOnly)) {
                 delete bin;
                 return finish(tr("Can't read %1.").arg(binary));
-            } else if (binSum = h.result().toHex(); !sig.isEmpty()) {
-                QFile f(sig);
-                if (!f.open(QIODevice::ReadOnly)) {
-                    delete bin;
-                    return finish(tr("Can't read %1.").arg(sig));
-                }
-                sigBytes = f.read((1 << 20) + 1);
             }
-            setUpdating(tr("Uploading the new version…"));
-            // the binary, then its release's manifest and signature: a release server installs
-            // only a signed release, and checks it before it runs anything
-            upload("/server/update/swbctl", bin, [this, sigBytes, binSum, pin, was, finish](const QString &err, const QString &code) mutable {
-                if (!err.isEmpty())
-                    return finish(updateRefusal(err, code, was, pin));
-                auto post = [this, pin, was, finish, body = serverUpdateBody(pin, binSum, sigBytes)]() mutable {
-                    setUpdating(tr("Installing it…"));
-                    auto install = [this, pin, was, finish](const QString &err, const QVariant &data) mutable {
-                        if (!err.isEmpty())
-                            return finish(updateRefusal(err, data.toMap().value("code").toString(), was, pin));
-                        setUpdating(tr("Restarting the server…"));
-                        waitForServer(pin, was, m_waitTries, finish);
-                    };
-                    // owner+confirm, the update's one confirmation (its body names the uploads'
-                    // SHA-256s): when the server holds it, the confirmation dialog answers for it
-                    callKeyed("POST", "/server/update", body, "confirm_required",
-                              [this, install, pin](int status, const QString &err, const QVariant &data, const QByteArray &sent) mutable {
-                                  if (status == 409 && err == "confirm_required")
-                                      return holdConfirmed(m_base, dialBase(), "POST", "/server/update", tr("Update the server to Switchboard %1").arg(pin), sent,
-                                                           "application/json",
-                                                           [install](int, const QString &e, const QVariant &d) mutable { install(e, d); });
-                                  install(err, data);
-                              });
-                };
-                if (sigBytes.isEmpty()) // (none for a development build: only a development server takes it)
-                    return post();
-                auto *buf = new QBuffer;
-                buf->setData(sigBytes);
-                buf->open(QIODevice::ReadOnly);
-                upload("/server/update/swbctl.sig", buf, [was, pin, post, finish](const QString &err, const QString &code) mutable {
+            // (~46 MB: hashed off the UI thread; the same open file is then uploaded)
+            sha256OffThread(bin, this, [this, sw, bin, binary, sig, arch, pin, was, finish](const QByteArray &sum) mutable {
+                QByteArray sigBytes, binSum;
+                if (sw->pinned()) {
+                    const auto a = sw->lock().assets.constFind("swbctl-linux-" + arch);
+                    if (a == sw->lock().assets.constEnd()) {
+                        delete bin;
+                        return finish(tr("This app pins no Switchboard %1 for the server's CPU (%2).").arg(pin, arch));
+                    }
+                    if (sum.isEmpty() || bin->size() != a->size || sum != a->sha256) {
+                        delete bin;
+                        return finish(tr("The Switchboard %1 swbctl fetched for the server isn't the file this app pins (its SHA-256 or size differs): nothing was uploaded.").arg(pin));
+                    }
+                    binSum = a->sha256;
+                    QFile f(sig);
+                    QByteArray manifest, line;
+                    if (sig.isEmpty() || !f.open(QIODevice::ReadOnly) || !Swbctl::parseUpdateSig(sigBytes = f.read((1 << 20) + 1), &manifest, &line) ||
+                        !Swbctl::checkManifest(manifest, line, sw->lock(), "swbctl-linux-" + arch).isEmpty()) {
+                        delete bin;
+                        return finish(tr("The signature of Switchboard %1 swbctl fetched for the server doesn't name the file this app pins: nothing was uploaded.").arg(pin));
+                    }
+                } else if (sum.isEmpty()) { // (SB_SWBCTL, development: as it fetched it)
+                    delete bin;
+                    return finish(tr("Can't read %1.").arg(binary));
+                } else if (binSum = sum; !sig.isEmpty()) {
+                    QFile f(sig);
+                    if (!f.open(QIODevice::ReadOnly)) {
+                        delete bin;
+                        return finish(tr("Can't read %1.").arg(sig));
+                    }
+                    sigBytes = f.read((1 << 20) + 1);
+                }
+                setUpdating(tr("Uploading the new version…"));
+                // the binary, then its release's manifest and signature: a release server installs
+                // only a signed release, and checks it before it runs anything
+                upload("/server/update/swbctl", bin, [this, sigBytes, binSum, pin, was, finish](const QString &err, const QString &code) mutable {
                     if (!err.isEmpty())
                         return finish(updateRefusal(err, code, was, pin));
-                    post();
+                    auto post = [this, pin, was, finish, body = serverUpdateBody(pin, binSum, sigBytes)]() mutable {
+                        setUpdating(tr("Installing it…"));
+                        auto install = [this, pin, was, finish](const QString &err, const QVariant &data) mutable {
+                            if (!err.isEmpty())
+                                return finish(updateRefusal(err, data.toMap().value("code").toString(), was, pin));
+                            setUpdating(tr("Restarting the server…"));
+                            waitForServer(pin, was, m_waitTries, finish);
+                        };
+                        // owner+confirm, the update's one confirmation (its body names the uploads'
+                        // SHA-256s): when the server holds it, the confirmation dialog answers for it
+                        callKeyed("POST", "/server/update", body, "confirm_required",
+                                  [this, install, pin](int status, const QString &err, const QVariant &data, const QByteArray &sent) mutable {
+                                      if (status == 409 && err == "confirm_required")
+                                          return holdConfirmed(m_base, dialBase(), "POST", "/server/update", tr("Update the server to Switchboard %1").arg(pin), sent,
+                                                               "application/json",
+                                                               [install](int, const QString &e, const QVariant &d) mutable { install(e, d); });
+                                      install(err, data);
+                                  });
+                    };
+                    if (sigBytes.isEmpty()) // (none for a development build: only a development server takes it)
+                        return post();
+                    auto *buf = new QBuffer;
+                    buf->setData(sigBytes);
+                    buf->open(QIODevice::ReadOnly);
+                    upload("/server/update/swbctl.sig", buf, [was, pin, post, finish](const QString &err, const QString &code) mutable {
+                        if (!err.isEmpty())
+                            return finish(updateRefusal(err, code, was, pin));
+                        post();
+                    });
                 });
             });
         });

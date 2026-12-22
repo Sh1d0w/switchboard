@@ -774,7 +774,7 @@ Item {
                         textFormat: Text.StyledText
                         color: Ui.text
                         font.pixelSize: Ui.fontBody
-                        function code(s) { return "<font face=\"" + Ui.mono + "\" color=\"" + Ui.strong + "\">" + s + "</font>" }
+                        function code(s) { return "<font face=\"" + Ui.mono + "\" color=\"" + Ui.strong + "\">" + String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;") + "</font>" }
                         text: {
                             const p = pd.pv
                             if (!p) return ""

@@ -317,6 +317,25 @@ QString PreviewSandbox::themeScript(QObject *theme) {
     return t ? themeScript(themeTokens(t)) : QString();
 }
 
+PreviewSandbox::PreviewSandbox(QObject *parent) : QObject(parent) {
+    if (QCoreApplication::instance())
+        QCoreApplication::instance()->installEventFilter(this);
+}
+
+bool PreviewSandbox::eventFilter(QObject *o, QEvent *e) {
+    switch (e->type()) {
+    case QEvent::MouseButtonPress:
+    case QEvent::KeyPress:
+    case QEvent::TouchBegin:
+        if (o->isWindowType()) // (once per input, as the window gets it)
+            m_lastInput.start();
+        break;
+    default:
+        break;
+    }
+    return false;
+}
+
 QQuickWebEngineProfile *PreviewSandbox::profile() {
     if (!m_profile) {
         // A profile without a storage name is off the record: no cookies, cache or storage

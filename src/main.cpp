@@ -49,8 +49,12 @@ int main(int argc, char *argv[]) {
     QGuiApplication app(argc, argv);
     // ~/.config/switchboard/switchboard.conf; before anything reads QSettings (Backend does)
     Prefs::setNames();
-    Prefs::migrateLegacy();
     app.setApplicationVersion(QStringLiteral(SB_VERSION));
+    // (first of its handlers: swbctl runs get up to 3 s to clean up, with no frozen window meanwhile)
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &app, [] {
+        for (QWindow *w : QGuiApplication::topLevelWindows())
+            w->hide();
+    });
 
     // Matches the window to switchboard.desktop, so the compositor (Wayland app_id)
     // and the launcher pick up the installed icon; the bundled copy of that same icon
