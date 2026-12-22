@@ -64,7 +64,7 @@ Popup {
 
     contentItem: ModelList {
         id: list
-        models: backend.models.filter(m => !(m.caps && m.caps.embedding === true))
+        models: backend.models
         value: picker.current
         steady: picker.anchored
         bodyMax: Math.max(140, Math.min(360, picker.room - 106 - (effortBox.visible ? effortBox.implicitHeight + 23 : 0)))
