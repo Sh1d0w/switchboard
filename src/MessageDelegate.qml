@@ -89,7 +89,6 @@ Item {
                 const action = msg.meta.action
                 return action === "skill_save" || action === "skill_import" || action === "skill_delete" ? skillApprovalC : action === "automation_save" ? automationApprovalC
                      : action === "bootstrap_save" ? bootstrapApprovalC
-                     : action === "workflow_save" ? workflowApprovalC
                      : action === "mcp_call" ? mcpApprovalC : approvalC
             }
             }
@@ -1916,15 +1915,6 @@ Item {
     Component {
         id: bootstrapApprovalC
         BootstrapApproval {
-            meta: msg.meta
-            pending: msg.status === "pending" && backend.inbox.some(i => i.id === msg.meta.id)
-            status: msg.status
-        }
-    }
-
-    Component {
-        id: workflowApprovalC
-        WorkflowApproval {
             meta: msg.meta
             pending: msg.status === "pending" && backend.inbox.some(i => i.id === msg.meta.id)
             status: msg.status
