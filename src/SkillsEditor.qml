@@ -373,13 +373,14 @@ Item {
                     Chip { implicitHeight: 18; visible: !!parent.s.arguments; text: qsTr("arguments: %1").arg(parent.s.arguments || ""); tint: Ui.muted }
                     Chip {
                         implicitHeight: 18
+                        objectName: "skillOriginLink"
                         visible: !!parent.s.origin
                         icon: "link"
                         text: qsTr("from GitHub") + (parent.s.adapted ? qsTr(" · adapted") : "")
                         tint: Ui.accent
                         clickable: se.originUrl(parent.s.origin) !== ""
                         tip: (parent.s.adapted ? qsTr("Imported from %1, and changed since. Open the original on GitHub") : qsTr("Imported from %1. Open it on GitHub")).arg(parent.s.origin || "")
-                        onClicked: Qt.openUrlExternally(se.originUrl(parent.s.origin))
+                        onClicked: backend.openLink(se.originUrl(parent.s.origin))
                     }
                     CopyButton { // (the long source folds into the chip; its full link copies from here)
                         objectName: "skillOriginCopy"
@@ -667,7 +668,7 @@ Item {
                                 tint: Ui.accent
                                 clickable: true
                                 tip: qsTr("Open this folder at this commit on GitHub")
-                                onClicked: Qt.openUrlExternally(preview.i.url)
+                                onClicked: backend.openLink(preview.i.url)
                             }
                             SkillFindings {
                                 objectName: "importFindings"

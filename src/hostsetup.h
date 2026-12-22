@@ -56,6 +56,9 @@ public:
     // target joins the pool of the control plane at serverUrl with machineToken. network:
     // "tailscale" (it's set up there) or "none" (the computer is on the server's network
     // already); plainOk: the server allows plain http to its mesh address.
+    // how long a failed machine setup keeps its token for Try again (tests shorten it)
+    static void setKeepTokenMs(int ms) { s_keepTokenMs = ms; }
+    bool holdsToken() const { return !m_machineToken.isEmpty(); }
     Q_INVOKABLE void setupMachine(const QString &target, const QString &serverUrl, const QString &machineToken,
                                   const QString &network = "tailscale", bool plainOk = false);
     Q_INVOKABLE void giveSudoPassword(const QString &password); // when state is "sudo"
@@ -101,4 +104,5 @@ private:
     QPointer<SwbctlRun> m_proc;
     QPointer<Swbctl> m_swbctl;
     int m_gen = 0;
+    static inline int s_keepTokenMs = 10 * 60000;
 };

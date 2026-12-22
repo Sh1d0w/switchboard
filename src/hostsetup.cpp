@@ -289,8 +289,11 @@ void HostSetup::signHere() {
 }
 
 void HostSetup::retry() {
-    if (m_state == "failed")
-        begin(m_mode, m_target);
+    if (m_state != "failed")
+        return;
+    if (m_mode == "machine" && m_machineToken.isEmpty())
+        return fail(tr("This machine's token was cleared from memory after %1 minutes: remove the machine and set it up again.").arg(qMax(1, s_keepTokenMs / 60000)));
+    begin(m_mode, m_target);
 }
 
 // The machine token is overwritten in this object's own string (when no other copy shares its
@@ -352,7 +355,11 @@ void HostSetup::fail(const QString &message) {
             s = m;
         }
     }
-    // (the machine token stays for Try again)
+    // (the machine token stays for Try again, for a while only: nothing else needs it)
+    QTimer::singleShot(s_keepTokenMs, this, [this, gen = m_gen] {
+        if (gen == m_gen && m_state == "failed")
+            forgetSecrets();
+    });
     m_error = message;
     m_state = "failed";
     emit changed();

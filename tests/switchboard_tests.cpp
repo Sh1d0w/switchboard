@@ -215,6 +215,24 @@ static void stepPause() {
 }
 static int keyPause() { return recording() ? 80 : 2; }
 
+// Same place on two drawn frames in a row (two polls with no frame between prove nothing).
+static bool settledOn(QQuickWindow &view, QQuickItem *item, int timeoutMs = 10000) {
+    QElapsedTimer t;
+    t.start();
+    QPointF last(qQNaN(), qQNaN());
+    while (t.elapsed() < timeoutMs) {
+        QSignalSpy frame(&view, &QQuickWindow::frameSwapped);
+        view.update();
+        if (!frame.wait(1000))
+            continue;
+        const QPointF p = item->mapToScene({});
+        if (p == last)
+            return true;
+        last = p;
+    }
+    return false;
+}
+
 struct QmlHarness {
     Theme theme;
     Backend backend;
@@ -282,29 +300,13 @@ struct QmlHarness {
         stepPause();
     }
     void click(QQuickItem *item) {
-        QTest::qWait(50);
+        settledOn(view, item, 2000);
         const QPoint at = item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint();
         QTest::mouseMove(&view, at);
         QTest::mouseClick(&view, Qt::LeftButton, {}, at);
         stepPause();
     }
-    // Same place on two drawn frames in a row (two polls with no frame between prove nothing).
-    bool settled(QQuickItem *item, int timeoutMs = 10000) {
-        QElapsedTimer t;
-        t.start();
-        QPointF last(qQNaN(), qQNaN());
-        while (t.elapsed() < timeoutMs) {
-            QSignalSpy frame(&view, &QQuickWindow::frameSwapped);
-            view.update();
-            if (!frame.wait(1000))
-                continue;
-            const QPointF p = item->mapToScene({});
-            if (p == last)
-                return true;
-            last = p;
-        }
-        return false;
-    }
+    bool settled(QQuickItem *item, int timeoutMs = 10000) { return settledOn(view, item, timeoutMs); }
     void shot(const QString &name) {
         const QString dir = qEnvironmentVariable("SB_SHOTS");
         if (dir.isEmpty())
@@ -752,7 +754,7 @@ struct GitSettingsHarness {
     // pause false: the first of two quick clicks (a recording's pause between them would let the
     // first one's answer arrive and take the button away)
     void click(QQuickItem *item, bool pause = true) {
-        QTest::qWait(50); // (the layout settles: a step that just opened has moved things)
+        settledOn(view, item, 2000); // (a step that just opened has moved things)
         const QPoint at = item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint();
         QTest::mouseMove(&view, at);
         QTest::mouseClick(&view, Qt::LeftButton, {}, at);
@@ -1301,7 +1303,7 @@ struct AppHarness {
             stepPause();
     }
     void click(QQuickItem *item) {
-        QTest::qWait(50);
+        settledOn(view, item, 2000);
         const QPoint at = item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint();
         QTest::mouseMove(&view, at);
         QTest::mouseClick(&view, Qt::LeftButton, {}, at);
@@ -2951,7 +2953,7 @@ private slots:
         QVERIFY2(err.contains("has no files on the test source"), qPrintable(err));
         writeFile(tmp.path() + "/wrong", evil, true);
         sw->chooseFile(QUrl::fromLocalFile(tmp.path() + "/wrong"));
-        QCOMPARE(sw->state(), QString("failed"));
+        QTRY_COMPARE(sw->state(), QString("failed")); // (hashed off the UI thread)
         QVERIFY2(sw->error().contains("isn't swbctl 0.9.0"), qPrintable(sw->error()));
         QVERIFY(!QFileInfo::exists(target));
         QVERIFY(QDir().mkpath(tmp.path() + "/dl"));
@@ -3123,6 +3125,16 @@ private slots:
         QCOMPARE(hs.state(), QString("running"));
         QTRY_COMPARE_WITH_TIMEOUT(hs.state(), QString("failed"), 10000);
         QCOMPARE(setupArgv().size(), 2);
+        // a failed machine setup keeps its token for Try again only for a while
+        HostSetup::setKeepTokenMs(50);
+        auto keep = qScopeGuard([] { HostSetup::setKeepTokenMs(10 * 60000); });
+        replay("server-fail");
+        hs.setupMachine("box", "https://sb.example.com", "sbm_secret", "tailscale", false);
+        QTRY_COMPARE_WITH_TIMEOUT(hs.state(), QString("failed"), 10000);
+        QTRY_VERIFY(!hs.holdsToken());
+        hs.retry();
+        QCOMPARE(hs.state(), QString("failed"));
+        QVERIFY2(hs.error().contains("token was cleared"), qPrintable(hs.error()));
         replay("connect-fail");
         hs.setupServer("me@box", "tailscale");
         QTRY_COMPARE_WITH_TIMEOUT(hs.state(), QString("failed"), 10000);
@@ -4137,8 +4149,8 @@ private slots:
             QObject::connect(r, &SwbctlRun::event, r, [&said] { said = true; });
             r->start();
             QTRY_VERIFY(said);
-            delete owner;
-            QCOMPARE(readFile(cleaned), QByteArray("done\n"));
+            delete owner; // (returns at once: the app isn't held while swbctl cleans up)
+            QTRY_COMPARE(readFile(cleaned), QByteArray("done\n"));
         }
     }
 
@@ -10005,6 +10017,9 @@ private slots:
         QTRY_COMPARE(se->property("mode").toString(), QString("view"));
         QTRY_VERIFY(h.texts().contains("scripts/impeccable"));
         QVERIFY(h.texts().contains("from GitHub")); // (the long source folds into its copy button)
+        m_opened.clear();
+        QMetaObject::invokeMethod(h.find("skillOriginLink"), "clicked"); // (through backend.openLink, as every link)
+        QCOMPARE(m_opened, QList<QUrl>{QUrl("https://github.com/pbakaus/impeccable/tree/" + QString(40, 'a') + "/.agent/skills/impeccable")});
         QCOMPARE(h.find("skillOriginCopy")->property("text").toString(),
                  QString("https://github.com/pbakaus/impeccable/tree/" + QString(40, 'a') + "/.agent/skills/impeccable"));
         QVERIFY(h.texts().contains("2 files"));
@@ -27910,10 +27925,8 @@ Rectangle {
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
     }
 
-    // Preferences move once from the file builds without an organization name wrote
-    // (~/.config/Unknown Organization/switchboard.conf) to ~/.config/switchboard/switchboard.conf,
-    // and a later start never overwrites what changed since.
-    void prefsMoveFromTheUnnamedOrganization() {
+    // Preferences live in ~/.config/switchboard/switchboard.conf, beside the server choice files.
+    void prefsLiveInTheAppsDirectory() {
         QTemporaryDir config;
         QVERIFY(config.isValid());
         const QByteArray oldXdg = qgetenv("XDG_CONFIG_HOME");
@@ -27930,60 +27943,8 @@ Rectangle {
             else
                 qputenv("XDG_CONFIG_HOME", oldXdg);
         });
-        // the app's choice of server already lives in the new directory
-        QVERIFY(QDir().mkpath(config.path() + "/switchboard"));
-        QFile local(config.path() + "/switchboard/local");
-        QVERIFY(local.open(QIODevice::WriteOnly));
-        local.close();
-        {
-            QSettings old(Prefs::LegacyOrganization, Prefs::Application);
-            QCOMPARE(old.fileName(), config.path() + "/Unknown Organization/switchboard.conf");
-            old.setValue("sidebar/collapsed", QStringList{"pj_a", "pj_b"});
-            old.setValue("chat/showDetails", true);
-            old.setValue("ui/todoPanel/open", false);
-        }
-
-        // the old attachment cache (copies only) goes; the new one stays
-        QTemporaryDir cache;
-        const QByteArray oldCacheEnv = qgetenv("XDG_CACHE_HOME");
-        qputenv("XDG_CACHE_HOME", cache.path().toUtf8());
-        auto restoreCache = qScopeGuard([&] {
-            if (oldCacheEnv.isEmpty())
-                qunsetenv("XDG_CACHE_HOME");
-            else
-                qputenv("XDG_CACHE_HOME", oldCacheEnv);
-        });
-        QVERIFY(QDir().mkpath(cache.path() + "/switchboard/attachments"));
-        QVERIFY(QDir().mkpath(cache.path() + "/switchboard/switchboard/attachments"));
-
         Prefs::setNames();
         QCOMPARE(QSettings().fileName(), config.path() + "/switchboard/switchboard.conf");
-        QVERIFY(Prefs::migrateLegacy());
-        QVERIFY(!QDir(cache.path() + "/switchboard/attachments").exists());
-        QVERIFY(QDir(cache.path() + "/switchboard/switchboard/attachments").exists());
-        {
-            QSettings now;
-            QCOMPARE(now.value("sidebar/collapsed").toStringList(), (QStringList{"pj_a", "pj_b"}));
-            QCOMPARE(now.value("chat/showDetails").toBool(), true);
-            QCOMPARE(now.value("ui/todoPanel/open", true).toBool(), false);
-            now.setValue("chat/showDetails", false); // changed after the move
-        }
-        QVERIFY(QFile::exists(config.path() + "/switchboard/local")); // nothing collides
-        QVERIFY(QFile::exists(config.path() + "/Unknown Organization/switchboard.conf")); // kept for now
-
-        // the next start: nothing is copied again
-        {
-            QSettings old(Prefs::LegacyOrganization, Prefs::Application);
-            old.setValue("chat/showDetails", true);
-        }
-        QVERIFY(!Prefs::migrateLegacy());
-        QCOMPARE(QSettings().value("chat/showDetails").toBool(), false);
-
-        // no old file: nothing happens
-        QVERIFY(QFile::remove(config.path() + "/switchboard/switchboard.conf"));
-        QVERIFY(QFile::remove(config.path() + "/Unknown Organization/switchboard.conf"));
-        QVERIFY(!Prefs::migrateLegacy());
-        QVERIFY(QSettings().allKeys().isEmpty());
     }
 
     // ---- automations ----

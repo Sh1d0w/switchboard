@@ -16,7 +16,9 @@
 #include <QNetworkRequest>
 #include <QRegularExpression>
 #include <QSysInfo>
+#include <QPointer>
 #include <QTemporaryFile>
+#include <QThreadPool>
 #include <QTimer>
 #include <algorithm>
 #include <fcntl.h>
@@ -252,13 +254,24 @@ void Swbctl::setState(const QString &state) {
     emit changed();
 }
 
+// a file's identity for "already checked": path, device, inode, change time, size ("" when it
+// isn't a regular file)
+static QString statKey(const QString &path, qint64 *size = nullptr) {
+    struct stat st {};
+    if (::stat(QFile::encodeName(path).constData(), &st) != 0 || !S_ISREG(st.st_mode))
+        return {};
+    if (size)
+        *size = st.st_size;
+    return QString("%1|%2.%3|%4.%5|%6").arg(path).arg(st.st_dev).arg(st.st_ino).arg(st.st_ctim.tv_sec).arg(st.st_ctim.tv_nsec).arg(st.st_size);
+}
+
 void Swbctl::ensure(std::function<void(const QString &)> done) {
     m_waiting << done;
     if (m_busy)
         return;
     m_busy = true;
     // checked already in this run, and still the same file: no need to run it again
-    if (m_state == "ready" && !m_program.isEmpty() && (m_program == m_override || (m_program == target() && matches(m_program)))) {
+    if (m_state == "ready" && !m_program.isEmpty() && (m_program == m_override || (m_program == target() && !m_goodStat.isEmpty() && statKey(m_program) == m_goodStat))) {
         const int gen = ++m_gen;
         QTimer::singleShot(0, this, [this, gen] {
             if (gen == m_gen)
@@ -314,8 +327,13 @@ void Swbctl::start() {
         return finish(err);
     removeStaleParts();
     const QString t = target();
-    if (QFileInfo::exists(t)) {
-        if (matches(t)) {
+    if (!QFileInfo::exists(t))
+        return trySeed(0);
+    const int gen = m_gen;
+    matchesAsync(t, [this, gen, t](bool ok) {
+        if (gen != m_gen)
+            return;
+        if (ok) {
             m_program = t;
             checkPlacedSig();
             return sigThenVerify(); // (a lost signature is fetched again)
@@ -324,14 +342,26 @@ void Swbctl::start() {
         QFile::remove(t);
         QFile::remove(t + ".sig");
         m_goodStat.clear();
-    }
-    for (const QString &seed : m_seeds)
-        if (QFileInfo(seed).isFile() && matches(seed)) {
-            if (const QString err = installCopy(seed); !err.isEmpty())
-                return finish(err);
-            return sigThenVerify();
-        }
-    download();
+        trySeed(0);
+    });
+}
+
+void Swbctl::trySeed(int i) {
+    while (i < m_seeds.size() && !QFileInfo(m_seeds.at(i)).isFile())
+        ++i;
+    if (i >= m_seeds.size())
+        return download();
+    const int gen = m_gen;
+    const QString seed = m_seeds.at(i);
+    matchesAsync(seed, [this, gen, seed, i](bool ok) {
+        if (gen != m_gen)
+            return;
+        if (!ok)
+            return trySeed(i + 1);
+        if (const QString err = installCopy(seed); !err.isEmpty())
+            return finish(err);
+        sigThenVerify();
+    });
 }
 
 void Swbctl::useOverride() {
@@ -400,36 +430,29 @@ void Swbctl::probe(const QString &path, std::function<void(const QString &, cons
     });
 }
 
-// a file's identity for "already checked": path, device, inode, change time, size ("" when it
-// isn't a regular file)
-static QString statKey(const QString &path, qint64 *size = nullptr) {
-    struct stat st {};
-    if (::stat(QFile::encodeName(path).constData(), &st) != 0 || !S_ISREG(st.st_mode))
-        return {};
-    if (size)
-        *size = st.st_size;
-    return QString("%1|%2.%3|%4.%5|%6").arg(path).arg(st.st_dev).arg(st.st_ino).arg(st.st_ctim.tv_sec).arg(st.st_ctim.tv_nsec).arg(st.st_size);
-}
-
-bool Swbctl::matches(const QString &path) {
+void Swbctl::matchesAsync(const QString &path, std::function<void(bool)> then) {
     const Asset *a = asset();
-    if (!a)
-        return false;
     qint64 size = -1;
     const QString key = statKey(path, &size);
-    if (key.isEmpty() || size != a->size)
-        return false;
+    if (!a || key.isEmpty() || size != a->size)
+        return then(false);
     if (key == m_goodStat)
-        return true;
-    QFile f(path);
-    if (!f.open(QIODevice::ReadOnly))
-        return false;
-    QCryptographicHash h(QCryptographicHash::Sha256);
-    if (!h.addData(&f) || h.result().toHex() != a->sha256)
-        return false;
-    if (path == target())
-        m_goodStat = key;
-    return true;
+        return then(true);
+    const QByteArray want = a->sha256;
+    const bool isTarget = path == target();
+    QPointer<Swbctl> self(this);
+    QThreadPool::globalInstance()->start([self, path, key, want, isTarget, then] {
+        QFile f(path);
+        QCryptographicHash h(QCryptographicHash::Sha256);
+        const bool ok = f.open(QIODevice::ReadOnly) && h.addData(&f) && h.result().toHex() == want;
+        QMetaObject::invokeMethod(qApp, [self, key, ok, isTarget, then] {
+            if (!self)
+                return;
+            if (ok && isTarget)
+                self->m_goodStat = key;
+            then(ok);
+        }, Qt::QueuedConnection);
+    });
 }
 
 // fsync of a file, and of the directory that names it
@@ -499,9 +522,13 @@ QString Swbctl::installCopy(const QString &from) {
     }
     const QString part = out->fileName();
     bool ok = true;
+    qint64 copied = 0;
+    QCryptographicHash h(QCryptographicHash::Sha256);
     while (ok && !in.atEnd()) {
         const QByteArray b = in.read(1 << 20);
         ok = !b.isEmpty() && out->write(b) == b.size();
+        h.addData(b);
+        copied += b.size();
     }
     ok = ok && syncFile(*out);
     out->close();
@@ -509,6 +536,11 @@ QString Swbctl::installCopy(const QString &from) {
     if (!ok) {
         QFile::remove(part);
         return tr("Can't copy %1 into %2.").arg(from, m_dir);
+    }
+    // (the bytes copied are checked, not the source again: it may have changed since)
+    if (const Asset *a = asset(); !a || copied != a->size || h.result().toHex() != a->sha256) {
+        QFile::remove(part);
+        return tr("The copy of swbctl %1 isn't the file this app pins (its SHA-256 differs): it was removed.").arg(m_lock.version);
     }
     if (const QString err = place(part); !err.isEmpty())
         return err;
@@ -524,10 +556,6 @@ QString Swbctl::installCopy(const QString &from) {
 }
 
 QString Swbctl::place(const QString &part) {
-    if (!matches(part)) {
-        QFile::remove(part);
-        return tr("The copy of swbctl %1 isn't the file this app pins (its SHA-256 differs): it was removed.").arg(m_lock.version);
-    }
     if (::chmod(QFile::encodeName(part).constData(), 0755) != 0) {
         QFile::remove(part);
         return tr("Can't make %1 runnable.").arg(part);
@@ -860,19 +888,27 @@ void Swbctl::chooseFile(const QUrl &file) {
     if (m_busy)
         return;
     const QString path = file.isLocalFile() ? file.toLocalFile() : file.toString();
-    if (m_lock.problem.isEmpty() && asset() && QFileInfo(path).isFile() && matches(path)) {
-        m_busy = true;
-        ++m_gen;
-        m_sigFresh = false;
-        setState("checking");
+    const QString refused = tr("%1 isn't swbctl %2 for this computer (linux/%3): its SHA-256 isn't the one this app pins.")
+                                .arg(QFileInfo(path).fileName(), m_lock.version, m_arch);
+    if (!m_lock.problem.isEmpty() || !asset() || !QFileInfo(path).isFile()) {
+        m_error = refused;
+        m_state = "failed";
+        emit changed();
+        return;
+    }
+    m_busy = true;
+    const int gen = ++m_gen;
+    m_sigFresh = false;
+    setState("checking");
+    matchesAsync(path, [this, gen, path, refused](bool ok) {
+        if (gen != m_gen)
+            return;
+        if (!ok)
+            return finish(refused);
         if (const QString err = installCopy(path); !err.isEmpty())
             return finish(err);
-        return sigThenVerify();
-    }
-    m_error = tr("%1 isn't swbctl %2 for this computer (linux/%3): its SHA-256 isn't the one this app pins.")
-                  .arg(QFileInfo(path).fileName(), m_lock.version, m_arch);
-    m_state = "failed";
-    emit changed();
+        sigThenVerify();
+    });
 }
 
 // ---------- a run of swbctl ----------
@@ -882,7 +918,14 @@ SwbctlRun *Swbctl::run(const QStringList &args, int totalMs, int idleMs, QObject
 }
 
 static int s_stopGraceMs = 10000;
+static bool s_appQuit = false; // (the app is quitting: no event loop is left to finish a run on its own)
 static bool s_quitting = false; // (SwbctlRun::quitting is waiting: a run started now is stopped and waited for too)
+// processes of runs already gone, still finishing their clean-up (quitting() waits for them too)
+static QList<QPointer<QProcess>> &leftProcesses() {
+    static QList<QPointer<QProcess>> l;
+    return l;
+}
+
 static QList<QPointer<SwbctlRun>> &liveRuns() {
     static QList<QPointer<SwbctlRun>> runs;
     return runs;
@@ -895,7 +938,7 @@ SwbctlRun::SwbctlRun(const QString &program, const QStringList &args, int totalM
     static bool hooked = false;
     if (!hooked && QCoreApplication::instance()) {
         hooked = true;
-        QObject::connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, &SwbctlRun::quitting);
+        QObject::connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, [] { s_appQuit = true; SwbctlRun::quitting(); });
     }
     liveRuns() << this;
     m_p->setProgram(program);
@@ -950,6 +993,16 @@ SwbctlRun::~SwbctlRun() {
         m_p->disconnect(this);
         if (!m_stopped)
             m_p->terminate();
+        if (!s_appQuit && !s_quitting && QCoreApplication::instance()) {
+            // (the app goes on: the process finishes on its own, the UI isn't held for it)
+            QProcess *p = m_p;
+            p->setParent(nullptr);
+            leftProcesses().removeAll(nullptr);
+            leftProcesses() << p;
+            QObject::connect(p, &QProcess::finished, p, &QObject::deleteLater);
+            QTimer::singleShot(3000, p, [p] { p->kill(); });
+            return;
+        }
         if (!m_p->waitForFinished(3000))
             m_p->kill();
         m_p->waitForFinished(1000);
@@ -1000,6 +1053,7 @@ void SwbctlRun::quitting() {
     QElapsedTimer t;
     t.start();
     s_quitting = true;
+
     // passes until none is left: one that ends may start another (its handler runs inside the
     // wait), which joins the next pass; 3 s in all, then whatever is left is killed
     for (bool any = true; any;) {
@@ -1026,6 +1080,11 @@ void SwbctlRun::quitting() {
             break;
         }
     }
+    for (const auto &p : leftProcesses())
+        if (p && p->state() != QProcess::NotRunning && !p->waitForFinished(int(std::max<qint64>(1, 3000 - t.elapsed())))) {
+            p->kill();
+            p->waitForFinished(100);
+        }
     s_quitting = false;
 }
 

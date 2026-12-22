@@ -133,7 +133,7 @@ Rectangle {
             tint: Ui.accent
             clickable: !!card.m.url
             tip: qsTr("Open this folder at this commit on GitHub")
-            onClicked: Qt.openUrlExternally(card.m.url)
+            onClicked: backend.openLink(card.m.url)
         }
         Text {
             visible: !!card.m.reason

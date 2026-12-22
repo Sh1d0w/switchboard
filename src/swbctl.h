@@ -194,8 +194,11 @@ private:
     // `swbctl version --json` of path; done(error, the version)
     void probe(const QString &path, std::function<void(const QString &, const QString &)> done);
     void useOverride();
-    // path's SHA-256 and size are the lock's for this CPU (path's stat is remembered once it was)
-    bool matches(const QString &path);
+    // then(whether path's SHA-256 and size are the lock's for this CPU), hashed off the UI thread
+    // (path's stat is remembered once it was)
+    void matchesAsync(const QString &path, std::function<void(bool)> then);
+    // the first seed from i on that matches, copied in; else the download
+    void trySeed(int i);
     // copies from (and from.sig beside it, when it vouches for the pinned file) into the managed
     // copy, atomically
     QString installCopy(const QString &from);
@@ -209,7 +212,7 @@ private:
     QString writeSig(const QByteArray &content);
     // whether the managed copy's .sig is one for the pinned file (a stale one is removed)
     void checkPlacedSig();
-    // the .part in place: checked, chmod 755, fsync'd, renamed over the managed copy
+    // the .part, already checked by its writer, in place: chmod 755, fsync'd, renamed over the managed copy
     QString place(const QString &part);
     void verifyPlaced();
     void cleanOld();
