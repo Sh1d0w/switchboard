@@ -15385,10 +15385,10 @@ private slots:
             QMetaObject::invokeMethod(pd, "body", Q_RETURN_ARG(QVariant, body));
             QCOMPARE(body.toMap().value("advisor").toString(), choice);
             QObject *sel = h.find("advisorSelect");
-            QCOMPARE(sel->property("currentIndex").toInt(), choice == "off" ? 1 : choice == "pv/b" ? 4 : 0);
-            QCOMPARE(sel->property("model").toStringList().size(), 5); // (default, off, a, the subscription's, b)
-            QVERIFY(sel->property("model").toStringList().join(" ").contains("sub"));
-            QMetaObject::invokeMethod(sel, "activated", Q_ARG(int, 4)); // b, picked
+            QCOMPARE(sel->property("value").toString(), choice);
+            QCOMPARE(sel->property("displayText").toString(), choice == "off" ? QString("Off for this project") : choice == "pv/b" ? QString("b") : QString("Server default · a"));
+            QCOMPARE(asVariant(sel->property("models")).toList(), h.backend.m_models); // (the subscription's too)
+            QMetaObject::invokeMethod(sel, "picked", Q_ARG(QString, "pv/b"));
             QCOMPARE(pd->property("advisorChoice").toString(), QString("pv/b"));
             QMetaObject::invokeMethod(pd, "close");
         }
@@ -17245,14 +17245,15 @@ private slots:
         mp->setProperty("advisor", "pv/b");
         QObject *sel = h.find("advisorDefault");
         QVERIFY(sel);
-        QCOMPARE(sel->property("currentIndex").toInt(), 2);
+        QCOMPARE(sel->property("value").toString(), QString("pv/b"));
         h.backend.m_models.append(QVariantMap{{"id", "pv/c"}, {"name", "c"}, {"provider_id", "pv"}, {"caps", QVariantMap{}}});
         emit h.backend.modelsChanged();
         QCoreApplication::processEvents();
-        QCOMPARE(sel->property("currentIndex").toInt(), 2); // still b, not "None"
-        // one picked and not saved yet stays too, until another is saved
-        sel->setProperty("currentIndex", 1);
-        QMetaObject::invokeMethod(sel, "activated", Q_ARG(int, 1));
+        QCOMPARE(sel->property("displayText").toString(), QString("b")); // still b, not "None"
+        // one picked and not saved yet stays too (None is a pick), until another is saved
+        QMetaObject::invokeMethod(sel, "picked", Q_ARG(QString, ""));
+        QCOMPARE(sel->property("displayText").toString(), QString("None"));
+        QMetaObject::invokeMethod(sel, "picked", Q_ARG(QString, "pv/a"));
         h.backend.m_models.prepend(QVariantMap{{"id", "pv/d"}, {"name", "d"}, {"provider_id", "pv"}, {"caps", QVariantMap{}}});
         emit h.backend.modelsChanged();
         QCoreApplication::processEvents();
@@ -32849,6 +32850,70 @@ Rectangle {
     // ← and → choose one (else they move in the filter); Enter sends the model and the level
     // in one PATCH, or the level alone for the chat's own model. The chat's model chip says
     // the effort in effect: its own, else the project's default when the model has it.
+    // the names the pickers show: the same cases as Android's ModelNamesTest
+    void modelNames_data() {
+        QTest::addColumn<QString>("id");
+        QTest::addColumn<QString>("label");
+        QTest::addColumn<QString>("own");
+        QTest::addColumn<QString>("name");
+        QTest::newRow("claude id") << "claude-opus-5-6" << "" << "" << "Opus 5.6";
+        QTest::newRow("dated") << "claude-haiku-5-5-20260901" << "Claude Haiku 5.5" << "" << "Haiku 5.5";
+        QTest::newRow("old order") << "claude-3-5-sonnet-20241022" << "Claude Sonnet 3.5 (Old)" << "" << "Sonnet 3.5";
+        QTest::newRow("no minor") << "claude-opus-4-20250514" << "" << "" << "Opus 4";
+        QTest::newRow("path, dot") << "anthropic/claude-opus-5.6" << "Anthropic: Claude Opus 5.6" << "" << "Opus 5.6";
+        QTest::newRow("a variant") << "anthropic/claude-opus-5.6:batch" << "Anthropic: Claude Opus 5.6 (batch)" << "" << "Opus 5.6 (batch)";
+        QTest::newRow("a label") << "openai/gpt-5.5-codex" << "OpenAI: GPT-5.5 Codex" << "" << "GPT-5.5 Codex";
+        QTest::newRow("no label") << "Qwen/Qwen4-35B-A3B" << "" << "" << "Qwen4-35B-A3B";
+        QTest::newRow("the user's") << "claude-opus-5-6" << "Claude Opus 5.6" << "Claude big: mine" << "Claude big: mine";
+    }
+    void modelNames() {
+        QFETCH(QString, id);
+        QFETCH(QString, label);
+        QFETCH(QString, own);
+        QTEST(ModelNames::shortName({{"name", id}, {"caps", QVariantMap{{"label", label}, {"label_user", own}}}}), "name");
+    }
+
+    // when the account shows, what folds, what a search finds and in which order
+    void modelRows() {
+        auto model = [](const QString &provider, const QString &name, const QString &own = QString(), int context = 0) {
+            return QVariantMap{{"id", provider + "/" + name}, {"name", name}, {"provider_id", provider}, {"caps", QVariantMap{{"label_user", own}, {"context", context}}}};
+        };
+        const QVariantList providers{QVariantMap{{"id", "max"}, {"name", "Personal"}, {"kind", "claude-subscription"}},
+                                     QVariantMap{{"id", "api"}, {"name", "Work"}, {"kind", "anthropic"}},
+                                     QVariantMap{{"id", "own"}, {"name", "Self Hosted"}, {"kind", "openai-compatible"}}};
+        const QVariantList models{model("max", "claude-fable-5-2"), model("max", "claude-opus-5-6", "", 1000000), model("max", "claude-opus-5-5"), model("max", "claude-opus-4-8"),
+                                  model("api", "claude-opus-5-6"), model("api", "claude-haiku-5-5-20260901"), model("api", "claude-haiku-5-5-20260801"),
+                                  model("own", "Qwen4-35B-A3B", "", 262144), model("own", "Other", "Fast one")};
+        const auto names = ModelNames::names(models, providers);
+        QVERIFY(names.value("max/claude-opus-5-6").shared); // both accounts have it
+        QCOMPARE(names.value("api/claude-opus-5-6").account, QString("Work"));
+        QVERIFY(!names.value("max/claude-opus-5-5").shared);
+        QCOMPARE(names.value("api/claude-haiku-5-5-20260901").name, QString("claude-haiku-5-5-20260901")); // two of one account read the same
+        QCOMPARE(names.value("own/Other").name, QString("Fast one"));
+
+        auto ids = [&](const QString &query, const QStringList &keep = {}, const QStringList &unfolded = {}) {
+            QStringList out;
+            for (const auto &r : ModelNames::rows(models, providers, names, query, keep, unfolded))
+                out << (r.toMap().value("type") == "older" ? "+" + r.toMap().value("count").toString() : r.toMap().value("id").toString());
+            return out;
+        };
+        const QStringList rest{"api/claude-opus-5-6", "api/claude-haiku-5-5-20260901", "api/claude-haiku-5-5-20260801", "own/Qwen4-35B-A3B", "own/Other"};
+        QCOMPARE(ids(""), QStringList({"max/claude-opus-5-6", "max/claude-fable-5-2", "+2"}) + rest);
+        QCOMPARE(ids("", {"max/claude-opus-4-8"}), QStringList({"max/claude-opus-5-6", "max/claude-fable-5-2", "max/claude-opus-4-8", "+1"}) + rest); // the chosen one never folds
+        QCOMPARE(ids("", {}, {"max"}), QStringList({"max/claude-opus-5-6", "max/claude-fable-5-2", "+2", "max/claude-opus-5-5", "max/claude-opus-4-8"}) + rest);
+        QCOMPARE(ids("opus"), QStringList({"max/claude-opus-5-6", "api/claude-opus-5-6", "max/claude-opus-5-5", "max/claude-opus-4-8"})); // (older ones too)
+        QCOMPARE(ids("work OPUS"), QStringList({"api/claude-opus-5-6"}));
+        QCOMPARE(ids("opus-5-5"), QStringList({"max/claude-opus-5-5"})); // (as its id has it)
+        QCOMPARE(ids("fast"), QStringList({"own/Other"}));
+        QCOMPARE(ids("nothing"), QStringList());
+
+        QCOMPARE(ModelNames::contextText(400000), QString("400k"));
+        QCOMPARE(ModelNames::contextText(262144), QString("262k"));
+        QCOMPARE(ModelNames::contextText(1000000), QString("1M"));
+        QCOMPARE(ModelNames::contextText(1048576), QString("1M"));
+        QCOMPARE(ModelNames::contextText(0), QString());
+    }
+
     void effortInModelPicker() {
         MockGitHost host;
         QList<QJsonObject> patches;
@@ -32878,10 +32943,11 @@ Rectangle {
         // has levels and the header is at its roomy form)
         auto chip = [&] {
             QQuickItem *e = h.showing("modelEffortText");
-            return h.showing("modelChipText")->property("text").toString() + (e ? " · " + e->property("text").toString().toLower() : QString());
+            QQuickItem *account = h.showing("modelChipTextAccount");
+            return h.showing("modelChipText")->property("text").toString() + (account ? " · " + account->property("text").toString() : QString()) + (e ? " · " + e->property("text").toString().toLower() : QString());
         };
         auto effortShown = [&] { return h.showing("effortRow") != nullptr; };
-        QCOMPARE(chip(), QString("Work · claude-haiku-5"));
+        QCOMPARE(chip(), QString("Haiku 5"));
 
         QMetaObject::invokeMethod(mp, "open");
         QTRY_VERIFY(mp->property("opened").toBool());
@@ -32891,7 +32957,6 @@ Rectangle {
         QCOMPARE(mp->property("highlightedId").toString(), QString("pv_w/claude-opus-5-5"));
         QTRY_VERIFY(effortShown());
         QCOMPARE(mp->property("effort").toString(), QString());
-        QVERIFY(h.texts().contains("Changing it re-reads the conversation once."));
         h.key(Qt::Key_Right);
         h.key(Qt::Key_Right);
         h.key(Qt::Key_Right);
@@ -32903,7 +32968,7 @@ Rectangle {
         h.key(Qt::Key_Return);
         QTRY_COMPARE(patches.size(), 1);
         QCOMPARE(QJsonDocument(patches[0]).toJson(QJsonDocument::Compact), QByteArray(R"({"effort":"high","model_id":"pv_w/claude-opus-5-5"})"));
-        QTRY_COMPARE(chip(), QString("Work · claude-opus-5-5 · high"));
+        QTRY_COMPARE(chip(), QString("Opus 5.5 · Work · high"));
 
         // the chat's own model: only the level changes
         QMetaObject::invokeMethod(mp, "open");
@@ -32913,7 +32978,7 @@ Rectangle {
         h.key(Qt::Key_Return);
         QTRY_COMPARE(patches.size(), 2);
         QCOMPARE(QJsonDocument(patches[1]).toJson(QJsonDocument::Compact), QByteArray(R"({"effort":"medium"})"));
-        QTRY_COMPARE(chip(), QString("Work · claude-opus-5-5 · medium"));
+        QTRY_COMPARE(chip(), QString("Opus 5.5 · Work · medium"));
 
         // the chip is the way in (the effort merged with the model): a click opens the picker,
         // which starts at the chat's level; the picker's Default clears it
@@ -32932,7 +32997,7 @@ Rectangle {
         h.key(Qt::Key_Return);
         QTRY_COMPARE(patches.size(), 3);
         QCOMPARE(QJsonDocument(patches[2]).toJson(QJsonDocument::Compact), QByteArray(R"({"effort":"max"})"));
-        QTRY_COMPARE(chip(), QString("Work · claude-opus-5-5 · max"));
+        QTRY_COMPARE(chip(), QString("Opus 5.5 · Work · max"));
         // and back to Default: the chat's own level goes (no project default yet: the chip says Default)
         QMetaObject::invokeMethod(mp, "open");
         QTRY_VERIFY(mp->property("opened").toBool());
@@ -32942,7 +33007,7 @@ Rectangle {
         h.key(Qt::Key_Return);
         QTRY_COMPARE(patches.size(), 4);
         QCOMPARE(QJsonDocument(patches[3]).toJson(QJsonDocument::Compact), QByteArray(R"({"effort":""})"));
-        QTRY_COMPARE(chip(), QString("Work · claude-opus-5-5 · default"));
+        QTRY_COMPARE(chip(), QString("Opus 5.5 · Work · default"));
 
         // a model without levels: ← and → move in the filter
         QMetaObject::invokeMethod(mp, "open");
@@ -32950,9 +33015,7 @@ Rectangle {
         h.type("sonnet");
         QTRY_COMPARE(mp->property("highlightedId").toString(), QString("pv_p/claude-sonnet-5"));
         QVERIFY(!effortShown());
-        QObject *filter = nullptr;
-        for (QQuickItem *i : itemsNamed(h.view.contentItem(), ""))
-            if (i->inherits("QQuickTextInput") && i->property("text").toString() == "sonnet") filter = i;
+        QObject *filter = h.showing("modelSearch");
         QVERIFY(filter);
         const int at = filter->property("cursorPosition").toInt();
         h.key(Qt::Key_Left);
@@ -32965,8 +33028,7 @@ Rectangle {
         h.type("opus-5-5");
         QTRY_COMPARE(mp->property("targetId").toString(), QString("pv_w/claude-opus-5-5"));
         QVERIFY(effortShown());
-        for (QQuickItem *i : itemsNamed(h.view.contentItem(), ""))
-            if (i->inherits("QQuickTextInput") && i->property("text").toString() == "opus-5-5") filter = i;
+        filter = h.showing("modelSearch");
         const QString was = mp->property("effort").toString();
         const int end = filter->property("cursorPosition").toInt();
         h.key(Qt::Key_Left);
@@ -32981,10 +33043,10 @@ Rectangle {
         h.backend.m_project.insert("default_effort", "max");
         emit h.backend.projectChanged();
         emit h.backend.threadChanged();
-        QTRY_COMPARE(chip(), QString("Work · claude-opus-5-5 · max"));
+        QTRY_COMPARE(chip(), QString("Opus 5.5 · Work · max"));
         h.backend.m_threads.insert("t1", QVariantMap{{"id", "t1"}, {"project_id", "p"}, {"kind", "chat"}, {"status", "idle"}, {"model_id", "pv_w/claude-haiku-5"}, {"effort", ""}});
         emit h.backend.threadChanged();
-        QTRY_COMPARE(chip(), QString("Work · claude-haiku-5")); // (haiku hasn't that level)
+        QTRY_COMPARE(chip(), QString("Haiku 5")); // (haiku hasn't that level)
         QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
     }
 
@@ -33291,7 +33353,7 @@ Rectangle {
             QAccessibleInterface *a = QAccessible::queryAccessibleInterface(chip);
             QVERIFY(a);
             QCOMPARE(a->role(), QAccessible::Button);
-            QCOMPARE(a->text(QAccessible::Name), QString("Model: Work · claude-opus-5-5, reasoning effort: High"));
+            QCOMPARE(a->text(QAccessible::Name), QString("Model: Opus 5.5 · Work, reasoning effort: High"));
         }
         openMenu();
         QVERIFY(ov && menu);
@@ -33558,27 +33620,26 @@ Rectangle {
         pd->setProperty("section", "models");
         QObject *sel = h.find("agentModelSelect");
         QVERIFY(sel);
-        const QStringList options = sel->property("model").toStringList();
-        QCOMPARE(options.first(), QString("Same as the chat that starts them"));
-        QCOMPARE(options.size(), 6); // (not the embedding model, nor the one without tools)
-        QCOMPARE(sel->property("currentIndex").toInt(), 2); // Same, Work's Opus, Haiku
+        QCOMPARE(asVariant(sel->property("models")).toList().size(), 5); // (not the embedding model, nor the one without tools)
+        QCOMPARE(sel->property("displayText").toString(), QString("Haiku 5"));
         auto body = [&] { QVariant b; QMetaObject::invokeMethod(pd, "body", Q_RETURN_ARG(QVariant, b)); return b.toMap(); };
         QCOMPARE(body().value("default_agent_model").toString(), QString("pv_w/claude-haiku-5"));
         QVERIFY(!pd->property("dirty").toBool());
         QTest::qWait(50);
         h.shot("project-agent-model");
-        QMetaObject::invokeMethod(sel, "activated", Q_ARG(int, 4)); // Sonnet
+        QMetaObject::invokeMethod(sel, "picked", Q_ARG(QString, "pv_p/claude-sonnet-5"));
         QCOMPARE(body().value("default_agent_model").toString(), QString("pv_p/claude-sonnet-5"));
         QVERIFY(pd->property("dirty").toBool());
         QVERIFY(pd->property("marks").toMap().value("models").toBool());
-        QMetaObject::invokeMethod(sel, "activated", Q_ARG(int, 0));
+        QMetaObject::invokeMethod(sel, "picked", Q_ARG(QString, ""));
         QCOMPARE(body().value("default_agent_model").toString(), QString());
+        QCOMPARE(sel->property("displayText").toString(), QString("Same as the chat that starts them"));
         // a model that's gone stays the choice, marked, and untouched it isn't a change
         QMetaObject::invokeMethod(pd, "close");
         h.backend.m_project.insert("default_agent_model", "pv_x/gone");
         QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
         QTest::qWait(20);
-        QCOMPARE(sel->property("displayText").toString(), QString("gone (not available)"));
+        QCOMPARE(sel->property("displayText").toString(), QString("gone · not available"));
         QVERIFY(!pd->property("dirty").toBool());
         QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
     }
@@ -33623,20 +33684,20 @@ Rectangle {
                 QCOMPARE(r.query, QString("fresh=1"));
         auto shown = [&](const char *name) { return h.find(name)->property("displayText").toString(); };
         QTest::qWait(50);
-        QCOMPARE(shown("defaultModelSelect"), QString("claude-opus-5-6 (not available)"));
-        QCOMPARE(shown("agentModelSelect"), QString("claude-sonnet-5-6 (not available)"));
-        QCOMPARE(shown("fallbackSelect"), QString("Switch to claude-haiku-6 (not available)"));
-        QCOMPARE(shown("advisorSelect"), QString("claude-fable-6 (not available)"));
+        QCOMPARE(shown("defaultModelSelect"), QString("Opus 5.6 · not available"));
+        QCOMPARE(shown("agentModelSelect"), QString("Sonnet 5.6 · not available"));
+        QCOMPARE(shown("fallbackSelect"), QString("Switch to Haiku 6 · not available"));
+        QCOMPARE(shown("advisorSelect"), QString("Fable 6 · not available"));
         QVERIFY(!pd->property("dirty").toBool());
 
         // the server's list has them: shown by their names, still chosen, nothing to save
         for (const char *n : {"claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-6"})
             models.prepend(model(n));
         h.backend.handleEvent({{"id", 0}, {"type", "models"}, {"payload", QVariantMap{{"provider_id", "pv"}}}});
-        QTRY_COMPARE(shown("defaultModelSelect"), QString("Claude Max · claude-opus-5-6"));
-        QCOMPARE(shown("agentModelSelect"), QString("Claude Max · claude-sonnet-5-6"));
-        QCOMPARE(shown("fallbackSelect"), QString("Switch to Claude Max · claude-haiku-6"));
-        QCOMPARE(shown("advisorSelect"), QString("claude-fable-6 (not available)")); // (this one is really gone)
+        QTRY_COMPARE(shown("defaultModelSelect"), QString("Opus 5.6"));
+        QCOMPARE(shown("agentModelSelect"), QString("Sonnet 5.6"));
+        QCOMPARE(shown("fallbackSelect"), QString("Switch to Haiku 6"));
+        QCOMPARE(shown("advisorSelect"), QString("Fable 6 · not available")); // (this one is really gone)
         QVERIFY(!pd->property("dirty").toBool());
         h.shot("project-models-follow");
 
@@ -33653,8 +33714,7 @@ Rectangle {
         // a model picked is sent, the others still aren't
         QTRY_VERIFY(!pd->property("visible").toBool());
         QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
-        const QStringList rows = h.find("defaultModelSelect")->property("model").toStringList();
-        QMetaObject::invokeMethod(h.find("defaultModelSelect"), "activated", Q_ARG(int, rows.indexOf("Claude Max · gpt-5")));
+        QMetaObject::invokeMethod(h.find("defaultModelSelect"), "picked", Q_ARG(QString, "pv/gpt-5"));
         QVERIFY(pd->property("dirty").toBool());
         QMetaObject::invokeMethod(pd, "save");
         QTRY_COMPARE(patches.size(), 2);
@@ -33749,11 +33809,11 @@ Rectangle {
         mp->setProperty("memSearch", QVariantMap{{"embedding_model", "pv/new"}});
         QMetaObject::invokeMethod(h.find("tidy"), "load");
         for (const char *n : {"advisorDefault", "embeddingModel", "operatorModel", "tidyModel"})
-            QTRY_COMPARE_WITH_TIMEOUT(n + h.find(n)->property("displayText").toString(), n + QString("new (not available)"), 3000);
+            QTRY_COMPARE_WITH_TIMEOUT(n + h.find(n)->property("displayText").toString(), n + QString("new · not available"), 3000);
         h.backend.m_models.prepend(QVariantMap{{"id", "pv/new"}, {"name", "new"}, {"provider_id", "pv"}, {"tested", 1}, {"caps", QVariantMap{{"tools", true}}}});
         emit h.backend.modelsChanged();
         for (const char *n : {"advisorDefault", "embeddingModel", "operatorModel", "tidyModel"})
-            QTRY_COMPARE_WITH_TIMEOUT(n + h.find(n)->property("displayText").toString(), n + QString("P · new"), 3000);
+            QTRY_COMPARE_WITH_TIMEOUT(n + h.find(n)->property("displayText").toString(), n + QString("new"), 3000);
         // how often it runs, changed: its model stays
         QMetaObject::invokeMethod(h.find("tidySchedule"), "activated", Q_ARG(int, 1));
         QTRY_COMPARE(puts.size(), 1);
@@ -33949,14 +34009,13 @@ Rectangle {
         QCOMPARE(h.backend.advisorModels().size(), models.size());
         QObject *adv = h.find("advisorDefault");
         QVERIFY(adv);
-        QCOMPARE(adv->property("model").toStringList().size(), models.size() + 1); // None + every model
-        QVERIFY(adv->property("model").toStringList().join(" ").contains("claude-sonnet-5-5"));
+        QCOMPARE(asVariant(adv->property("models")).toList().size(), models.size());
         // but not memory search's (Keywords only + the API's model)
         QCOMPARE(h.backend.ownCallModels().size(), 1);
         QCOMPARE(h.backend.ownCallModels()[0].toMap().value("id").toString(), QString("pv_a/claude-opus-5-5"));
         QObject *emb = h.find("embeddingModel");
         QVERIFY(emb);
-        QCOMPARE(emb->property("model").toStringList().size(), 2);
+        QCOMPARE(asVariant(emb->property("models")).toList(), h.backend.ownCallModels());
         // nor tested: the API's model has its Test button, the subscription's none
         QMetaObject::invokeMethod(mp, "setOpen", Q_ARG(QVariant, "pv_s"), Q_ARG(QVariant, true));
         QMetaObject::invokeMethod(mp, "setOpen", Q_ARG(QVariant, "pv_a"), Q_ARG(QVariant, true));
@@ -34546,7 +34605,7 @@ Rectangle {
         emit h.backend.modelsChanged();
         QTRY_COMPARE(mp->property("highlightedId").toString(), current);
         QCOMPARE(mp->property("targetId").toString(), current);
-        QVERIFY(h.texts().contains("claude-opus-6"));
+        QVERIFY(h.texts().contains("Opus 6"));
 
         // the highlighted one went: the chat's own again
         const QVariantList all = h.backend.m_models;
@@ -34598,7 +34657,7 @@ Rectangle {
         // the mouse down the list, over haiku (no levels) and others
         QQuickItem *haiku = nullptr;
         for (QQuickItem *i : itemsNamed(h.view.contentItem(), ""))
-            if (i->inherits("QQuickText") && i->property("text").toString() == "claude-haiku-5" && i->isVisible()) haiku = i;
+            if (i->inherits("QQuickText") && i->property("text").toString() == "Haiku 5" && i->isVisible()) haiku = i;
         QVERIFY(haiku);
         const QPoint over = haiku->mapToScene(QPointF(haiku->width() / 2, haiku->height() / 2)).toPoint();
         QTest::mouseMove(&h.view, over);
@@ -37794,10 +37853,11 @@ private slots:
         QVERIFY2(textsIn(remote).contains("Operator sends what it reads (masked) to Lab · llm.example.net:8443"), qPrintable(textsIn(remote)));
         QObject *sel = w->findChild<QObject *>("operatorModel");
         QVERIFY(sel);
-        QCOMPARE(asVariant(sel->property("ids")).toStringList(), (QStringList{"", "pv/qwen", "pv_r/big"})); // (tested, with tools)
-        QVERIFY2(asVariant(sel->property("model")).toStringList().contains("Lab · Lab big"), // (the user's name for it)
-                 qPrintable(asVariant(sel->property("model")).toStringList().join(", ")));
-        QCOMPARE(sel->property("currentIndex").toInt(), 2);
+        QStringList offered;
+        for (const QVariant &m : asVariant(sel->property("models")).toList())
+            offered << m.toMap().value("id").toString();
+        QCOMPARE(offered, (QStringList{"pv/qwen", "pv_r/big"})); // (tested, with tools)
+        QCOMPARE(sel->property("value").toString(), QString("pv_r/big"));
         const QString kinds = textsIn(w->findChild<QQuickItem *>("operatorProposable"));
         QVERIFY2(kinds.contains("A model's display name") && kinds.contains("Which machines a project's agents run on") && kinds.contains("Shiny thing"),
                  qPrintable(kinds));

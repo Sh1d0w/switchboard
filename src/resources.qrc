@@ -97,7 +97,10 @@
         <file>CalendarPopup.qml</file>
         <file>ZoneSelect.qml</file>
         <file>MiniSwitch.qml</file>
+        <file>ModelList.qml</file>
         <file>ModelPicker.qml</file>
+        <file>ModelSelect.qml</file>
+        <file>ModelText.qml</file>
         <file>PaletteFrame.qml</file>
         <file>ChatSwitcher.qml</file>
         <file>ProjectActions.qml</file>

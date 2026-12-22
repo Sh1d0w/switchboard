@@ -192,12 +192,6 @@ ColumnLayout {
         if (!busy) { pkey.text = ""; pkeyOpt.text = "" }
     }
 
-    function ctxText(n) {
-        if (n < 1e6) return Math.round(n / 1000) + "k"
-        const m = n / 1e6
-        return (Math.abs(m - Math.round(m)) < 0.05 ? Math.round(m) : m.toLocaleString(Qt.locale(), 'f', 1)) + "M"
-    }
-
     // ---- a provider's models: what they all share is said once, in its header; a row shows
     // only what differs (a default, the advisor, a larger context, a capability the rest lack) ----
     function modelCtx(m) { return m.caps.context_user || m.caps.context || 0 }
@@ -212,7 +206,7 @@ ColumnLayout {
         if (s.tools) parts.push(qsTr("tools"))
         if (s.vision) parts.push(qsTr("vision"))
         if (s.reasoning) parts.push(qsTr("reasoning"))
-        if (s.ctx) parts.push(ctxText(s.ctx))
+        if (s.ctx) parts.push(backend.contextText(s.ctx))
         return parts.length ? qsTr("%1 on all").arg(parts.join(", ")) : ""
     }
     // a test that failed, in a few words ("" when none): this session's, unless a test passed
@@ -242,31 +236,10 @@ ColumnLayout {
         const s = Math.max(0, (pane.now - ms) / 1000)
         return s < 3600 ? qsTr("tested now") : s < 86400 ? qsTr("tested %1 h").arg(Math.floor(s / 3600)) : qsTr("tested %1 d").arg(Math.floor(s / 86400))
     }
-    // Older models fold: within a family (the name without its version numbers, so
-    // claude-opus-4-6 and claude-opus-5-5 are one; gpt-5 and gpt-5-mini two), all but the
-    // highest version. A name with no version never folds.
-    function family(name) {
-        const fam = [], ver = []
-        for (const t of String(name).toLowerCase().split(/[-_.:\/]/)) {
-            if (/^\d{1,4}$/.test(t)) ver.push(Number(t))
-            else if (!/^\d{6,}$/.test(t)) fam.push(t) // (a date is no version)
-        }
-        return { key: fam.join("-"), ver: ver }
-    }
-    function newer(a, b) {
-        for (let i = 0; i < Math.max(a.length, b.length); i++)
-            if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0)
-        return false
-    }
+    // older models fold (ModelNames::olderIds), but never the advisor's, the default or a failing one
     function olderIds(models) {
-        const fams = models.map(m => family(m.name))
-        const out = {}
-        models.forEach((m, i) => {
-            const f = fams[i]
-            if (!f.key || !f.ver.length || m.id === pane.advisor || m.id === pane.defaultModel || failure(m)) return
-            if (fams.some((g, j) => j !== i && g.key === f.key && newer(g.ver, f.ver))) out[m.id] = true
-        })
-        return out
+        const keep = [advisor, defaultModel].concat(models.filter(m => failure(m)).map(m => m.id))
+        return backend.olderModels(models, keep).reduce((o, id) => { o[id] = true; return o }, {})
     }
     readonly property string defaultModel: backend.project && backend.project.default_model || ""
     property var showOlder: ({}) // the providers whose older models are unfolded
@@ -274,12 +247,6 @@ ColumnLayout {
     signal addRequested()
     onAddRequested: if (pane.kind !== "openrouter") pname.forceActiveFocus()
 
-    // a Select's ids: none, the models, and the saved one when it isn't among them (it shows as
-    // the choice all the same: as none, Use would then save that)
-    function withSaved(models, saved) {
-        const ids = [""].concat(models.map(m => m.id))
-        return ids.indexOf(saved) >= 0 ? ids : ids.concat([saved])
-    }
     property var memSearch: ({})
     property bool memBusy: false
     function loadMemSearch() { backend.request("GET", "/memory-search", null, (e, r) => pane.memSearch = e ? {} : r) }
@@ -323,7 +290,7 @@ ColumnLayout {
                 id: card
                 required property var modelData
                 readonly property var info: pane.kindOf(modelData.kind)
-                readonly property var models: backend.models.filter(m => m.provider_id === card.modelData.id)
+                readonly property var models: (backend.models, backend.providers, backend.accountModels(card.modelData.id))
                 padding: 0
                 spacing: 0
 
@@ -581,10 +548,7 @@ ColumnLayout {
                         divider: true
                         compact: !fail // (why its test failed gets a line of its own)
                         titleWeight: Font.Medium
-                        // OpenRouter's ids say less than its names ("Anthropic: Claude Opus 5.5" → "Claude Opus 5.5")
-                        // (the user's display name first)
-                        title: modelData.caps.label_user ? modelData.caps.label_user
-                             : card.modelData.kind === "openrouter" && modelData.caps.label ? modelData.caps.label.split(": ").pop() : modelData.name
+                        title: backend.modelParts(modelData.id).name
                         subtitle: fail ? qsTr("last test: %1").arg(fail) : title !== modelData.name ? modelData.name : ""
                         subtitleColor: fail ? Ui.bad : Ui.muted
                         mono: !fail
@@ -608,7 +572,7 @@ ColumnLayout {
                             Chip { // a larger context than the rest, or none known (set it with the prices)
                                 objectName: "modelContext"
                                 visible: mrow.ctx === 0 || mrow.ctx > card.base.ctx
-                                text: mrow.ctx ? qsTr("%1 context").arg(pane.ctxText(mrow.ctx)) : qsTr("context ?")
+                                text: mrow.ctx ? qsTr("%1 context").arg(backend.contextText(mrow.ctx)) : qsTr("context ?")
                                 tint: mrow.ctx ? Ui.link : Ui.warn
                                 clickable: true
                                 tabStop: true
@@ -779,36 +743,31 @@ ColumnLayout {
                 description: qsTr("Reviews agents' plans and finished work.")
                 hint: qsTr("A model agents and plain chats consult on their plan, when stuck, or when you ask — and that reviews their finished work before they hand it over. Projects can choose their own or turn it off.") + "\n\n" + qsTr("The coordinator never consults it: it only delegates. Each consultation shows in the chat as a card and counts in Usage under its model. Pick a stronger model than the ones doing the work.")
                 controlWidth: 300
-                Select {
+                ModelSelect {
                     id: advisorModel
                     objectName: "advisorDefault"
                     Layout.preferredWidth: 220
-                    readonly property var ids: pane.withSaved(backend.advisorModels, pane.advisor)
-                    model: [qsTr("None")].concat(ids.slice(1).map(id => (backend.providers, backend.chosenModelLabel(id))))
-                    // shows what's picked, else saved: when it loads or changes, and when the list of
-                    // models changes (a new list starts at 0, "None", which Use would then save)
-                    property var pick: null
-                    onActivated: (i) => pick = ids[i]
-                    function sync() { currentIndex = Math.max(0, ids.indexOf(pick ?? pane.advisor)) }
-                    Component.onCompleted: sync()
-                    onModelChanged: sync() // (after the list reset the index)
-                    Connections { target: pane; function onAdvisorChanged() { advisorModel.pick = null; advisorModel.sync() } }
+                    models: backend.advisorModels
+                    choices: [{ id: "", name: qsTr("None") }]
+                    property var pick: null // (picked, not saved yet; "" is None)
+                    value: pick ?? pane.advisor
+                    onPicked: (id) => pick = id
+                    Connections { target: pane; function onAdvisorChanged() { advisorModel.pick = null } }
                 }
                 PrimaryButton {
                     text: qsTr("Use")
                     quiet: true
                     busy: pane.advisorBusy
-                    enabled: advisorModel.ids[advisorModel.currentIndex] !== pane.advisor
+                    enabled: advisorModel.value !== pane.advisor
                     onClicked: {
                         pane.advisorBusy = true
-                        backend.request("PUT", "/settings/advisor", { model: advisorModel.ids[advisorModel.currentIndex] }, (e, r) => {
+                        backend.request("PUT", "/settings/advisor", { model: advisorModel.value }, (e, r) => {
                             pane.advisorBusy = false
                             pane.err = e || ""
                             if (!e) {
                                 pane.advisor = r.model || ""
                                 advisorModel.pick = null
-                                advisorModel.sync()
-                                backend.toast(pane.advisor ? qsTr("Chats now consult %1").arg(backend.modelLabel(pane.advisor))
+                                backend.toast(pane.advisor ? qsTr("Chats now consult %1").arg(backend.modelText(pane.advisor))
                                                            : qsTr("No default advisor"))
                             }
                         })
@@ -829,31 +788,26 @@ ColumnLayout {
                 description: qsTr("Also finds memory by meaning, not only keywords.")
                 hint: qsTr("Agents always search project memory by keywords. An embedding model also finds passages by meaning.") + "\n\n" + qsTr("Any provider that serves embeddings works. Switchboard tests the model before saving it; switching models embeds memory again in the background.")
                 controlWidth: 300
-                Select {
+                ModelSelect {
                     id: embModel
                     objectName: "embeddingModel"
                     Layout.preferredWidth: 220
-                    // (not a subscription's models: they answer agents only)
-                    readonly property var ids: pane.withSaved(backend.ownCallModels, pane.memSearch.embedding_model || "")
-                    model: [qsTr("Keywords only")].concat(ids.slice(1).map(id => (backend.providers, backend.chosenModelLabel(id))))
-                    // (as the advisor's: kept in step with what's saved, not reset by a new list)
-                    property var pick: null
-                    onActivated: (i) => pick = ids[i]
+                    models: backend.ownCallModels // (not a subscription's: they answer agents only)
+                    choices: [{ id: "", name: qsTr("Keywords only") }]
                     readonly property string saved: pane.memSearch.embedding_model || ""
+                    property var pick: null
                     onSavedChanged: pick = null
-                    function sync() { currentIndex = Math.max(0, ids.indexOf(pick ?? saved)) }
-                    Component.onCompleted: sync()
-                    onModelChanged: sync() // (after the list reset the index)
-                    Connections { target: pane; function onMemSearchChanged() { embModel.sync() } }
+                    value: pick ?? saved
+                    onPicked: (id) => pick = id
                 }
                 PrimaryButton {
                     text: qsTr("Use")
                     quiet: true
                     busy: pane.memBusy
-                    enabled: embModel.ids[embModel.currentIndex] !== (pane.memSearch.embedding_model || "")
+                    enabled: embModel.value !== embModel.saved
                     onClicked: {
                         pane.memBusy = true
-                        backend.request("PUT", "/memory-search", { embedding_model: embModel.ids[embModel.currentIndex] }, (e) => {
+                        backend.request("PUT", "/memory-search", { embedding_model: embModel.value }, (e) => {
                             pane.memBusy = false
                             pane.err = e || ""
                             pane.loadMemSearch()

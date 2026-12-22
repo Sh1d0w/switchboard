@@ -20,6 +20,8 @@ Item {
     property bool coordinator: false // (the model list: a coordinator's mentions start agents)
     property bool modelChip: false  // the chat's model and effort beside the attach button (ModelChip.qml)
     signal pickModel()
+    property bool modelPickerOpen: false
+    readonly property alias modelChipItem: chip // (its picker opens above it)
     property string chatId: ""      // the chat the files are kept for (each keeps its own)
     property string placeholder: ""
     property string inputName: "composerInput"
@@ -270,7 +272,16 @@ Item {
             height: 36
             spacing: 8
             AttachButton { visible: box.extras; onPicked: (urls) => box.addFiles(urls) }
-            ModelChip { visible: box.modelChip; Layout.alignment: Qt.AlignVCenter; onClicked: box.pickModel() }
+            ModelChip {
+                id: chip
+                visible: box.modelChip
+                open: box.modelPickerOpen
+                Layout.alignment: Qt.AlignVCenter
+                Layout.fillWidth: true
+                Layout.minimumWidth: leastWidth
+                Layout.maximumWidth: implicitWidth
+                onClicked: box.pickModel()
+            }
             Chip { // where the message goes (Operator's scope)
                 objectName: "composerScope"
                 visible: box.scopeText !== ""

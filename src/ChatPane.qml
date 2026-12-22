@@ -12,6 +12,8 @@ Rectangle {
     objectName: "chatPane"
     color: Ui.bg
     signal pickModel()
+    property bool modelPickerOpen: false
+    readonly property Item modelChipItem: composerBox.modelChipItem
     signal openImage(var items, int index) // pictures for the viewer, and the one to show first
     signal openDocument(var doc)           // a document for the page viewer (DocumentCard.documentInfo())
     signal saveImage(var item) // a picture's Download, for the window's saver
@@ -864,6 +866,7 @@ Rectangle {
             coordinator: pane.isLean
             modelChip: true
             onPickModel: pane.pickModel()
+            modelPickerOpen: pane.modelPickerOpen
             chatId: backend.threadId // each chat keeps its own files
             placeholder: pane.working ? qsTr("Queued until the agent's current step ends")
                                       : pane.isConsult ? qsTr("Message this consult agent")

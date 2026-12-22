@@ -20,6 +20,7 @@
 
 #include "chatmodel.h"
 #include "devicetoken.h"
+#include "modelnames.h"
 #include "threadmodel.h"
 
 #include "swbctl.h"
@@ -811,6 +812,16 @@ public:
     Q_INVOKABLE QString modelLabel(const QString &modelId) const;
     // modelLabel for a model that's set, saying so when the server no longer has it
     Q_INVOKABLE QString chosenModelLabel(const QString &modelId) const;
+    // A model as the pickers name it (ModelNames): {name: "Opus 5.6", account, shared: another
+    // account has it too, gone: the server no longer has it}
+    Q_INVOKABLE QVariantMap modelParts(const QString &modelId) const;
+    // "Opus 5.6 · Work" when more than one account has it, else "Opus 5.6"
+    Q_INVOKABLE QString modelText(const QString &modelId) const;
+    Q_INVOKABLE QVariantList modelRows(const QVariantList &models, const QString &query, const QStringList &keep, const QStringList &unfolded) const;
+    // one account's models, in the pickers' order, and the ids among them that fold as older
+    Q_INVOKABLE QVariantList accountModels(const QString &providerId) const;
+    Q_INVOKABLE QStringList olderModels(const QVariantList &models, const QStringList &keep) const;
+    Q_INVOKABLE QString contextText(int tokens) const { return ModelNames::contextText(tokens); }
     // the name of the machine a chat runs on ("" for this server's own)
     Q_INVOKABLE QString machineName(const QString &machineId) const;
     // "Chat title, project name" for lists that span projects
@@ -1270,6 +1281,9 @@ private:
     QVariantList m_switchRows;
     QTimer m_treeTimer;
     QString m_threadId;
+    const QHash<QString, ModelNames::Name> &modelNames() const;
+    mutable QHash<QString, ModelNames::Name> m_modelNames;
+    mutable QVariantList m_namedModels, m_namedProviders; // (the lists m_modelNames was made from)
     QVariantList m_todos, m_models, m_providers, m_inbox, m_artifacts, m_machines;
     bool m_modelsLoaded = false;
     bool m_projectsLoaded = false;
