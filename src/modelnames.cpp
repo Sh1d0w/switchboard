@@ -1,6 +1,5 @@
 #include "modelnames.h"
 
-#include <QLocale>
 #include <QRegularExpression>
 #include <algorithm>
 #include <cmath>
@@ -27,16 +26,20 @@ QString claudeName(const QString &id) {
 struct Family {
     QString key;
     QList<int> version;
+    int stamp = 0; // mistral-large-2411's: it tells apart only what has the same version
 };
 
 // claude-opus-4-6 and claude-opus-5-5 are one family, gpt-5 and gpt-5-mini two; a date is no version
 Family family(const QString &name) {
-    static const QRegularExpression split(QStringLiteral("[-_.:/]")), number(QStringLiteral("^\\d{1,4}$")), date(QStringLiteral("^\\d{6,}$"));
+    static const QRegularExpression split(QStringLiteral("[-_.:/]")), number(QStringLiteral("^\\d{1,3}$")), stamp(QStringLiteral("^\\d{4}$")), date(QStringLiteral("^\\d{6,}$")),
+        day(QStringLiteral("-\\d{4}-\\d{2}-\\d{2}(?!\\d)"));
     Family f;
     QStringList words;
-    for (const QString &t : name.toLower().split(split)) {
+    for (const QString &t : name.toLower().remove(day).split(split)) {
         if (number.match(t).hasMatch())
             f.version << t.toInt();
+        else if (stamp.match(t).hasMatch())
+            f.stamp = t.toInt();
         else if (!date.match(t).hasMatch())
             words << t;
     }
@@ -49,6 +52,10 @@ bool newer(const QList<int> &a, const QList<int> &b) {
         if (a.value(i) != b.value(i))
             return a.value(i) > b.value(i);
     return false;
+}
+
+bool newer(const Family &a, const Family &b) {
+    return a.version == b.version ? a.stamp > b.stamp : newer(a.version, b.version);
 }
 
 } // namespace
@@ -95,15 +102,15 @@ QString ModelNames::contextText(int tokens) {
     if (tokens < 999500)
         return QStringLiteral("%1k").arg(qRound(tokens / 1000.0));
     const double m = tokens / 1e6;
-    return (std::abs(m - std::round(m)) < 0.05 ? QString::number(qRound(m)) : QLocale().toString(m, 'f', 1)) + QLatin1Char('M');
+    return (std::abs(m - std::round(m)) < 0.05 ? QString::number(qRound(m)) : QString::number(m, 'f', 1)) + QLatin1Char('M');
 }
 
 QVariantList ModelNames::ordered(const QVariantList &models, const QString &kind) {
     if (kind != QLatin1String("anthropic") && kind != QLatin1String("claude-subscription"))
         return models;
-    QList<QPair<QList<int>, QVariant>> all;
+    QList<QPair<Family, QVariant>> all;
     for (const auto &m : models)
-        all << qMakePair(family(str(m.toMap(), "name")).version, m);
+        all << qMakePair(family(str(m.toMap(), "name")), m);
     std::stable_sort(all.begin(), all.end(), [](const auto &a, const auto &b) { return newer(a.first, b.first); });
     QVariantList out;
     for (const auto &m : std::as_const(all))
@@ -112,18 +119,21 @@ QVariantList ModelNames::ordered(const QVariantList &models, const QString &kind
 }
 
 QSet<QString> ModelNames::olderIds(const QVariantList &models, const QStringList &keep) {
-    QHash<QString, QList<int>> newest;
+    QHash<QString, Family> newest;
     QList<QPair<QString, Family>> all;
     for (const auto &m : models) {
         const Family f = family(str(m.toMap(), "name"));
         all << qMakePair(str(m.toMap(), "id"), f);
-        if (!newest.contains(f.key) || newer(f.version, newest.value(f.key)))
-            newest.insert(f.key, f.version);
+        if (!newest.contains(f.key) || newer(f, newest.value(f.key)))
+            newest.insert(f.key, f);
     }
     QSet<QString> out;
-    for (const auto &[id, f] : std::as_const(all))
-        if (!f.key.isEmpty() && !f.version.isEmpty() && !keep.contains(id) && newer(newest.value(f.key), f.version))
+    for (const auto &[id, f] : std::as_const(all)) {
+        const Family top = newest.value(f.key);
+        const bool latest = f.stamp == 0 && f.version == top.version; // (gpt-4 beside gpt-4-0613)
+        if (!f.key.isEmpty() && (!f.version.isEmpty() || f.stamp > 0) && !latest && !keep.contains(id) && newer(top, f))
             out.insert(id);
+    }
     return out;
 }
 
@@ -175,7 +185,7 @@ QVariantList ModelNames::rows(const QVariantList &models, const QVariantList &pr
 
     struct Match {
         int inName;
-        QList<int> version;
+        Family family;
         QVariantMap row;
     };
     QList<Match> found;
@@ -186,10 +196,10 @@ QVariantList ModelNames::rows(const QVariantList &models, const QVariantList &pr
             const bool all = std::all_of(words.begin(), words.end(), [&](const QString &w) { return name.contains(w) || account.contains(w); });
             if (all)
                 found << Match{int(std::count_if(words.begin(), words.end(), [&](const QString &w) { return name.contains(w); })),
-                               family(str(m.toMap(), "name")).version, r};
+                               family(str(m.toMap(), "name")), r};
         }
     std::stable_sort(found.begin(), found.end(), [](const Match &a, const Match &b) {
-        return a.inName != b.inName ? a.inName > b.inName : newer(a.version, b.version);
+        return a.inName != b.inName ? a.inName > b.inName : newer(a.family, b.family);
     });
     for (const Match &m : std::as_const(found))
         out << m.row;

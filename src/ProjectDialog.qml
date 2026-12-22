@@ -59,18 +59,10 @@ Popup {
     // can use tools run agents (not embedding models either, as the server's list for agents)
     property string agentChoice: ""
     readonly property var agentModels: backend.models.filter(m => m.caps.tools !== false && !/embed/i.test(m.name))
-    property bool modelsTouched: false
     // the reasoning effort its chats start at ("": each model's own default)
     property string effortChoice: ""
     // (none set: the first model that can use tools)
     function defaultModel() { return modelChoice || (backend.models.find(m => m.caps.tools !== false) || { id: "" }).id }
-    // the models arrived or changed: what Save would send for them is the starting point again
-    Connections { target: backend; function onModelsChanged() { dlg.modelsMoved() } }
-    function modelsMoved() {
-        if (!base || modelsTouched) return
-        const d = draft()
-        base = Object.assign({}, base, { default_model: d.default_model, fallback_model: d.fallback_model, default_agent_model: d.default_agent_model })
-    }
 
     // ---- the sections ----
     property string section: "general"
@@ -118,7 +110,6 @@ Popup {
         agentChoice = src.default_agent_model || ""
         effortChoice = src.default_effort || ""
         effortSel.currentIndex = Math.max(0, [""].concat(Ui.effortLevels).indexOf(effortChoice))
-        modelsTouched = false
         // the advisor: the server's default, off, or a model of its own
         advisorChoice = src.advisor || ""
         backend.request("GET", "/settings/advisor", null, (e, r) => dlg.serverAdvisor = e || !r ? "" : (r.model || ""))
@@ -170,7 +161,7 @@ Popup {
             default_agent_model: agentChoice,
             advisor: advisorChoice,
             default_effort: effortChoice,
-            default_model: defaultModel()
+            default_model: editing ? modelChoice : defaultModel() // (none set: the one shown is only what chats fall back to)
         }
     }
 
@@ -181,7 +172,6 @@ Popup {
         // (only what differs from the project's: the server refuses a model that's gone, and what
         //  another device set meanwhile stays)
         if (editing) for (const k of modelKeys) if (b[k] === stored[k]) delete b[k]
-        if (editing && modelChoice === "") delete b.default_model // (none set: the one shown is only what chats fall back to)
         saving = true
         const path = editing ? "/projects/" + backend.projectId : "/projects"
         const done = (e, r) => {
@@ -854,7 +844,7 @@ Popup {
                                 Layout.minimumWidth: 292 // (the column, less the slot's spacing)
                                 models: backend.models
                                 value: (backend.models, dlg.defaultModel()) // (none set: the first that can use tools)
-                                onPicked: (id) => { dlg.modelChoice = id; dlg.modelsTouched = true }
+                                onPicked: (id) => dlg.modelChoice = id
                             }
                         }
                         SettingRow {
@@ -871,7 +861,7 @@ Popup {
                                 models: dlg.agentModels
                                 choices: [{ id: "", name: qsTr("Same as the chat that starts them") }]
                                 value: dlg.agentChoice
-                                onPicked: (id) => { dlg.agentChoice = id; dlg.modelsTouched = true }
+                                onPicked: (id) => dlg.agentChoice = id
                             }
                         }
                         SettingRow {
@@ -907,7 +897,7 @@ Popup {
                                 choices: [{ id: "", name: qsTr("Wait and retry") }]
                                 phrase: qsTr("Switch to %1")
                                 value: dlg.fallbackChoice
-                                onPicked: (id) => { dlg.fallbackChoice = id; dlg.modelsTouched = true }
+                                onPicked: (id) => dlg.fallbackChoice = id
                             }
                         }
                         SettingRow {

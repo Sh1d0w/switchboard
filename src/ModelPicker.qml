@@ -34,9 +34,12 @@ Popup {
     onAboutToShow: {
         backend.reloadModels()
         place()
+        list.active = true
         list.reset()
         effort = effortFor(target)
     }
+
+    onClosed: list.active = false
 
     readonly property string highlightedId: list.highlightedId
     property alias targetId: list.target // the model the effort row is for
@@ -64,6 +67,7 @@ Popup {
 
     contentItem: ModelList {
         id: list
+        active: false
         models: backend.models
         value: picker.current
         steady: picker.anchored

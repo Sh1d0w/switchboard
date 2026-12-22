@@ -5802,11 +5802,6 @@ QString Backend::modelLabel(const QString &modelId) const {
     return provider.isEmpty() ? name : provider + QStringLiteral(" · ") + name;
 }
 
-QString Backend::chosenModelLabel(const QString &modelId) const {
-    const QString label = modelLabel(modelId);
-    return m_modelsLoaded && modelInfo(modelId).isEmpty() ? tr("%1 (not available)").arg(label) : label;
-}
-
 const QHash<QString, ModelNames::Name> &Backend::modelNames() const {
     if (!m_namedModels.isSharedWith(m_models) || !m_namedProviders.isSharedWith(m_providers)) {
         m_namedModels = m_models;

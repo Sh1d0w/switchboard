@@ -83,7 +83,7 @@ ColumnLayout {
                     models: pane.usable
                     choices: [{ id: "", name: qsTr("None") }]
                     value: pane.s.model_id || ""
-                    onPicked: (id) => backend.setOperatorSettings({ model_id: id })
+                    onPicked: (id) => { if (id !== value) backend.setOperatorSettings({ model_id: id }) }
                 }
                 below: [
                     RowLayout { // what it reads leaves this network

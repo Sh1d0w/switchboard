@@ -130,7 +130,7 @@ Rectangle {
                 choices: [{ id: "", name: qsTr("The project's model"),
                             note: (backend.models, backend.providers, backend.project && backend.project.default_model ? backend.modelText(backend.project.default_model) : "") }]
                 value: card.s.model || ""
-                onPicked: (id) => card.save({ model: id })
+                onPicked: (id) => { if (id !== value) card.save({ model: id }) }
             }
         }
         Text {

@@ -10,7 +10,7 @@ B.AbstractButton {
     property var choices: []       // the setting's own, above the models: [{ id, name, note }]
     property string value: ""
     property string phrase: "%1"   // around a model's name: qsTr("Switch to %1")
-    signal picked(string id)
+    signal picked(string id)       // (the value again too: what shows may only stand in for none)
     readonly property var choice: choices.find(x => x.id === value) || null
     readonly property var parts: (backend.models, backend.providers, backend.modelsLoaded, backend.modelParts(value))
     readonly property string displayText: label.full
@@ -82,17 +82,19 @@ B.AbstractButton {
         closePolicy: B.Popup.CloseOnEscape | B.Popup.CloseOnPressOutsideParent
         onAboutToShow: {
             place()
+            ml.active = true
             ml.reset()
         }
-        onClosed: c.forceActiveFocus()
+        onClosed: { ml.active = false; c.forceActiveFocus() }
         contentItem: ModelList {
             id: ml
+            active: false
             models: c.models
             choices: c.choices
             value: c.value
             steady: pop.above
             bodyMax: Math.max(140, Math.min(360, pop.room - 54))
-            onPicked: (id) => { pop.close(); if (id !== c.value) c.picked(id) }
+            onPicked: (id) => { pop.close(); c.picked(id) }
         }
         background: Rectangle { radius: Math.max(Ui.radius, 6); color: Ui.raised; border.color: Ui.line }
         enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast } }

@@ -810,8 +810,6 @@ public:
     // the artifact id an artifact: link names, "" when it isn't one
     static QString artifactLinkId(const QString &url);
     Q_INVOKABLE QString modelLabel(const QString &modelId) const;
-    // modelLabel for a model that's set, saying so when the server no longer has it
-    Q_INVOKABLE QString chosenModelLabel(const QString &modelId) const;
     // A model as the pickers name it (ModelNames): {name: "Opus 5.6", account, shared: another
     // account has it too, gone: the server no longer has it}
     Q_INVOKABLE QVariantMap modelParts(const QString &modelId) const;

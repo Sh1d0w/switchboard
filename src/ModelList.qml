@@ -16,14 +16,19 @@ ColumnLayout {
     property alias between: middle.data // between the list and the note
     property real bodyMax: 330  // the height of the choices and the list at most
     property bool steady: false // it opens upwards: it keeps its height while searching, so the field stays put
+    property bool active: true  // it shows: a closed one has no rows to keep
     property var arrow: null    // (dir, event) => taken: ← and → in the search field
     readonly property alias query: filter.text
     readonly property bool searching: query.trim() !== ""
     signal picked(string id)
 
     property var unfolded: []   // the accounts whose older models show
-    readonly property var pins: choices.filter(c => query.toLowerCase().split(/\s+/).every(w => (c.name + " " + (c.note || "")).toLowerCase().includes(w)))
-    readonly property var rows: (backend.models, backend.providers, backend.modelRows(models, query, [value], unfolded))
+    readonly property var fresh: ({
+        pins: choices.filter(c => query.toLowerCase().split(/\s+/).every(w => (c.name + " " + (c.note || "")).toLowerCase().includes(w))),
+        rows: (backend.models, backend.providers, active ? backend.modelRows(models, query, [value], unfolded) : [])
+    })
+    property var pins: []
+    property var rows: []
     readonly property int matches: rows.filter(r => r.type === "model").length
 
     // the highlighted row: the pins', then the list's
@@ -54,15 +59,45 @@ ColumnLayout {
     }
     readonly property int head: 30
     function goBack() { show([target, value].filter((id, i) => i > 0 || id).map(indexOf).find(i => i >= 0) ?? 0); follow() }
-    // (as soon as the rows change: Enter right after a letter takes what shows)
-    function settle() {
-        if (!searching) { goBack(); return }
-        show(0)
-        follow()
+    // (as soon as they change: Enter right after a letter takes what shows)
+    onFreshChanged: take()
+    property string placed: "" // the search the highlight was placed for
+    function take() {
+        const was = highlighted, before = list.itemAtIndex(at - pins.length)
+        const seen = before !== null && before.y + before.height > list.contentY && before.y < list.contentY + list.height
+        let top = null // the first row in sight
+        for (let y = 0; !list.atYBeginning && !top && y < list.height; y += 16) top = list.itemAt(20, list.contentY + y)
+        const kept = top ? { row: top.modelData, y: top.y - list.contentY } : null
+        pins = fresh.pins
+        rows = fresh.rows
+        if (query !== placed) {
+            placed = query
+            if (searching) { show(0); follow() } else goBack()
+            return
+        }
+        // the same search: the highlight stays on its row, and the rows in sight where they were
+        const find = r => rows.findIndex(x => x.type === r.type && x.id === r.id && x.group === r.group)
+        list.positionViewAtBeginning()
+        list.forceLayout()
+        const first = kept ? find(kept.row) : -1
+        if (first >= 0) {
+            list.positionViewAtIndex(first, ListView.Beginning)
+            list.contentY = list.itemAtIndex(first).y - kept.y
+            list.returnToBounds()
+        }
+        const i = !was ? -1 : was.type ? find(was) : pins.findIndex(c => c.id === was.id)
+        if (i < 0) goBack()
+        else if (!was.type) show(i)
+        else if (seen) show(i + pins.length)
+        else { at = i + pins.length; light() }
+        if (target !== "" && indexOf(target) < 0) target = indexOf(value) >= 0 ? value : ""
     }
-    onRowsChanged: settle()
-    onPinsChanged: settle()
-    function move(d) { show(at + d); follow() }
+    function move(d) {
+        show(at + d)
+        follow()
+        const row = at < pins.length ? pinRows.itemAt(at) : list.itemAtIndex(at - pins.length)
+        if (row) filter.Accessible.announce(row.Accessible.name, Accessible.Polite) // (the focus stays in the search)
+    }
     function reset() {
         unfolded = []
         target = ""
@@ -77,20 +112,9 @@ ColumnLayout {
         const r = i < pins.length ? pins[i] : rows[i - pins.length]
         if (!r) return
         if (r.type !== "older") { picked(r.id); return }
-        const y = list.contentY - list.originY // (the row stays where it was pressed)
-        unfolded = r.open ? unfolded.filter(g => g !== r.group) : unfolded.concat([r.group])
-        list.positionViewAtBeginning()
-        list.forceLayout()
-        list.contentY = list.originY + Math.max(0, Math.min(y, list.contentHeight - list.height))
         at = i
-    }
-    Connections { // the models changed under it: the highlight stays on its model, not on its row
-        target: backend
-        enabled: ml.visible
-        function onModelsChanged() {
-            const id = ml.target
-            Qt.callLater(() => { ml.target = id; ml.goBack() })
-        }
+        light()
+        unfolded = r.open ? unfolded.filter(g => g !== r.group) : unfolded.concat([r.group])
     }
     // the mouse highlights when it moves, not when rows move under it
     property var seen: null
@@ -122,7 +146,7 @@ ColumnLayout {
         radius: Math.max(Ui.smallRadius, 5)
         color: lit ? Ui.accentSoft : "transparent"
         Accessible.role: Accessible.ListItem
-        Accessible.name: older ? olderText.text : [modelData.name, modelData.account || "", modelData.note || modelData.context || ""].filter(s => s).join(", ")
+        Accessible.name: older ? olderText.text : [modelData.name, modelData.account || "", modelData.untested ? qsTr("untested") : "", modelData.chatOnly ? qsTr("chat only") : "", modelData.note || modelData.context || ""].filter(s => s).join(", ")
         Accessible.selected: chosen
         Accessible.onPressAction: ml.choose(index + offset)
         RowLayout {
@@ -243,6 +267,7 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.margins: 5
         Repeater {
+            id: pinRows
             model: ml.pins
             ModelRow { width: parent.width }
         }

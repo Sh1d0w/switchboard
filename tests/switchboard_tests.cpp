@@ -32846,10 +32846,6 @@ Rectangle {
         QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
     }
 
-    // The model picker shows an effort row for the highlighted model only when it has levels;
-    // ← and → choose one (else they move in the filter); Enter sends the model and the level
-    // in one PATCH, or the level alone for the chat's own model. The chat's model chip says
-    // the effort in effect: its own, else the project's default when the model has it.
     // the names the pickers show: the same cases as Android's ModelNamesTest
     void modelNames_data() {
         QTest::addColumn<QString>("id");
@@ -32911,7 +32907,27 @@ Rectangle {
         QCOMPARE(ModelNames::contextText(262144), QString("262k"));
         QCOMPARE(ModelNames::contextText(1000000), QString("1M"));
         QCOMPARE(ModelNames::contextText(1048576), QString("1M"));
+        QCOMPARE(ModelNames::contextText(1500000), QString("1.5M"));
         QCOMPARE(ModelNames::contextText(0), QString());
+    }
+
+    void olderVersionsFold() {
+        auto older = [](const QStringList &names, const QStringList &keep = {}) {
+            QVariantList list;
+            for (const auto &n : names)
+                list << QVariantMap{{"id", n}, {"name", n}};
+            QStringList out = ModelNames::olderIds(list, keep).values();
+            out.sort();
+            return out;
+        };
+        const QStringList mixed{"claude-opus-4-5", "claude-opus-4-1", "claude-sonnet-4-20250514", "claude-sonnet-4-5", "gpt-5", "gpt-5-mini", "gpt-4.1", "qwen"};
+        QCOMPARE(older(mixed), QStringList({"claude-opus-4-1", "claude-sonnet-4-20250514", "gpt-4.1"}));
+        QCOMPARE(older(mixed, {"claude-opus-4-1", "gpt-4.1"}), QStringList({"claude-sonnet-4-20250514"}));
+        // a date or a stamp is no version: it never beats a newer one
+        QCOMPARE(older({"gpt-5-2025-08-07", "gpt-5", "gpt-5.1", "gpt-5.2", "gpt-5.2-2025-12-11"}), QStringList({"gpt-5", "gpt-5-2025-08-07", "gpt-5.1"}));
+        QCOMPARE(older({"kimi-k2-0905", "kimi-k2.5"}), QStringList({"kimi-k2-0905"}));
+        QCOMPARE(older({"mistral-large-2411", "mistral-large-2512"}), QStringList({"mistral-large-2411"}));
+        QCOMPARE(older({"gpt-4", "gpt-4-0613", "gpt-4-0314"}), QStringList({"gpt-4-0314"}));
     }
 
     // a setting's model field: short names, a search, a fold that isn't a choice, and what a
@@ -32965,6 +32981,57 @@ Rectangle {
         QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
     }
 
+    // models that change under an open list move neither the highlight, the search's either, nor the
+    // list; and the model a field shows can be picked (it may only stand in for none)
+    void modelListKeepsItsPlace() {
+        AppHarness h("http://127.0.0.1:9", "dark", 700, 640);
+        QVariantList models;
+        for (int i = 0; i < 80; ++i)
+            models << QVariantMap{{"id", QString("own/m%1").arg(i)}, {"provider_id", "own"}, {"name", QString("alpha%1x").arg(i)}, {"caps", QVariantMap{}}};
+        h.backend.m_models = models;
+        h.backend.m_providers = {QVariantMap{{"id", "own"}, {"name", "Box"}, {"kind", "openai-compatible"}}};
+        h.backend.m_modelsLoaded = true;
+        QVERIFY2(h.load("Item { ModelSelect { property string got: \"-\"; objectName: \"sel\"; x: 20; y: 20; width: 300; models: backend.models; value: \"own/m0\"; onPicked: (id) => got = id } }"), qPrintable(h.warnings.join("\n")));
+        QObject *sel = h.find("sel");
+        auto open = [&] { QMetaObject::invokeMethod(sel, "clicked"); QTRY_VERIFY(h.showing("modelSearch") != nullptr); QTRY_VERIFY(h.showing("modelSearch")->hasActiveFocus()); };
+        auto reload = [&](const QString &name) {
+            models.prepend(QVariantMap{{"id", "own/" + name}, {"provider_id", "own"}, {"name", name}, {"caps", QVariantMap{}}});
+            h.backend.m_models = models;
+            emit h.backend.modelsChanged();
+        };
+        open();
+        h.key(Qt::Key_Return);
+        QCOMPARE(sel->property("got").toString(), QString("own/m0"));
+        QTRY_VERIFY(!h.showing("modelSearch"));
+
+        open();
+        h.type("alpha");
+        h.key(Qt::Key_Down);
+        h.key(Qt::Key_Down);
+        reload("alphanew");
+        QTRY_COMPARE(h.showing("modelCount")->property("text").toString(), QString("81 of 81"));
+        h.key(Qt::Key_Return);
+        QCOMPARE(sel->property("got").toString(), QString("own/m2"));
+        QTRY_VERIFY(!h.showing("modelSearch"));
+
+        open();
+        QQuickItem *list = h.showing("modelList");
+        QVERIFY(list);
+        auto top = [&] { // the row under the search field, and where
+            QQuickItem *row = nullptr;
+            const qreal y = list->property("contentY").toReal();
+            QMetaObject::invokeMethod(list, "itemAt", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(qreal, 20), Q_ARG(qreal, y + 40));
+            return row ? QString("%1 %2").arg(row->property("modelData").toMap().value("id").toString()).arg(qRound(row->y() - y)) : QString();
+        };
+        list->setProperty("contentY", 900);
+        const QString was = top();
+        QVERIFY2(was.startsWith("own/m2"), qPrintable(was));
+        reload("alphanewer");
+        QTRY_COMPARE(h.showing("modelCount")->property("text").toString(), QString("82"));
+        QCOMPARE(top(), was);
+        QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
+    }
+
     void modelTextGivesUpTheAccountFirst() {
         AppHarness h("http://127.0.0.1:9", "dark", 700, 200);
         QVERIFY2(h.load("Item { ModelText { objectName: \"mt\"; nameObject: \"n\"; width: 400; name: \"Opus 5.6\"; account: \"Claude Work Subscription\" } }"), qPrintable(h.warnings.join("\n")));
@@ -32985,6 +33052,10 @@ Rectangle {
         QVERIFY(!h.showing("nAccount")->property("truncated").toBool());
     }
 
+    // The model picker shows an effort row for the highlighted model only when it has levels;
+    // ← and → choose one (else they move in the filter); Enter sends the model and the level
+    // in one PATCH, or the level alone for the chat's own model. The chat's model chip says
+    // the effort in effect: its own, else the project's default when the model has it.
     void effortInModelPicker() {
         MockGitHost host;
         QList<QJsonObject> patches;
@@ -33799,6 +33870,19 @@ Rectangle {
         QMetaObject::invokeMethod(pd, "save");
         QTRY_COMPARE(patches.size(), 3);
         QVERIFY(!patches[2].contains("default_model"));
+
+        // picking the model that shows makes it the default
+        QTRY_VERIFY(!pd->property("visible").toBool());
+        QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
+        QVERIFY(!pd->property("dirty").toBool());
+        QObject *field = h.find("defaultModelSelect");
+        const QString id = field->property("value").toString();
+        QVERIFY(!id.isEmpty());
+        QMetaObject::invokeMethod(field, "picked", Q_ARG(QString, id));
+        QVERIFY(pd->property("dirty").toBool());
+        QMetaObject::invokeMethod(pd, "save");
+        QTRY_COMPARE(patches.size(), 4);
+        QCOMPARE(patches[3]["default_model"].toString(), id);
         QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
     }
 
@@ -33845,8 +33929,8 @@ Rectangle {
         QTRY_COMPARE(host.count("GET", "/models"), 5);
         QTest::qWait(50);
         QCOMPARE(b.models().size(), 2);
-        QCOMPARE(b.chosenModelLabel("pv/b"), QString("P · b"));
-        QCOMPARE(b.chosenModelLabel("pv/x/c"), QString("c (not available)"));
+        QCOMPARE(b.modelText("pv/b"), QString("b"));
+        QCOMPARE(b.modelText("pv/x/c"), QString("c (not available)"));
     }
 
     // The other places a model is set: the server's advisor, the embedding model, Operator's and
