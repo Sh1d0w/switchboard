@@ -150,7 +150,6 @@ QVariantList ModelNames::rows(const QVariantList &models, const QVariantList &pr
         return QVariantMap{{"type", "model"}, {"id", str(m, "id")}, {"group", group}, {"name", n.name}, {"account", n.account},
                            {"context", contextText(own > 0 ? own : caps.value(QStringLiteral("context")).toInt())},
                            {"chatOnly", tools.isValid() && !tools.isNull() && !tools.toBool()},
-                           {"embedding", caps.value(QStringLiteral("embedding")).toBool()},
                            {"untested", m.value(QStringLiteral("untested")).toBool()}, {"testing", m.value(QStringLiteral("testing")).toBool()}};
     };
 

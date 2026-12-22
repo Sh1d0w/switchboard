@@ -174,7 +174,6 @@ ColumnLayout {
                 tint: Ui.warn
                 tip: qsTr("Not tested yet: chats on it can't see images until it is (Settings → Models → Test)")
             }
-            Chip { visible: mr.modelData.embedding === true; text: qsTr("embeddings"); tint: Ui.link }
             Chip { visible: mr.modelData.chatOnly === true; text: qsTr("chat only"); tint: Ui.warn; tip: qsTr("It can't use tools, so it can't run an agent") }
             Text {
                 visible: text !== ""
@@ -262,7 +261,7 @@ ColumnLayout {
         readonly property real wanted: Math.min(ml.bodyMax - beside, nothing.visible ? 64 : contentHeight)
         property real rest: 0 // (the body's height with nothing searched)
         onWantedChanged: if (!ml.searching) rest = wanted + beside
-        Layout.preferredHeight: ml.steady && ml.searching ? rest - beside : wanted
+        Layout.preferredHeight: Math.floor(ml.steady && ml.searching ? rest - beside : wanted)
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         model: ml.rows
@@ -277,7 +276,8 @@ ColumnLayout {
             height: section === "" ? 0 : ml.head
             visible: height > 0
             color: Ui.raised
-            z: 2
+            // (over its own place in the list, as that scrolls off)
+            z: ListView.view && y > ListView.view.contentY - 0.5 ? 3 : 2
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: 10
