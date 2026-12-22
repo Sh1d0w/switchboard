@@ -77,10 +77,7 @@ Rectangle {
                             ["Ctrl+A", qsTr("Automations (in a text field: select all)")],
                             ["Ctrl+M", qsTr("Machines (the server's owner)")],
                             ["Ctrl+,", qsTr("Settings")],
-                            ["Esc", qsTr("Close panel or dialog (in a video first: the shape, the range, fullscreen)")], [["Ctrl+?", "F1"], qsTr("This help")], ["Ctrl+Q", qsTr("Quit")]]],
-                        [qsTr("Control Room"), [
-                            [[{ t: "", i: "arrow-up" }, { t: "", i: "arrow-down" }, "Enter"], qsTr("Move through the runs, questions or workflows; open one")],
-                            ["Esc", qsTr("From a run: back to the list it was opened from")]]]
+                            ["Esc", qsTr("Close panel or dialog (in a video first: the shape, the range, fullscreen)")], [["Ctrl+?", "F1"], qsTr("This help")], ["Ctrl+Q", qsTr("Quit")]]]
                     ]]
                     delegate: ColumnLayout { // a column of groups
                         required property var modelData

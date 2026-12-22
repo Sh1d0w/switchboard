@@ -1955,6 +1955,9 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
             ? tr("Rate limited: switched model %1 → %2").arg(text("from").section('/', -1), text("to").section('/', -1))
             : tr("Switched model: %1 → %2").arg(text("from").section('/', -1), text("to").section('/', -1));
         it.meta = {{"icon", "handoff"}};
+    } else if (type == "approval" && text("action") == "workflow_save") { // (a chat from when the server had workflows, 1.14)
+        it.kind = "system";
+        it.title = tr("Proposed a workflow (removed feature)");
     } else if (type == "approval") {
         it.kind = "approval";
         it.key = text("id");
@@ -1970,8 +1973,6 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
             m_items[row].meta.insert("message", p.value("message"));
             if (p.contains("automation_id"))
                 m_items[row].meta.insert("automation_id", p.value("automation_id"));
-            if (!text("workflow_id").isEmpty()) // a new workflow's id, once saved
-                m_items[row].meta.insert("workflow_id", p.value("workflow_id"));
         }
         update(row, live);
         return true;

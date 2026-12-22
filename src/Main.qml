@@ -313,7 +313,7 @@ ApplicationWindow {
         context: Qt.ApplicationShortcut
         // (not while the picture's save dialog is up: Esc is that dialog's, the viewer under it stays)
         enabled: !win.blocked && !win.popupOpen && !chat.skillListOpen && !imageSaver.visible && (help.visible || lightbox.visible || docViewer.shown || win.artifactOpen || win.view !== "chat" || win.sidebarPeek)
-        onActivated: help.shown ? help.toggle() : lightbox.visible ? lightbox.hide() : docViewer.shown ? docViewer.back() : win.sidebarPeek ? win.sidebarPeek = false : win.artifactOpen ? backend.closeArtifact() : controlRoomPage.runOpen ? controlRoomPage.back() : win.view = "chat"
+        onActivated: help.shown ? help.toggle() : lightbox.visible ? lightbox.hide() : docViewer.shown ? docViewer.back() : win.sidebarPeek ? win.sidebarPeek = false : win.artifactOpen ? backend.closeArtifact() : win.view = "chat"
     }
 
     Connections {
@@ -382,7 +382,6 @@ ApplicationWindow {
                     onOpenAutomations: automations.open()
                     onOpenDashboard: { win.sidebarPeek = false; win.toggleView("dashboard") }
                     onOpenOperator: { win.sidebarPeek = false; win.toggleView("operator") }
-                    onOpenControlRoom: { win.sidebarPeek = false; win.toggleView("controlroom") }
                     view: win.view
                     onHide: win.toggleSidebar()
                 }
@@ -418,16 +417,6 @@ ApplicationWindow {
                 visible: win.view === "operator"
                 onOpenSettings: settings.openTab(11)
                 onOpenThread: (threadId) => { win.view = "chat"; backend.selectThread(threadId) }
-                onOpenControlRoom: win.view = "controlroom"
-            }
-            ControlRoomPage {
-                id: controlRoomPage
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                visible: win.view === "controlroom"
-                popupOpen: win.popupOpen
-                onOpenThread: (threadId) => { win.view = "chat"; backend.selectThread(threadId) }
-                onOpenOperator: win.view = "operator"
             }
             OverviewPanel {
                 id: overview
@@ -547,7 +536,6 @@ ApplicationWindow {
         // (Operator gone from the server, /whoami says: its page goes with it)
         function onServerChanged() { if (win.view === "operator" && !backend.operatorSupported) win.view = "chat" }
         function onOperatorRequested() { win.view = "operator" }
-        function onControlRoomRequested() { win.view = "controlroom" }
         // a deep link's draft: that chat, the text in its composer (never sent from here)
         function onDraftRequested(threadId, text) {
             if (backend.threadId === threadId) {

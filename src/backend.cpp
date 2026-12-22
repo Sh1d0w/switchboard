@@ -6068,8 +6068,6 @@ void Backend::handleEvent(const QVariantMap &ev) {
             emit toast(tr("%1 archived chats weren't deleted: they changed meanwhile, or failed").arg(left.size()));
         return;
     }
-    if (type.startsWith(QLatin1String("workflow")))
-        emit workflowEvent(type, p);
     if (type == "automation") // (also in an agent's chat, whose transcript shows it)
         applyAutomation(p);
     if (type == "thread_deleted") {

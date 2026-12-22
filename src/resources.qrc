@@ -57,13 +57,6 @@
         <file>SkillChip.qml</file>
         <file>SkillApproval.qml</file>
         <file>BootstrapApproval.qml</file>
-        <file>ControlRoomEntry.qml</file>
-        <file>ControlRoomPage.qml</file>
-        <file>WorkflowApproval.qml</file>
-        <file>WorkflowProblemRow.qml</file>
-        <file>WorkflowEditor.qml</file>
-        <file>WorkflowGraph.qml</file>
-        <file>WorkflowPicker.qml</file>
         <file>SandboxView.qml</file>
         <file>ChatPane.qml</file>
         <file>Composer.qml</file>
