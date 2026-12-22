@@ -274,6 +274,7 @@ Popup {
     }
     onAboutToShow: {
         now = Date.now()
+        backend.reloadModels()
         if (!dirty) projectFilter = backend.projectId
         sync()
     }

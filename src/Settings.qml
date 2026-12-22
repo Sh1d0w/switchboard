@@ -38,14 +38,14 @@ Popup {
     function loadTab(i) {
         tab = i
         modelsPane.err = usagePane.err = serverPane.err = chatPane.err = exportPane.err = "" // (an old error isn't news)
-        if (i === 0) { modelsPane.loadMemSearch(); modelsPane.loadAdvisor() }
+        if (i === 0) { backend.reloadModels(true); modelsPane.loadMemSearch(); modelsPane.loadAdvisor() }
         if (i === 1) connectionsPane.loadPolicy() // (the repository policy)
         if (i === 2) usagePane.load()
         if (i === 3) backend.loadServer()
         if (i === 5) chatPane.loadRetention()
         if (i === 7) webSearchPane.load()
         if (i === 8) exportPane.load()
-        if (i === 11) backend.loadOperatorSettings() // (today's use moves)
+        if (i === 11) { backend.loadOperatorSettings(); backend.reloadModels() } // (today's use moves)
         if (i === 12) backend.loadSecurityData() // (the devices, confirmations and audit move)
     }
     function openTab(i) { backend.loadConnections(); loadTab(i); open() }

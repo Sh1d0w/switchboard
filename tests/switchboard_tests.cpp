@@ -1363,6 +1363,10 @@ struct MainWindowHarness {
             if (custom && custom(r, status, body))
                 return true;
             body = "[]";
+            if (r.path == "/models") // (a view of the models reads them again as it opens: the ones a test put in)
+                body = QJsonDocument(QJsonArray::fromVariantList(backend.models())).toJson();
+            if (r.path == "/providers")
+                body = QJsonDocument(QJsonArray::fromVariantList(backend.providers())).toJson();
             return true;
         };
         if (!config.isValid()) {
@@ -33754,7 +33758,7 @@ Rectangle {
 
     // Project settings: "Agent model" (index 0: the model of the chat that starts them; then the
     // models that can use tools), read from and saved as default_agent_model; a model that's
-    // gone shows as the first choice.
+    // gone stays the choice.
     void projectAgentModel() {
         AppHarness h("http://127.0.0.1:1", "dark", 1100, 760);
         stubMentionModels(h.backend);
@@ -33782,12 +33786,183 @@ Rectangle {
         QVERIFY(pd->property("marks").toMap().value("models").toBool());
         QMetaObject::invokeMethod(sel, "activated", Q_ARG(int, 0));
         QCOMPARE(body().value("default_agent_model").toString(), QString());
-        // a model that's gone: the first choice, and untouched it isn't a change
+        // a model that's gone stays the choice, marked, and untouched it isn't a change
         QMetaObject::invokeMethod(pd, "close");
         h.backend.m_project.insert("default_agent_model", "pv_x/gone");
         QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
         QTest::qWait(20);
-        QCOMPARE(sel->property("currentIndex").toInt(), 0);
+        QCOMPARE(sel->property("displayText").toString(), QString("gone (not available)"));
+        QVERIFY(!pd->property("dirty").toBool());
+        QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
+    }
+
+    // The models are the server's: this app's copy follows it. A project on a model the copy lacks
+    // (assigned on another machine) shows it as the choice, saving its name leaves the models
+    // alone, and the list is read again when the form opens and when the server says it changed.
+    void projectKeepsModelsTheListLacks() {
+        MockGitHost host;
+        auto model = [](const QString &name) {
+            return QJsonObject{{"id", "pv/" + name}, {"name", name}, {"provider_id", "pv"}, {"caps", QJsonObject{{"tools", true}}}};
+        };
+        QJsonArray models{model("gpt-5"), model("claude-opus-5-5")};
+        QList<QJsonObject> patches;
+        host.custom = [&](const MockGitHost::Req &req, int &, QByteArray &body) {
+            if (req.method == "GET" && req.path == "/models")
+                body = QJsonDocument(models).toJson();
+            else if (req.method == "GET" && req.path == "/providers")
+                body = R"([{"id":"pv","name":"Claude Max","kind":"claude-subscription"}])";
+            else if (req.method == "PATCH" && req.path == "/projects/pj") {
+                patches << req.body;
+                body = "{}";
+            } else
+                return false;
+            return true;
+        };
+        AppHarness h(host.url(), "dark", 1100, 760);
+        h.backend.m_providers = {QVariantMap{{"id", "pv"}, {"name", "Claude Max"}, {"kind", "claude-subscription"}}};
+        h.backend.m_models = models.toVariantList();
+        h.backend.m_modelsLoaded = true;
+        h.backend.m_projectId = "pj";
+        h.backend.m_project = {{"id", "pj"}, {"name", "Demo"}, {"default_model", "pv/claude-opus-5-6"}, {"default_agent_model", "pv/claude-sonnet-5-6"},
+                               {"fallback_model", "pv/claude-haiku-6"}, {"advisor", "pv/claude-fable-6"}};
+        QVERIFY2(h.load("Rectangle { color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent; Material.background: Ui.raised; Material.foreground: Ui.strong;"
+                        " ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
+        QObject *pd = h.find("pd");
+        QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
+        pd->setProperty("section", "models");
+        QTRY_COMPARE(host.count("GET", "/models"), 1); // (opened: read again, the vendors asked too)
+        for (const MockGitHost::Req &r : host.log)
+            if (r.path == "/models")
+                QCOMPARE(r.query, QString("fresh=1"));
+        auto shown = [&](const char *name) { return h.find(name)->property("displayText").toString(); };
+        QTest::qWait(50);
+        QCOMPARE(shown("defaultModelSelect"), QString("claude-opus-5-6 (not available)"));
+        QCOMPARE(shown("agentModelSelect"), QString("claude-sonnet-5-6 (not available)"));
+        QCOMPARE(shown("fallbackSelect"), QString("Switch to claude-haiku-6 (not available)"));
+        QCOMPARE(shown("advisorSelect"), QString("claude-fable-6 (not available)"));
+        QVERIFY(!pd->property("dirty").toBool());
+
+        // the server's list has them: shown by their names, still chosen, nothing to save
+        for (const char *n : {"claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-6"})
+            models.prepend(model(n));
+        h.backend.handleEvent({{"id", 0}, {"type", "models"}, {"payload", QVariantMap{{"provider_id", "pv"}}}});
+        QTRY_COMPARE(shown("defaultModelSelect"), QString("Claude Max · claude-opus-5-6"));
+        QCOMPARE(shown("agentModelSelect"), QString("Claude Max · claude-sonnet-5-6"));
+        QCOMPARE(shown("fallbackSelect"), QString("Switch to Claude Max · claude-haiku-6"));
+        QCOMPARE(shown("advisorSelect"), QString("claude-fable-6 (not available)")); // (this one is really gone)
+        QVERIFY(!pd->property("dirty").toBool());
+        h.shot("project-models-follow");
+
+        // saving something else sends no model
+        QVariant body;
+        QMetaObject::invokeMethod(pd, "body", Q_RETURN_ARG(QVariant, body));
+        QCOMPARE(body.toMap().value("default_model").toString(), QString("pv/claude-opus-5-6"));
+        QMetaObject::invokeMethod(pd, "save");
+        QTRY_COMPARE(patches.size(), 1);
+        for (const char *k : {"default_model", "default_agent_model", "fallback_model", "advisor", "default_effort"})
+            QVERIFY2(!patches[0].contains(k), k);
+        QCOMPARE(patches[0]["name"].toString(), QString("Demo"));
+
+        // a model picked is sent, the others still aren't
+        QTRY_VERIFY(!pd->property("visible").toBool());
+        QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
+        const QStringList rows = h.find("defaultModelSelect")->property("model").toStringList();
+        QMetaObject::invokeMethod(h.find("defaultModelSelect"), "activated", Q_ARG(int, rows.indexOf("Claude Max · gpt-5")));
+        QVERIFY(pd->property("dirty").toBool());
+        QMetaObject::invokeMethod(pd, "save");
+        QTRY_COMPARE(patches.size(), 2);
+        QCOMPARE(patches[1]["default_model"].toString(), QString("pv/gpt-5"));
+        QVERIFY(!patches[1].contains("advisor") && !patches[1].contains("fallback_model"));
+        QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
+    }
+
+    // The list of models is read again after the stream comes back (an updated server has new
+    // ones, and their event isn't replayed); one that came back the same is no change, one that
+    // failed leaves the copy, and a fresh one asked for while another loads still goes.
+    void modelsReloadWithoutRefresh() {
+        MockGitHost host;
+        QByteArray models = R"([{"id":"pv/a","name":"a","provider_id":"pv","caps":{}}])";
+        int fail = 0;
+        host.custom = [&](const MockGitHost::Req &req, int &status, QByteArray &body) {
+            if (req.method != "GET" || (req.path != "/models" && req.path != "/providers"))
+                return false;
+            body = req.path == "/models" ? models : QByteArray(R"([{"id":"pv","name":"P","kind":"openai"}])");
+            if (fail)
+                status = fail;
+            return true;
+        };
+        Backend b(host.url());
+        QSignalSpy changed(&b, &Backend::modelsChanged);
+        b.resync();
+        QTRY_COMPARE(b.models().size(), 1);
+        QTRY_COMPARE(b.providers().size(), 1);
+        QCOMPARE(changed.size(), 2);
+        b.reloadModels();
+        QTRY_COMPARE(host.count("GET", "/models"), 2);
+        QTRY_COMPARE(host.count("GET", "/providers"), 2);
+        QTest::qWait(50);
+        QCOMPARE(changed.size(), 2);
+
+        models = R"([{"id":"pv/a","name":"a","provider_id":"pv","caps":{}},{"id":"pv/b","name":"b","provider_id":"pv","caps":{}}])";
+        b.reloadModels();
+        b.reloadModels(true); // (one is under way)
+        QTRY_COMPARE(host.count("GET", "/models"), 4);
+        QStringList queries;
+        for (const MockGitHost::Req &r : host.log)
+            if (r.path == "/models")
+                queries << r.query;
+        QCOMPARE(queries, QStringList({"", "", "", "fresh=1"}));
+        QTRY_COMPARE(b.models().size(), 2);
+
+        fail = 500;
+        b.reloadModels();
+        QTRY_COMPARE(host.count("GET", "/models"), 5);
+        QTest::qWait(50);
+        QCOMPARE(b.models().size(), 2);
+        QCOMPARE(b.chosenModelLabel("pv/b"), QString("P · b"));
+        QCOMPARE(b.chosenModelLabel("pv/x/c"), QString("c (not available)"));
+    }
+
+    // The other places a model is set: the server's advisor, the embedding model, Operator's and
+    // housekeeping's stay the choice when the list lacks them, never "None" (which would be saved).
+    void savedModelsStayChosen() {
+        MockGitHost host;
+        QList<QJsonObject> puts;
+        host.custom = [&](const MockGitHost::Req &req, int &, QByteArray &body) {
+            if (req.path == "/operator") {
+                body = R"({"settings":{"enabled":true,"model_id":"pv/new"}})";
+                return true;
+            }
+            if (!req.path.endsWith("/memory-tidy"))
+                return false;
+            if (req.method == "PUT")
+                puts << req.body;
+            body = R"({"schedule":"weekly","model":"pv/new"})";
+            return true;
+        };
+        AppHarness h(host.url(), "dark", 1100, 900);
+        h.backend.m_server = {{"operator", true}};
+        h.backend.m_projectId = "pj";
+        h.backend.m_providers = {QVariantMap{{"id", "pv"}, {"name", "P"}, {"kind", "openai"}}};
+        h.backend.m_models = {QVariantMap{{"id", "pv/a"}, {"name", "a"}, {"provider_id", "pv"}, {"tested", 1}, {"caps", QVariantMap{{"tools", true}}}}};
+        h.backend.m_modelsLoaded = true;
+        h.backend.m_opSettings = {{"enabled", true}, {"model_id", "pv/new"}};
+        QVERIFY2(h.load("Column { ModelsPane { objectName: \"mp\"; width: 860 } OperatorPane { width: 860 } MemoryTidyCard { objectName: \"tidy\"; width: 860 } }"),
+                 qPrintable(h.warnings.join("\n")));
+        QObject *mp = h.find("mp");
+        mp->setProperty("advisor", "pv/new");
+        mp->setProperty("memSearch", QVariantMap{{"embedding_model", "pv/new"}});
+        QMetaObject::invokeMethod(h.find("tidy"), "load");
+        for (const char *n : {"advisorDefault", "embeddingModel", "operatorModel", "tidyModel"})
+            QTRY_COMPARE_WITH_TIMEOUT(n + h.find(n)->property("displayText").toString(), n + QString("new (not available)"), 3000);
+        h.backend.m_models.prepend(QVariantMap{{"id", "pv/new"}, {"name", "new"}, {"provider_id", "pv"}, {"tested", 1}, {"caps", QVariantMap{{"tools", true}}}});
+        emit h.backend.modelsChanged();
+        for (const char *n : {"advisorDefault", "embeddingModel", "operatorModel", "tidyModel"})
+            QTRY_COMPARE_WITH_TIMEOUT(n + h.find(n)->property("displayText").toString(), n + QString("P · new"), 3000);
+        // how often it runs, changed: its model stays
+        QMetaObject::invokeMethod(h.find("tidySchedule"), "activated", Q_ARG(int, 1));
+        QTRY_COMPARE(puts.size(), 1);
+        QCOMPARE(puts[0], (QJsonObject{{"schedule", "monthly"}}));
         QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
     }
 
@@ -34554,6 +34729,29 @@ Rectangle {
         h.backend.m_threads.remove("t2");
         emit h.backend.threadsChanged();
         QVERIFY(h.eval(pane, "drafts.t2 === undefined").toBool());
+        QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
+    }
+
+    // The model picker reads the list again when it opens; one that changes under it leaves the
+    // highlight on the same model, not on the row another now has.
+    void pickerKeepsItsModel() {
+        MockGitHost host;
+        AppHarness h(host.url(), "dark", 1000, 760);
+        stubMentionModels(h.backend);
+        const QString current = h.backend.m_models[1].toMap().value("id").toString();
+        h.backend.m_threads.insert("t1", QVariantMap{{"id", "t1"}, {"project_id", "p"}, {"kind", "chat"}, {"status", "idle"}, {"model_id", current}});
+        h.backend.m_threadId = "t1";
+        QVERIFY2(h.load("Item { ModelPicker { objectName: \"mp\" } }"), qPrintable(h.warnings.join("\n")));
+        QObject *mp = h.find("mp");
+        QMetaObject::invokeMethod(mp, "open");
+        QTRY_VERIFY(mp->property("opened").toBool());
+        QTRY_COMPARE(host.count("GET", "/models"), 1);
+        QCOMPARE(mp->property("highlightedId").toString(), current);
+        h.backend.m_models.prepend(QVariantMap{{"id", "pv_w/claude-opus-6"}, {"name", "claude-opus-6"}, {"provider_id", "pv_w"}, {"caps", QVariantMap{{"tools", true}}}});
+        emit h.backend.modelsChanged();
+        QTRY_COMPARE(mp->property("highlightedId").toString(), current);
+        QCOMPARE(mp->property("targetId").toString(), current);
+        QVERIFY(h.texts().contains("claude-opus-6"));
         QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
     }
 

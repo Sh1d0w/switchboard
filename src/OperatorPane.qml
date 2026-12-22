@@ -81,8 +81,13 @@ ColumnLayout {
                     objectName: "operatorModel"
                     Layout.preferredWidth: 240
                     enabled: pane.loaded
-                    readonly property var ids: [""].concat(pane.usable.map(m => m.id))
-                    model: [qsTr("None")].concat(pane.usable.map(m => backend.modelLabel(m.id)))
+                    // (its model stays the choice when it can't be used now: the line below says so)
+                    readonly property string saved: pane.s.model_id || ""
+                    readonly property var ids: {
+                        const usable = [""].concat(pane.usable.map(m => m.id))
+                        return usable.indexOf(saved) >= 0 ? usable : usable.concat([saved])
+                    }
+                    model: [qsTr("None")].concat(ids.slice(1).map(id => (backend.providers, backend.chosenModelLabel(id))))
                     rows: model
                     function sync() { currentIndex = Math.max(0, ids.indexOf(pane.s.model_id || "")) }
                     Component.onCompleted: sync()

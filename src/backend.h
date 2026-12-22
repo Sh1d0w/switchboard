@@ -580,6 +580,10 @@ public:
     void setSwbctl(Swbctl *swbctl) { m_swbctl = swbctl; }
 
     Q_INVOKABLE void refresh();
+    // The models again, for a view of them that opens. fresh: the server asks the vendors too,
+    // and a models event brings what's new (switchboard-core: docs/site/reference/client-contract.md,
+    // "The list of models is the server's")
+    Q_INVOKABLE void reloadModels(bool fresh = false) { loadModels(fresh); }
     Q_INVOKABLE void loadConnections();
     // Opens the browser to create and install the Switchboard GitHub App, for a connection
     // called name. callback(status, error) hears how the server answered (error null when the
@@ -808,6 +812,8 @@ public:
     // the artifact id an artifact: link names, "" when it isn't one
     static QString artifactLinkId(const QString &url);
     Q_INVOKABLE QString modelLabel(const QString &modelId) const;
+    // modelLabel for a model that's set, saying so when the server no longer has it
+    Q_INVOKABLE QString chosenModelLabel(const QString &modelId) const;
     // the name of the machine a chat runs on ("" for this server's own)
     Q_INVOKABLE QString machineName(const QString &machineId) const;
     // "Chat title, project name" for lists that span projects
@@ -1126,7 +1132,7 @@ private:
     static QVariantMap leanEvent(const QVariantMap &ev);
     static bool fromLastClear(QVariantList &events);
     QVariantMap historyEvent(const QVariantMap &ev) const { return m_showDetails ? ev : leanEvent(ev); }
-    void loadModels();
+    void loadModels(bool fresh = false);
     void waitForLocal(int tries, std::function<void(const QString &)> done);
     void pruneCache();
     void loadInbox();
@@ -1290,11 +1296,12 @@ private:
     // finished elsewhere), and an explicit reload must see it.
     struct SharedLoad {
         bool busy = false, again = false;
+        QString query; // asked for while one was under way: the next one's
         quint64 sentAt = 0; // m_changes when it went
     };
     QHash<QString, SharedLoad> m_loads;
     quint64 m_changes = 0;
-    void loadShared(const QString &path, std::function<void(const QString &, const QVariant &)> apply);
+    void loadShared(const QString &path, std::function<void(const QString &, const QVariant &)> apply, const QString &query = {});
     bool m_streamReadyOnce = false; // (a later ready is a reconnect: resync)
     bool forgetThread(const QString &id, bool reopen = true);
     QHash<QString, qint64> m_threadEventAt; // a chat's newest thread event id (loadThreads)

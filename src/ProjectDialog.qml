@@ -49,10 +49,20 @@ Popup {
     // the project's advisor as chosen: "" the server's default, "off", or a model id (the
     // Select shows it; its list changes when the server's default arrives, so it's kept here)
     property string advisorChoice: ""
+    readonly property var advisorModels: withSet(backend.advisorModels, ["off", ""].includes(stored.advisor || "") ? "" : stored.advisor,
+                                                 advisorChoice === "off" ? "" : advisorChoice)
     function advisorIndex() {
         if (advisorChoice === "off") return 1
-        const i = backend.advisorModels.findIndex(m => m.id === advisorChoice)
-        return advisorChoice !== "" && i >= 0 ? i + 2 : 0 // (a removed model: the default)
+        return advisorChoice === "" ? 0 : advisorModels.findIndex(m => m.id === advisorChoice) + 2
+    }
+    // the project's models and effort as they were when the form opened
+    property var stored: ({})
+    readonly property var modelKeys: ["default_model", "default_agent_model", "fallback_model", "advisor", "default_effort"]
+    // models, with those that are set but not in the list (this app's copy may be behind the
+    // server's, or the model is gone): they stay the choice, and are never saved over
+    function withSet(models, ...ids) {
+        const missing = ids.filter((id, i) => id && ids.indexOf(id) === i && !models.some(m => m.id === id))
+        return missing.length ? models.concat(missing.map(id => ({ id: id }))) : models
     }
     // the default and fallback models as chosen (ids), kept like the advisor's: when the list of
     // models changes the Selects go back to them, and an untouched choice isn't a change
@@ -65,12 +75,14 @@ Popup {
     property bool modelsTouched: false
     // the reasoning effort its chats start at ("": each model's own default)
     property string effortChoice: ""
-    function modelIndex() {
-        const i = backend.models.findIndex(m => m.id === modelChoice)
-        return i >= 0 ? i : backend.models.findIndex(m => m.caps.tools !== false)
-    }
-    function fallbackIndex() { return backend.models.findIndex(m => m.id === fallbackChoice) + 1 }
-    function agentIndex() { return agentModels.findIndex(m => m.id === agentChoice) + 1 }
+    readonly property var defaultRows: withSet(backend.models, stored.default_model, modelChoice)
+    readonly property var agentRows: withSet(agentModels, stored.default_agent_model, agentChoice)
+    readonly property var fallbackRows: withSet(backend.models, stored.fallback_model, fallbackChoice)
+    // (none set: the first model that can use tools)
+    function defaultModel() { return modelChoice || (backend.models.find(m => m.caps.tools !== false) || { id: "" }).id }
+    function modelIndex() { return defaultRows.findIndex(m => m.id === defaultModel()) }
+    function fallbackIndex() { return fallbackRows.findIndex(m => m.id === fallbackChoice) + 1 }
+    function agentIndex() { return agentRows.findIndex(m => m.id === agentChoice) + 1 }
     // the models arrived or changed: what Save would send for them is the starting point again
     function modelsMoved() {
         if (!base || modelsTouched) return
@@ -117,6 +129,8 @@ Popup {
         allowField.text = allow.filter(a => !a.startsWith("@")).join(", ")
         backend.request("GET", "/presets", null, (e, r) => { if (!e && r) dlg.presetHosts = r })
         labelsField.text = (src.machine_labels || []).join(", ")
+        backend.reloadModels(true)
+        stored = modelKeys.reduce((o, k) => { o[k] = src[k] || ""; return o }, {})
         modelChoice = src.default_model || ""
         model.currentIndex = modelIndex() // (none set: the first model that can use tools)
         fallbackChoice = src.fallback_model || ""
@@ -174,11 +188,11 @@ Popup {
             name: name.text.trim(), repos: repos, bootstrap: bootstrap.text, start_hook: hook.text, env: envVars,
             network: network, allow: allow.filter(a => a.startsWith("@")).concat(custom), permission: permission,
             machine_labels: wanted(),
-            fallback_model: fallback.currentIndex > 0 ? backend.models[fallback.currentIndex - 1].id : "",
-            default_agent_model: agentIndex() > 0 ? agentChoice : "", // (a removed model: none)
+            fallback_model: fallbackChoice,
+            default_agent_model: agentChoice,
             advisor: advisorChoice,
             default_effort: effortChoice,
-            default_model: model.currentIndex >= 0 ? backend.models[model.currentIndex].id : ""
+            default_model: defaultModel()
         }
     }
 
@@ -186,6 +200,9 @@ Popup {
         if (saving) return // (Enter held in the name, or pressed again before the answer)
         let b
         try { b = body() } catch (e) { err = e; section = "environment"; return }
+        // (only what differs from the project's: the server refuses a model that's gone, and what
+        //  another device set meanwhile stays)
+        if (editing) for (const k of modelKeys) if (b[k] === stored[k]) delete b[k]
         saving = true
         const path = editing ? "/projects/" + backend.projectId : "/projects"
         const done = (e, r) => {
@@ -853,12 +870,13 @@ Popup {
                             controlWidth: 300
                             Select {
                                 id: model
+                                objectName: "defaultModelSelect"
                                 Layout.fillWidth: true
                                 Layout.preferredWidth: 300
                                 Layout.minimumWidth: 292 // (the column, less the slot's spacing)
-                                model: backend.models.map(m => backend.modelLabel(m.id))
+                                model: dlg.defaultRows.map(m => (backend.providers, backend.chosenModelLabel(m.id)))
                                 onModelChanged: { currentIndex = dlg.modelIndex(); dlg.modelsMoved() } // (a new list starts at 0)
-                                onActivated: (i) => { dlg.modelChoice = backend.models[i].id; dlg.modelsTouched = true }
+                                onActivated: (i) => { dlg.modelChoice = dlg.defaultRows[i].id; dlg.modelsTouched = true }
                             }
                         }
                         SettingRow {
@@ -873,9 +891,9 @@ Popup {
                                 Layout.fillWidth: true
                                 Layout.preferredWidth: 300
                                 Layout.minimumWidth: 292 // (the column, less the slot's spacing)
-                                model: [qsTr("Same as the chat that starts them")].concat(dlg.agentModels.map(m => backend.modelLabel(m.id)))
+                                model: [qsTr("Same as the chat that starts them")].concat(dlg.agentRows.map(m => (backend.providers, backend.chosenModelLabel(m.id))))
                                 onModelChanged: { currentIndex = dlg.agentIndex(); dlg.modelsMoved() }
-                                onActivated: (i) => { dlg.agentChoice = i > 0 ? dlg.agentModels[i - 1].id : ""; dlg.modelsTouched = true }
+                                onActivated: (i) => { dlg.agentChoice = i > 0 ? dlg.agentRows[i - 1].id : ""; dlg.modelsTouched = true }
                             }
                         }
                         SettingRow {
@@ -904,12 +922,13 @@ Popup {
                             controlWidth: 300
                             Select {
                                 id: fallback
+                                objectName: "fallbackSelect"
                                 Layout.fillWidth: true
                                 Layout.preferredWidth: 300
                                 Layout.minimumWidth: 292 // (the column, less the slot's spacing)
-                                model: [qsTr("Wait and retry")].concat(backend.models.map(m => qsTr("Switch to %1").arg(backend.modelLabel(m.id))))
+                                model: [qsTr("Wait and retry")].concat(dlg.fallbackRows.map(m => (backend.providers, qsTr("Switch to %1").arg(backend.chosenModelLabel(m.id)))))
                                 onModelChanged: { currentIndex = dlg.fallbackIndex(); dlg.modelsMoved() }
-                                onActivated: (i) => { dlg.fallbackChoice = i > 0 ? backend.models[i - 1].id : ""; dlg.modelsTouched = true }
+                                onActivated: (i) => { dlg.fallbackChoice = i > 0 ? dlg.fallbackRows[i - 1].id : ""; dlg.modelsTouched = true }
                             }
                         }
                         SettingRow {
@@ -925,9 +944,9 @@ Popup {
                                 Layout.preferredWidth: 300
                                 Layout.minimumWidth: 292 // (the column, less the slot's spacing)
                                 model: [dlg.serverAdvisor ? qsTr("Server default (%1)").arg(backend.modelLabel(dlg.serverAdvisor)) : qsTr("Server default (none set)"),
-                                        qsTr("Off for this project")].concat(backend.advisorModels.map(m => backend.modelLabel(m.id)))
+                                        qsTr("Off for this project")].concat(dlg.advisorModels.map(m => (backend.providers, backend.chosenModelLabel(m.id))))
                                 onModelChanged: currentIndex = dlg.advisorIndex() // (a new list starts at 0: show the choice again)
-                                onActivated: (i) => dlg.advisorChoice = i === 0 ? "" : i === 1 ? "off" : backend.advisorModels[i - 2].id
+                                onActivated: (i) => dlg.advisorChoice = i === 0 ? "" : i === 1 ? "off" : dlg.advisorModels[i - 2].id
                             }
                         }
                     }
