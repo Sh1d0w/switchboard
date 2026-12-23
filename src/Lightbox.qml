@@ -140,6 +140,21 @@ Rectangle {
             anchors.fill: parent
             anchors.leftMargin: 64
             anchors.rightMargin: 64
+            Image { // the chat's small copy (its tiles' decode, already in memory) until the picture is drawn
+                id: small
+                objectName: "lightboxSmall"
+                anchors.fill: pic
+                source: box.shown && pic.opacity < 1 ? box.url : ""
+                sourceSize.width: 400
+                fillMode: Image.PreserveAspectFit
+                asynchronous: true
+                transform: [
+                    Scale { origin.x: small.width / 2; origin.y: small.height / 2; xScale: box.zoom; yScale: box.zoom },
+                    Translate { x: box.panX; y: box.panY }
+                ]
+                scale: pic.scale
+                visible: pic.visible
+            }
             Image {
                 id: pic
                 objectName: "lightboxImage"
@@ -165,7 +180,7 @@ Rectangle {
                 scale: box.shown ? 1 : 0.96
                 Behavior on scale { NumberAnimation { duration: Ui.slow; easing.type: Easing.OutCubic } }
             }
-            Spinner { anchors.centerIn: parent; size: 22; running: box.shown && pic.status === Image.Loading }
+            Spinner { anchors.centerIn: parent; size: 22; running: box.shown && pic.status === Image.Loading && small.status !== Image.Ready }
             Column {
                 objectName: "lightboxError"
                 anchors.centerIn: parent
@@ -260,7 +275,7 @@ Rectangle {
         anchors.left: parent.left
         anchors.right: parent.right
         height: 52
-        color: Qt.rgba(0, 0, 0, 0.55) // (a zoomed picture goes under it)
+        color: Qt.rgba(0, 0, 0, 0.82) // (a zoomed picture goes under it)
         opacity: box.barsVisible ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: Ui.fast } }
         Rectangle {
@@ -387,7 +402,7 @@ Rectangle {
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         height: barCol.height + 24
-        color: Qt.rgba(0, 0, 0, 0.55)
+        color: Qt.rgba(0, 0, 0, 0.82)
         opacity: box.barsVisible ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: Ui.fast } }
         Column {
