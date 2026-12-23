@@ -21230,15 +21230,16 @@ private slots:
             if (i->inherits("QQuickListView") && (!list || i->height() > list->height()))
                 list = i;
         QVERIFY(list);
+        QTRY_VERIFY(!diff->property("restoring").toBool()); // (new lines go to their saved place first)
+        QVERIFY(settledOn(*w, diff));
         const QPointF mid = diff->mapToScene(QPointF(diff->width() / 2, diff->height() / 2));
         for (int i = 0; i < 6; ++i) {
             QWheelEvent e(mid, w->mapToGlobal(mid), {}, {0, -120}, Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
             e.setTimestamp(1000 + i * 20);
             QCoreApplication::sendEvent(w, &e);
-            QTest::qWait(20);
+            QTRY_VERIFY(!list->property("moving").toBool()); // (a notch cuts the last one's glide short: how far depends on the frame rate)
         }
-        QTRY_VERIFY(list->property("contentY").toReal() > 200);
-        QTRY_VERIFY(!list->property("moving").toBool());
+        QVERIFY(list->property("contentY").toReal() > 200);
         const qreal y = list->property("contentY").toReal();
         click(named("pullTab-overview"));
         QTRY_VERIFY(named("pullOverview")->isVisible());
