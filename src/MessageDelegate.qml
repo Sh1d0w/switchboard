@@ -870,6 +870,10 @@ Item {
                         width: Math.min(implicitWidth, doneRow.width - 13)
                         text: wk.summary
                         elide: Text.ElideRight
+                        HoverHandler { id: summaryHover }
+                        ToolTip.visible: summaryHover.hovered && summaryText.truncated
+                        ToolTip.text: summaryText.text
+                        ToolTip.delay: 500
                         color: Ui.muted
                         font.pixelSize: Ui.fontSmall + 1
                     }

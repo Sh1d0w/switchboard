@@ -17354,8 +17354,8 @@ private slots:
                 walk(c);
             }
         };
-        walk(h.view.contentItem());
-        QVERIFY2(past.isEmpty(), qPrintable(past.join("\n")));
+        auto settled = [&] { past.clear(); walk(h.view.contentItem()); return past.isEmpty(); }; // (rows are laid out a frame later)
+        QTRY_VERIFY2(settled(), qPrintable(past.join("\n")));
 
         const QList<QQuickItem *> heads = itemsNamed(h.view.contentItem(), "agentMessageHeader");
         QCOMPARE(heads.size(), 3);
@@ -17388,12 +17388,15 @@ private slots:
             {"text", "You are the advisor to a software agent working in a project for its user. The agent consults you for a second opinion at a key moment: right after writing its plan, when it's stuck, or because the user asked.\n\nYou get the agent's task, the user's messages, its todo list and its recent steps."}}));
         b.m_chat.apply(ev(2, "assistant_text", {{"text", "The plan holds: one viewer for both the chat's pictures and the artifacts'."}}));
         w->resize(1939, 700);
-        mw.shot(w, "consult-header-wide");
-        w->resize(900, 700);
         auto *header = w->findChild<QQuickItem *>("chatHeader");
         auto *more = w->findChild<QQuickItem *>("chatOverflow");
-        QVERIFY(header && more);
-        auto inside = [&] { return w->width() == 900 && more->mapToScene(QPointF(more->width(), 0)).x() <= 900; };
+        auto *chip = w->findChild<QQuickItem *>("consultChip");
+        QVERIFY(header && more && chip);
+        QTRY_VERIFY(header->property("level").toInt() == 0 && header->width() > 1600);
+        QCOMPARE(chip->property("text").toString(), QString("Consult agent"));
+        mw.shot(w, "consult-header-wide");
+        w->resize(900, 700);
+        auto inside = [&] { return w->width() == 900 && more->mapToScene(QPointF(more->width(), 0)).x() <= 900 - 16 + 0.5; };
         QTRY_VERIFY(inside());
         QCOMPARE(header->property("level").toInt(), 1);
         mw.shot(w, "consult-header-narrow");
@@ -17407,6 +17410,23 @@ private slots:
         QTRY_VERIFY(w->findChild<QQuickItem *>("chatSpeed")->isVisible());
         QTest::qWait(200); // (the row is laid out again)
         mw.shot(w, "consult-header-narrow-working");
+        QTRY_VERIFY2(inside(), qPrintable(QString::number(more->mapToScene(QPointF(more->width(), 0)).x())));
+        // ...with everything else the bar may hold for it: an untested model, a browser and Docker, counts
+        working["model_id"] = "pv/new";
+        b.m_threads["tc"] = working;
+        b.m_models = {QVariantMap{{"id", "pv/new"}, {"name", "new"}, {"untested", true}, {"caps", QVariantMap{{"tools", true}}}}};
+        b.m_chatArtifactsTotal = 12;
+        b.m_machines = {QVariantMap{{"id", "m1"}, {"name", "box"}, {"capability", QVariantMap{{"docker", QVariantMap{{"tier", "vm"}}}}}}};
+        for (const char *kind : {"docker", "browser"})
+            b.m_resources.insert(QString("tc/") + kind, QVariantMap{{"id", QString("tc/") + kind}, {"thread_id", "tc"}, {"project_id", mw.pid}, {"kind", kind}, {"state", "running"}, {"machine_id", "m1"}});
+        emit b.modelsChanged();
+        emit b.machinesChanged();
+        emit b.resourcesChanged();
+        emit b.chatArtifactsChanged();
+        emit b.threadChanged();
+        QTRY_VERIFY(w->findChild<QQuickItem *>("chatUntestedChip")->isVisible() && w->findChild<QQuickItem *>("resourcesChip")->isVisible());
+        QTest::qWait(200); // (the row is laid out again)
+        mw.shot(w, "consult-header-narrow-full");
         QTRY_VERIFY2(inside(), qPrintable(QString::number(more->mapToScene(QPointF(more->width(), 0)).x())));
     }
 

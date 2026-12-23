@@ -129,11 +129,12 @@ Rectangle {
             visible: card.action === "skill_import" && !!card.m.origin
             implicitHeight: 18
             maximumWidth: col.width
+            elide: Text.ElideMiddle // (keeps the commit)
             icon: "link"
             text: (card.m.origin || "").replace(/^github\.com\//, "").replace(/@([0-9a-f]{7})[0-9a-f]*$/, " @ $1") + (card.adapted ? qsTr(" · adapted by the agent") : "")
             tint: Ui.accent
             clickable: !!card.m.url
-            tip: qsTr("Open this folder at this commit on GitHub")
+            tip: text + "\n" + qsTr("Open this folder at this commit on GitHub")
             onClicked: backend.openLink(card.m.url)
         }
         Text {

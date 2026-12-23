@@ -166,7 +166,7 @@ Rectangle {
                 const take = (on, width) => { if (on) { w += width; ++n } }
                 take(!pane.isMain, crumbRow.fullWidth)
                 take(pane.isConsult, parentCrumbRow.fullWidth)
-                take(speed.visible, stable ? speed.compactWidest : speed.implicitWidth) // (hidden without stats: no room, no gap)
+                take(hasStats && (stable || !cramped), stable ? speed.compactWidest : speed.implicitWidth) // (hidden without stats: no room, no gap)
                 take(autoChip.visible, chipFullW(autoChip.fullText))
                 take(untestedChip.visible, chipFullW(untestedChip.fullText))
                 take(consultChip.visible, chipFullW(consultChip.fullText))
@@ -180,16 +180,22 @@ Rectangle {
             // the title's room in this form: at level 1 the timers chip and the icon-only chips
             // free width, and the title takes what they freed
             function titleRoomAtLevel() {
-                return titleRoom(false) + (level === 1 ? (hasTimers ? timersChip.implicitWidth + 12 : 0)
+                return titleRoom(false) + (level === 1 ? tightFrees(parentCrumbRow.Layout.preferredWidth) : 0)
+            }
+            function tightFrees(parentCrumb) {
+                return (hasTimers ? timersChip.implicitWidth + 12 : 0)
                     + (autoChip.visible ? chipFm.advanceWidth(autoChip.fullText) : 0)
                     + (untestedChip.visible ? chipFm.advanceWidth(untestedChip.fullText) : 0)
                     + (consultChip.visible ? chipFm.advanceWidth(consultChip.fullText) : 0)
-                    + (pane.isConsult ? crumbRow.fullWidth + 12 + parentCrumbRow.fullWidth - parentCrumbRow.implicitWidth : 0)
-                    + (resChip.visible ? resChip.widestWidth - resChip.implicitWidth : 0) : 0)
+                    + (pane.isConsult ? crumbRow.fullWidth + 12 + parentCrumbRow.fullWidth - parentCrumb : 0)
+                    + (resChip.visible ? resChip.widestWidth - resChip.implicitWidth : 0)
             }
             // 0: everything in the bar; 1: tight — those leave for •••, the contextual chips keep their icons
             readonly property real levelRoom: titleRoom(true) // (what the form is chosen by)
             readonly property int level: levelRoom >= 48 ? 0 : 1
+            // tight and still short: the speed leaves too (40: the state's widest word over its narrowest)
+            readonly property bool hasStats: backend.stats.limit !== undefined
+            readonly property bool cramped: level === 1 && levelRoom + tightFrees(20) < 48 + 40
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: pane.sidebarOpen ? 24 : 52 // (room for the sidebar's button)
@@ -221,6 +227,11 @@ Rectangle {
                     readonly property real fullWidth: Math.min(parentCrumbText.implicitWidth, 120) + 20
                     visible: pane.isConsult
                     Layout.alignment: Qt.AlignVCenter
+                    // tight: shorter, and it gives way down to its chevron, so ••• stays in the bar
+                    Layout.preferredWidth: header.level === 0 ? fullWidth : Math.min(fullWidth, 84)
+                    Layout.minimumWidth: header.level === 0 ? fullWidth : 20
+                    Layout.maximumWidth: Layout.preferredWidth
+                    Layout.fillWidth: true
                     spacing: 4
                     Text {
                         id: parentCrumbText
@@ -230,7 +241,7 @@ Rectangle {
                         color: parentCrumbHover.hovered ? Ui.accent : Ui.muted
                         font.pixelSize: Ui.fontLarge
                         elide: Text.ElideRight
-                        width: Math.min(implicitWidth, header.level === 0 ? 120 : 64)
+                        width: Math.max(0, parentCrumbRow.width - 20)
                         Behavior on color { ColorAnimation { duration: Ui.fast } }
                     }
                     Icon { anchors.verticalCenter: parent.verticalCenter; name: "chevron-right"; size: 16; color: parentCrumbHover.hovered ? Ui.accent : Ui.muted }
@@ -270,6 +281,7 @@ Rectangle {
                 ContextGauge {
                     id: speed
                     objectName: "chatSpeed"
+                    visible: header.hasStats && !header.cramped
                     Layout.alignment: Qt.AlignVCenter
                     compact: true
                     stats: backend.stats

@@ -288,6 +288,8 @@ Rectangle {
             visible: !card.pending
             spacing: 6
             Icon {
+                Layout.alignment: Qt.AlignTop
+                Layout.topMargin: 2
                 readonly property bool good: card.status === "approved" && (card.outcome === "" || card.outcome === "saved")
                 name: good ? "check" : card.outcome === "stale" || card.outcome === "failed" ? "circle-alert" : "x"
                 size: 13
