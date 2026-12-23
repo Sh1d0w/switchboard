@@ -34123,7 +34123,7 @@ Rectangle {
                                {"stages", QVariantMap{{"planner", stage("", "")}, {"advisor", stage("pv/claude-opus-5-6", "high")},
                                                       {"tester", stage("pv/gone", "max")}, {"reviewer", stage("", "")}}}};
         QVERIFY2(h.load("Rectangle { color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent; Material.background: Ui.raised; Material.foreground: Ui.strong;"
-                        " ProjectDialog { objectName: \"pd\" } ModelsPane { objectName: \"mp\"; visible: false; width: 860 } }"), qPrintable(h.warnings.join("\n")));
+                        " ProjectDialog { objectName: \"pd\" } ModelsPane { objectName: \"mp\"; width: 860 } }"), qPrintable(h.warnings.join("\n")));
         QObject *pd = h.find("pd");
         auto item = [&](const QString &name) -> QObject * { // (the rows are a Repeater's: found by the scene, not by parent)
             const QList<QQuickItem *> found = itemsNamed(h.view.contentItem(), name);
@@ -34145,6 +34145,7 @@ Rectangle {
         };
         open(true);
         QCOMPARE(sections().indexOf("stages"), sections().indexOf("models") + 1);
+        QVERIFY(h.texts().contains("Memory search") && !h.texts().contains("Second opinions")); // (Settings → Models)
         QVERIFY(!pd->property("dirty").toBool());
         QCOMPARE(shown("plannerStageModel"), QString("None"));
         QCOMPARE(shown("advisorStageModel"), QString("Opus 5.6"));
@@ -34191,12 +34192,14 @@ Rectangle {
         // a new project: only those set
         QTRY_VERIFY(!pd->property("visible").toBool());
         open(false);
+        pd->setProperty("section", "models");
+        QTRY_VERIFY(h.showing("agentModelSelect"));
+        QVERIFY(!h.showing("advisorSelect"));
         QCOMPARE(shown("advisorStageModel"), QString("None"));
         pick("testerStageModel", "pv/gpt-5");
         QMetaObject::invokeMethod(pd, "save");
         QTRY_COMPARE(sent.size(), 3);
         QCOMPARE(sent[2]["stages"].toObject(), (QJsonObject{{"tester", QJsonObject{{"model", "pv/gpt-5"}, {"effort", ""}}}}));
-        QVERIFY(!h.find("mp")->property("visible").toBool() && !h.texts().contains("Second opinions"));
 
         // a server before stage agents
         QTRY_VERIFY(!pd->property("visible").toBool());
@@ -34205,6 +34208,9 @@ Rectangle {
         emit h.backend.serverChanged();
         open(true);
         QVERIFY(!sections().contains("stages"));
+        QVERIFY(h.texts().contains("Second opinions"));
+        pd->setProperty("section", "models");
+        QTRY_VERIFY(h.showing("advisorSelect"));
         QMetaObject::invokeMethod(h.find("advisorSelect"), "picked", Q_ARG(QString, "off"));
         QVERIFY(pd->property("marks").toMap().value("models").toBool());
         QMetaObject::invokeMethod(pd, "save");
