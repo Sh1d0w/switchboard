@@ -164,8 +164,8 @@ Rectangle {
                 let w = (stable ? statusPill.compactNarrowest : statusPill.implicitWidth) + dock.implicitWidth + overflow.implicitWidth
                 let n = 4 // (those three and the title: the gaps between them)
                 const take = (on, width) => { if (on) { w += width; ++n } }
-                take(crumbRow.visible, crumbRow.implicitWidth)
-                take(parentCrumbRow.visible, parentCrumbRow.implicitWidth)
+                take(!pane.isMain, crumbRow.fullWidth)
+                take(pane.isConsult, parentCrumbRow.fullWidth)
                 take(speed.visible, stable ? speed.compactWidest : speed.implicitWidth) // (hidden without stats: no room, no gap)
                 take(autoChip.visible, chipFullW(autoChip.fullText))
                 take(untestedChip.visible, chipFullW(untestedChip.fullText))
@@ -184,6 +184,7 @@ Rectangle {
                     + (autoChip.visible ? chipFm.advanceWidth(autoChip.fullText) : 0)
                     + (untestedChip.visible ? chipFm.advanceWidth(untestedChip.fullText) : 0)
                     + (consultChip.visible ? chipFm.advanceWidth(consultChip.fullText) : 0)
+                    + (pane.isConsult ? crumbRow.fullWidth + 12 + parentCrumbRow.fullWidth - parentCrumbRow.implicitWidth : 0)
                     + (resChip.visible ? resChip.widestWidth - resChip.implicitWidth : 0) : 0)
             }
             // 0: everything in the bar; 1: tight — those leave for •••, the contextual chips keep their icons
@@ -196,10 +197,12 @@ Rectangle {
                 spacing: 12
                 Row { // the way back to the project's main chat
                     id: crumbRow
-                    visible: !pane.isMain
+                    readonly property real fullWidth: Math.min(crumbText.implicitWidth, 120) + 20
+                    visible: !pane.isMain && !(pane.isConsult && header.level === 1) // (tight: the asking chat's crumb stays)
                     Layout.alignment: Qt.AlignVCenter
                     spacing: 4
                     Text {
+                        id: crumbText
                         textFormat: Text.PlainText
                         anchors.verticalCenter: parent.verticalCenter
                         text: backend.project.name || ""
@@ -215,17 +218,19 @@ Rectangle {
                 }
                 Row { // a consult agent: the way back to the chat that asked it
                     id: parentCrumbRow
+                    readonly property real fullWidth: Math.min(parentCrumbText.implicitWidth, 120) + 20
                     visible: pane.isConsult
                     Layout.alignment: Qt.AlignVCenter
                     spacing: 4
                     Text {
+                        id: parentCrumbText
                         textFormat: Text.PlainText
                         anchors.verticalCenter: parent.verticalCenter
                         text: (backend.helperRev, backend.helper(pane.t.parent_id || "").title) || qsTr("The chat that asked it")
                         color: parentCrumbHover.hovered ? Ui.accent : Ui.muted
                         font.pixelSize: Ui.fontLarge
                         elide: Text.ElideRight
-                        width: Math.min(implicitWidth, 120)
+                        width: Math.min(implicitWidth, header.level === 0 ? 120 : 64)
                         Behavior on color { ColorAnimation { duration: Ui.fast } }
                     }
                     Icon { anchors.verticalCenter: parent.verticalCenter; name: "chevron-right"; size: 16; color: parentCrumbHover.hovered ? Ui.accent : Ui.muted }
