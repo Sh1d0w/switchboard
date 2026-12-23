@@ -12,6 +12,7 @@ Item {
     property var files: []           // [{path, old_path, added, removed, patch, omitted}]
     property bool truncated: false   // some files, or the end of the diff, are missing
     property bool reviewable: false
+    property bool drafts: reviewable // (unsent comments can be sent or discarded once their request is merged, too)
     property bool loading: false
     property string error: ""
     property string emptyText: qsTr("No changed files.")
@@ -168,8 +169,8 @@ Item {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
-        enabled: df.reviewable
-        shown: df.reviewable && count > 0
+        enabled: df.drafts
+        shown: df.drafts && count > 0
         onJumpTo: (c) => { if (c.repo !== df.repo || !df.reveal(c.path, c.side, c.line_end, c.id)) backend.toast(qsTr("That comment is on %1: %2").arg(c.repo).arg(c.path)) }
     }
 }

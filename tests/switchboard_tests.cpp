@@ -21313,6 +21313,119 @@ private slots:
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     }
 
+    // a chip on a review comment while the agent's branch is ahead and read last; a second chip
+    // into a branch; Back while a comment is posted; unsent comments once the request is merged
+    void pullChipsAndDrafts_data() {
+        QTest::addColumn<int>("which");
+        QTest::newRow("chip-comment-branch-ahead") << 1;
+        QTest::newRow("branch-chip-second-time") << 2;
+        QTest::newRow("back-while-posting") << 3;
+        QTest::newRow("drafts-on-merged") << 4;
+    }
+    void pullChipsAndDrafts() {
+        QFETCH(int, which);
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedDock(mw);
+        mw.backend.m_server.insert("pull_preview", true);
+        mw.backend.m_server.insert("pull_review", true);
+        const QString head(40, 'a');
+        const QString at = "/projects/" + mw.pid + "/pulls/portal/42";
+        const auto seeded = mw.custom;
+        mw.custom = [&, seeded](const MockGitHost::Req &r, int &status, QByteArray &out) {
+            mw.host.getDelayMs = which == 1 && r.path == "/threads/h1/changes" ? 700 : 0; // (runs git in a container)
+            if (r.path == at + "/preview") {
+                out = QJsonDocument(QJsonObject{{"repo", "portal"}, {"number", 42}, {"kind", "pull_request"}, {"title", "Fix the login form"}, {"state", which == 4 ? "merged" : "open"},
+                      {"branch", "sb/fix-login"}, {"base", "main"}, {"head_sha", head}, {"description_html", ""}, {"changed_files", 2},
+                      {"url", "https://example.invalid/portal/pull/42"}, {"commits", QJsonArray{}}, {"files", QJsonArray{}},
+                      {"checks", QJsonObject{{"state", "unknown"}, {"runs", QJsonArray{}}}}, {"reviews", QJsonArray{}}, {"threads", QJsonArray{}}, {"unresolved", 0},
+                      {"related", QJsonArray{}}, {"comments", QJsonArray{}}, {"agent", QJsonObject{{"thread_id", "h1"}, {"title", "Fix the login form"}, {"status", "idle"}, {"advisor", "none"}}},
+                      {"gates", QJsonArray{}}, {"mergeable", false}, {"blocked", ""}}).toJson();
+                return true;
+            }
+            if (r.path == at + "/diff") {
+                auto f = [](const char *p) { return QJsonObject{{"path", p}, {"additions", 2}, {"deletions", 0}, {"patch", "@@ -1 +1,3 @@\n x\n+y\n+z"}}; };
+                out = QJsonDocument(QJsonObject{{"head_sha", head}, {"files", QJsonArray{f("src/auth/LoginForm.tsx"), f("src/auth/session.ts")}}}).toJson();
+                return true;
+            }
+            if (r.method == "POST" && r.path == at + "/comments") {
+                out = R"({"author":"mara","body":"hello","at":"2026-01-05T12:00:00Z"})";
+                return true;
+            }
+            if (r.path == "/threads/h1/changes") {
+                auto f = [](const char *p) { return QJsonObject{{"path", p}, {"added", 2}, {"removed", 0}, {"patch", "@@ -1 +1,3 @@\n x\n+y\n+z"}}; };
+                auto repo = [&](const char *n, const QString &h) { return QJsonObject{{"repo", n}, {"branch", "sb/fix-login"}, {"base", "main"}, {"head", h}, {"commits", QJsonArray{"a b"}}, {"files", QJsonArray{f("src/auth/LoginForm.tsx"), f("src/auth/session.ts")}}}; };
+                out = QJsonDocument(QJsonArray{repo("portal", which == 1 ? QString(40, 'd') : head), repo("infra", QString(40, 'b'))}).toJson();
+                return true;
+            }
+            if (r.path == "/threads/h1/review") {
+                out = QJsonDocument(QJsonObject{{"comments", QJsonArray{QJsonObject{{"id", "c1"}, {"repo", "portal"}, {"path", "src/auth/session.ts"}, {"side", "new"}, {"line_start", 2}, {"line_end", 2},
+                      {"commit", head}, {"body", "why"}, {"state", which == 4 ? "draft" : "replied"}, {"replies", QJsonArray{}}}}}}).toJson();
+                return true;
+            }
+            return seeded(r, status, out);
+        };
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY(w);
+        mw.backend.selectThread("h1");
+        QTRY_COMPARE(mw.backend.threadId(), QString("h1"));
+        QTest::qWait(300);
+        auto named = [&](const char *n) { return itemsNamed(w->contentItem(), n).value(0); };
+        auto js = [&](const QString &code) { QQmlExpression e(qmlContext(w), w, code); return e.evaluate(); };
+        auto *dialog = w->findChild<QObject *>("pullsDialog");
+        auto *pp = w->findChild<QObject *>("pullsPanel");
+        auto path = [&] { auto *d = named("diffFile"); return d ? d->property("text").toString() : QString(); };
+        if (which == 1) {
+            js("Review.reveal('portal', 'src/auth/session.ts', 'new', 2, 'c1')");
+            QTRY_VERIFY(dialog->findChild<QObject *>("pullDetail"));
+            QTRY_COMPARE(path(), QString("src/auth/session.ts"));
+            const int reads = mw.host.count("GET", "/threads/h1/changes"); // (a turn's end publishes the branch)
+            for (const char *status : {"running", "idle"}) {
+                auto th = mw.backend.m_threads.value("h1").toMap();
+                th["status"] = status;
+                mw.backend.m_threads["h1"] = th;
+                emit mw.backend.threadsChanged();
+            }
+            QTRY_VERIFY(mw.host.count("GET", "/threads/h1/changes") > reads);
+        } else if (which == 2) {
+            js("Review.reveal('infra', 'src/auth/session.ts', 'new', 2, '')");
+            QTRY_COMPARE(path(), QString("src/auth/session.ts"));
+            js("pullsDialog.close()");
+            QTRY_VERIFY(!dialog->property("visible").toBool());
+            QTest::qWait(300);
+            js("Review.reveal('infra', 'src/auth/session.ts', 'new', 2, '')");
+            QTRY_VERIFY(dialog->findChild<QObject *>("branchDetail"));
+            QTRY_COMPARE(path(), QString("src/auth/session.ts"));
+        } else if (which == 3) {
+            winDo(w, "win.inspect('pulls')");
+            QMetaObject::invokeMethod(pp, "openDetail", Q_ARG(QVariant, "portal"), Q_ARG(QVariant, 42));
+            QObject *pd = nullptr;
+            QTRY_VERIFY((pd = dialog->findChild<QObject *>("pullDetail")));
+            QTRY_VERIFY(!pd->property("pv").isNull());
+            pd->setProperty("tab", "comments");
+            QTRY_VERIFY(named("pullCommentText"));
+            named("pullCommentText")->setProperty("text", "hello");
+            QMetaObject::invokeMethod(pd, "comment", Q_ARG(QVariant, "hello"));
+            pp->setProperty("detail", QVariant::fromValue(nullptr)); // Back, before the answer
+            QTRY_COMPARE(mw.host.count("POST", at + "/comments"), 1);
+            QTRY_VERIFY(!js("JSON.stringify(Review.pullDrafts)").toString().contains("hello"));
+        } else {
+            for (auto &p : mw.backend.m_pulls) { auto m = p.toMap(); if (m["thread_id"] == "h1") { m["state"] = "merged"; m["draft"] = false; p = m; } }
+            emit mw.backend.pullsChanged();
+            QTest::qWait(300);
+            winDo(w, "win.inspect('pulls')");
+            QTRY_VERIFY(itemsNamed(w->contentItem(), "branchRow").size() == 1);
+            QMetaObject::invokeMethod(pp, "openDetail", Q_ARG(QVariant, "portal"), Q_ARG(QVariant, 42));
+            QObject *pd = nullptr;
+            QTRY_VERIFY((pd = dialog->findChild<QObject *>("pullDetail")));
+            QTRY_VERIFY(!pd->property("pv").isNull());
+            pd->setProperty("tab", "changes");
+            auto *bar = named("reviewBar");
+            QTRY_VERIFY(bar && bar->property("shown").toBool());
+        }
+    }
+
     // An older server (no pull_review): the diff is the agent's branch, and the box speaks only
     // to the agent.
     void pullOnAnOlderServer() {

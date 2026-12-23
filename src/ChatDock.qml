@@ -6,7 +6,7 @@ import QtQuick.Controls
 Item {
     id: dock
     objectName: "chatDock"
-    property bool lean: false     // the coordinator 
+    property bool lean: false     // the coordinator
     property string openTab: ""   // the view showing ("" none)
     signal inspect(string tab)
     implicitWidth: row.width

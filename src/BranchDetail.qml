@@ -14,13 +14,14 @@ Item {
     function stepBack() { return false }
     function takeReveal() {
         const r = Review.pendingReveal
-        if (!r || !entry || r.repo !== repo || (branch && branch.loading)) return
+        if (!r || r.repo !== repo || !branch || branch.loading || !branch.known) return
         Review.pendingReveal = null
         if (r.tid === backend.threadId && !files.reveal(r.path, r.side, r.line, r.comment))
             backend.toast(qsTr("%1 is no longer changed on this branch").arg(r.path))
     }
     onEntryChanged: Qt.callLater(takeReveal)
     Component.onCompleted: Qt.callLater(takeReveal)
+    Connections { target: bd.branch; function onLoadingChanged() { Qt.callLater(bd.takeReveal) } }
     Connections { target: Review; function onRevealRequested() { Qt.callLater(bd.takeReveal) } }
 
     ColumnLayout {

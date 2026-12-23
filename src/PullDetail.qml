@@ -43,7 +43,10 @@ Item {
     property var diff: null
     property string diffError: ""
     property bool diffLoading: false
-    BranchChanges { id: branch; thread: pd.agentThread }
+    BranchChanges { id: branch; thread: pd.agentThread; onLoadingChanged: if (!loading) Qt.callLater(pd.go) } // (a jump may wait for it)
+    // (a turn's end publishes the branch)
+    readonly property bool agentWorking: (backend.threads, ["running", "starting"].includes(backend.chatStatus(agentThread)))
+    onAgentWorkingChanged: if (!agentWorking && tab === "changes") loadDiff(false)
     readonly property var branchRepo: (branch.repos, branch.repo(pd.repo))
     readonly property string diffHead: hostReviews ? (diff ? diff.head_sha : "") : branchRepo ? branchRepo.head || "" : ""
     readonly property var diffFiles: {
@@ -57,7 +60,7 @@ Item {
         if (!pv || !diffFiles.length) return ""
         if (diffHead !== pv.head_sha) return hostReviews ? (diffError !== "" ? qsTr("The new commit's changes couldn't be read: %1").arg(diffError) : qsTr("A new commit came in: reading it…")) : qsTr("The agent's branch as it is now; the request is at %1.").arg(short(pv.head_sha))
         if (open && agentThread !== "" && branchRepo && branchRepo.head && branchRepo.head !== diffHead)
-            return qsTr("The agent's branch has moved past this request, so lines can't be commented on until it is pushed.")
+            return qsTr("The agent's branch and this request are at different commits: lines take comments again once it is pushed.")
         return ""
     }
     function loadDiff(refresh) {
@@ -97,7 +100,7 @@ Item {
         const r = Review.pendingReveal
         if (!r || !pv || r.repo !== repo) return
         Review.pendingReveal = null
-        openLine(r.path, r.side, r.line, r.comment)
+        if (r.tid === backend.threadId) openLine(r.path, r.side, r.line, r.comment)
     }
     onDiffFilesChanged: Qt.callLater(go)
     onReviewableChanged: Qt.callLater(go)
@@ -788,6 +791,7 @@ Item {
                 files: pd.diffFiles
                 truncated: pd.hostReviews ? false : !!pd.branchRepo && !!pd.branchRepo.truncated
                 reviewable: pd.reviewable
+                drafts: pd.agentThread !== ""
                 loading: pd.hostReviews ? pd.diffLoading : branch.loading
                 error: pd.hostReviews ? pd.diffError : pd.branchRepo && pd.branchRepo.error ? pd.branchRepo.error : branch.error
                 emptyText: pd.hostReviews ? qsTr("This request changes no files.")
