@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls.Basic as B
 import QtQuick.Layouts
+import "usage.js" as Usage
 
 // The projects of the period; one opens on its models. rows are usage.js's projects.
 SettingsCard {
@@ -17,6 +18,9 @@ SettingsCard {
     readonly property int figureWidth: 76
     padding: 0
     spacing: 0
+    readonly property var keys: rows.map(r => r.id)
+    onKeysChanged: Usage.sync(shown, keys)
+    ListModel { id: shown }
 
     component Figure: Text {
         Layout.preferredWidth: table.figureWidth
@@ -37,10 +41,11 @@ SettingsCard {
         Item { implicitWidth: 14 }
     }
     Repeater {
-        model: table.rows
+        model: shown
         ColumnLayout {
             id: project
-            required property var modelData
+            required property string key
+            readonly property var modelData: table.rows.find(r => r.id === key) || { id: key, tokens: 0, requests: 0, cost: 0, parts: [], models: [] }
             readonly property bool open: !!table.opened[modelData.id]
             Layout.fillWidth: true
             spacing: 0

@@ -29,7 +29,9 @@ ColumnLayout {
     // a visit starts unfiltered
     function load() { accounts = []; models = []; fetch(false) }
     function fetch(quiet) {
-        const mine = ++seq, asked = days, old = !overTime
+        const old = !overTime
+        if (old && days === 365) days = 30 // (picked on another server: this one has no year)
+        const mine = ++seq, asked = days
         backend.request("GET", (old ? "/usage?days=" : "/usage/report?days=") + asked, null, (e, r) => {
             if (mine !== pane.seq) return // (a newer question is out)
             pane.loaded = true
@@ -68,9 +70,9 @@ ColumnLayout {
     }
     function money(v) { return v > 0 && v < 0.01 ? "<$0.01" : "$" + v.toLocaleString(Qt.locale(), 'f', 2) }
     function costText(row) { return row.cost > 0 ? money(row.cost) : row.plan ? qsTr("Plan") : "—" }
-    function figure(v) { return metric === "cost" ? money(v) : metric === "requests" ? count(v) : tokens(v) }
+    function figure(v) { return shownMetric === "cost" ? money(v) : shownMetric === "requests" ? count(v) : tokens(v) }
     readonly property bool priced: view !== null && view.total.cost > 0
-    onPricedChanged: if (!priced && view !== null && metric === "cost") metric = "tokens"
+    readonly property string shownMetric: view ? view.metric : metric
 
     // ---- words for the period ----
     readonly property int span: report ? report.days : days
@@ -78,7 +80,7 @@ ColumnLayout {
     function change() {
         if (!view || view.change === null) return ""
         const by = Math.round(Math.abs(view.change) * 100)
-        const before = span === 1 ? qsTr("this time yesterday") : span === 365 ? qsTr("the 12 months before") : qsTr("the %1 days before").arg(span)
+        const before = span === 1 ? qsTr("this time yesterday") : qsTr("the %1 days before").arg(span)
         return by < 1 ? qsTr("About the same as %1").arg(before) : by > 999 ? qsTr("Over 10 times %1").arg(before)
              : view.change > 0 ? qsTr("%1% more than %2").arg(by).arg(before) : qsTr("%1% less than %2").arg(by).arg(before)
     }
@@ -252,7 +254,8 @@ ColumnLayout {
                         const used = new Set([].concat(...pane.view.series.map(b => b.parts.map(p => p.account))))
                         const shown = pane.view.order.filter(a => used.has(a))
                         const one = pane.models.length === 1 && shown.length === 1 ? pane.models[0] : ""
-                        const keys = shown.slice(0, pane.tints.length).map(a => ({ color: pane.colorOf(a), name: one ? qsTr("%1 on %2").arg(one).arg(pane.accountName(a)) : pane.accountName(a) }))
+                        const named = shown.filter(a => pane.view.order.indexOf(a) < pane.tints.length)
+                        const keys = named.map(a => ({ color: pane.colorOf(a), name: one ? qsTr("%1 on %2").arg(one).arg(pane.accountName(a)) : pane.accountName(a) }))
                         if (shown.length > keys.length) keys.push({ color: Ui.muted, name: qsTr("Other accounts") })
                         if (pane.view.filtered) keys.push({ color: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.4), name: qsTr("Everything else") })
                         return keys
@@ -271,7 +274,7 @@ ColumnLayout {
                 small: true
                 cellMin: 76
                 options: [{ key: "tokens", label: qsTr("Tokens") }].concat(pane.priced ? [{ key: "cost", label: qsTr("API cost") }] : []).concat([{ key: "requests", label: qsTr("Requests") }])
-                current: pane.metric
+                current: pane.shownMetric
                 onPicked: (k) => pane.metric = k
             }
         }

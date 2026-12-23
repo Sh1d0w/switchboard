@@ -55,10 +55,11 @@ SettingsCard {
         columnSpacing: 28
         rowSpacing: 14
         Repeater {
-            model: card.windows
+            model: card.windows.length // (the clock moves them four times a minute)
             ColumnLayout {
                 id: win
-                required property var modelData
+                required property int index
+                readonly property var modelData: card.windows[index] || { key: "", percent: 0, resetsAt: 0, left: 0, passed: 0, reset: true, level: "" }
                 readonly property color tint: modelData.level === "bad" ? Ui.bad : modelData.level === "warn" ? Ui.warn : Ui.alike(Ui.accent, Ui.warn) ? Ui.link : Ui.accent
                 objectName: "planWindow"
                 Layout.fillWidth: true

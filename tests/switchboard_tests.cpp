@@ -17006,8 +17006,6 @@ private slots:
         QVERIFY2(bad.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
-    // Settings → Usage opens on today, as the dashboard's Today card, and totals every token
-    // the rows answer, the cache included.
     // A server without /usage/report: the totals and splits of GET /usage, cache reads in them
     // (its rows may have no total), and nothing that needs time.
     void usagePaneOfAnOlderServer() {
@@ -17025,9 +17023,10 @@ private slots:
         h.backend.setEngine(h.view.engine());
         QObject *pane = h.find("pane");
         QVERIFY(pane);
+        pane->setProperty("days", 365); // (picked on another server; this one has no year)
         QMetaObject::invokeMethod(pane, "load");
         QTRY_VERIFY2(h.texts().contains("3.2M"), qPrintable(h.texts()));
-        QVERIFY(std::any_of(host.log.cbegin(), host.log.cend(), [](const auto &r) { return r.path == "/usage" && r.query == "days=7"; }));
+        QVERIFY(std::any_of(host.log.cbegin(), host.log.cend(), [](const auto &r) { return r.path == "/usage" && r.query == "days=30"; }));
         for (const char *t : {"Cached 2.2M", "Input 728k", "Output 336k", "$0.49", "Opus 5.6", "160"})
             QVERIFY2(h.texts().contains(t), qPrintable(t + QStringLiteral(": ") + h.texts()));
         for (const char *t : {"1 year", "Per day", "Today so far", "before", "plan limits"})
@@ -17046,6 +17045,7 @@ private slots:
                          {"windows", QJsonArray{QJsonObject{{"key", "5h"}, {"used_percent", 42}, {"resets_at", now + 2 * hour + 30000}, {"length", 5 * hour}},
                                                 QJsonObject{{"key", "7d"}, {"used_percent", 88.6}, {"resets_at", now + 42 * hour}, {"length", 168 * hour}}}}};
         bool complete = true;
+        double apiTokens = 30e6;
         MockGitHost host;
         host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &body) {
             if (r.path != "/usage/report") return false;
@@ -17056,7 +17056,7 @@ private slots:
                 buckets << QJsonObject{{"start", day.toMSecsSinceEpoch()}, {"local", day.toString("yyyy-MM-ddTHH:mm")}};
             }
             const QJsonArray rows = !week ? QJsonArray{} : QJsonArray{row(0, "p", "sub", "claude-opus-5-6", 40e6, 0, 100), row(6, "p", "sub", "claude-haiku-5-5", 20e6, 0, 60),
-                                                                      row(6, "q", "api", "claude-opus-5-6", 30e6, 12.5, 40), row(6, "q", "gone", "claude-opus-5-6", 10e6, 1, 5)};
+                                                                      row(6, "q", "api", "claude-opus-5-6", apiTokens, 12.5, 40), row(6, "q", "gone", "claude-opus-5-6", 10e6, 1, 5)};
             body = QJsonDocument(QJsonObject{{"days", r.query.mid(5).toInt()}, {"bucket", "day"}, {"now", now}, {"buckets", buckets}, {"rows", rows},
                                              {"today", week ? QJsonArray{rows[1], rows[2], rows[3]} : QJsonArray{}}, {"plans", QJsonArray{plan}},
                                              {"previous", QJsonObject{{"complete", complete}, {"rows", QJsonArray{row(0, "p", "sub", "claude-opus-5-6", 80e6, 0, 1)}}}}}).toJson();
@@ -17093,6 +17093,31 @@ private slots:
         h.click(itemsNamed(h.view.contentItem(), "usageClear").value(0));
         QTRY_VERIFY(!h.texts().contains("Showing"));
 
+        // the keyboard stays on its row over a toggle, and when new figures move the row
+        QQuickItem *work = rows("usageByAccount").value(1);
+        QVERIFY(work);
+        work->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(&h.view, Qt::Key_Return);
+        QTRY_COMPARE(has({"30% of all tokens"}), QString());
+        QCOMPARE(h.view.activeFocusItem(), work);
+        QTest::keyClick(&h.view, Qt::Key_Return);
+        QTRY_VERIFY(!h.texts().contains("Showing"));
+        apiTokens = 90e6;
+        QMetaObject::invokeMethod(pane, "fetch", Q_ARG(QVariant, true));
+        QTRY_VERIFY2(h.texts().contains("160.0M"), qPrintable(h.texts()));
+        QCOMPARE(h.view.activeFocusItem(), work);
+        QCOMPARE(work->property("modelData").toMap().value("id").toString(), QString("api"));
+        QTRY_VERIFY(work->y() < rows("usageByAccount").value(0)->y() || rows("usageByAccount").value(0) == work);
+        apiTokens = 30e6;
+
+        // API cost gives way to tokens where nothing cost anything, and comes back
+        pane->setProperty("metric", "cost");
+        QCOMPARE(pane->property("shownMetric").toString(), QString("cost"));
+        pane->setProperty("accounts", QStringList{"sub"});
+        QCOMPARE(pane->property("shownMetric").toString(), QString("tokens"));
+        pane->setProperty("accounts", QStringList{});
+        QCOMPARE(pane->property("shownMetric").toString(), QString("cost"));
+
         // the period before isn't all there, the 5-hour window lifted, then nothing read at all
         complete = false;
         plan["windows"] = QJsonArray{QJsonObject{{"key", "7d"}, {"used_percent", 100}, {"limited", true}, {"resets_at", now + hour}, {"length", 168 * hour}}};
@@ -17110,7 +17135,7 @@ private slots:
         pane->setProperty("days", 30);
         QMetaObject::invokeMethod(pane, "fetch", Q_ARG(QVariant, false));
         QTRY_VERIFY2(h.texts().contains("No usage in the last 30 days"), qPrintable(h.texts()));
-        QTRY_COMPARE(host.count("GET", "/usage/report"), 5);
+        QTRY_COMPARE(host.count("GET", "/usage/report"), 6);
         QVERIFY(h.texts().contains("No usage in the last 30 days"));
     }
 

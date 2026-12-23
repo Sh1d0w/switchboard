@@ -37,6 +37,24 @@ function grouped(rows, keyOf) {
     return by
 }
 
+// A function of an id, asked once for each (the app's own lookups are slow by the thousand).
+function once(f) {
+    const known = new Map()
+    return id => { if (!known.has(id)) known.set(id, f(id)); return known.get(id) }
+}
+
+// Makes a ListModel's rows ({ key }) those of ids, in place: a row that stays keeps its
+// delegate, and with it the keyboard focus.
+function sync(list, ids) {
+    for (let i = 0; i < ids.length; i++) {
+        let at = i
+        while (at < list.count && list.get(at).key !== ids[i]) at++
+        if (at === list.count) list.insert(i, { key: ids[i] })
+        else if (at !== i) list.move(at, i, 1)
+    }
+    if (list.count > ids.length) list.remove(ids.length, list.count - ids.length)
+}
+
 // The rows' share of each account, in the order given: [{ account, value }]
 function parts(rows, order, metric) {
     const by = grouped(rows, accountOf)
@@ -44,13 +62,16 @@ function parts(rows, order, metric) {
 }
 
 // filter: { accounts: [ids], models: [names] }, empty: all. nameOf: a model id's short name.
-// planOf: whether an account is a subscription. metric: "tokens", "cost" or "requests" (the chart's).
-function view(report, filter, nameOf, planOf, metric) {
+// planOf: whether an account is a subscription. metric: "tokens", "cost" or "requests" (the chart's;
+// what cost nothing is drawn as tokens: the view's metric).
+function view(report, filter, modelName, isPlan, wanted) {
+    const nameOf = once(modelName), planOf = once(isPlan)
     const inAccounts = r => filter.accounts.length === 0 || filter.accounts.includes(accountOf(r))
     const inModels = r => filter.models.length === 0 || filter.models.includes(nameOf(r.model_id))
     const both = r => inAccounts(r) && inModels(r)
     const rows = report.rows.filter(both)
     const all = sum(report.rows), total = sum(rows)
+    const metric = wanted === "cost" && !(total.cost > 0) ? "tokens" : wanted
     // by what each used in the whole period, filters aside: a filter never moves a colour
     const order = Array.from(grouped(report.rows, accountOf), ([id, rs]) => ({ id: id, tokens: sum(rs).tokens }))
         .sort((a, b) => b.tokens - a.tokens).map(a => a.id)
@@ -63,7 +84,7 @@ function view(report, filter, nameOf, planOf, metric) {
         ([id, rs]) => line(rs, { id: id, shown: filter.accounts.includes(id) })).sort(byTokens)
     const models = Array.from(grouped(report.rows.filter(inAccounts), r => nameOf(r.model_id)),
         ([name, rs]) => line(rs, { id: name, shown: filter.models.includes(name) })).sort(byTokens)
-    const projects = Array.from(grouped(rows, r => r.operator ? "\u0000operator" : r.project_id), ([id, rs]) => line(rs, {
+    const projects = Array.from(grouped(rows, r => r.operator ? " operator" : r.project_id), ([id, rs]) => line(rs, {
         id: id, operator: !!rs[0].operator,
         models: Array.from(grouped(rs, r => r.model_id), ([m, ms]) => line(ms, { id: m, name: nameOf(m), account: accountOf(ms[0]) })).sort(byTokens)
     })).sort(byTokens)
@@ -79,7 +100,7 @@ function view(report, filter, nameOf, planOf, metric) {
     const before = report.previous.complete ? sum(report.previous.rows.filter(both)).tokens : 0
     return {
         filtered: filter.accounts.length > 0 || filter.models.length > 0,
-        total: total, share: all.tokens > 0 ? total.tokens / all.tokens : 0,
+        total: total, metric: metric, share: all.tokens > 0 ? total.tokens / all.tokens : 0,
         today: report.today ? sum(report.today.filter(both)) : null,
         change: before > 0 ? (total.tokens - before) / before : null, // (null: nothing to compare with)
         plan: covered(rows), order: order, accounts: accounts, models: models, projects: projects, series: series,

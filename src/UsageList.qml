@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls.Basic as B
 import QtQuick.Layouts
+import "usage.js" as Usage
 
 // Accounts or models with their share of the tokens: each row is the filter for itself.
 // rows are usage.js's: { id, tokens, parts, shown }.
@@ -18,16 +19,20 @@ SettingsCard {
     readonly property real longest: rows.reduce((m, r) => Math.max(m, r.tokens), 0)
     readonly property real total: rows.reduce((s, r) => s + r.tokens, 0)
     signal toggled(string id)
+    readonly property var keys: (open ? rows : rows.slice(0, most)).map(r => r.id)
+    onKeysChanged: Usage.sync(shown, keys)
+    ListModel { id: shown }
     spacing: 4
     Layout.preferredWidth: 1
     Layout.fillHeight: true
 
     Text { Layout.fillWidth: true; Layout.bottomMargin: 4; textFormat: Text.PlainText; text: list.title; elide: Text.ElideRight; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
     Repeater {
-        model: list.open ? list.rows : list.rows.slice(0, list.most)
+        model: shown
         B.AbstractButton {
             id: row
-            required property var modelData
+            required property string key
+            readonly property var modelData: list.rows.find(r => r.id === key) || { id: key, tokens: 0, parts: [], shown: false }
             readonly property bool off: list.picking && !modelData.shown
             objectName: "usageRow"
             Layout.fillWidth: true
