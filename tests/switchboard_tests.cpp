@@ -1457,7 +1457,7 @@ struct MainWindowHarness {
     QString ownWarnings() const {
         QStringList out;
         for (const QString &w : warnings)
-            if (QRegularExpression("(Main|Sidebar|ChatPane|ChatDock|DockChip|Changes|DockDialog|ArtifactViewer|PullsPanel|ChangesView|ChangesViewer|ChangedFileList|OverflowMenu|TimersList|Composer|OperatorEntry|OperatorPage|OperatorChangeCard|OperatorPane)\\.qml").match(w).hasMatch())
+            if (QRegularExpression("(Main|Sidebar|ChatPane|ChatDock|DockChip|DockDialog|ArtifactViewer|PullsPanel|PullDetail|PullComments|DiffFiles|BranchDetail|BranchChanges|ChangedFileList|OverflowMenu|TimersList|Composer|OperatorEntry|OperatorPage|OperatorChangeCard|OperatorPane)\\.qml").match(w).hasMatch())
                 out << w;
         return out.join("\n");
     }
@@ -2293,7 +2293,7 @@ private:
             return QVariantMap{{"thread_id", thread}, {"repo", repo}, {"project_id", mw.pid}, {"kind", "pull_request"}, {"number", number},
                                {"url", QString("https://example.invalid/%1/pull/%2").arg(repo).arg(number)}, {"title", "T"}, {"branch", "sb/x"},
                                {"base", "main"}, {"state", state}, {"draft", draft}, {"checks", checks}, {"conflict", false}, {"reviews", 0},
-                               {"changes_requested", false}, {"checked", QDateTime::currentMSecsSinceEpoch() - 120000}, {"created", 1}, {"updated", 1}};
+                               {"changes_requested", false}, {"head_sha", QString(40, 'a')}, {"checked", QDateTime::currentMSecsSinceEpoch() - 120000}, {"created", 1}, {"updated", 1}};
         };
         b.m_pulls = {pr("o1", "portal", 50, "open", false, "passing"), pr("h1", "portal", 42, "open", true, "failing"), pr("h2", "docs", 44, "merged", false, "passing")};
         QVariantList arts;
@@ -5760,7 +5760,6 @@ private slots:
         QStringList labels = rowTexts("actionLabel");
         for (const char *l : {"Pull requests", "Artifacts", "Memory", "Skills", "Connected tools", "Project settings…", "Ask coordinator", "Switch model…", "Ask Operator about this chat"})
             QVERIFY2(labels.contains(l), l);
-        QVERIFY(!labels.contains("Changes")); // (the coordinator has none)
         QVERIFY(!labels.contains("Stop"));    // (nothing runs)
         QVERIFY(textsIn(w->contentItem()).contains("Demo"));
         mw.shot(w, "actions");
@@ -5793,12 +5792,12 @@ private slots:
         QCOMPARE(w->property("view").toString(), QString("chat"));
         QTest::keyClick(w, Qt::Key_Escape);
         QTRY_VERIFY(!pulls->property("visible").toBool());
-        // an agent at work: Changes and Stop
+        // an agent at work: Stop
         b.selectThread("h1");
         QTRY_COMPARE(b.threadId(), QString("h1"));
         QTest::keyClick(w, Qt::Key_P, Qt::ControlModifier);
         QTRY_VERIFY(actions->property("opened").toBool());
-        QTRY_VERIFY2((labels = rowTexts("actionLabel")).contains("Changes") && labels.contains("Stop"), qPrintable(labels.join(",") + " " + b.thread().value("status").toString()));
+        QTRY_VERIFY2((labels = rowTexts("actionLabel")).contains("Stop"), qPrintable(labels.join(",") + " " + b.thread().value("status").toString()));
         mw.shot(w, "actions-agent");
         QTest::keyClick(w, Qt::Key_Escape);
         QTRY_VERIFY(!shown(actions));
@@ -17703,170 +17702,6 @@ private slots:
         QCOMPARE(m.items()[0].kind, QString("user"));
     }
 
-    // A chat that changed only its second repository (an empty first one, as an agent fixing
-    // the mobile app of a backend + mobile project): Changes opens on the one with changes, the
-    // chips list only the repositories with changes (the picked one stays even with none), and
-    // each chip says how many files it changed.
-    void changesOpenOnTheRepositoryWithChanges() {
-        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
-        MockGitHost host;
-        bool committed = false; // (the agent hasn't committed yet: nothing anywhere)
-        host.custom = [&committed](const MockGitHost::Req &r, int &, QByteArray &out) {
-            if (r.method != "GET" || r.path != "/threads/t0123456789/changes")
-                return false;
-            // broken: the read failed (its chip stays, carrying the error); fresh: nothing
-            // committed yet (no chip, as an unchanged one)
-            if (!committed) {
-                out = R"([{"repo":"backend","branch":"sb/t0123456789","base":"main","head":"","commits":[],"files":[],"truncated":false},
-                          {"repo":"mobile","branch":"sb/t0123456789","base":"main","head":"","commits":[],"files":[],"truncated":false},
-                          {"repo":"broken","branch":"sb/t0123456789","base":"main","head":"","commits":[],"files":[],"error":"Couldn\u0027t read the changes.","truncated":false},
-                          {"repo":"fresh","branch":"sb/t0123456789","base":"main","head":"","commits":[],"files":[],"error":"Nothing committed yet.","truncated":false}])";
-                return true;
-            }
-            out = R"([{"repo":"backend","branch":"sb/t0123456789","base":"main","head":"","commits":[],"files":[],"truncated":false},
-                      {"repo":"mobile","branch":"sb/t0123456789","base":"main","head":"7e41737671cfd4d7f6d495d691e8505ba9c1f96f",
-                       "commits":["7e41737 Fix Sentry-reported bugs"],"truncated":false,
-                       "files":[{"path":"lib/outlet.dart","added":3,"removed":1,"patch":"@@ -1,2 +1,4 @@\n-a\n+b\n+c\n+d\n x"},
-                                {"path":"lib/push.dart","added":2,"removed":0,"patch":"@@ -1 +1,3 @@\n x\n+y\n+z"}]},
-                      {"repo":"broken","branch":"sb/t0123456789","base":"main","head":"","commits":[],"files":[],"error":"Couldn\u0027t read the changes.","truncated":false},
-                      {"repo":"fresh","branch":"sb/t0123456789","base":"main","head":"","commits":[],"files":[],"error":"Nothing committed yet.","truncated":false}])";
-            return true;
-        };
-        Theme theme;
-        Markdown md(&theme);
-        Backend backend(host.url());
-        backend.m_threads.insert("t0123456789", QVariantMap{{"id", "t0123456789"}, {"project_id", "pj"}, {"kind", "sub"}, {"parent_id", "t9999999999"}, {"status", "idle"}});
-        backend.m_threadId = "t0123456789";
-        QQuickView view;
-        QStringList warnings;
-        QObject::connect(view.engine(), &QQmlEngine::warnings, [&](const QList<QQmlError> &ws) {
-            for (const auto &w : ws)
-                warnings << w.toString();
-        });
-        backend.setEngine(view.engine()); // (the requests' callbacks run in it)
-        view.engine()->addImageProvider("icon", new IconProvider);
-        view.rootContext()->setContextProperty("theme", &theme);
-        view.rootContext()->setContextProperty("backend", &backend);
-        view.rootContext()->setContextProperty("swbctl", Swbctl::shared());
-        view.rootContext()->setContextProperty("markdown", &md);
-        view.setResizeMode(QQuickView::SizeRootObjectToView);
-        QQmlComponent c(view.engine());
-        c.setData("import QtQuick\nRectangle { width: 520; height: 640; color: Ui.sidebar\n ChangesView { objectName: \"cv\"; anchors.fill: parent } }", QUrl("qrc:/changestest.qml"));
-        QObject *root = c.create(view.rootContext());
-        QVERIFY2(root, qPrintable(c.errorString()));
-        view.setContent(QUrl(), &c, root);
-        view.resize(520, 640);
-        view.show();
-        QVERIFY(QTest::qWaitForWindowExposed(&view));
-        QObject *cv = root->findChild<QObject *>("cv");
-        QVERIFY(cv);
-        QMetaObject::invokeMethod(cv, "load"); // (as opening the tab does)
-        QTRY_COMPARE(cv->property("repos").toList().size(), 4);
-        QCOMPARE(cv->property("repoIndex").toInt(), 0); // nothing anywhere yet: the first
-        committed = true; // the agent commits in mobile only; the panel was open all along
-        QMetaObject::invokeMethod(cv, "fetch");
-        QTRY_COMPARE(cv->property("files").toList().size(), 2);
-        QCOMPARE(cv->property("repoIndex").toInt(), 1); // mobile, not the empty backend
-        QCOMPARE(cv->property("files").toList().size(), 2);
-        QStringList chips;
-        for (QQuickItem *chip : itemsNamed(view.contentItem(), "repoChip"))
-            chips << chip->property("text").toString();
-        // backend changed nothing and fresh has nothing committed yet: no chip for either;
-        // broken's read failed: its chip stays, so the error is reachable
-        QCOMPARE(chips, QStringList({"mobile  2", "broken"}));
-        if (const QString dir = qEnvironmentVariable("SB_SHOTS"); !dir.isEmpty()) {
-            QTest::qWait(400);
-            view.grabWindow().save(dir + "/changes-second-repo.png");
-        }
-        // a reload keeps the repository the user picked, even an empty one
-        cv->setProperty("repoIndex", 0);
-        cv->setProperty("picked", true);
-        QMetaObject::invokeMethod(cv, "fetch");
-        QTRY_COMPARE(host.count("GET", "/threads/t0123456789/changes"), 3);
-        QTest::qWait(100);
-        QCOMPARE(cv->property("repoIndex").toInt(), 0);
-        chips.clear(); // the picked empty one stays beside the changed and the failed ones
-        for (QQuickItem *chip : itemsNamed(view.contentItem(), "repoChip"))
-            chips << chip->property("text").toString();
-        QCOMPARE(chips, QStringList({"mobile  2", "broken", "backend"}));
-        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
-    }
-
-    // Past two chip rows the row is the dropdown: it names the repository on screen while closed,
-    // opens at least as wide as its longest row, and a pick acts as the chip's click (mapping back
-    // through the shown list to the view's repository index).
-    void changesDropdownNamesAndSwitchesRepositories() {
-        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
-        MockGitHost host;
-        host.custom = [](const MockGitHost::Req &r, int &, QByteArray &out) {
-            if (r.method != "GET" || r.path != "/threads/t0123456789/changes")
-                return false;
-            out = R"([{"repo":"api","branch":"sb/t0123456789","base":"main","head":"7e41737671cfd4d7f6d495d691e8505ba9c1f96f","commits":["7e41737 Fix the stack"],"files":[{"path":"src/api.go","added":2,"removed":1,"patch":"@@ -1 +1,2 @@\n x\n+y"}],"truncated":false},
-                      {"repo":"authorization-relations","branch":"sb/t0123456789","base":"main","head":"7e41737671cfd4d7f6d495d691e8505ba9c1f96f","commits":["7e41737 Fix the stack"],"files":[{"path":"policy/casbin.go","added":1,"removed":0,"patch":"@@ -1 +1,2 @@\n x\n+y"}],"truncated":false},
-                      {"repo":"switchboard-infra-automation","branch":"sb/t0123456789","base":"main","head":"7e41737671cfd4d7f6d495d691e8505ba9c1f96f","commits":["7e41737 Fix the stack"],"files":[{"path":"internal/feed.go","added":4,"removed":0,"patch":"@@ -1 +1,5 @@\n x\n+y\n+z\n+w\n+v"},{"path":"internal/core/changes.go","added":2,"removed":1,"patch":"@@ -1 +1,3 @@\n x\n+y\n+z"}],"truncated":false},
-                      {"repo":"fan-courier-plugin","branch":"sb/t0123456789","base":"main","head":"7e41737671cfd4d7f6d495d691e8505ba9c1f96f","commits":["7e41737 Fix the stack"],"files":[{"path":"plugin.json","added":1,"removed":1,"patch":"@@ -1 +1,1 @@\n-a\n+b"}],"truncated":false},
-                      {"repo":"graph-builder-service","branch":"sb/t0123456789","base":"main","head":"7e41737671cfd4d7f6d495d691e8505ba9c1f96f","commits":["7e41737 Fix the stack"],"files":[{"path":"graph/resolve.go","added":3,"removed":0,"patch":"@@ -1 +1,4 @@\n x\n+y\n+z\n+w"}],"truncated":false},
-                      {"repo":"eushipments-plugin-workflow","branch":"sb/t0123456789","base":"main","head":"7e41737671cfd4d7f6d495d691e8505ba9c1f96f","commits":["7e41737 Fix the stack"],"files":[{"path":"workflow.ts","added":1,"removed":0,"patch":"@@ -1 +1,2 @@\n x\n+y"}],"truncated":false},
-                      {"repo":"mobile-app","branch":"sb/t0123456789","base":"main","head":"7e41737671cfd4d7f6d495d691e8505ba9c1f96f","commits":["7e41737 Fix the stack"],"files":[{"path":"lib/main.dart","added":2,"removed":0,"patch":"@@ -1 +1,3 @@\n x\n+y"},{"path":"lib/app.dart","added":1,"removed":1,"patch":"@@ -1 +1,1 @@\n-a\n+b"}],"truncated":false},
-                      {"repo":"design-system","branch":"sb/t0123456789","base":"main","head":"7e41737671cfd4d7f6d495d691e8505ba9c1f96f","commits":["7e41737 Fix the stack"],"files":[{"path":"tokens.css","added":3,"removed":0,"patch":"@@ -1 +1,4 @@\n x\n+y\n+z"}],"truncated":false},
-                      {"repo":"docs-site","branch":"sb/t0123456789","base":"main","head":"7e41737671cfd4d7f6d495d691e8505ba9c1f96f","commits":["7e41737 Fix the stack"],"files":[{"path":"index.md","added":2,"removed":1,"patch":"@@ -1 +1,2 @@\n x\n+y"},{"path":"guide.md","added":5,"removed":0,"patch":"@@ -1 +1,6 @@\n x\n+y"},{"path":"api.md","added":1,"removed":0,"patch":"@@ -1 +1,2 @@\n x"}],"truncated":false},
-                      {"repo":"infra-terraform","branch":"sb/t0123456789","base":"main","head":"7e41737671cfd4d7f6d495d691e8505ba9c1f96f","commits":["7e41737 Fix the stack"],"files":[{"path":"main.tf","added":1,"removed":0,"patch":"@@ -1 +1,2 @@\n x"}],"truncated":false}])";
-            return true;
-        };
-        Theme theme;
-        Markdown md(&theme);
-        Backend backend(host.url());
-        backend.m_threads.insert("t0123456789", QVariantMap{{"id", "t0123456789"}, {"project_id", "pj"}, {"kind", "sub"}, {"parent_id", "t9999999999"}, {"status", "idle"}});
-        backend.m_threadId = "t0123456789";
-        QQuickView view;
-        QStringList warnings;
-        QObject::connect(view.engine(), &QQmlEngine::warnings, [&](const QList<QQmlError> &ws) {
-            for (const auto &w : ws)
-                warnings << w.toString();
-        });
-        backend.setEngine(view.engine());
-        view.engine()->addImageProvider("icon", new IconProvider);
-        view.rootContext()->setContextProperty("theme", &theme);
-        view.rootContext()->setContextProperty("backend", &backend);
-        view.rootContext()->setContextProperty("swbctl", Swbctl::shared());
-        view.rootContext()->setContextProperty("markdown", &md);
-        view.setResizeMode(QQuickView::SizeRootObjectToView);
-        QQmlComponent c(view.engine());
-        c.setData("import QtQuick\nRectangle { width: 560; height: 640; color: Ui.sidebar\n ChangesView { objectName: \"cv\"; anchors.fill: parent } }", QUrl("qrc:/changeddtest.qml"));
-        QObject *root = c.create(view.rootContext());
-        QVERIFY2(root, qPrintable(c.errorString()));
-        view.setContent(QUrl(), &c, root);
-        view.resize(560, 640); // narrow: ten changed repositories no longer fit two chip rows, whatever
-                                 // the font (at 760 a narrow system font fits them)
-        view.show();
-        QVERIFY(QTest::qWaitForWindowExposed(&view));
-        QObject *cv = root->findChild<QObject *>("cv");
-        QVERIFY(cv);
-        QMetaObject::invokeMethod(cv, "load");
-        QTRY_COMPARE(cv->property("repos").toList().size(), 10);
-        QTRY_VERIFY(!cv->property("loading").toBool());
-        QVERIFY(!cv->property("chipsFit").toBool());
-        QQuickItem *sel = itemsNamed(view.contentItem(), "repoSelect").value(0);
-        QVERIFY(sel);
-        QVERIFY2(sel->isVisible(), "the dropdown takes the row past two chip rows");
-        QCOMPARE(cv->property("repoClosedText").toString(), QString("api  1 · 10 repositories"));
-        // the popup opens at least as wide as the box, here wider: the longest row names it
-        QObject *popup = qvariant_cast<QObject *>(sel->property("popup"));
-        QVERIFY(popup);
-        QVERIFY2(popup->property("width").toInt() > sel->property("width").toInt(),
-                 qPrintable(QString("popup %1 > box %2").arg(popup->property("width").toInt()).arg(sel->property("width").toInt())));
-        QMetaObject::invokeMethod(popup, "open");
-        QTRY_VERIFY(popup->property("visible").toBool());
-        QMetaObject::invokeMethod(popup, "close");
-        QTRY_VERIFY(!popup->property("visible").toBool());
-        // a pick acts as the chip's click: the shown index maps back through the repository name
-        QMetaObject::invokeMethod(sel, "activated", Q_ARG(int, 2));
-        QTRY_COMPARE(cv->property("repoIndex").toInt(), 2);
-        QCOMPARE(cv->property("repo").toMap().value("repo").toString(), QString("switchboard-infra-automation"));
-        QCOMPARE(cv->property("repoClosedText").toString(), QString("switchboard-infra-automation  2 · 10 repositories"));
-        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
-    }
-
     void artifactKeepsOneCard() {
         ChatModel m;
         m.apply(ev(1, "artifact", {{"id", "ar1"}, {"title", "Plan"}, {"version", 1}, {"action", "created"}}));
@@ -20803,13 +20638,7 @@ private slots:
         QTRY_VERIFY(picker->property("opened").toBool());
         closesOnEsc(picker);
 
-        // the changes view and the dock dialogs
-        QObject *changesViewer = modal("changesViewer");
-        QVERIFY(changesViewer);
-        QMetaObject::invokeMethod(changesViewer, "open");
-        QTRY_VERIFY(changesViewer->property("opened").toBool());
-        closesOnEsc(changesViewer);
-
+        // the dock dialogs
         QObject *memoryDialog = modal("memoryDialog");
         QVERIFY(memoryDialog);
         QMetaObject::invokeMethod(memoryDialog, "open");
@@ -21308,101 +21137,364 @@ private slots:
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     }
 
-    // Changes opens large over the window (its pill, Ctrl+P): the files in a column beside
-    // the diff, reviewed there; it closes on Esc (after a comment box and the line cursor) or
-    // its own button, and opens again where it was.
-    void changesOpenLarge() {
+    // A request in full, in the window: its tabs switch and stay as they were left, a file opens
+    // its diff, a line takes a comment for the agent, the box posts on the host or to the agent
+    // and keeps its text through a close, a chat's file:line chip opens the diff there, and what
+    // the branch has without a request opens in the same place.
+    void pullOpensInOneView() {
         MainWindowHarness mw;
         QVERIFY(mw.ready);
-        seedWindow(mw.backend, mw.pid);
-        mw.custom = [](const MockGitHost::Req &r, int &, QByteArray &out) {
-            if (r.method != "GET" || r.path != "/threads/h1/changes")
-                return false;
-            QString patch = "@@ -1,40 +1,44 @@\n";
-            for (int i = 1; i <= 40; ++i)
-                patch += i % 7 == 0 ? QString("-old line %1\n+new line %1, now a good deal longer than it was before the change\n").arg(i) : QString(" line %1\n").arg(i);
-            patch += "+added a\n+added b\n+added c\n+added d";
-            const QJsonObject f1{{"path", "src/auth/LoginForm.tsx"}, {"added", 9}, {"removed", 5}, {"patch", patch}};
-            const QJsonObject f2{{"path", "src/auth/session.ts"}, {"added", 2}, {"removed", 0}, {"patch", "@@ -1 +1,3 @@\n x\n+y\n+z"}};
-            const QJsonObject f3{{"path", "README.md"}, {"added", 1}, {"removed", 1}, {"patch", "@@ -1 +1 @@\n-Old\n+New"}};
-            out = QJsonDocument(QJsonArray{QJsonObject{{"repo", "web"}, {"branch", "sb/h1"}, {"base", "main"}, {"head", QString(40, 'a')},
-                                                       {"commits", QJsonArray{"aaaaaaa Fix the login form"}}, {"truncated", false},
-                                                       {"files", QJsonArray{f1, f2, f3}}}})
-                      .toJson();
-            return true;
+        seedDock(mw);
+        mw.backend.m_server.insert("pull_preview", true);
+        mw.backend.m_server.insert("pull_review", true);
+        const QString head(40, 'a');
+        QJsonArray comments{QJsonObject{{"author", "mara"}, {"body", "Can this go in on Monday?"}, {"at", "2026-01-05T09:00:00Z"}}};
+        QString longPatch = "@@ -1,200 +1,200 @@\n";
+        for (int i = 1; i <= 200; ++i)
+            longPatch += i % 7 == 0 ? QString("-old line %1\n+new line %1\n").arg(i) : QString(" line %1\n").arg(i);
+        bool refuse = true;
+        const auto seeded = mw.custom;
+        const QString at = "/projects/" + mw.pid + "/pulls/portal/42";
+        mw.custom = [&, seeded](const MockGitHost::Req &r, int &status, QByteArray &out) {
+            if (r.method == "GET" && r.path == at + "/preview") {
+                out = QJsonDocument(QJsonObject{{"repo", "portal"}, {"number", 42}, {"kind", "pull_request"}, {"title", "Fix the login form"}, {"state", "open"},
+                          {"draft", false}, {"branch", "sb/fix-login"}, {"base", "main"}, {"head_sha", head}, {"description_html", ""}, {"additions", 9}, {"deletions", 3},
+                          {"changed_files", 4}, {"files_truncated", false}, {"url", "https://example.invalid/portal/pull/42"}, {"fetched", QDateTime::currentMSecsSinceEpoch()},
+                          {"commits", QJsonArray{QJsonObject{{"sha", head}, {"title", "Fix the login form"}, {"author", "sb-agent"}}}}, {"files", QJsonArray{}},
+                          {"checks", QJsonObject{{"state", "passing"}, {"runs", QJsonArray{QJsonObject{{"name", "build"}, {"status", "passing"}, {"seconds", 61}}}}}},
+                          {"reviews", QJsonArray{QJsonObject{{"author", "jonas-k"}, {"state", "commented"}, {"body", "Reads well."}, {"at", "2026-01-05T10:00:00Z"}}}},
+                          {"threads", QJsonArray{QJsonObject{{"path", "src/auth/session.ts"}, {"line", 3}, {"resolved", false},
+                              {"comments", QJsonArray{QJsonObject{{"author", "jonas-k"}, {"body", "Why twice?"}, {"at", "2026-01-05T11:00:00Z"}}}}}}},
+                          {"unresolved", 1}, {"related", QJsonArray{}}, {"comments", comments}, {"comment_as", "mara"},
+                          {"agent", QJsonObject{{"thread_id", "h1"}, {"title", "Fix the login form"}, {"status", "idle"}, {"advisor", "none"}}},
+                          {"gates", QJsonArray{QJsonObject{{"key", "open"}, {"ok", true}, {"label", "Open"}}}}, {"mergeable", true}, {"blocked", ""}}).toJson();
+                return true;
+            }
+            if (r.method == "GET" && r.path == at + "/diff") {
+                auto f = [](const char *path, int a, int d, const QString &patch, const char *omitted = "", const char *old = "") {
+                    return QJsonObject{{"path", path}, {"old_path", old}, {"status", "modified"}, {"additions", a}, {"deletions", d}, {"patch", patch}, {"omitted", omitted}};
+                };
+                out = QJsonDocument(QJsonObject{{"head_sha", head}, {"files_truncated", false}, {"files", QJsonArray{
+                    f("assets/logo.png", 0, 0, "", "binary"), f("src/auth/LoginForm.tsx", 28, 28, longPatch),
+                    f("src/auth/session.ts", 2, 0, "@@ -1 +1,3 @@\n x\n+y\n+z"), f("src/util.ts", 0, 0, "", "renamed", "src/helpers.ts")}}}).toJson();
+                return true;
+            }
+            if (r.method == "POST" && r.path == at + "/comments") {
+                if (refuse) {
+                    refuse = false;
+                    status = 502;
+                    out = R"({"error":"GitHub: this conversation is locked"})";
+                    return true;
+                }
+                const QJsonObject c{{"author", "mara"}, {"body", r.body.value("body").toString()}, {"at", "2026-01-05T12:00:00Z"}};
+                comments.append(c);
+                out = QJsonDocument(c).toJson();
+                return true;
+            }
+            return seeded(r, status, out);
         };
-        mw.backend.m_threadId = "h1";
         std::unique_ptr<QQmlApplicationEngine> engine;
         QQuickWindow *w = mw.open(engine);
         QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
-        auto centre = [](QQuickItem *i) { return i->mapToScene(QPointF(i->width() / 2, i->height() / 2)).toPoint(); };
-        winDo(w, "win.inspect('changes')"); // the Changes view, at once large
-        auto *viewer = w->findChild<QObject *>("changesViewer");
-        QVERIFY(viewer);
-        QTRY_VERIFY(viewer->property("opened").toBool());
-        auto *big = qobject_cast<QQuickItem *>(viewer->property("view").value<QObject *>());
-        QVERIFY(big);
-        QTRY_VERIFY(big->isVisible());
-        QTRY_COMPARE(big->property("repos").toList().size(), 1);
-        QCOMPARE(w->property("openView").toString(), QString("changes"));
-        QVERIFY(!w->findChild<QQuickItem *>("changesView")); // (no compact one beside the chat)
-        QVERIFY(big->width() >= 1200);
-        auto *files = big->findChild<QQuickItem *>("changedFiles");
-        auto *diff = big->findChild<QQuickItem *>("diffView");
-        QVERIFY(files && diff);
-        QTRY_VERIFY(diff->width() > 800); // the diff beside the files, not under them
-        QVERIFY(files->height() > 600);
-        QCOMPARE(diff->property("path").toString(), QString("src/auth/LoginForm.tsx")); // the first file
-        big->setProperty("fileIndex", 1);
-        QTRY_COMPARE(diff->property("path").toString(), QString("src/auth/session.ts"));
-        big->setProperty("fileIndex", 0); // the user picks the long one
+        mw.backend.selectThread("h1");
+        QTRY_COMPARE(mw.backend.threadId(), QString("h1"));
+        auto named = [&](const char *name) { return itemsNamed(w->contentItem(), name).value(0); };
+        auto click = [&](QQuickItem *i) {
+            stepPause();
+            QTest::mouseClick(w, Qt::LeftButton, {}, i->mapToScene(QPointF(i->width() / 2, i->height() / 2)).toPoint());
+        };
+        auto js = [&](const QString &code) { QQmlExpression e(qmlContext(w), w, code); return e.evaluate(); };
+        auto *dialog = w->findChild<QObject *>("pullsDialog");
+        winDo(w, "win.inspect('pulls')");
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QTRY_COMPARE(itemsNamed(w->contentItem(), "pullRow").size(), 1);
+        QTRY_COMPARE(itemsNamed(w->contentItem(), "branchRow").size(), 1); // (infra: portal's commits are the request's)
+        click(named("pullRow"));
+        QObject *pd = nullptr;
+        QTRY_VERIFY((pd = dialog->findChild<QObject *>("pullDetail")));
+        QTRY_VERIFY(named("pullTab-changes") && named("pullTab-changes")->isVisible());
+        QTRY_VERIFY(dialog->property("width").toReal() > 1100); // (a diff wants the room)
+        QVERIFY(named("pullOverview")->isVisible() && !named("pullChanges")->isVisible() && !named("pullComments")->isVisible());
+        mw.shot(w, "pull-overview");
+
+        // Changes: the first file with something to read, then the one picked; scrolled, it stays
+        click(named("pullTab-changes"));
+        QTRY_VERIFY(named("pullChanges")->isVisible() && !named("pullOverview")->isVisible());
+        QObject *files = named("pullChanges");
+        auto *diff = files->findChild<QQuickItem *>("diffView");
+        QVERIFY(diff);
         QTRY_COMPARE(diff->property("path").toString(), QString("src/auth/LoginForm.tsx"));
-        // reviewing works there as beside the chat: a line, then C, opens a comment box on it
+        QTRY_VERIFY(diff->property("reviewable").toBool());
+        QQuickItem *list = nullptr;
+        for (auto *i : diff->findChildren<QQuickItem *>())
+            if (i->inherits("QQuickListView") && (!list || i->height() > list->height()))
+                list = i;
+        QVERIFY(list);
+        const QPointF mid = diff->mapToScene(QPointF(diff->width() / 2, diff->height() / 2));
+        for (int i = 0; i < 6; ++i) {
+            QWheelEvent e(mid, w->mapToGlobal(mid), {}, {0, -120}, Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+            e.setTimestamp(1000 + i * 20);
+            QCoreApplication::sendEvent(w, &e);
+            QTest::qWait(20);
+        }
+        QTRY_VERIFY(list->property("contentY").toReal() > 200);
+        QTRY_VERIFY(!list->property("moving").toBool());
+        const qreal y = list->property("contentY").toReal();
+        click(named("pullTab-overview"));
+        QTRY_VERIFY(named("pullOverview")->isVisible());
+        QMetaObject::invokeMethod(pd, "load", Q_ARG(QVariant, true)); // (a poll meanwhile)
+        QTest::qWait(200);
+        click(named("pullTab-changes"));
+        QTRY_VERIFY(named("pullChanges")->isVisible());
+        QCOMPARE(list->property("contentY").toReal(), y);
+
+        // a line's comment, for the agent
+        diff->forceActiveFocus();
         auto composer = [&] { return diff->property("composer").value<QJSValue>().toVariant().toMap(); };
-        QTest::mouseClick(w, Qt::LeftButton, {}, centre(diff));
+        QTest::mouseClick(w, Qt::LeftButton, {}, mid.toPoint());
         QTRY_VERIFY(diff->property("keysHere").toBool());
         QTest::keyClick(w, Qt::Key_Down);
         QTest::keyClick(w, Qt::Key_C);
         QTRY_COMPARE(composer().value("path").toString(), QString("src/auth/LoginForm.tsx"));
-        mw.type(w, "Validate the email before submitting");
-        mw.shot(w, "changes-large-comment");
-        QTest::keyClick(w, Qt::Key_Escape); // (the box takes Esc first: armed to discard, the view stays)
-        QVERIFY(viewer->property("visible").toBool());
-        QTest::keyClick(w, Qt::Key_Escape);
+        mw.shot(w, "pull-changes");
+        QTest::keyClick(w, Qt::Key_Escape); // (an empty box goes at once; the view stays)
         QTRY_VERIFY(composer().isEmpty());
-        QVERIFY(viewer->property("visible").toBool());
-        QTest::mouseClick(w, Qt::LeftButton, {}, centre(diff)); // (focus back on the diff, out of the gone box)
+        QVERIFY(dialog->property("visible").toBool());
 
+        // Comments: a thread's line opens its diff there
+        click(named("pullTab-comments"));
+        QTRY_COMPARE(itemsNamed(w->contentItem(), "pullComment").size(), 2); // (the comment, the review's words)
+        QCOMPARE(itemsNamed(w->contentItem(), "pullThread").size(), 1);
+        mw.shot(w, "pull-comments");
+        auto *line = named("threadLine");
+        QTest::mouseClick(w, Qt::LeftButton, {}, line->mapToScene(QPointF(20, line->height() / 2)).toPoint());
+        QTRY_COMPARE(pd->property("tab").toString(), QString("changes"));
+        QTRY_COMPARE(diff->property("path").toString(), QString("src/auth/session.ts"));
         QTRY_VERIFY(diff->property("cursor").toInt() >= 0);
-        QTest::keyClick(w, Qt::Key_Escape); // the line cursor goes first
-        QTRY_COMPARE(diff->property("cursor").toInt(), -1);
-        QVERIFY(viewer->property("visible").toBool());
-        QTest::keyClick(w, Qt::Key_Escape); // then closed
-        QTRY_VERIFY(!viewer->property("visible").toBool());
-        QCOMPARE(w->property("openView").toString(), QString());
-        // opened again: on the file picked before (the view keeps its place)
-        winDo(w, "win.inspect('changes')");
-        QTRY_VERIFY(viewer->property("opened").toBool());
-        QCOMPARE(big->property("fileIndex").toInt(), 0);
-        // its close button
-        QQuickItem *close = nullptr;
-        for (auto *i : big->findChildren<QQuickItem *>("changesExpand"))
-            if (i->isVisible())
-                close = i;
-        QVERIFY(close);
-        QTest::qWait(250);
-        QTest::mouseClick(w, Qt::LeftButton, {}, centre(close));
-        QTRY_VERIFY(!viewer->property("visible").toBool());
+
+        // the box: its text outlives a tab, a refusal and a close
+        click(named("pullTab-comments"));
+        auto *box = named("pullCommentText");
+        auto *post = named("pullPostComment"), *ask = named("pullAskAgent");
+        QVERIFY(!post->isEnabled() && !ask->isEnabled());
+        click(box);
+        mw.type(w, "Yes, ship it");
+        click(post);
+        QTRY_VERIFY(named("pullCommentError") && named("pullCommentError")->isVisible());
+        QVERIFY(named("pullCommentError")->property("text").toString().contains("locked"));
+        QCOMPARE(box->property("text").toString(), QString("Yes, ship it"));
+        click(named("pullClose"));
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        winDo(w, "win.inspect('pulls')");
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QTRY_COMPARE(itemsNamed(w->contentItem(), "pullRow").size(), 1);
+        click(named("pullRow"));
+        QTRY_VERIFY(named("pullTab-comments") && named("pullTab-comments")->isVisible());
+        click(named("pullTab-comments"));
+        QTRY_COMPARE(named("pullCommentText")->property("text").toString(), QString("Yes, ship it"));
+        click(named("pullPostComment"));
+        QTRY_COMPARE(itemsNamed(w->contentItem(), "pullComment").size(), 3);
+        QCOMPARE(comments.last().toObject().value("body").toString(), QString("Yes, ship it"));
+        QTRY_COMPARE(named("pullCommentText")->property("text").toString(), QString());
+        QCOMPARE(mw.host.count("POST", at + "/comments"), 2);
+
+        // to the agent instead: which request, then the words
+        click(named("pullCommentText"));
+        mw.type(w, "Add a test");
+        click(named("pullAskAgent"));
+        QTRY_COMPARE(mw.host.count("POST", "/threads/h1/messages"), 1);
+        QString said;
+        for (const MockGitHost::Req &r : mw.host.log)
+            if (r.method == "POST" && r.path == "/threads/h1/messages")
+                said = r.body.value("text").toString();
+        QVERIFY2(said.startsWith("About portal #42") && said.endsWith("Add a test"), qPrintable(said));
+        auto *toast = w->findChild<QQuickItem *>("toast"); // over the view, not under it
+        QTRY_VERIFY(toast->isVisible() && toast->property("message").toString().contains("agent"));
+        QCOMPARE(toast->parentItem()->metaObject()->className(), "QQuickOverlay");
+
+        // a chat's file:line chip: from the closed view to that line
+        click(named("pullClose"));
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QTRY_VERIFY(QByteArray(toast->parentItem()->metaObject()->className()) != "QQuickOverlay");
+        js("Review.reveal('portal', 'src/auth/session.ts', 'new', 2, '')");
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QTRY_VERIFY((pd = dialog->findChild<QObject *>("pullDetail")));
+        QTRY_COMPARE(pd->property("tab").toString(), QString("changes"));
+        diff = named("pullChanges")->findChild<QQuickItem *>("diffView");
+        QTRY_COMPARE(diff->property("path").toString(), QString("src/auth/session.ts"));
+        QTRY_VERIFY(diff->property("cursor").toInt() >= 0);
+
+        // a repository without a request: its branch, then back to the list
+        js("Review.reveal('infra', 'assets/logo.png', 'new', 1, '')");
+        QTRY_VERIFY(dialog->findChild<QObject *>("branchDetail"));
+        QTRY_VERIFY(!dialog->findChild<QObject *>("pullDetail"));
+        QTRY_COMPARE(named("diffFile")->property("text").toString(), QString("assets/logo.png"));
+        mw.shot(w, "pull-branch");
+        click(named("branchBack"));
+        QTRY_VERIFY(named("pullRow") && named("pullRow")->isVisible());
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+    }
+
+    // a chip on a review comment while the agent's branch is ahead and read last; a second chip
+    // into a branch; Back while a comment is posted; unsent comments once the request is merged
+    void pullChipsAndDrafts_data() {
+        QTest::addColumn<int>("which");
+        QTest::newRow("chip-comment-branch-ahead") << 1;
+        QTest::newRow("branch-chip-second-time") << 2;
+        QTest::newRow("back-while-posting") << 3;
+        QTest::newRow("drafts-on-merged") << 4;
+    }
+    void pullChipsAndDrafts() {
+        QFETCH(int, which);
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedDock(mw);
+        mw.backend.m_server.insert("pull_preview", true);
+        mw.backend.m_server.insert("pull_review", true);
+        const QString head(40, 'a');
+        const QString at = "/projects/" + mw.pid + "/pulls/portal/42";
+        const auto seeded = mw.custom;
+        mw.custom = [&, seeded](const MockGitHost::Req &r, int &status, QByteArray &out) {
+            mw.host.getDelayMs = which == 1 && r.path == "/threads/h1/changes" ? 700 : 0; // (runs git in a container)
+            if (r.path == at + "/preview") {
+                out = QJsonDocument(QJsonObject{{"repo", "portal"}, {"number", 42}, {"kind", "pull_request"}, {"title", "Fix the login form"}, {"state", which == 4 ? "merged" : "open"},
+                      {"branch", "sb/fix-login"}, {"base", "main"}, {"head_sha", head}, {"description_html", ""}, {"changed_files", 2},
+                      {"url", "https://example.invalid/portal/pull/42"}, {"commits", QJsonArray{}}, {"files", QJsonArray{}},
+                      {"checks", QJsonObject{{"state", "unknown"}, {"runs", QJsonArray{}}}}, {"reviews", QJsonArray{}}, {"threads", QJsonArray{}}, {"unresolved", 0},
+                      {"related", QJsonArray{}}, {"comments", QJsonArray{}}, {"agent", QJsonObject{{"thread_id", "h1"}, {"title", "Fix the login form"}, {"status", "idle"}, {"advisor", "none"}}},
+                      {"gates", QJsonArray{}}, {"mergeable", false}, {"blocked", ""}}).toJson();
+                return true;
+            }
+            if (r.path == at + "/diff") {
+                auto f = [](const char *p) { return QJsonObject{{"path", p}, {"additions", 2}, {"deletions", 0}, {"patch", "@@ -1 +1,3 @@\n x\n+y\n+z"}}; };
+                out = QJsonDocument(QJsonObject{{"head_sha", head}, {"files", QJsonArray{f("src/auth/LoginForm.tsx"), f("src/auth/session.ts")}}}).toJson();
+                return true;
+            }
+            if (r.method == "POST" && r.path == at + "/comments") {
+                out = R"({"author":"mara","body":"hello","at":"2026-01-05T12:00:00Z"})";
+                return true;
+            }
+            if (r.path == "/threads/h1/changes") {
+                auto f = [](const char *p) { return QJsonObject{{"path", p}, {"added", 2}, {"removed", 0}, {"patch", "@@ -1 +1,3 @@\n x\n+y\n+z"}}; };
+                auto repo = [&](const char *n, const QString &h) { return QJsonObject{{"repo", n}, {"branch", "sb/fix-login"}, {"base", "main"}, {"head", h}, {"commits", QJsonArray{"a b"}}, {"files", QJsonArray{f("src/auth/LoginForm.tsx"), f("src/auth/session.ts")}}}; };
+                out = QJsonDocument(QJsonArray{repo("portal", which == 1 ? QString(40, 'd') : head), repo("infra", QString(40, 'b'))}).toJson();
+                return true;
+            }
+            if (r.path == "/threads/h1/review") {
+                out = QJsonDocument(QJsonObject{{"comments", QJsonArray{QJsonObject{{"id", "c1"}, {"repo", "portal"}, {"path", "src/auth/session.ts"}, {"side", "new"}, {"line_start", 2}, {"line_end", 2},
+                      {"commit", head}, {"body", "why"}, {"state", which == 4 ? "draft" : "replied"}, {"replies", QJsonArray{}}}}}}).toJson();
+                return true;
+            }
+            return seeded(r, status, out);
+        };
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY(w);
+        mw.backend.selectThread("h1");
+        QTRY_COMPARE(mw.backend.threadId(), QString("h1"));
+        QTest::qWait(300);
+        auto named = [&](const char *n) { return itemsNamed(w->contentItem(), n).value(0); };
+        auto js = [&](const QString &code) { QQmlExpression e(qmlContext(w), w, code); return e.evaluate(); };
+        auto *dialog = w->findChild<QObject *>("pullsDialog");
+        auto *pp = w->findChild<QObject *>("pullsPanel");
+        auto path = [&] { auto *d = named("diffFile"); return d ? d->property("text").toString() : QString(); };
+        if (which == 1) {
+            js("Review.reveal('portal', 'src/auth/session.ts', 'new', 2, 'c1')");
+            QTRY_VERIFY(dialog->findChild<QObject *>("pullDetail"));
+            QTRY_COMPARE(path(), QString("src/auth/session.ts"));
+            const int reads = mw.host.count("GET", "/threads/h1/changes"); // (a turn's end publishes the branch)
+            for (const char *status : {"running", "idle"}) {
+                auto th = mw.backend.m_threads.value("h1").toMap();
+                th["status"] = status;
+                mw.backend.m_threads["h1"] = th;
+                emit mw.backend.threadsChanged();
+            }
+            QTRY_VERIFY(mw.host.count("GET", "/threads/h1/changes") > reads);
+        } else if (which == 2) {
+            js("Review.reveal('infra', 'src/auth/session.ts', 'new', 2, '')");
+            QTRY_COMPARE(path(), QString("src/auth/session.ts"));
+            js("pullsDialog.close()");
+            QTRY_VERIFY(!dialog->property("visible").toBool());
+            QTest::qWait(300);
+            js("Review.reveal('infra', 'src/auth/session.ts', 'new', 2, '')");
+            QTRY_VERIFY(dialog->findChild<QObject *>("branchDetail"));
+            QTRY_COMPARE(path(), QString("src/auth/session.ts"));
+        } else if (which == 3) {
+            winDo(w, "win.inspect('pulls')");
+            QMetaObject::invokeMethod(pp, "openDetail", Q_ARG(QVariant, "portal"), Q_ARG(QVariant, 42));
+            QObject *pd = nullptr;
+            QTRY_VERIFY((pd = dialog->findChild<QObject *>("pullDetail")));
+            QTRY_VERIFY(!pd->property("pv").isNull());
+            pd->setProperty("tab", "comments");
+            QTRY_VERIFY(named("pullCommentText"));
+            named("pullCommentText")->setProperty("text", "hello");
+            QMetaObject::invokeMethod(pd, "comment", Q_ARG(QVariant, "hello"));
+            pp->setProperty("detail", QVariant::fromValue(nullptr)); // Back, before the answer
+            QTRY_COMPARE(mw.host.count("POST", at + "/comments"), 1);
+            QTRY_VERIFY(!js("JSON.stringify(Review.pullDrafts)").toString().contains("hello"));
+        } else {
+            for (auto &p : mw.backend.m_pulls) { auto m = p.toMap(); if (m["thread_id"] == "h1") { m["state"] = "merged"; m["draft"] = false; p = m; } }
+            emit mw.backend.pullsChanged();
+            QTest::qWait(300);
+            winDo(w, "win.inspect('pulls')");
+            QTRY_VERIFY(itemsNamed(w->contentItem(), "branchRow").size() == 1);
+            QMetaObject::invokeMethod(pp, "openDetail", Q_ARG(QVariant, "portal"), Q_ARG(QVariant, 42));
+            QObject *pd = nullptr;
+            QTRY_VERIFY((pd = dialog->findChild<QObject *>("pullDetail")));
+            QTRY_VERIFY(!pd->property("pv").isNull());
+            pd->setProperty("tab", "changes");
+            auto *bar = named("reviewBar");
+            QTRY_VERIFY(bar && bar->property("shown").toBool());
+        }
+    }
+
+    // An older server (no pull_review): the diff is the agent's branch, and the box speaks only
+    // to the agent.
+    void pullOnAnOlderServer() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedDock(mw);
+        mw.backend.m_server.insert("pull_preview", true);
+        const auto seeded = mw.custom;
+        mw.custom = [&, seeded](const MockGitHost::Req &r, int &status, QByteArray &out) {
+            if (r.path != "/projects/" + mw.pid + "/pulls/portal/42/preview")
+                return seeded(r, status, out);
+            out = QJsonDocument(QJsonObject{{"repo", "portal"}, {"number", 42}, {"kind", "pull_request"}, {"title", "Fix the login form"}, {"state", "open"},
+                      {"branch", "sb/fix-login"}, {"base", "main"}, {"head_sha", QString(40, 'c')}, {"description_html", ""}, {"changed_files", 2},
+                      {"url", "https://example.invalid/portal/pull/42"}, {"commits", QJsonArray{}}, {"files", QJsonArray{}},
+                      {"checks", QJsonObject{{"state", "unknown"}, {"runs", QJsonArray{}}}}, {"reviews", QJsonArray{}}, {"threads", QJsonArray{}}, {"unresolved", 0},
+                      {"related", QJsonArray{}}, {"agent", QJsonObject{{"thread_id", "h1"}, {"title", "Fix the login form"}, {"status", "idle"}, {"advisor", "none"}}},
+                      {"gates", QJsonArray{}}, {"mergeable", false}, {"blocked", ""}}).toJson();
+            return true;
+        };
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        mw.backend.selectThread("h1");
+        winDo(w, "win.inspect('pulls')");
+        auto *pp = w->findChild<QObject *>("pullsPanel");
+        QMetaObject::invokeMethod(pp, "openDetail", Q_ARG(QVariant, "portal"), Q_ARG(QVariant, 42));
+        QObject *pd = nullptr;
+        QTRY_VERIFY((pd = pp->findChild<QObject *>("pullDetail")));
+        QTRY_VERIFY(!pd->property("pv").isNull());
+        pd->setProperty("tab", "changes");
+        auto named = [&](const char *name) { return itemsNamed(w->contentItem(), name).value(0); };
+        QTRY_COMPARE(named("diffFile")->property("text").toString(), QString("src/auth/LoginForm.tsx"));
+        QVERIFY(named("diffNote")->property("text").toString().contains("The agent's branch as it is now; the request is at ccccccc"));
+        QVERIFY(named("diffView")->property("reviewable").toBool()); // (it is the agent's branch)
+        pd->setProperty("tab", "comments");
+        QTRY_VERIFY(named("pullAskAgent")->isVisible());
+        QVERIFY(!named("pullPostComment")->isVisible());
+        for (const MockGitHost::Req &r : mw.host.log)
+            QVERIFY2(!r.path.endsWith("/diff"), qPrintable(r.path));
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     }
 
     // ===== the chat dock (ChatDock.qml): its views as pills under the header, each opening large =====
 
-    // The dock in the window, dark and light: the coordinator's pills (no Changes; its agents'
-    // requests with the trouble glyph; the project's artifacts, memory, skills), an agent's
-    // (its changes read once, shared with the panel; its draft), a pill opens the panel at its
-    // tab and the shown one closes it, the coordinator's Changes shortcut explains instead, and
-    // the panel has no Changes tab there. Pictures with SB_SHOTS (dock-*).
+    // The dock in the window, dark and light: the coordinator's pills (its agents' requests with
+    // the trouble glyph; the project's artifacts, memory, skills), an agent's, a pill opens its
+    // view and the shown one closes it. Pictures with SB_SHOTS (dock-*).
     void chatDockInTheWindow() {
         for (const QString look : {"dark", "light"}) {
             QTemporaryDir themeDir;
@@ -21423,8 +21515,7 @@ private slots:
             QObject *toast = w->findChild<QObject *>("toast");
             auto shot = [&](const QString &name, QQuickItem *hover = nullptr) {
                 if (const QString dir = qEnvironmentVariable("SB_SHOTS"); !dir.isEmpty()) {
-                    if (name != "coordinator-toast")
-                        toast->setProperty("shown", false);
+                    toast->setProperty("shown", false);
                     // (the pointer on a pill shows its hover and tooltip; else out of the way)
                     QTest::mouseMove(w, hover ? hover->mapToScene(QPointF(hover->width() / 2, hover->height() / 2)).toPoint() : QPoint(w->width() / 2, w->height() / 2));
                     QTest::qWait(hover ? 900 : 700);
@@ -21436,9 +21527,10 @@ private slots:
                 QTest::qWait(30);
                 QTest::mouseClick(w, Qt::LeftButton, {}, i->mapToScene(QPointF(i->width() / 2, i->height() / 2)).toPoint());
             };
-            QQuickItem *dock = named("chatDock"), *changes = named("dockChanges"), *pulls = named("dockPulls");
+            QQuickItem *dock = named("chatDock"), *pulls = named("dockPulls");
             QQuickItem *arts = named("dockArtifacts");
-            QVERIFY(toast && dock && changes && pulls && arts);
+            QVERIFY(toast && dock && pulls && arts);
+            QVERIFY(!named("dockChanges")); // (a request's changes are in its view)
             QVERIFY(!named("dockMemory") && !named("dockSkills")); // (in the ••• menu)
             QVERIFY(dock->parentItem() && dock->mapToItem(named("chatHeader"), QPointF(0, 0)).y() >= 0); // (in the header's row)
             QVERIFY(!w->findChild<QObject *>("inspector")); // (no side panel)
@@ -21447,7 +21539,6 @@ private slots:
 
             // ---- the coordinator ----
             QTRY_VERIFY(dock->isVisible());
-            QVERIFY(!changes->isVisible());
             QCOMPARE(dockParts(pulls), QStringList({"<git-pull-request>", "1", "<triangle-alert>"}));
             const QString pullsTip = pulls->property("tip").toString();
             QVERIFY2(pullsTip.contains("portal #42 · Draft · Checks failing"), qPrintable(pullsTip));
@@ -21459,29 +21550,6 @@ private slots:
             shot("coordinator-hover", pulls);
             QTest::qWait(400);
             QCOMPARE(mw.host.count("GET", "/threads/main/changes"), 0); // (no changes to read)
-            // its Changes shortcut says why there are none; nothing opens
-            winDo(w, "win.inspect('changes')");
-            QTRY_VERIFY(toast->property("shown").toBool());
-            QCOMPARE(toast->property("message").toString(), QString("The coordinator doesn't change code itself. Open one of its agents to see what it changed."));
-            QCOMPARE(view(), QString());
-            shot("coordinator-toast");
-            // ... but not over the Dashboard (nor a dialog: the same guard)
-            toast->setProperty("shown", false);
-            toast->setProperty("message", "");
-            w->setProperty("view", "dashboard");
-            winDo(w, "win.inspect('changes')");
-            QTest::qWait(100);
-            QVERIFY(!toast->property("shown").toBool());
-            QCOMPARE(toast->property("message").toString(), QString());
-            w->setProperty("view", "chat");
-            QTest::keyClick(w, Qt::Key_Comma, Qt::ControlModifier); // (Settings)
-            QTRY_VERIFY(w->property("popupOpen").toBool());
-            winDo(w, "win.inspect('changes')");
-            QTest::qWait(100);
-            QVERIFY(!toast->property("shown").toBool());
-            QMetaObject::invokeMethod(w->findChild<QObject *>("settings"), "close");
-            QTRY_VERIFY(!w->property("popupOpen").toBool());
-            QTRY_VERIFY(!w->findChild<QObject *>("settings")->property("visible").toBool()); // (gone, not fading)
             // a pill opens its view over the window; the coordinator's lists only open requests
             click(pulls);
             QTRY_COMPARE(view(), QString("pulls"));
@@ -21530,44 +21598,27 @@ private slots:
             winDo(w, "win.inspect('memory')");
             QTRY_COMPARE(view(), QString());
             QTest::qWait(250);
-            // (the coordinator's Changes key over a view: nothing, the view stays)
-            winDo(w, "win.inspect('pulls')");
-            QTRY_COMPARE(view(), QString("pulls"));
-            winDo(w, "win.inspect('changes')");
-            QTest::qWait(100);
-            QCOMPARE(view(), QString("pulls"));
-            esc();
 
-            // ---- an agent: Changes comes back ----
+            // ---- an agent ----
             mw.backend.selectThread("h1");
-            QTRY_VERIFY(changes->isVisible());
-            QTRY_COMPARE(dockParts(changes), QStringList({"<git-compare>", "3"}));
-            QVERIFY(!changes->property("dim").toBool());
-            const QString changesTip = changes->property("tip").toString();
-            QVERIFY2(changesTip.contains("portal: 2 files  +42 −7") && changesTip.contains("infra: 1 file"), qPrintable(changesTip));
-            QVERIFY2(!changesTip.contains("Ctrl+"), qPrintable(changesTip));
-            QCOMPARE(dockParts(pulls), QStringList({"<git-pull-request-draft>", "#42", "<circle-x>"}));
+            QTRY_COMPARE(dockParts(pulls), QStringList({"<git-pull-request-draft>", "#42", "<circle-x>"}));
             QVERIFY(pulls->property("tip").toString().contains("1 open elsewhere in the project"));
-            // its Changes view shows the same answer: one request between them
-            click(changes);
-            QTRY_COMPARE(view(), QString("changes"));
-            QTRY_VERIFY(changes->property("active").toBool());
-            auto *big = w->findChild<QQuickItem *>("bigChanges");
-            QTRY_COMPARE(big->property("repos").toList().size(), 2);
-            QTest::qWait(400);
-            QCOMPARE(mw.host.count("GET", "/threads/h1/changes"), 1);
-            shot("agent-panel");
+            QTest::qWait(300);
+            QCOMPARE(mw.host.count("GET", "/threads/h1/changes"), 0); // (read only when the requests show)
             // an agent's pull requests: every state, its title as before
-            winDo(w, "win.inspect('pulls')"); // (switches)
+            winDo(w, "win.inspect('pulls')");
             QTRY_COMPARE(view(), QString("pulls"));
             QCOMPARE(w->findChild<QObject *>("pullsDialog")->property("title").toString(), QString("Pull requests"));
             QVERIFY(!w->findChild<QObject *>("pullsDialog")->findChild<QObject *>("pullsPanel")->property("openOnly").toBool());
+            // what its branch has that no request shows
+            QTRY_COMPARE(itemsNamed(w->contentItem(), "branchRow").size(), 1);
+            QCOMPARE(mw.host.count("GET", "/threads/h1/changes"), 1);
+            shot("agent-panel");
             winDo(w, "win.inspect('pulls')"); // its own key: closed
             QTRY_COMPARE(view(), QString());
-            QTRY_VERIFY(!changes->property("active").toBool());
             QTest::qWait(250);
             shot("agent");
-            shot("agent-hover", changes);
+            shot("agent-hover", pulls);
             // its Artifacts: the three made in its chat; Show all widens to the project's, until
             // the view closes
             QTRY_VERIFY2(dockParts(arts).contains("3") && !dockParts(arts).contains("12"), qPrintable(dockParts(arts).join(" ")));
@@ -21599,7 +21650,6 @@ private slots:
             //      chat is never narrower): the numbers stay, and the pills open their views ----
             w->resize(900, 860);
             QTest::qWait(450);
-            QVERIFY(dockParts(changes).contains("3 files") || dockParts(changes).contains("3"));
             QVERIFY(dockParts(pulls).contains("#42"));
             QVERIFY(dockParts(pulls).contains("<circle-x>"));
             qDebug() << "window 900: chat" << named("chatPane")->width() << "dock form" << dock->property("level").toInt();
@@ -21613,31 +21663,17 @@ private slots:
             esc();
             w->resize(1320, 860);
 
-            // ---- the other agent: merged, nothing committed (dimmed, and why); its sibling's failing ----
+            // ---- the other agent: merged, nothing committed; its sibling's failing ----
             mw.backend.selectThread("h2");
             QTRY_COMPARE(dockParts(pulls), QStringList({"<git-merge>", "#44", "<circle-x>"}));
             QVERIFY(pulls->property("tip").toString().contains("Needs attention elsewhere in the project:\nportal #42 · Draft · Checks failing"));
             shot("agent-trouble-elsewhere", pulls);
             QVERIFY(!pulls->property("dim").toBool());
-            QTRY_VERIFY(changes->property("dim").toBool());
-            QVERIFY(changes->property("tip").toString().contains("Nothing committed yet. Changes show here once the agent commits on its branch."));
-            // back to h1: its numbers at once (kept), read again behind them
+            // a turn ends while h1's requests show: what its branch has is read again
             mw.backend.selectThread("h1");
-            QCOMPARE(dockParts(changes), QStringList({"<git-compare>", "3"}));
-            QTRY_COMPARE(mw.host.count("GET", "/threads/h1/changes"), 2);
-            // a turn ends (running, then idle) with a new commit: read again; no view open,
-            // the pill's border lights up once
-            QCOMPARE(view(), QString());
-            bool committed = false;
-            const auto before = mw.custom;
-            mw.custom = [&committed, before](const MockGitHost::Req &r, int &status, QByteArray &out) {
-                if (committed && r.method == "GET" && r.path == "/threads/h1/changes") {
-                    out = R"([{"repo":"portal","branch":"sb/fix-login","base":"main","head":"","commits":["c"],"truncated":false,
-                               "files":[{"path":"a","added":50,"removed":9,"patch":""},{"path":"b","added":1,"removed":0,"patch":""}]}])";
-                    return true;
-                }
-                return before(r, status, out);
-            };
+            winDo(w, "win.inspect('pulls')");
+            QTRY_COMPARE(itemsNamed(w->contentItem(), "branchRow").size(), 1);
+            const int read = mw.host.count("GET", "/threads/h1/changes");
             auto setStatus = [&](const char *s) {
                 QVariantMap t = mw.backend.m_threads.value("h1").toMap();
                 t.insert("status", s);
@@ -21645,18 +21681,11 @@ private slots:
                 emit mw.backend.threadChanged();
             };
             setStatus("running");
-            QTRY_VERIFY(changes->property("tip").toString().contains("Updated after each turn."));
             QTest::qWait(100);
-            QCOMPARE(mw.host.count("GET", "/threads/h1/changes"), 2); // (nothing read while it works)
-            committed = true;
+            QCOMPARE(mw.host.count("GET", "/threads/h1/changes"), read); // (nothing read while it works)
             setStatus("idle");
-            QTRY_COMPARE(mw.host.count("GET", "/threads/h1/changes"), 3);
-            QTRY_COMPARE(dockParts(changes), QStringList({"<git-compare>", "2"}));
-            QTRY_VERIFY(changes->property("lit").toReal() > 0.2);
-            QTRY_COMPARE(changes->property("lit").toReal(), 0.0);
-            mw.custom = before;
-            mw.backend.selectThread("main");
-            QTRY_VERIFY(!changes->isVisible());
+            QTRY_COMPARE(mw.host.count("GET", "/threads/h1/changes"), read + 1);
+            esc();
             QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
             engine.reset();
         }
@@ -21758,7 +21787,6 @@ private slots:
         pick({42, 44, 45}, [](QVariantMap &p) { p["conflict"] = false; p["changes_requested"] = false; p["checks"] = "passing"; });
         QTRY_COMPARE(dockParts(pulls), QStringList({"<git-pull-request>", "2"}));
         QVERIFY(tip().contains("1 open elsewhere in the project"));
-        QVERIFY(itemsNamed(dock, "dockChanges").value(0)->isVisible() == false);
         pick({42, 44, 45});
         QTRY_COMPARE(dockParts(pulls), QStringList({"<git-pull-request>", "2", "<triangle-alert>"}));
         // its agents' fine, another chat's failing: the glyph, not in the count
@@ -21778,63 +21806,31 @@ private slots:
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
-    // The Changes pill's states, from what the store holds: not read yet (or failed: the error
-    // in its tip), files with lines (binary files count, add no lines), nothing (dimmed, and
-    // why), a repository that can't show (the warn glyph), unsent review comments, a running
-    // agent. Icons and counts in the header's row; the words in the tip.
-    void chatDockChangesAndCompaction() {
+    // Review comments not sent yet: how many, on the Pull requests pill (its requests or not).
+    void chatDockCountsUnsentComments() {
         QmlHarness h(1000, 80);
         stubPulls(h.backend);
         h.backend.m_threadId = "th_a";
         QVERIFY(h.load("import QtQuick\nRectangle { color: Ui.bg\n ChatDock { objectName: \"dock\"; width: parent.width } }"));
         auto *dock = qobject_cast<QQuickItem *>(h.find("dock"));
         QVERIFY(dock);
-        QQuickItem *chip = itemsNamed(dock, "dockChanges").value(0);
-        QVERIFY(chip && chip->isVisible());
-        auto set = [&](const QString &js) { h.eval(dock, js); };
-        auto tip = [&] { return chip->property("tip").toString(); };
-        QCOMPARE(dockParts(chip), QStringList({"<git-compare>"})); // nothing read yet
+        QQuickItem *chip = itemsNamed(dock, "dockPulls").value(0);
+        QVERIFY(chip);
+        const QStringList before = dockParts(chip);
+        h.eval(dock, "Review.comments = [{id: 'c1', state: 'draft'}, {id: 'c2', state: 'draft'}, {id: 'c3', state: 'open'}]");
+        QTRY_COMPARE(dockParts(chip), before + QStringList({"<message-square-diff>", "2"}));
+        QVERIFY(chip->property("tip").toString().contains("2 comments in your review, not sent yet"));
+        h.backend.m_pulls.clear();
+        emit h.backend.pullsChanged();
+        QTRY_COMPARE(dockParts(chip), QStringList({"<git-pull-request>", "<message-square-diff>", "2"}));
         QVERIFY(!chip->property("dim").toBool());
-        set("Changes.error = 'connection refused'; Changes.known = true; Changes.repos = []");
-        QTRY_VERIFY(tip().contains("couldn't read them. connection refused"));
-        QCOMPARE(dockParts(chip), QStringList({"<git-compare>", "<triangle-alert>"})); // (failed, nothing read before)
-        QVERIFY(!chip->property("dim").toBool());
-        // failed after an earlier answer: those numbers stay, with the alert, and the tip says so
-        set("Changes.readAt = Date.now() - 60000; Changes.repos = [{repo: 'web', base: 'main', files: [{path: 'a', added: 42, removed: 7}]}]");
-        QTRY_COMPARE(dockParts(chip), QStringList({"<git-compare>", "1", "<triangle-alert>"}));
-        QVERIFY2(tip().startsWith("Couldn't read the changes again: connection refused. As read at "), qPrintable(tip()));
-        QVERIFY(tip().contains("Changes: 1 file  +42 −7"));
-        set("Changes.readAt = 0");
-        set("Changes.error = ''; Changes.repos = [{repo: 'web', base: 'main', files: [{path: 'a.png', added: -1, removed: -1}, {path: 'b.png', added: -1, removed: -1}]}]");
-        QTRY_COMPARE(dockParts(chip), QStringList({"<git-compare>", "2"})); // all binary: no lines
-        set("Changes.repos = [{repo: 'web', base: 'main', files: [{path: 'a', added: 1, removed: 0}]}]");
-        QTRY_COMPARE(dockParts(chip), QStringList({"<git-compare>", "1"}));
-        set("Changes.repos = [{repo: 'web', base: 'main', files: []}]");
-        QTRY_VERIFY(chip->property("dim").toBool());
-        QVERIFY(tip().contains("No changes compared with main."));
-        set("Changes.repos = []");
-        QTRY_VERIFY(tip().contains("This project has no repositories, or the chat hasn't started yet."));
-        set("Changes.repos = [{repo: 'web', base: 'main', files: [{path: 'a', added: 3, removed: 1}]}, {repo: 'api', base: 'main', files: [], error: \"the branch isn't a plain commit\"}]");
-        QTRY_COMPARE(dockParts(chip), QStringList({"<git-compare>", "1", "<triangle-alert>"}));
-        QVERIFY(tip().contains("api: the branch isn't a plain commit"));
-        set("Changes.repos = [{repo: 'api', base: 'main', files: [], error: \"the branch isn't a plain commit\"}]");
-        QTRY_COMPARE(dockParts(chip), QStringList({"<git-compare>", "<triangle-alert>"}));
-        QVERIFY(!chip->property("dim").toBool());
-        // unsent review comments, and a running agent
-        set("Changes.repos = [{repo: 'web', base: 'main', files: [{path: 'a', added: 3, removed: 1}]}]; Review.comments = [{id: 'c1', state: 'draft'}, {id: 'c2', state: 'draft'}, {id: 'c3', state: 'open'}]");
-        QTRY_COMPARE(dockParts(chip), QStringList({"<git-compare>", "1", "<message-square-diff>", "2"}));
-        QVERIFY(tip().contains("2 comments in your review, not sent yet"));
-        QVariantMap t = h.backend.m_threads.value("th_a").toMap();
-        t.insert("status", "running");
-        h.backend.m_threads.insert("th_a", t);
-        emit h.backend.threadChanged();
-        QTRY_VERIFY(tip().endsWith("Updated after each turn."));
-        set("Review.comments = []");
-
+        h.eval(dock, "Review.shownFor = 'th_b'; Review.comments = [{id: 'c9', state: 'draft'}]"); // another chat's
+        QTRY_COMPARE(dockParts(chip), QStringList({"<git-pull-request>"}));
+        h.eval(dock, "Review.shownFor = ''; Review.comments = []");
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
-    // Right to left: the dock mirrors (Changes at the right, Artifacts to its left).
+    // Right to left: the dock mirrors (Pull requests at the right, Artifacts to its left).
     void chatDockRightToLeft() {
         QGuiApplication::setLayoutDirection(Qt::RightToLeft);
         auto restore = qScopeGuard([] { QGuiApplication::setLayoutDirection(Qt::LeftToRight); });
@@ -21845,216 +21841,12 @@ private slots:
                        " ChatDock { objectName: \"dock\"; anchors.right: parent.right } }"));
         auto *dock = qobject_cast<QQuickItem *>(h.find("dock"));
         QVERIFY(dock);
-        QQuickItem *changes = itemsNamed(dock, "dockChanges").value(0), *arts = itemsNamed(dock, "dockArtifacts").value(0);
-        QVERIFY(changes && arts);
+        QQuickItem *pulls = itemsNamed(dock, "dockPulls").value(0), *arts = itemsNamed(dock, "dockArtifacts").value(0);
+        QVERIFY(pulls && arts);
         auto right = [&](QQuickItem *i) { return i->mapToItem(dock, QPointF(i->width(), 0)).x(); };
-        h.eval(dock, "Changes.known = true; Changes.repos = [{repo: 'web', base: 'main', files: [{path: 'a', added: 42, removed: 7}, {path: 'b', added: 0, removed: 0}]}]");
-        QTRY_COMPARE(dockParts(changes), QStringList({"<git-compare>", "2"}));
-        QTRY_VERIFY(right(changes) > right(arts));
+        QTRY_VERIFY(right(pulls) > right(arts));
         h.shot("dock-rtl");
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
-    }
-
-    // The Changes store's reads (Changes.qml) as the window makes them: a view out of sight
-    // takes nothing; showing the tab reads again when the answer is 15 s old; a failed read
-    // keeps the numbers read before (said so) and is read again after a reconnect; only the
-    // latest request's answer counts; the turn-end light only for a read sent after the turn
-    // ended; a reveal from another chat is dropped; an archived chat is read only when its
-    // Changes show.
-    void chatDockChangesReads() {
-        MainWindowHarness mw;
-        QVERIFY(mw.ready);
-        seedDock(mw);
-        mw.backend.m_threads.insert("h3", QVariantMap{{"id", "h3"}, {"project_id", mw.pid}, {"parent_id", "main"}, {"kind", "sub"}, {"role", "coder"},
-                                                      {"title", "Old spike"}, {"status", "idle"}, {"created", 3}, {"branch", "sb/old"}, {"archived", true}});
-        mw.backend.m_threads.insert("h4", QVariantMap{{"id", "h4"}, {"project_id", mw.pid}, {"parent_id", "h3"}, {"kind", "sub"}, {"role", "coder"},
-                                                      {"title", "Old spike's agent"}, {"status", "idle"}, {"created", 4}, {"branch", "sb/old2"}});
-        mw.backend.rebuildTree();
-        bool fail = false;
-        QByteArray next; // (h1's answer, when set)
-        const auto seeded = mw.custom;
-        mw.custom = [&, seeded](const MockGitHost::Req &r, int &status, QByteArray &out) {
-            if (r.method == "GET" && r.path == "/threads/h1/changes" && (fail || !next.isEmpty())) {
-                if (fail) {
-                    status = 500;
-                    out = R"({"error":"The git host timed out."})";
-                } else
-                    out = next;
-                return true;
-            }
-            if (r.method == "GET" && r.path == "/threads/h3/changes") {
-                out = R"([{"repo":"portal","branch":"sb/old","base":"main","head":"","commits":["c"],"truncated":false,"files":[{"path":"a","added":1,"removed":0,"patch":""}]}])";
-                return true;
-            }
-            return seeded(r, status, out);
-        };
-        auto files = [](int n) {
-            QJsonArray fs;
-            for (int i = 0; i < n; ++i)
-                fs << QJsonObject{{"path", QString("f%1").arg(i)}, {"added", 10 + i}, {"removed", 1}, {"patch", ""}};
-            return QJsonDocument(QJsonArray{QJsonObject{{"repo", "portal"}, {"branch", "sb/fix-login"}, {"base", "main"}, {"head", ""},
-                                                        {"commits", QJsonArray{"c"}}, {"truncated", false}, {"files", fs}}}).toJson();
-        };
-        std::unique_ptr<QQmlApplicationEngine> engine;
-        QQuickWindow *w = mw.open(engine);
-        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
-        auto named = [&](const char *name) { return itemsNamed(w->contentItem(), name).value(0); };
-        auto js = [&](const QString &code) {
-            QQmlExpression e(qmlContext(w), w, code);
-            const QVariant v = e.evaluate();
-            if (e.hasError())
-                mw.warnings << e.error().toString();
-            return v;
-        };
-        auto reads = [&](const char *t) { return mw.host.count("GET", QString("/threads/%1/changes").arg(t)); };
-        auto changesKey = [&] { winDo(w, "win.inspect('changes')"); };
-        QObject *toast = w->findChild<QObject *>("toast");
-        QQuickItem *pill = named("dockChanges");
-        auto *big = w->findChild<QQuickItem *>("bigChanges");
-        QVERIFY(toast && pill && big);
-        QCOMPARE(w->property("openView").toString(), QString());
-
-        mw.backend.selectThread("h1");
-        QTRY_COMPARE(reads("h1"), 1);
-        QTRY_COMPARE(dockParts(pill), QStringList({"<git-compare>", "3"}));
-        // out of sight, the view doesn't take the answer (it's always there)
-        QCOMPARE(big->property("repos").toList().size(), 0);
-        changesKey(); // it shows: taken at once; the answer is fresh, so not read again
-        QTRY_COMPARE(big->property("repos").toList().size(), 2);
-        QTest::qWait(300);
-        QCOMPARE(reads("h1"), 1);
-        // an answer older than 15 s: showing the tab reads again
-        changesKey();
-        QTRY_COMPARE(w->property("openView").toString(), QString());
-        QTRY_VERIFY(!big->isVisible()); // (gone, not fading)
-        js("Changes.cache['h1'].at -= 20000; Changes.readAt -= 20000");
-        changesKey();
-        QTRY_COMPARE(reads("h1"), 2);
-
-        // a failed read keeps what was read before, and says so
-        fail = true;
-        js("Changes.fetch()");
-        QTRY_COMPARE(js("Changes.error").toString(), QString("The git host timed out."));
-        QCOMPARE(reads("h1"), 3);
-        QCOMPARE(big->property("repos").toList().size(), 2);
-        QCOMPARE(dockParts(pill), QStringList({"<git-compare>", "3", "<triangle-alert>"}));
-        QVERIFY2(pill->property("tip").toString().startsWith("Couldn't read the changes again: The git host timed out. As read at "), qPrintable(pill->property("tip").toString()));
-        QQuickItem *staleLine = named("changesStale");
-        QTRY_VERIFY(staleLine && staleLine->isVisible());
-        QVERIFY(staleLine->property("text").toString().startsWith("Couldn't read them again: The git host timed out. Shown as read at "));
-        QVERIFY(named("changedFiles")->isVisible());
-        if (const QString dir = qEnvironmentVariable("SB_SHOTS"); !dir.isEmpty()) { // (the pill's tooltip, the panel's line)
-            QTest::mouseMove(w, pill->mapToScene(QPointF(pill->width() / 2, pill->height() / 2)).toPoint());
-            QTest::qWait(900);
-            w->grabWindow().save(dir + "/dock-changes-stale.png");
-            QTest::mouseMove(w, QPoint(w->width() / 2, w->height() / 2));
-        }
-        // back online: read again
-        fail = false;
-        mw.backend.setConnected(false);
-        mw.backend.setConnected(true);
-        QTRY_COMPARE(reads("h1"), 4);
-        QTRY_COMPARE(js("Changes.error").toString(), QString());
-        QCOMPARE(dockParts(pill), QStringList({"<git-compare>", "3"}));
-        QVERIFY(!staleLine->isVisible());
-        mw.backend.setConnected(false); // (a good answer: a reconnect doesn't read)
-        mw.backend.setConnected(true);
-        QTest::qWait(300);
-        QCOMPARE(reads("h1"), 4);
-
-        // a request given up on (out longer than the server's 60 s): a new one goes, and the
-        // old one's late answer is dropped
-        next = files(1);
-        mw.host.getDelayMs = 600;
-        js("Changes.fetch()");
-        QTRY_COMPARE(reads("h1"), 5);
-        QVERIFY(js("Changes.loading").toBool());
-        js("Changes.inflight['h1'].at -= 70000");
-        next = files(2);
-        mw.host.getDelayMs = 50;
-        js("Changes.fetch()");
-        QTRY_COMPARE(reads("h1"), 6);
-        QTRY_COMPARE(dockParts(pill).value(1), QString("2"));
-        QTest::qWait(800); // (the first answer has come by now)
-        QCOMPARE(dockParts(pill).value(1), QString("2"));
-        QVERIFY(!js("Changes.loading").toBool());
-
-        // a read already on its way when a turn ends: its answer shows its numbers without the
-        // light; the read sent after the turn ended lights it (its numbers differ from those
-        // shown before the turn ended)
-        changesKey();
-        QTRY_COMPARE(w->property("openView").toString(), QString());
-        QTRY_VERIFY(!big->isVisible()); // (gone, not fading)
-        next = files(4);
-        mw.host.getDelayMs = 600;
-        js("Changes.fetch()");
-        QTRY_COMPARE(reads("h1"), 7);
-        double maxLit = 0;
-        QTimer poll;
-        QObject::connect(&poll, &QTimer::timeout, [&] { maxLit = std::max(maxLit, pill->property("lit").toReal()); });
-        poll.start(10);
-        auto setStatus = [&](const char *st) {
-            QVariantMap t = mw.backend.m_threads.value("h1").toMap();
-            t.insert("status", st);
-            mw.backend.m_threads.insert("h1", t);
-            emit mw.backend.threadChanged();
-        };
-        setStatus("running");
-        setStatus("idle");
-        next = files(5);
-        mw.host.getDelayMs = 400;
-        QTRY_COMPARE(dockParts(pill).value(1), QString("4"));
-        QCOMPARE(maxLit, 0.0);
-        QTRY_COMPARE(reads("h1"), 8); // (asked again while out: it goes once that answer is back)
-        QTRY_COMPARE(dockParts(pill).value(1), QString("5"));
-        QTRY_VERIFY(maxLit > 0.2);
-        QTRY_COMPARE(pill->property("lit").toReal(), 0.0);
-        // a turn that changed nothing: no light
-        maxLit = 0;
-        mw.host.getDelayMs = 0;
-        setStatus("running");
-        setStatus("idle");
-        QTRY_COMPARE(reads("h1"), 9);
-        QTRY_VERIFY(!js("Changes.loading").toBool());
-        QTest::qWait(300);
-        QCOMPARE(maxLit, 0.0);
-        poll.stop();
-
-        // a reveal left from another chat is dropped here, not shown (nor toasted)
-        js("Review.pendingReveal = {tid: 'h2', repo: 'portal', path: 'nope.ts', side: 'new', line: 1, comment: ''}");
-        changesKey();
-        QTRY_COMPARE(w->property("openView").toString(), QString("changes"));
-        QTRY_VERIFY(js("Review.pendingReveal === null").toBool());
-        QTest::qWait(100);
-        QVERIFY(!toast->property("message").toString().contains("nope.ts"));
-        // (stamped with the chat it was asked in)
-        js("Review.reveal('portal', 'f0', 'new', 1, '')");
-        QTRY_VERIFY(js("Review.pendingReveal === null").toBool());
-        QVERIFY(!toast->property("message").toString().contains("is no longer changed"));
-
-        // an archived chat isn't read on opening; when its Changes show, it is
-        changesKey();
-        QTRY_COMPARE(w->property("openView").toString(), QString());
-        QTRY_VERIFY(!big->isVisible()); // (gone, not fading)
-        mw.backend.selectThread("h3");
-        QTest::qWait(500);
-        QCOMPARE(reads("h3"), 0);
-        QCOMPARE(dockParts(pill), QStringList({"<git-compare>"}));
-        mw.backend.selectThread("h4"); // (an agent under it: archived with it)
-        QTest::qWait(500);
-        QCOMPARE(reads("h4"), 0);
-        mw.backend.selectThread("h3");
-        changesKey();
-        QTRY_COMPARE(reads("h3"), 1);
-        QTRY_COMPARE(dockParts(pill), QStringList({"<git-compare>", "1"}));
-        // ... with them showing, it is read on opening too
-        mw.backend.selectThread("h1");
-        QTRY_COMPARE(reads("h1"), 10);
-        js("delete Changes.cache['h3']");
-        mw.backend.selectThread("h3");
-        QTRY_COMPARE(reads("h3"), 2);
-        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
-        engine.reset();
     }
 
     // A page's text sits in the hidden source view and editor only while they show: a ~600 KB
@@ -30508,6 +30300,7 @@ Rectangle {
         }
         h.shot("pull-detail-tall-description-end");
         // up over the page: the page scrolls back, the request stays
+        QTRY_VERIFY(!flick->property("moving").toBool());
         const double flickY = flick->property("contentY").toDouble();
         wheel(120);
         QTRY_VERIFY(pageY() < over - 1);
@@ -34110,7 +33903,8 @@ Rectangle {
         QVERIFY(dock->property("bare").toBool());
         for (const char *n : {"dockMemory", "dockSkills"})
             QVERIFY2(!chip(n), n);
-        QTRY_VERIFY(chip("dockChanges") && chip("dockChanges")->isVisible());
+        QTRY_VERIFY(chip("dockPulls") && chip("dockPulls")->isVisible());
+        QVERIFY(!chip("dockChanges"));
         QVERIFY(chip("dockPulls")->isVisible() && chip("dockArtifacts")->isVisible());
         const QStringList parts = dockParts(chip("dockPulls"));
         QVERIFY2(parts.contains("#42"), qPrintable(parts.join(" ")));

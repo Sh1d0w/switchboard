@@ -57,8 +57,8 @@ Rectangle {
                             [["Enter", "Ctrl+Enter"], qsTr("Send message / send now, stopping the agent's current step")], ["Shift+Enter", qsTr("New line")],
                             ["/", qsTr("At the start of a message: an action (/compact, /clear) or one of the project's skills")]]],
                         [qsTr("Viewer"), [
-                            [[{ t: "", i: "arrow-up" }, { t: "", i: "arrow-down" }], qsTr("In Changes: move the line cursor (Shift: select lines)")],
-                            [["C", "Enter"], qsTr("In Changes: comment on the line or lines")], [["N", "P"], qsTr("In Changes: next / previous comment")],
+                            [[{ t: "", i: "arrow-up" }, { t: "", i: "arrow-down" }], qsTr("In a diff: move the line cursor (Shift: select lines)")],
+                            [["C", "Enter"], qsTr("In a diff: comment on the line or lines")], [["N", "P"], qsTr("In a diff: next / previous comment")],
                             ["Ctrl+Enter", qsTr("In a comment: add it to your review (in the review's message: send it)")],
                             ["Ctrl+Shift+Enter", qsTr("In a comment: send it to the agent now")],
                             [["+", "-", "0", "1"], qsTr("In a picture: zoom in / out, fit, actual size")],

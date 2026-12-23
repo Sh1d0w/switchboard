@@ -3,9 +3,11 @@ import Switchboard
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// One request, previewed in full (the server's /pulls/{repo}/{n}/preview): its description,
-// commits and files, checks (a failing one opened up), reviews and threads (read-only), the
-// agent, the related requests in merge order, and the merge bar. A merge is only ever this
+// One request in full (the server's /pulls/{repo}/{n}/preview and /diff), in three tabs:
+// Overview (gates, description, checks, reviews, commits, the agent, related requests),
+// Changes (each file's diff, with line comments for the agent) and Comments (the
+// conversation, and a box to post on the host or to the agent), over the merge bar. Each tab
+// stays as it was left while another shows. A merge is only ever this
 // click, at the head the user has seen, and only with every gate green: a push while the
 // user reads asks them to look at the new commit first.
 Item {
@@ -15,12 +17,14 @@ Item {
     property int number: 0
     property var row: null // the list's row, shown while the preview loads
     signal back()
+    signal closed()
     signal chatOpened()
     signal openOther(string repo, int number)
 
     property var pv: null
     property string error: ""
     property bool loading: false
+    property bool again: false // (a fresh read was asked for during another)
     property string seen: "" // the head the user has looked at
     property string method: "squash"
     property bool merging: false
@@ -30,6 +34,108 @@ Item {
     property string mergeError: ""
     property string pendingLink: ""
     property double now: Date.now()
+
+    property string tab: "overview" // overview | changes | comments
+    readonly property bool hostReviews: backend.pullReviewSupported // (the server has /diff and /comments)
+    readonly property string agentThread: pv && pv.agent && (backend.threads, backend.chatTitle(pv.agent.thread_id) !== "") ? pv.agent.thread_id : ""
+
+    // ---- the diff: the host's, else (an older server) the agent's branch as it is now
+    property var diff: null
+    property string diffError: ""
+    property bool diffLoading: false
+    BranchChanges { id: branch; thread: pd.agentThread; onLoadingChanged: if (!loading) Qt.callLater(pd.go) } // (a jump may wait for it)
+    // (a turn's end publishes the branch)
+    readonly property bool agentWorking: (backend.threads, ["running", "starting"].includes(backend.chatStatus(agentThread)))
+    onAgentWorkingChanged: if (!agentWorking && tab === "changes") loadDiff(false)
+    readonly property var branchRepo: (branch.repos, branch.repo(pd.repo))
+    readonly property string diffHead: hostReviews ? (diff ? diff.head_sha : "") : branchRepo ? branchRepo.head || "" : ""
+    readonly property var diffFiles: {
+        if (!hostReviews) return branchRepo ? branchRepo.files || [] : []
+        return !diff ? [] : diff.files.map(f => ({ path: f.path, old_path: f.old_path || "", patch: f.patch, omitted: f.omitted || "",
+                                                   added: f.omitted === "binary" ? -1 : f.additions, removed: f.omitted === "binary" ? -1 : f.deletions }))
+    }
+    // line comments live on the agent's branch: only while it is what the diff shows
+    readonly property bool reviewable: open && agentThread !== "" && diffHead !== "" && !!branchRepo && branchRepo.head === diffHead
+    readonly property string diffNote: {
+        if (!pv || !diffFiles.length) return ""
+        if (diffHead !== pv.head_sha) return hostReviews ? (diffError !== "" ? qsTr("The new commit's changes couldn't be read: %1").arg(diffError) : qsTr("A new commit came in: reading it…")) : qsTr("The agent's branch as it is now; the request is at %1.").arg(short(pv.head_sha))
+        if (open && agentThread !== "" && branchRepo && branchRepo.head && branchRepo.head !== diffHead)
+            return qsTr("The agent's branch and this request are at different commits: lines take comments again once it is pushed.")
+        return ""
+    }
+    function loadDiff(refresh) {
+        if (!pv) return
+        if (tab === "changes" && agentThread !== "" && (open || !hostReviews)) branch.load()
+        if (!hostReviews || diffLoading || (!refresh && diff && diff.head_sha === pv.head_sha)) return
+        diffLoading = true
+        const want = pd.repo + "#" + pd.number, head = pv.head_sha
+        backend.request("GET", path() + "/diff" + (refresh ? "?refresh=1" : ""), null, (err, data) => {
+            if (want !== pd.repo + "#" + pd.number) return
+            pd.diffLoading = false
+            pd.diffError = err || data.files_note || ""
+            if (!pd.diffError) pd.diff = data
+            if (pd.headSha !== head) pd.loadDiff(false) // (a push while it was read)
+        })
+    }
+    onTabChanged: if (tab === "changes") loadDiff(false)
+    readonly property string headSha: pv ? pv.head_sha : ""
+    onHeadShaChanged: if (headSha !== "") loadDiff(false)
+    onAgentThreadChanged: { Review.shownFor = agentThread; if (tab === "changes") loadDiff(false) }
+    Component.onDestruction: Review.shownFor = ""
+
+    // a file:line chip in the chat, or a thread's line in Comments
+    property var goTo: null
+    function openLine(path, side, line, comment) {
+        goTo = { path: path, side: side, line: line, comment: comment || "" }
+        tab = "changes"
+        Qt.callLater(go)
+    }
+    function go() {
+        if (!goTo || !diffFiles.length || (goTo.comment && !reviewable && branch.loading)) return
+        const g = goTo
+        goTo = null
+        if (!changes.reveal(g.path, g.side, g.line, g.comment)) backend.toast(qsTr("%1 is no longer changed in this request").arg(g.path))
+    }
+    function takeReveal() {
+        const r = Review.pendingReveal
+        if (!r || !pv || r.repo !== repo) return
+        Review.pendingReveal = null
+        if (r.tid === backend.threadId) openLine(r.path, r.side, r.line, r.comment)
+    }
+    onDiffFilesChanged: Qt.callLater(go)
+    onReviewableChanged: Qt.callLater(go)
+    Connections { target: Review; function onRevealRequested() { Qt.callLater(pd.takeReveal) } }
+
+    // ---- comments
+    property bool posting: false
+    property string postError: ""
+    readonly property string draftKey: projectId === "" ? "" : projectId + "/" + repo + "#" + number
+    function post(method, where, body, done) {
+        if (posting) return
+        posting = true
+        postError = ""
+        const key = draftKey
+        backend.request(method, where, body, (err, data) => {
+            if (!err) delete Review.pullDrafts[key]
+            if (key !== pd.draftKey) return
+            pd.posting = false
+            pd.postError = err || ""
+            if (err) return
+            comments.clearDraft()
+            done(data)
+        })
+    }
+    function comment(text) {
+        post("POST", path() + "/comments", { body: text }, (c) => {
+            pd.pv = Object.assign({}, pd.pv, { comments: (pd.pv.comments || []).concat([c]) })
+            comments.toEnd()
+            pd.load(true)
+        })
+    }
+    function ask(text) {
+        const about = qsTr("About %1 #%2 “%3” (%4):").arg(repo).arg(number).arg(title).arg(pv.url)
+        post("POST", "/threads/" + agentThread + "/messages", { text: about + "\n\n" + text }, () => backend.toast(qsTr("Sent to the agent")))
+    }
 
     readonly property bool open: !!pv && pv.state === "open"
     readonly property bool moved: open && seen !== "" && pv.head_sha !== seen
@@ -77,6 +183,7 @@ Item {
     onCanMergeChanged: if (!canMerge) confirming = false
     function path() { return "/projects/" + pd.projectId + "/pulls/" + encodeURIComponent(pd.repo) + "/" + pd.number }
     function load(refresh) {
+        if (pd.loading && refresh) pd.again = true
         if (pd.repo === "" || pd.projectId === "" || pd.loading) return // (the change handlers run before onCompleted takes the project)
         pd.loading = true
         const want = pd.repo + "#" + pd.number
@@ -84,13 +191,17 @@ Item {
             if (want !== pd.repo + "#" + pd.number) return
             pd.loading = false
             pd.now = Date.now()
+            if (pd.again) { pd.again = false; return pd.load(true) }
             if (err) {
                 pd.error = err
                 return
             }
             pd.error = ""
-            pd.pv = data
+            // (the same answer rebuilds nothing: rows, a text selection and the tooltip stay)
+            const now = Object.assign({}, data, { fetched: 0 })
+            if (JSON.stringify(now) !== JSON.stringify(pd.pv)) pd.pv = now
             if (pd.seen === "") pd.seen = data.head_sha
+            Qt.callLater(pd.takeReveal)
         })
     }
     function merge() {
@@ -106,21 +217,20 @@ Item {
                 pd.mergeError = err
                 return pd.load(true)
             }
-            pd.pv = data
+            pd.pv = Object.assign({}, data, { fetched: 0 })
             backend.loadPulls()
         })
     }
     function reviewNew() {
         pd.seen = pd.pv.head_sha
         pd.confirming = false
-        pd.jump(commitsSec)
+        pd.tab = "changes"
     }
     function stepBack() { // Esc steps back out of the confirm step before it closes the request
         if (!confirming) return false
         confirming = false
         return true
     }
-    function jump(item) { flick.contentY = Math.max(0, Math.min(item.y, flick.contentHeight - flick.height)) }
     function gateText(g) {
         if (g.key === "checks" && pv) {
             const n = runs.length
@@ -155,7 +265,8 @@ Item {
 
     onRepoChanged: reset()
     onNumberChanged: reset()
-    function reset() { pv = null; error = ""; seen = ""; mergeError = ""; pendingLink = ""; merging = false; confirming = false; method = "squash"; loading = false; flick.contentY = 0; load(false) }
+    function reset() { pv = null; error = ""; seen = ""; mergeError = ""; pendingLink = ""; merging = false; confirming = false; method = "squash"; loading = false; again = false; flick.contentY = 0
+        tab = "overview"; diff = null; diffError = ""; diffLoading = false; goTo = null; posting = false; postError = ""; changes.path = ""; load(false) }
     // a push, a check or a review while the user reads: seen on the next look (the server
     // reads the host again only when the request changed there)
     Timer { interval: 30000; repeat: true; running: pd.visible && pd.open && !pd.merging; onTriggered: pd.load(false) }
@@ -238,33 +349,10 @@ Item {
                 objectName: "pullDetailReload"
                 icon: "refresh-cw"; iconSize: 14; tip: qsTr("Check again on GitHub/GitLab")
                 enabled: !pd.loading
-                onClicked: pd.load(true)
+                onClicked: { pd.load(true); pd.loadDiff(true) }
                 RotationAnimator on rotation { running: pd.loading; from: 0; to: 360; duration: 900; loops: Animation.Infinite; onStopped: if (target) target.rotation = 0 }
             }
-        }
-
-        Flow { // the gates
-            id: gates
-            objectName: "pullGates"
-            Layout.fillWidth: true
-            Layout.leftMargin: 16
-            Layout.rightMargin: 16
-            Layout.topMargin: 10
-            spacing: 6
-            visible: !!pd.pv
-            Repeater {
-                model: pd.pv ? pd.pv.gates.filter(g => g.key !== "open") : []
-                delegate: Chip {
-                    required property var modelData
-                    objectName: "pullGate"
-                    icon: modelData.ok ? "circle-check" : modelData.key === "checks" && pd.pending.length && !pd.failing.length ? "loader" : "circle-x"
-                    turning: !modelData.ok && modelData.key === "checks" && pd.pending.length > 0 && !pd.failing.length
-                    text: pd.gateText(modelData)
-                    tint: modelData.ok ? Ui.ok : modelData.key === "advisor" || modelData.key === "draft" ? Ui.warn : Ui.bad
-                    tip: modelData.detail || ""
-                    maximumWidth: gates.width // (a single very long run name elides; the tip has it)
-                }
-            }
+            CloseButton { objectName: "pullClose"; onClicked: pd.closed() }
         }
 
         ErrorBanner { // a failed re-read while the last answer stays on screen
@@ -276,55 +364,54 @@ Item {
             onDismissed: pd.error = ""
         }
 
-        Row { // jump bar
-            id: jumps
-            objectName: "pullJumps"
+        Row {
+            id: tabs
+            objectName: "pullTabs"
             Layout.fillWidth: true
             Layout.leftMargin: 10
             Layout.topMargin: 8
             visible: !!pd.pv
             spacing: 2
-            readonly property var items: !pd.pv ? [] : [
-                { label: qsTr("Overview"), n: -1, target: overviewSec },
-                { label: qsTr("Commits & files"), n: (pd.pv.commits || []).length, target: commitsSec },
-                { label: qsTr("Checks"), n: pd.runs.length, target: checksSec },
-                { label: qsTr("Reviews"), n: (pd.pv.reviews || []).length + (pd.pv.threads || []).length, target: reviewsSec },
-                { label: qsTr("Agent"), n: -1, target: agentSec },
-                { label: qsTr("Related"), n: (pd.pv.related || []).length, target: relatedSec, hide: (pd.pv.related || []).length < 2 }
-            ].filter(x => !x.hide)
-            readonly property int at: {
-                if (flick.contentY >= flick.contentHeight - flick.height - 2 && flick.contentY > 0) return items.length - 1
-                let k = 0
-                for (let i = 0; i < items.length; i++)
-                    if (items[i].target.y <= flick.contentY + 24) k = i
-                return k
-            }
             Repeater {
-                model: jumps.items
+                model: [
+                    { key: "overview", label: qsTr("Overview") },
+                    { key: "changes", label: qsTr("Changes") },
+                    { key: "comments", label: qsTr("Comments") }
+                ]
                 delegate: Rectangle {
+                    id: tabItem
                     required property var modelData
-                    required property int index
-                    readonly property bool current: jumps.at === index
-                    width: jl.implicitWidth + 20
-                    height: 30
+                    readonly property bool current: pd.tab === modelData.key
+                    readonly property int n: !pd.pv ? 0 : modelData.key === "changes" ? pd.pv.changed_files : modelData.key === "comments" ? comments.items.length : 0
+                    objectName: "pullTab-" + modelData.key
+                    width: boldWidth.implicitWidth + 20 // (the current one is bold: the others stay put)
+                    height: 34
                     radius: Ui.smallRadius
                     color: jh.hovered ? Ui.selection : "transparent"
+                    activeFocusOnTab: true
+                    Accessible.role: Accessible.PageTab
+                    Accessible.name: modelData.label
+                    Accessible.selected: current
+                    Accessible.onPressAction: pd.tab = modelData.key
+                    Keys.onPressed: (e) => { if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Space) { pd.tab = modelData.key; e.accepted = true } }
+                    Rectangle { anchors.fill: parent; radius: parent.radius; color: "transparent"; border.width: 2; border.color: Ui.accent; visible: parent.activeFocus }
+                    Text { id: boldWidth; visible: false; textFormat: Text.PlainText; text: jl.text; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
                     Text {
                         id: jl
                         anchors.centerIn: parent
                         textFormat: Text.PlainText
-                        text: modelData.label + (modelData.n > 0 ? "  " + modelData.n : "")
-                        color: parent.current ? Ui.strong : Ui.muted
-                        font.pixelSize: Ui.fontSmall + 1
-                        font.weight: parent.current ? Font.DemiBold : Font.Normal
+                        text: tabItem.modelData.label + (tabItem.n > 0 ? "  " + tabItem.n : "")
+                        color: tabItem.current ? Ui.strong : Ui.muted
+                        font.pixelSize: Ui.fontBody
+                        font.weight: tabItem.current ? Font.DemiBold : Font.Normal
                     }
-                    Rectangle { visible: parent.current; anchors.bottom: parent.bottom; anchors.horizontalCenter: parent.horizontalCenter; width: jl.implicitWidth; height: 2; radius: 1; color: Ui.accent }
+                    Rectangle { visible: tabItem.current; anchors.bottom: parent.bottom; anchors.horizontalCenter: parent.horizontalCenter; width: jl.implicitWidth; height: 2; radius: 1; color: Ui.accent }
                     HoverHandler { id: jh; cursorShape: Qt.PointingHandCursor }
-                    TapHandler { onTapped: pd.jump(modelData.target) }
+                    TapHandler { onTapped: pd.tab = tabItem.modelData.key }
                 }
             }
         }
-        Rectangle { Layout.fillWidth: true; height: 1; color: Ui.line; visible: jumps.visible }
+        Rectangle { Layout.fillWidth: true; height: 1; color: Ui.line; visible: tabs.visible }
 
         Item {
             Layout.fillWidth: true
@@ -345,13 +432,24 @@ Item {
             Flickable {
                 id: flick
                 anchors.fill: parent
-                visible: !!pd.pv
+                visible: !!pd.pv && pd.tab === "overview"
+                objectName: "pullOverview"
                 clip: true
                 contentWidth: width
                 contentHeight: body.implicitHeight + 24
                 boundsBehavior: Flickable.StopAtBounds
                 ScrollBar.vertical: ScrollBar {}
-                Behavior on contentY { enabled: !wheel.active; NumberAnimation { duration: Ui.fast; easing.type: Easing.OutCubic } }
+                // the wheel over the description, which would keep it: as over the rest of the page
+                function wheelBy(e) {
+                    if (e.pixelDelta.y !== 0) {
+                        cancelFlick()
+                        contentY = Math.max(0, Math.min(contentY - e.pixelDelta.y, contentHeight - height))
+                        return
+                    }
+                    const dir = e.angleDelta.y < 0 ? 1 : -1, v = verticalVelocity * dir
+                    const step = Math.abs(e.angleDelta.y) / 120 * Application.styleHints.wheelScrollLines * 24
+                    flick.flick(0, -dir * Math.sqrt((v > 0 ? v * v : 0) + 2 * flickDeceleration * step))
+                }
 
                 ColumnLayout {
                     id: body
@@ -360,9 +458,28 @@ Item {
                     width: flick.width - 32
                     spacing: 20
 
-                    // ---- overview: the description, as the host renders it
+                    Flow { // the gates
+                        id: gates
+                        objectName: "pullGates"
+                        Layout.fillWidth: true
+                        spacing: 6
+                        Repeater {
+                            model: pd.pv ? pd.pv.gates.filter(g => g.key !== "open") : []
+                            delegate: Chip {
+                                required property var modelData
+                                objectName: "pullGate"
+                                icon: modelData.ok ? "circle-check" : modelData.key === "checks" && pd.pending.length && !pd.failing.length ? "loader" : "circle-x"
+                                turning: !modelData.ok && modelData.key === "checks" && pd.pending.length > 0 && !pd.failing.length
+                                text: pd.gateText(modelData)
+                                tint: modelData.ok ? Ui.ok : modelData.key === "advisor" || modelData.key === "draft" ? Ui.warn : Ui.bad
+                                tip: modelData.detail || ""
+                                maximumWidth: gates.width // (a single very long run name elides; the tip has it)
+                            }
+                        }
+                    }
+
+                    // ---- the description, as the host renders it
                     ColumnLayout {
-                        id: overviewSec
                         Layout.fillWidth: true
                         spacing: 8
                         SectionLabel { text: qsTr("Description") }
@@ -387,13 +504,15 @@ Item {
                                 anchors.fill: parent
                                 WheelHandler {
                                     id: wheel
+                                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
                                     onWheel: (e) => {
-                                        const dy = -e.angleDelta.y * 0.8
+                                        const dy = -(e.pixelDelta.y || e.angleDelta.y * 0.8)
                                         const y = desc.scrollPosition.y, over = descBox.overflow
-                                        if (over > 0 && ((dy > 0 && y < over - 0.5) || (dy < 0 && y > 0.5)))
+                                        if (over > 0 && ((dy > 0 && y < over - 0.5) || (dy < 0 && y > 0.5))) {
+                                            flick.cancelFlick()
                                             desc.runJavaScript("window.scrollBy(0," + Math.round(dy) + ")")
-                                        else
-                                            flick.contentY = Math.max(0, Math.min(flick.contentY + dy, flick.contentHeight - flick.height))
+                                        } else
+                                            flick.wheelBy(e)
                                     }
                                 }
                             }
@@ -410,65 +529,8 @@ Item {
                         }
                     }
 
-                    // ---- commits and files
-                    ColumnLayout {
-                        id: commitsSec
-                        Layout.fillWidth: true
-                        spacing: 8
-                        SectionLabel { text: pd.commits.length === 1 ? qsTr("Commits · 1") : qsTr("Commits · %1, newest first").arg(pd.commits.length) }
-                        SettingsCard {
-                            padding: 0
-                            spacing: 0
-                            Repeater {
-                                model: pd.commits
-                                delegate: RowLayout {
-                                    required property var modelData
-                                    required property int index
-                                    Layout.fillWidth: true
-                                    Layout.leftMargin: 14
-                                    Layout.rightMargin: 14
-                                    Layout.topMargin: 8
-                                    Layout.bottomMargin: 8
-                                    spacing: 12
-                                    Text { text: pd.short(modelData.sha); color: modelData.sha === pd.pv.head_sha ? Ui.accent : Ui.link; font.family: Ui.mono; font.pixelSize: Ui.fontSmall + 1; textFormat: Text.PlainText }
-                                    Text { Layout.fillWidth: true; text: modelData.title; elide: Text.ElideRight; color: Ui.text; font.pixelSize: Ui.fontBody; textFormat: Text.PlainText }
-                                    Text {
-                                        text: [modelData.author, pd.ago(modelData.at)].filter(x => x).join(" · ") + (modelData.sha === pd.pv.head_sha ? "  ·  " + qsTr("head") : "")
-                                        color: Ui.muted; font.pixelSize: Ui.fontSmall; textFormat: Text.PlainText
-                                    }
-                                }
-                            }
-                        }
-                        SectionLabel {
-                            Layout.topMargin: 6
-                            text: qsTr("Files · %1").arg(pd.pv ? pd.pv.changed_files : 0) + (pd.pv ? "   +" + pd.pv.additions + " −" + pd.pv.deletions : "")
-                        }
-                        SettingsCard {
-                            padding: 0
-                            spacing: 0
-                            Repeater {
-                                model: pd.pv ? pd.pv.files : []
-                                delegate: RowLayout {
-                                    required property var modelData
-                                    Layout.fillWidth: true
-                                    Layout.leftMargin: 14
-                                    Layout.rightMargin: 14
-                                    Layout.topMargin: 6
-                                    Layout.bottomMargin: 6
-                                    spacing: 10
-                                    Icon { name: "file"; size: 14; color: Ui.muted }
-                                    Text { Layout.fillWidth: true; text: modelData.path; elide: Text.ElideMiddle; color: Ui.text; font.family: Ui.mono; font.pixelSize: Ui.fontSmall + 1; textFormat: Text.PlainText }
-                                    Text { text: "+" + modelData.additions; color: Ui.ok; font.family: Ui.mono; font.pixelSize: Ui.fontSmall + 1; textFormat: Text.PlainText }
-                                    Text { text: "−" + modelData.deletions; color: Ui.bad; font.family: Ui.mono; font.pixelSize: Ui.fontSmall + 1; textFormat: Text.PlainText }
-                                }
-                            }
-                        }
-                        Text { visible: !!pd.pv && !!pd.pv.files_truncated; text: qsTr("Only the first files are listed: the rest are on GitHub/GitLab."); color: Ui.muted; font.pixelSize: Ui.fontSmall; textFormat: Text.PlainText }
-                    }
-
                     // ---- checks: the failing ones opened up
                     ColumnLayout {
-                        id: checksSec
                         Layout.fillWidth: true
                         spacing: 8
                         SectionLabel {
@@ -554,9 +616,8 @@ Item {
                         }
                     }
 
-                    // ---- reviews and threads, read-only (replies stay on the host or with the agent)
+                    // ---- reviews (their threads are in Comments)
                     ColumnLayout {
-                        id: reviewsSec
                         Layout.fillWidth: true
                         spacing: 8
                         SectionLabel {
@@ -565,7 +626,7 @@ Item {
                                 const parts = [qsTr("Reviews")]
                                 if (th) parts.push(pd.pv.unresolved ? (pd.pv.unresolved === 1 ? qsTr("1 thread open") : qsTr("%1 threads open").arg(pd.pv.unresolved))
                                                                     : th === 1 ? qsTr("1 thread, resolved") : qsTr("%1 threads, resolved").arg(th))
-                                return parts.join(" · ") + "   " + qsTr("read-only")
+                                return parts.join(" · ")
                             }
                         }
                         Text {
@@ -597,40 +658,39 @@ Item {
                                 Text { text: pd.ago(modelData.at); color: Ui.muted; font.pixelSize: Ui.fontSmall; textFormat: Text.PlainText }
                             }
                         }
-                        Repeater {
-                            model: pd.pv ? pd.pv.threads : []
-                            delegate: SettingsCard {
-                                id: tc
-                                required property var modelData
-                                padding: 14
-                                spacing: 10
-                                RowLayout {
+                        PrimaryButton {
+                            objectName: "pullOpenThreads"
+                            visible: !!pd.pv && (pd.pv.threads || []).length > 0
+                            quiet: true
+                            text: pd.pv && pd.pv.unresolved === 1 ? qsTr("Read the open thread") : pd.pv && pd.pv.unresolved > 1 ? qsTr("Read the %1 open threads").arg(pd.pv.unresolved) : qsTr("Read the threads")
+                            onClicked: pd.tab = "comments"
+                        }
+                    }
+
+                    // ---- commits
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        SectionLabel { text: pd.commits.length === 1 ? qsTr("Commits · 1") : qsTr("Commits · %1, newest first").arg(pd.commits.length) }
+                        SettingsCard {
+                            padding: 0
+                            spacing: 0
+                            Repeater {
+                                model: pd.commits
+                                delegate: RowLayout {
+                                    required property var modelData
+                                    required property int index
                                     Layout.fillWidth: true
+                                    Layout.leftMargin: 14
+                                    Layout.rightMargin: 14
+                                    Layout.topMargin: 8
+                                    Layout.bottomMargin: 8
+                                    spacing: 12
+                                    Text { text: pd.short(modelData.sha); color: modelData.sha === pd.pv.head_sha ? Ui.accent : Ui.link; font.family: Ui.mono; font.pixelSize: Ui.fontSmall + 1; textFormat: Text.PlainText }
+                                    Text { Layout.fillWidth: true; text: modelData.title; elide: Text.ElideRight; color: Ui.text; font.pixelSize: Ui.fontBody; textFormat: Text.PlainText }
                                     Text {
-                                        Layout.fillWidth: true
-                                        text: (tc.modelData.path || qsTr("The request")) + (tc.modelData.line ? "  ·  " + qsTr("line %1").arg(tc.modelData.line) : "")
-                                        elide: Text.ElideMiddle; color: Ui.muted; font.family: Ui.mono; font.pixelSize: Ui.fontSmall + 1; textFormat: Text.PlainText
-                                    }
-                                    Chip { text: tc.modelData.resolved ? qsTr("resolved") : qsTr("open"); tint: tc.modelData.resolved ? Ui.ok : Ui.warn }
-                                }
-                                Repeater {
-                                    model: tc.modelData.comments || []
-                                    delegate: RowLayout {
-                                        required property var modelData
-                                        Layout.fillWidth: true
-                                        spacing: 10
-                                        Rectangle {
-                                            Layout.alignment: Qt.AlignTop
-                                            width: 24; height: 24; radius: 12
-                                            color: Ui.raised
-                                            Text { anchors.centerIn: parent; text: (modelData.author || "?").charAt(0).toUpperCase(); color: Ui.muted; font.pixelSize: Ui.fontSmall; font.weight: Font.DemiBold; textFormat: Text.PlainText }
-                                        }
-                                        ColumnLayout {
-                                            Layout.fillWidth: true
-                                            spacing: 2
-                                            Text { Layout.fillWidth: true; text: modelData.body; wrapMode: Text.Wrap; color: Ui.text; font.pixelSize: Ui.fontBody; textFormat: Text.PlainText }
-                                            Text { text: [modelData.author, pd.ago(modelData.at)].filter(x => x).join(" · "); color: Ui.muted; font.pixelSize: Ui.fontSmall; textFormat: Text.PlainText }
-                                        }
+                                        text: [modelData.author, pd.ago(modelData.at)].filter(x => x).join(" · ") + (modelData.sha === pd.pv.head_sha ? "  ·  " + qsTr("head") : "")
+                                        color: Ui.muted; font.pixelSize: Ui.fontSmall; textFormat: Text.PlainText
                                     }
                                 }
                             }
@@ -639,7 +699,6 @@ Item {
 
                     // ---- the agent that opened it
                     ColumnLayout {
-                        id: agentSec
                         Layout.fillWidth: true
                         spacing: 8
                         SectionLabel { text: qsTr("Agent") }
@@ -673,7 +732,6 @@ Item {
 
                     // ---- the same work in the other repositories, in merge order
                     ColumnLayout {
-                        id: relatedSec
                         Layout.fillWidth: true
                         visible: !!pd.pv && (pd.pv.related || []).length > 1
                         spacing: 8
@@ -722,6 +780,42 @@ Item {
                         }
                     }
                 }
+            }
+            DiffFiles {
+                id: changes
+                objectName: "pullChanges"
+                anchors.fill: parent
+                visible: !!pd.pv && pd.tab === "changes"
+                repo: pd.repo
+                commit: pd.diffHead
+                files: pd.diffFiles
+                truncated: pd.hostReviews ? false : !!pd.branchRepo && !!pd.branchRepo.truncated
+                reviewable: pd.reviewable
+                drafts: pd.agentThread !== ""
+                loading: pd.hostReviews ? pd.diffLoading : branch.loading
+                error: pd.hostReviews ? pd.diffError : pd.branchRepo && pd.branchRepo.error ? pd.branchRepo.error : branch.error
+                emptyText: pd.hostReviews ? qsTr("This request changes no files.")
+                         : pd.open && pd.agentThread !== "" ? qsTr("The agent's branch has no changes to show.") : qsTr("Update the server to read this request's changes here.")
+                note: pd.hostReviews && pd.diff && pd.diff.files_truncated ? qsTr("Only the first %1 files are listed: the rest are on GitHub/GitLab.").arg(pd.diffFiles.length) : pd.diffNote
+                hostUrl: pd.pv ? pd.pv.url : ""
+                onRetry: pd.loadDiff(true)
+            }
+            PullComments {
+                id: comments
+                objectName: "pullComments"
+                anchors.fill: parent
+                visible: !!pd.pv && pd.tab === "comments"
+                pv: pd.pv
+                draftKey: pd.draftKey
+                canComment: pd.hostReviews
+                canAsk: pd.agentThread !== ""
+                busy: pd.posting
+                error: pd.postError
+                now: pd.now
+                ago: pd.ago
+                onComment: (text) => pd.comment(text)
+                onAsk: (text) => pd.ask(text)
+                onOpenLine: (path, line) => pd.openLine(path, "new", line, "")
             }
         }
 

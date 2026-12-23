@@ -1,12 +1,12 @@
 import QtQuick
 import QtQuick.Controls
 
-// The chat's views as icon pills in its header's row; the coordinator has no Changes and counts only open PRs.
+// The chat's views as icon pills in its header's row; the coordinator's counts only open PRs.
 //   ChatDock { lean: …; openTab: "pulls"; onInspect: (tab) => … }
 Item {
     id: dock
     objectName: "chatDock"
-    property bool lean: false     // the coordinator (no Changes)
+    property bool lean: false     // the coordinator
     property string openTab: ""   // the view showing ("" none)
     signal inspect(string tab)
     implicitWidth: row.width
@@ -25,13 +25,12 @@ Item {
     // the open requests elsewhere in the project that need someone (not counted on the pill,
     // but their trouble shows on it, and the tip says which)
     readonly property var troubledElsewhere: (roots, backend.pulls.filter(pr => pr.state === "open" && Ui.prTrouble(pr) && !(dock.root !== "" && backend.isUnder(pr.thread_id, dock.root))))
-    readonly property int drafts: Review.drafts.length
+    readonly property int drafts: lean || Review.tid !== backend.threadId ? 0 : Review.drafts.length // review comments not sent yet
     // the artifacts the pill counts: an agent's (or a plain chat's) own, made in its chat, as
     // the server's ?chat= counts them; the coordinator and the main chat count the whole
     // project's (Backend::artifactScopeOf has the rule; ArtifactViewer lists the same)
     readonly property bool wholeProject: backend.artifactScope === ""
     readonly property int artifactCount: wholeProject ? backend.artifactsTotal : backend.chatArtifactsTotal
-    readonly property bool working: backend.thread.status === "running" || backend.thread.status === "starting"
 
     function worstGlyph(list) {
         let worst = null
@@ -51,32 +50,9 @@ Item {
         }
         return out.join(" · ")
     }
-    function filesText(n) { return n === 1 ? qsTr("1 file") : qsTr("%1 files").arg(n) }
 
     // {parts, dim} of a pill at a form (see DockChip for the parts)
     function look(key, level, bare = false) { // (bare: the floor form — the PR pill keeps icon and count alone)
-        if (key === "changes") {
-            const s = Changes.summary, parts = [{ icon: "git-compare" }]
-            let dim = false
-            // (a failed read with numbers read before: those, and a warning)
-            const issue = s.issue || Changes.stale
-            if (!Changes.known) {
-                if (level < 3) parts.push({ text: qsTr("Changes") })
-            } else if (Changes.error !== "" && !Changes.stale) { // (failed, nothing read before)
-                if (level < 3) parts.push({ text: qsTr("Changes") })
-                parts.push({ icon: "triangle-alert", size: 13, tint: Ui.warn })
-            } else if (s.files > 0) {
-                parts.push(level < 2 ? { text: filesText(s.files) } : { text: String(s.files) })
-                if (s.lines && level < 3) parts.push({ text: "+" + s.added, kind: "plus" }, { text: "−" + s.removed, kind: "minus" })
-                if (issue) parts.push({ icon: "triangle-alert", size: 13, tint: Ui.warn })
-            } else {
-                if (level < 3) parts.push({ text: qsTr("Changes") })
-                if (issue) parts.push({ icon: "triangle-alert", size: 13, tint: Ui.warn })
-                else dim = true
-            }
-            if (drafts > 0) parts.push({ icon: "message-square-diff", size: 13, tint: Ui.warn }, { text: String(drafts), kind: "num", tint: Ui.warn })
-            return { parts: parts, dim: dim }
-        }
         if (key === "pulls") {
             const words = level < 2 && !bare
             // the glyph for trouble elsewhere, when the chat's own requests show none
@@ -148,33 +124,6 @@ Item {
 
     // the name, the detail and the shortcut (in the compact forms the only label)
     function tipFor(key) {
-        if (key === "changes") {
-            const s = Changes.summary, lines = []
-            if (Changes.stale)
-                lines.push(qsTr("Couldn't read the changes again: %1 As read at %2:").arg(Changes.error.replace(/\.?$/, ".")).arg(Qt.formatTime(new Date(Changes.readAt), "hh:mm")))
-            if (!Changes.known)
-                lines.push(qsTr("Changes on this chat's branch"))
-            else if (Changes.error !== "" && !Changes.stale)
-                lines.push(qsTr("Changes: couldn't read them. %1").arg(Changes.error))
-            else if (s.files > 0) {
-                lines.push(qsTr("Changes: %1").arg(filesText(s.files)) + (s.lines ? "  +" + s.added + " −" + s.removed : ""))
-                if (s.repos.length > 1)
-                    for (const r of s.repos)
-                        lines.push(r.repo + ": " + (r.error && r.files === 0 ? r.error : filesText(r.files) + (r.lines ? "  +" + r.added + " −" + r.removed : "")))
-                else if (s.issue)
-                    lines.push(s.issue)
-            } else {
-                lines.push(qsTr("Changes: %1").arg(
-                    s.issue ? s.issue
-                    : s.repos.length === 0 ? qsTr("This project has no repositories, or the chat hasn't started yet.")
-                    : s.nothingCommitted ? qsTr("Nothing committed yet. Changes show here once the agent commits on its branch.")
-                    : qsTr("No changes compared with %1.").arg(s.base || qsTr("the default branch"))))
-            }
-            if (drafts > 0)
-                lines.push(drafts === 1 ? qsTr("1 comment in your review, not sent yet") : qsTr("%1 comments in your review, not sent yet").arg(drafts))
-            if (working) lines.push(qsTr("Updated after each turn."))
-            return lines.join("\n")
-        }
         if (key === "pulls") {
             const lines = [lean ? qsTr("Pull requests from this chat's agents") : qsTr("Pull requests from this chat")]
             const shown = opens.length > 0 || lean ? opens : merged.length > 0 ? merged.slice(0, 3) : closed.slice(0, 3)
@@ -194,6 +143,8 @@ Item {
                 for (const pr of troubledElsewhere.slice(0, 3)) lines.push(prLine(pr))
                 if (troubledElsewhere.length > 3) lines.push(qsTr("and %1 more").arg(troubledElsewhere.length - 3))
             }
+            if (drafts > 0)
+                lines.push(drafts === 1 ? qsTr("1 comment in your review, not sent yet") : qsTr("%1 comments in your review, not sent yet").arg(drafts))
             return lines.join("\n")
         }
         if (key === "artifacts") {
@@ -210,7 +161,7 @@ Item {
         return qsTr("Skills: run one with /name")
     }
 
-    // In the header's row: icons with their counts (Changes, Pull requests, Artifacts); the
+    // In the header's row: icons with their counts (Pull requests, Artifacts); the
     // shared views (Memory, Skills, Connected tools) are in the ••• menu and their shortcuts.
     readonly property int level: 3
     readonly property bool bare: true
@@ -236,49 +187,18 @@ Item {
         target: backend
         function onThreadSelected() { dock.quiet = true; Qt.callLater(() => { dock.quiet = false }) }
     }
-    // new numbers at a turn's end, the panel closed: the Changes pill's border lights up once
-    property string seenFor: "" // the chat, and its numbers as last shown
-    property string seenKey: ""
-    Connections {
-        target: Changes
-        function onUpdated(t) {
-            if (t !== backend.threadId || dock.lean) return
-            const s = Changes.summary, key = Changes.known && (Changes.error === "" || Changes.stale) ? s.files + "/" + s.added + "/" + s.removed : ""
-            if (Changes.afterTurn && dock.seenFor === t && dock.seenKey !== key && key !== "" && dock.openTab === "") changesChip.flash()
-            // (a turn ended and its read hasn't come: an answer to a read already out shows its
-            //  numbers, but the comparison waits for the read after the turn)
-            if (dock.seenFor === t && Changes.turnEnded[t] !== undefined && !Changes.afterTurn) return
-            dock.seenFor = t
-            dock.seenKey = key
-        }
-    }
-
     Row {
         id: row
         anchors.verticalCenter: parent.verticalCenter
         spacing: 4
 
         DockChip {
-            id: changesChip
-            owner: dock
-            flat: true
-            objectName: "dockChanges"
-            visible: !dock.lean
-            readonly property var form: dock.look("changes", dock.level)
-            parts: form.parts
-            dim: form.dim
-            active: dock.openTab === "changes"
-            animate: !dock.quiet
-            tip: dock.tipFor("changes")
-            onClicked: dock.inspect("changes")
-        }
-        DockChip {
             objectName: "dockPulls"
             owner: dock
             flat: true
             readonly property var form: dock.look("pulls", dock.level, dock.bare)
-            parts: form.parts
-            dim: form.dim
+            parts: dock.drafts === 0 ? form.parts : form.parts.concat([{ icon: "message-square-diff", size: 13, tint: Ui.warn }, { text: String(dock.drafts), kind: "num", tint: Ui.warn }])
+            dim: form.dim && dock.drafts === 0
             active: dock.openTab === "pulls"
             animate: !dock.quiet
             tip: dock.tipFor("pulls")

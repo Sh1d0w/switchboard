@@ -3,7 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 // A code review in the chat, on the user's side: its overall message and each comment with
-// a file:line chip that opens the Changes panel at that line (and its state there now).
+// a file:line chip that opens the pull request at that line (and its state there now).
 // With replyTo instead, the chip of the comment a user's message replies to.
 Item {
     id: rc
@@ -62,7 +62,7 @@ Item {
             id: tt
             visible: ch.hovered
             delay: 500
-            text: qsTr("Open %1 at %2 in Changes").arg(chip.at.path).arg(Review.lineLabel(chip.at))
+            text: qsTr("Open %1 at %2 in the pull request").arg(chip.at.path).arg(Review.lineLabel(chip.at))
         }
     }
 

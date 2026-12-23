@@ -164,6 +164,7 @@ class Backend : public QObject {
     Q_PROPERTY(bool feedSupported READ feedSupported NOTIFY serverChanged)
     // Whether the server previews and merges requests: /whoami's "pull_preview" (additive).
     Q_PROPERTY(bool pullPreviewSupported READ pullPreviewSupported NOTIFY serverChanged)
+    Q_PROPERTY(bool pullReviewSupported READ pullReviewSupported NOTIFY serverChanged)
     Q_PROPERTY(QVariantList resources READ resources NOTIFY resourcesChanged)
     // the machines' shared items (the VM image…), by machine and id
     Q_PROPERTY(QVariantList resourceShared READ resourceShared NOTIFY resourcesChanged)
@@ -216,6 +217,7 @@ public:
     bool resourcesSupported() const;
     bool feedSupported() const;
     bool pullPreviewSupported() const;
+    bool pullReviewSupported() const;
     QVariantList resources() const { return m_resources.values(); }
     QVariantList resourceShared() const { return m_resShared.values(); }
     double resourceOffset() const { return double(m_resOffset); }

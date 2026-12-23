@@ -31,7 +31,6 @@ PaletteFrame {
             { group: p, key: "tools", icon: "plug", label: qsTr("Connected tools"), on: true },
             { group: p, key: "project", icon: "settings", label: qsTr("Project settings…"), on: true },
             { group: p, key: "coordinator", icon: "workflow", label: qsTr("Ask coordinator"), detail: qsTr("write in its chat"), on: true },
-            { group: c, key: "changes", icon: "git-compare", label: qsTr("Changes"), detail: qsTr("on the chat's branch"), on: hasChat && !lean },
             { group: c, key: "model", icon: "sparkles", label: qsTr("Switch model…"), on: hasChat && !(t.consult || "") },
             { group: c, key: "timers", icon: "alarm-clock", label: qsTr("Timers"), detail: String(backend.timers.length), on: hasChat && backend.timers.length > 0 },
             { group: c, key: "operator", icon: "headset", label: qsTr("Ask Operator about this chat"), on: hasChat && backend.operatorSupported },

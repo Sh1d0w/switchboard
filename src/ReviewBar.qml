@@ -4,12 +4,13 @@ import QtQuick.Effects
 import QtQuick.Layouts
 
 // The review being written, floating over the diff while it has comments: how many, an
-// optional overall message, Send review (Ctrl+Enter in the message) and Discard. The count
+// optional overall message, Send to agent (Ctrl+Enter in the message) and Discard. The count
 // jumps to the drafts one by one.
 Item {
     id: bar
     readonly property int count: Review.drafts.length
-    readonly property bool shown: count > 0
+    readonly property int repos: new Set(Review.drafts.map(d => d.repo)).size
+    property bool shown: count > 0
     property bool busy: false
     property int nextDraft: 0
     signal jumpTo(var comment)
@@ -101,7 +102,7 @@ Item {
                     Layout.fillWidth: true
                     textFormat: Text.PlainText
                     elide: Text.ElideRight
-                    text: qsTr("in your review")
+                    text: bar.repos > 1 ? qsTr("for the agent, in %1 repositories").arg(bar.repos) : qsTr("for the agent")
                     color: Ui.muted
                     font.pixelSize: Ui.fontSmall + 1
                 }
@@ -113,7 +114,7 @@ Item {
                     onConfirmed: Review.discard()
                 }
                 PrimaryButton {
-                    text: bar.leftBehind.length ? qsTr("Send without %1?").arg(bar.leftBehind.join(", ")) : qsTr("Send review")
+                    text: bar.leftBehind.length ? qsTr("Send without %1?").arg(bar.leftBehind.join(", ")) : qsTr("Send to agent")
                     tone: bar.leftBehind.length ? Ui.warn : Ui.accent
                     icon: "send"
                     implicitHeight: 30
