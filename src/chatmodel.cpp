@@ -1618,7 +1618,7 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         const QString child = text("child");
         const int row = find("consult", child);
         QVariantMap meta = row >= 0 ? m_items[row].meta : QVariantMap{{"thread", child}};
-        for (const char *k : {"model", "label", "handover", "why", "outcome", "edited", "ran", "left"}) // (left < 0: its end not confirmed yet; a later event confirms it)
+        for (const char *k : {"model", "label", "stage", "verdict", "handover", "why", "outcome", "edited", "ran", "left"}) // (left < 0: its end not confirmed yet; a later event confirms it)
             if (p.contains(k))
                 meta.insert(k, p.value(k));
         const QString state = text("state"); // handover, working, reported, ended (outcome: finished, failed, cancelled)

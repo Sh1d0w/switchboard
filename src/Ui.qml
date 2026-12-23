@@ -293,6 +293,18 @@ QtObject {
             || { text: qsTr("Checks unknown"), icon: "circle-help", tint: muted }
     }
 
+    // A project's stage agents (switchboard-core: internal/core/stages.go): a consult's role, or "".
+    function stageName(stage) {
+        return ({ planner: qsTr("Planner"), tester: qsTr("Tester"), reviewer: qsTr("Reviewer") })[stage] || ""
+    }
+    // How a stage stands on a request.
+    function stageLook(state) {
+        return ({ passed: { icon: "circle-check", tint: ok }, not_needed: { icon: "minus", tint: muted }, skipped: { icon: "minus", tint: muted },
+                  running: { icon: "loader", tint: warn }, unread: { icon: "circle-dashed", tint: warn }, waiting: { icon: "circle-dashed", tint: warn },
+                  stale: { icon: "circle-alert", tint: warn }, blocked: { icon: "ban", tint: bad } })[state]
+            || { icon: "circle-x", tint: bad }
+    }
+
     // A model provider's kind as an icon (Settings → Models, the mention picker).
     function providerIcon(kind) {
         return ({ anthropic: "sparkles", "claude-subscription": "sparkles", openai: "bot", google: "shapes", openrouter: "route" })[kind] || "server"

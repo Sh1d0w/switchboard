@@ -255,6 +255,7 @@ Item {
             case "draft": out.push(qsTr("still a draft")); break
             case "advisor": out.push(pv.agent.advisor === "running" ? qsTr("the advisor is still reviewing")
                                      : pv.agent.advisor === "stale" ? qsTr("the advisor reviewed an older commit") : qsTr("no advisor review yet")); break
+            case "tester": case "reviewer": out.push(g.label.charAt(0).toLowerCase() + g.label.slice(1)); break
             case "changes": out.push(pv.reviews_note ? pv.reviews_note : qsTr("changes requested")); break
             case "threads": out.push(pv.threads_note ? pv.threads_note : pv.unresolved === 1 ? qsTr("1 open thread") : qsTr("%1 open threads").arg(pv.unresolved)); break
             default: out.push(g.detail || g.label)
@@ -468,10 +469,11 @@ Item {
                             delegate: Chip {
                                 required property var modelData
                                 objectName: "pullGate"
-                                icon: modelData.ok ? "circle-check" : modelData.key === "checks" && pd.pending.length && !pd.failing.length ? "loader" : "circle-x"
-                                turning: !modelData.ok && modelData.key === "checks" && pd.pending.length > 0 && !pd.failing.length
+                                readonly property var stage: modelData.state ? Ui.stageLook(modelData.state) : null
+                                icon: stage ? stage.icon : modelData.ok ? "circle-check" : modelData.key === "checks" && pd.pending.length && !pd.failing.length ? "loader" : "circle-x"
+                                turning: stage ? modelData.state === "running" : !modelData.ok && modelData.key === "checks" && pd.pending.length > 0 && !pd.failing.length
                                 text: pd.gateText(modelData)
-                                tint: modelData.ok ? Ui.ok : modelData.key === "advisor" || modelData.key === "draft" ? Ui.warn : Ui.bad
+                                tint: stage ? stage.tint : modelData.ok ? Ui.ok : modelData.key === "advisor" || modelData.key === "draft" ? Ui.warn : Ui.bad
                                 tip: modelData.detail || ""
                                 maximumWidth: gates.width // (a single very long run name elides; the tip has it)
                             }
@@ -721,8 +723,10 @@ Item {
                                         text: {
                                             if (!pd.pv) return ""
                                             const a = pd.pv.agent
-                                            const adv = { reviewed: qsTr("advisor reviewed"), running: qsTr("advisor reviewing"), missing: qsTr("no advisor review yet"), stale: qsTr("advisor reviewed an older commit"), none: qsTr("no advisor in this project") }[a.advisor] || ""
-                                            return [a.role, a.status, adv].filter(x => x).join("  ·  ")
+                                            const adv = { reviewed: qsTr("advisor reviewed"), running: qsTr("advisor reviewing"), missing: qsTr("no advisor review yet"), stale: qsTr("advisor reviewed an older commit") }[a.advisor] || ""
+                                            const planner = (a.stages || []).find(s => s.stage === "planner") // (the tester's and reviewer's are in the gates)
+                                            const plan = !planner ? "" : planner.state === "passed" ? qsTr("planned by the planner") : planner.state === "running" ? qsTr("planner at work") : qsTr("planner skipped")
+                                            return [a.role, a.status, plan, adv].filter(x => x).join("  ·  ")
                                         }
                                     }
                                 }
