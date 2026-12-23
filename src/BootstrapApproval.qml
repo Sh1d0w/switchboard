@@ -197,7 +197,8 @@ Rectangle {
                 wrapMode: Text.Wrap
             }
         }
-        Row {
+        RowLayout {
+            Layout.fillWidth: true
             visible: !card.pending
             spacing: 6
             readonly property string outcome: card.meta.outcome || ""
@@ -205,9 +206,12 @@ Rectangle {
                 name: parent.outcome === "saved" || (card.status === "approved" && !parent.outcome) ? "check" : parent.outcome === "building" || parent.outcome === "saved_unbuilt" ? "clock" : parent.outcome === "replaced" ? "refresh-cw" : "x"
                 size: 13
                 color: parent.outcome === "saved" || (card.status === "approved" && !parent.outcome) ? Ui.ok : parent.outcome === "building" || parent.outcome === "saved_unbuilt" ? Ui.warn : ["stale", "failed", "build_failed"].includes(parent.outcome) ? Ui.bad : Ui.muted
-                anchors.verticalCenter: parent.verticalCenter
+                Layout.alignment: Qt.AlignTop
+                Layout.topMargin: 2
             }
             Text {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
                 textFormat: Text.PlainText
                 readonly property string outcome: parent.outcome
                 text: outcome === "building" ? qsTr("Approved · building the image; it's saved once it builds")

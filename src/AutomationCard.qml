@@ -294,6 +294,9 @@ Rectangle {
                 color: good ? Ui.ok : card.outcome === "stale" || card.outcome === "failed" ? Ui.warn : Ui.muted
             }
             Text {
+                Layout.fillWidth: true
+                Layout.maximumWidth: implicitWidth
+                wrapMode: Text.Wrap
                 textFormat: Text.PlainText
                 text: card.outcome === "replaced" ? qsTr("You saved your own version")
                     : card.outcome === "stale" ? qsTr("Not saved: it changed after the agent asked")
@@ -311,6 +314,7 @@ Rectangle {
                 implicitHeight: 26
                 onClicked: backend.openAutomation(target)
             }
+            Item { Layout.fillWidth: true }
         }
     }
 }

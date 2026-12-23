@@ -44,7 +44,9 @@ Item {
             Text {
                 anchors.verticalCenter: parent.verticalCenter
                 textFormat: Text.PlainText
+                width: Math.min(implicitWidth, 320)
                 text: Review.shortRef(chip.at)
+                elide: Text.ElideMiddle // (keeps the line numbers)
                 color: Ui.strong
                 font.family: Ui.mono
                 font.pixelSize: Ui.fontSmall

@@ -169,7 +169,7 @@ Rectangle {
                 take(speed.visible, stable ? speed.compactWidest : speed.implicitWidth) // (hidden without stats: no room, no gap)
                 take(autoChip.visible, chipFullW(autoChip.fullText))
                 take(untestedChip.visible, chipFullW(untestedChip.fullText))
-                take(consultChip.visible, consultChip.implicitWidth)
+                take(consultChip.visible, chipFullW(consultChip.fullText))
                 take(resChip.visible, resChip.widestWidth) // (at its widest for this chat: a state change never flips the form)
                 take(hasTimers, timersChip.implicitWidth) // (counted while they exist: at the tight form the chip leaves for •••)
                 take(stopBtn.visible, stopBtn.implicitWidth)
@@ -183,6 +183,7 @@ Rectangle {
                 return titleRoom(false) + (level === 1 ? (hasTimers ? timersChip.implicitWidth + 12 : 0)
                     + (autoChip.visible ? chipFm.advanceWidth(autoChip.fullText) : 0)
                     + (untestedChip.visible ? chipFm.advanceWidth(untestedChip.fullText) : 0)
+                    + (consultChip.visible ? chipFm.advanceWidth(consultChip.fullText) : 0)
                     + (resChip.visible ? resChip.widestWidth - resChip.implicitWidth : 0) : 0)
             }
             // 0: everything in the bar; 1: tight — those leave for •••, the contextual chips keep their icons
@@ -309,7 +310,10 @@ Rectangle {
                     id: consultChip
                     Layout.alignment: Qt.AlignVCenter
                     visible: pane.isConsult
-                    text: pane.consultEnded ? qsTr("Consult agent · ended") : qsTr("Consult agent")
+                    objectName: "consultChip"
+                    readonly property string fullText: pane.consultEnded ? qsTr("Consult agent · ended") : qsTr("Consult agent")
+                    ariaName: fullText // (icon-only at the tight form: the reader keeps the name)
+                    text: header.level === 0 ? fullText : ""
                     icon: pane.consultEnded ? "lock" : "messages-square"
                     tint: pane.consultEnded ? Ui.muted : Ui.agent
                     tip: pane.consultEnded ? qsTr("It reported (or was ended) and was freed: this chat is a read-only record")
