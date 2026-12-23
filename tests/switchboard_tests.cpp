@@ -5625,7 +5625,7 @@ private slots:
 
             // every description wraps within its own width and stays inside the card's padding
             const auto descs = itemsNamed(card, "helpDesc");
-            QCOMPARE(descs.size(), 24); // (every row of the model)
+            QCOMPARE(descs.size(), 25); // (every row of the model)
             for (QQuickItem *d : descs) {
                 const QString t = d->property("text").toString();
                 QVERIFY2(d->property("contentWidth").toReal() <= d->width() + 0.5,
