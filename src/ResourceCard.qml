@@ -97,6 +97,8 @@ Item {
                     Icon { visible: card.ready; name: "circle-check"; size: 14; color: Ui.ok; anchors.verticalCenter: parent.verticalCenter }
                     Text {
                         objectName: "resourceCardTitle"
+                        width: Math.min(implicitWidth, col.width - 24 - clock.implicitWidth - 12)
+                        elide: Text.ElideRight
                         textFormat: Text.PlainText
                         readonly property string what: !card.r ? "" : card.r.kind === "android" ? qsTr("Android") : Res.kindName(card.r.kind)
                         readonly property bool browser: !!card.r && card.r.kind === "browser"
@@ -109,6 +111,7 @@ Item {
                     }
                 }
                 Text {
+                    id: clock
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
                     textFormat: Text.PlainText

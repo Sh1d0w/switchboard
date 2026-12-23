@@ -204,6 +204,8 @@ Sheet {
                 }
                 Text { // the exact commit, and what it changes (from the server's staged copy)
                     visible: stagedDiff.visible
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
                     textFormat: Text.PlainText
                     text: qsTr("Commit %1 — exactly this commit is published if you approve").arg((col.req && col.req.commit || "").slice(0, 12))
                     color: Ui.muted

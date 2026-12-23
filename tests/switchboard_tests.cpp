@@ -17287,6 +17287,149 @@ private slots:
         QCOMPARE(shown, 1);
     }
 
+    // Every row of the transcript keeps its text inside its column, with long titles, names and
+    // labels, at the full column and at the narrowest window's. Pictures with SB_SHOTS.
+    void transcriptTextStaysInItsColumn_data() {
+        QTest::addColumn<int>("column");
+        QTest::newRow("full") << 760;
+        QTest::newRow("narrowest window") << 588;
+    }
+    void transcriptTextStaysInItsColumn() {
+        QFETCH(int, column);
+        AppHarness h("http://127.0.0.1:1", "dark", column + 48, 2600);
+        const QString agent = "Add zoom and pan to image viewing. User's words (2026-12-23…";
+        const QString advisor = "Advisor: Is this the right design for making long/tall images readable in the…";
+        h.backend.m_threads.insert("ta", QVariantMap{{"id", "ta"}, {"title", agent}, {"status", "idle"}});
+        h.backend.m_threads.insert("tc", QVariantMap{{"id", "tc"}, {"title", advisor}, {"status", "idle"}});
+        h.backend.m_threads.insert("t1", QVariantMap{{"id", "t1"}, {"title", "Lead"}, {"status", "idle"}});
+        h.backend.m_threads.insert("t2", QVariantMap{{"id", "t2"}, {"title", "Fix the pill"}, {"status", "idle"}});
+        h.backend.m_models = {QVariantMap{{"id", "pv/long"}, {"name", "Qwen3 Coder Next 480B A35B Instruct (4-bit, 256K context, the workstation under the desk)"}}};
+        ChatModel &m = h.backend.m_chat;
+        qint64 id = 0;
+        auto add = [&](const QString &type, const QVariantMap &p) {
+            QVariantMap e = ev(++id, type, p);
+            e["ts"] = 1700000000000 + id * 61000;
+            m.apply(e);
+        };
+        add("agent_message", {{"from", "ta"}, {"to", "tc"}, {"kind", "task"}, {"text", "You are the advisor to a software agent working in a project for its user."}});
+        add("agent_message", {{"from", "t1"}, {"to", "t2"}, {"kind", "task"}, {"text", "Keep it short."}});
+        add("agent_message", {{"from", "ta"}, {"to", "th_" + QString("0123456789").repeated(12)}, {"kind", "task"}, {"text", "Go on."}});
+        add("assistant_text", {{"message_id", "a1"}, {"text", "On it."}});
+        for (const char *kind : {"read", "search", "execute", "edit", "fetch", "other"})
+            for (int i = 0; i < 12; ++i)
+                add("tool_call", {{"id", QString(kind) + QString::number(i)}, {"kind", kind}, {"title", "step"}, {"status", "completed"}});
+        for (int i = 0; i < 12; ++i)
+            add("agent_message", {{"from", "t2"}, {"to", "t1"}, {"text", "Noted."}});
+        add("run_finished", {});
+        add("advice", {{"situation", "plan"}, {"question", "Is this the right design?"}, {"advice", "Yes."}, {"model", "pv/long"}, {"ms", 42000}});
+        add("context_compacted", {{"from", 1234567}, {"limit", 1500000}, {"summary", QString("word ").repeated(1500)}});
+        add("approval", {{"id", "ib_1"}, {"action", "push_branch"}, {"repo", "app"}, {"chat_branch", "sb/x"}, {"commit", QString(40, 'a')}});
+        add("approval", {{"id", "ib_2"}, {"action", "skill_import"}, {"name", "a-skill-with-a-name-of-forty-characters1"}, {"exists", true}, {"body", "Do it."},
+                         {"origin", "github.com/some-organisation/a-repository-of-agent-skills/tree/main/skills/engineering/a-skill-with-a-name-of-forty-characters@0123456789abcdef"}});
+        add("question", {{"id", "ib_3"}, {"text", "How should long images open?"}, {"ask", QVariantMap{{"kind", "choice"}, {"options", QVariantList{
+            QVariantMap{{"label", "Fit the width and scroll, with zoom on Ctrl+wheel and a button that goes back to the whole picture at once"}, {"recommended", true}, {"description", "Readable at once."}},
+            QVariantMap{{"label", "Fit the window"}}}}}}});
+        add("approval", {{"id", "ib_4"}, {"action", "bootstrap_save"}, {"script", "true"}});
+        add("approval_resolved", {{"id", "ib_4"}, {"outcome", "failed"}, {"message", "the builder on the workstation under the desk ran out of disk space while it wrote the image"}});
+        add("review_reply", {{"about", "Why?"}, {"text", "Fixed."}, {"repo", "app"}, {"path", "src/" + QString("averylongfilename").repeated(8) + ".qml"}, {"line_start", 1}, {"line_end", 9}, {"side", "new"}});
+        add("approval", {{"id", "ib_5"}, {"action", "automation_save"}, {"op", "create"}, {"after", QVariantMap{{"name", "Nightly"}, {"task", "Run the tests."}}}});
+        add("approval_resolved", {{"id", "ib_5"}, {"approved", true}, {"outcome", "failed"}, {"automation_id", "au_1"}, {"message", "the schedule's time zone isn't one this server knows, and its next run is unknown"}});
+        for (const char *waiting : {"ib_1", "ib_2", "ib_3"})
+            h.backend.m_inbox << QVariantMap{{"id", waiting}, {"kind", "approval"}, {"body", "{}"}};
+        QVERIFY2(h.load("Rectangle { color: Ui.bg; ListView { anchors.fill: parent; spacing: 12; model: backend.chat; delegate: MessageDelegate { columnWidth: 760 } } }"),
+                 qPrintable(h.warnings.join("\n")));
+        QTRY_VERIFY(h.texts().contains("Fit the window"));
+        h.shot(QString("transcript-long-text-%1").arg(column));
+
+        QStringList past;
+        std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
+            for (QQuickItem *c : i->childItems()) {
+                if (!c->isVisible() || c->opacity() <= 0)
+                    continue;
+                if (c->inherits("QQuickText") || c->inherits("QQuickTextEdit")) {
+                    const qreal left = c->mapToScene({0, 0}).x(), right = left + c->property("contentWidth").toReal();
+                    if (left < 24 - 0.5 || right > 24 + column + 0.5)
+                        past << QString("%1..%2: %3").arg(left).arg(right).arg(c->property("text").toString().left(90));
+                }
+                walk(c);
+            }
+        };
+        auto settled = [&] { past.clear(); walk(h.view.contentItem()); return past.isEmpty(); }; // (rows are laid out a frame later)
+        QTRY_VERIFY2(settled(), qPrintable(past.join("\n")));
+
+        const QList<QQuickItem *> heads = itemsNamed(h.view.contentItem(), "agentMessageHeader");
+        QCOMPARE(heads.size(), 3);
+        QVERIFY(heads[0]->property("lineCount").toInt() > 1);
+        QCOMPARE(heads[1]->property("lineCount").toInt(), 1);
+        for (QQuickItem *head : heads)
+            QVERIFY(head->mapToScene({head->property("contentWidth").toReal(), 0}).x() <= 24 + column - 14 + 0.5);
+        QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
+    }
+
+    // A consult's own chat, its task from an agent with a long title: the bar's last button stays
+    // in the narrowest window, working or not. Pictures with SB_SHOTS.
+    void consultChatFitsTheNarrowestWindow() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        Backend &b = mw.backend;
+        for (auto [id, parent, role, title] : std::initializer_list<std::tuple<const char *, const char *, const char *, const char *>>{
+                 {"h1", "main", "coder", "Add zoom and pan to image viewing. User's words (2026-12-23…"},
+                 {"tc", "h1", "consult", "Advisor: Is this the right design for making long/tall images readable in the…"}})
+            b.m_threads.insert(id, QVariantMap{{"id", id}, {"project_id", mw.pid}, {"parent_id", parent}, {"kind", "sub"}, {"role", role}, {"title", title},
+                                               {"status", "idle"}, {"created", 1}, {"branch", "sb/x"}, {"consult", QString(role) == "consult" ? "working" : ""}});
+        b.rebuildTree();
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY(w);
+        b.selectThread("tc");
+        QTRY_VERIFY(!b.historyLoading());
+        b.m_chat.apply(ev(1, "agent_message", {{"from", "h1"}, {"to", "tc"}, {"kind", "task"},
+            {"text", "You are the advisor to a software agent working in a project for its user. The agent consults you for a second opinion at a key moment: right after writing its plan, when it's stuck, or because the user asked.\n\nYou get the agent's task, the user's messages, its todo list and its recent steps."}}));
+        b.m_chat.apply(ev(2, "assistant_text", {{"text", "The plan holds: one viewer for both the chat's pictures and the artifacts'."}}));
+        w->resize(1939, 700);
+        auto *header = w->findChild<QQuickItem *>("chatHeader");
+        auto *more = w->findChild<QQuickItem *>("chatOverflow");
+        auto *chip = w->findChild<QQuickItem *>("consultChip");
+        QVERIFY(header && more && chip);
+        QTRY_VERIFY(header->property("level").toInt() == 0 && header->width() > 1600);
+        QCOMPARE(chip->property("text").toString(), QString("Consult agent"));
+        mw.shot(w, "consult-header-wide");
+        w->resize(900, 700);
+        auto inside = [&] { return w->width() == 900 && more->mapToScene(QPointF(more->width(), 0)).x() <= 900 - 16 + 0.5; };
+        QTRY_VERIFY(inside());
+        QCOMPARE(header->property("level").toInt(), 1);
+        mw.shot(w, "consult-header-narrow");
+        QVariantMap working = b.m_threads.value("tc").toMap();
+        working["status"] = "running";
+        b.m_threads["tc"] = working;
+        b.m_stats = {{"context", 42000}, {"limit", 200000}, {"tps", 165.0}};
+        b.rebuildTree();
+        emit b.threadChanged();
+        emit b.statsChanged();
+        QTRY_VERIFY(w->findChild<QQuickItem *>("chatSpeed")->isVisible());
+        QTest::qWait(200); // (the row is laid out again)
+        mw.shot(w, "consult-header-narrow-working");
+        QTRY_VERIFY2(inside(), qPrintable(QString::number(more->mapToScene(QPointF(more->width(), 0)).x())));
+        // ...with everything else the bar may hold for it: an untested model, a browser and Docker, counts
+        working["model_id"] = "pv/new";
+        b.m_threads["tc"] = working;
+        b.m_models = {QVariantMap{{"id", "pv/new"}, {"name", "new"}, {"untested", true}, {"caps", QVariantMap{{"tools", true}}}}};
+        b.m_chatArtifactsTotal = 12;
+        b.m_machines = {QVariantMap{{"id", "m1"}, {"name", "box"}, {"capability", QVariantMap{{"docker", QVariantMap{{"tier", "vm"}}}}}}};
+        for (const char *kind : {"docker", "browser"})
+            b.m_resources.insert(QString("tc/") + kind, QVariantMap{{"id", QString("tc/") + kind}, {"thread_id", "tc"}, {"project_id", mw.pid}, {"kind", kind}, {"state", "running"}, {"machine_id", "m1"}});
+        emit b.modelsChanged();
+        emit b.machinesChanged();
+        emit b.resourcesChanged();
+        emit b.chatArtifactsChanged();
+        emit b.threadChanged();
+        QTRY_VERIFY(w->findChild<QQuickItem *>("chatUntestedChip")->isVisible() && w->findChild<QQuickItem *>("resourcesChip")->isVisible());
+        QTest::qWait(200); // (the row is laid out again)
+        mw.shot(w, "consult-header-narrow-full");
+        QTRY_VERIFY2(inside(), qPrintable(QString::number(more->mapToScene(QPointF(more->width(), 0)).x())));
+    }
+
     // In the default view the agents' back-and-forth is counted in the run, not shown as cards
     // (a helper's task stays: what it was asked); the debug view shows every message.
     void agentMessagesFoldInTidyView() {
@@ -30100,13 +30243,15 @@ Rectangle {
         auto strip = qobject_cast<QQuickItem *>(h.find("pullGates"));
         QVERIFY(strip);
         auto right = [&] { return strip->mapToScene(QPointF(strip->width(), 0)).x(); };
+        // (the strip is laid out a frame later; read afresh each time: a reload makes the chips again)
+        QTRY_VERIFY(([&] {
+            const auto gates = itemsNamed(strip, "pullGate");
+            return !gates.isEmpty() && std::all_of(gates.begin(), gates.end(), [&](QQuickItem *c) { return c->mapToScene(QPointF(c->width(), 0)).x() <= right() + 0.5; });
+        }()));
         int chips = 0;
         QString checks, tip;
-        for (QQuickItem *c : strip->childItems()) {
-            if (c->objectName() != "pullGate")
-                continue;
+        for (QQuickItem *c : itemsNamed(strip, "pullGate")) {
             ++chips;
-            QTRY_VERIFY(c->mapToScene(QPointF(c->width(), 0)).x() <= right() + 0.5); // (the strip is laid out a frame later)
             const QString text = c->property("text").toString();
             if (text.startsWith("Checks")) {
                 checks = text;
