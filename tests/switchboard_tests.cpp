@@ -34113,7 +34113,7 @@ Rectangle {
             return true;
         };
         AppHarness h(host.url(), "dark", 1100, 760);
-        h.backend.m_server = {{"api", 3}};
+        h.backend.m_server = {{"api", 3}, {"api_min", 1}};
         h.backend.m_providers = {QVariantMap{{"id", "pv"}, {"name", "Work"}, {"kind", "openrouter"}}};
         h.backend.m_models = models.toVariantList();
         h.backend.m_modelsLoaded = true;
@@ -34201,7 +34201,7 @@ Rectangle {
         // a server before stage agents
         QTRY_VERIFY(!pd->property("visible").toBool());
         api = 2;
-        h.backend.m_server = {{"api", 2}};
+        h.backend.m_server = {{"api", 2}, {"api_min", 1}};
         emit h.backend.serverChanged();
         open(true);
         QVERIFY(!sections().contains("stages"));
