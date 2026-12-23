@@ -13,6 +13,7 @@ Popup {
     property string subtitle: ""
     property string help: "" // the longer story, behind a help icon beside the title
     property bool holdOpen: false
+    property bool bare: false // the content has its own header (a request opened in full)
     property real maxWidth: 1100
     default property alias content: body.data
     parent: Overlay.overlay
@@ -34,6 +35,7 @@ Popup {
     contentItem: ColumnLayout {
         spacing: 0
         RowLayout {
+            visible: !dd.bare
             Layout.fillWidth: true
             Layout.preferredHeight: 52
             Layout.leftMargin: 18
@@ -59,7 +61,7 @@ Popup {
             }
             CloseButton { objectName: "dockDialogClose"; enabled: !dd.holdOpen; onClicked: dd.close() }
         }
-        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Ui.line }
+        Rectangle { visible: !dd.bare; Layout.fillWidth: true; Layout.preferredHeight: 1; color: Ui.line }
         Item {
             id: body
             Layout.fillWidth: true

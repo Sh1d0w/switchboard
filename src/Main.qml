@@ -63,14 +63,14 @@ ApplicationWindow {
         else if (view === "operator")
             Qt.callLater(() => { if (operatorPage.visible && !win.popupOpen) operatorPage.composer.forceActiveFocus() })
     }
-    // The dock's views open large over the window (no side panel): Changes, Pull requests,
+    // The dock's views open large over the window (no side panel): Pull requests,
     // Artifacts (list and the one picked), Memory, Skills. An artifact is open only while the
     // Artifacts view shows it.
     property string shownArtifact: "" // the artifact the view last opened (the reopen guard below)
-    // the coordinator (a lean chat): no Changes, and only open pull requests
+    // the coordinator (a lean chat): only open pull requests
     readonly property bool lean: backend.thread.kind === "orchestrator" && !backend.thread.parent_id
     // which view shows (its pill is marked)
-    readonly property string openView: artifactViewer.visible ? "artifacts" : changesViewer.visible ? "changes"
+    readonly property string openView: artifactViewer.visible ? "artifacts"
                                      : pullsDialog.visible ? "pulls" : memoryDialog.visible ? "memory"
                                      : skillsDialog.visible ? "skills" : ""
     // The projects sidebar, hidden or shown (its button) as the user last left it
@@ -121,18 +121,10 @@ ApplicationWindow {
         chat.composer.cursorPosition = chat.composer.length
         chat.composer.forceActiveFocus()
     }
-    // a dock view (its pill, its shortcut): opened large, or closed when it shows. The
-    // coordinator has no Changes: its shortcut says why instead.
+    // a dock view (its pill, its shortcut): opened large, or closed when it shows
     function inspect(tab) {
         if (win.view !== "chat" || backend.threadId === "") return // (the views belong to the chat that shows)
-        if (tab === "changes" && win.lean) {
-            // (the toast speaks of the chat: not over the Dashboard or a dialog, where the
-            //  shortcut does nothing else either)
-            if (win.popupOpen) return
-            toast.show(qsTr("The coordinator doesn't change code itself. Open one of its agents to see what it changed."))
-            return
-        }
-        const views = { changes: changesViewer, pulls: pullsDialog, artifacts: artifactViewer, memory: memoryDialog, skills: skillsDialog }
+        const views = { pulls: pullsDialog, artifacts: artifactViewer, memory: memoryDialog, skills: skillsDialog }
         const v = views[tab]
         if (!v) return
         // another dialog (or one over a view) has the window: nothing changes under it
@@ -222,18 +214,17 @@ ApplicationWindow {
     function showArtifacts() {
         // (.visible: a view still animating in counts; Memory and Skills stay under a file of
         //  theirs that shows, which goes back to them)
-        for (const v of [changesViewer, pullsDialog, memoryDialog, skillsDialog])
+        for (const v of [pullsDialog, memoryDialog, skillsDialog])
             if (v.visible && !(v === skillsDialog && (skillsDialog.holdOpen || skillsEditor.viewingFile))
                     && !(v === memoryDialog && memoryViewer.visible)) v.close()
         artifactViewer.open()
     }
-    // a chat switched to the coordinator: it has no Changes
-    onLeanChanged: if (lean && changesViewer.opened) changesViewer.close()
-    Connections { // a file:line chip on a review comment: the Changes view opens there
+    Connections { // a file:line chip on a review comment: its repository's request opens there
         target: Review
-        function onRevealRequested() { // (the coordinator has none: the reveal is dropped, not left for the next chat)
+        function onRevealRequested(repo) { // (the coordinator has none: the reveal is dropped, not left for the next chat)
             if (win.lean) { Review.pendingReveal = null; return }
-            if (!changesViewer.opened) changesViewer.open() // (it takes the reveal as it shows)
+            if (!pullsDialog.opened) pullsDialog.open()
+            pullsPanel.openFor(repo)
         }
     }
     readonly property bool needsProvider: backend.connected && backend.providers.length === 0
@@ -242,7 +233,7 @@ ApplicationWindow {
     // What a Ctrl+P row does: the open project's views and the open chat's actions (the ••• menu's)
     function runAction(what) {
         const t = backend.thread
-        const views = ["pulls", "artifacts", "memory", "skills", "changes"]
+        const views = ["pulls", "artifacts", "memory", "skills"]
         if (views.indexOf(what) >= 0) {
             if (backend.threadId === "") return
             win.view = "chat" // (the views belong to the chat that shows)
@@ -303,7 +294,7 @@ ApplicationWindow {
     // large over it, one at a time). A page's own menu (the Dashboard's scope, Operator's
     // pickers) takes Esc for itself but leaves the window usable.
     readonly property var dialogs: [picker, settings, projectDlg, inbox, artifactsBrowser, automations, videoViewer, memoryViewer]
-    readonly property var popups: dialogs.concat([artifactViewer, changesViewer, pullsDialog, memoryDialog, skillsDialog, switcher, actions])
+    readonly property var popups: dialogs.concat([artifactViewer, pullsDialog, memoryDialog, skillsDialog, switcher, actions])
     readonly property bool pageMenuOpen: dashboardPage.scopePopup.visible || operatorPage.menuOpen
     readonly property bool popupOpen: popups.some(p => p.opened) || pageMenuOpen || confirmDialog.opened
     // (also while one animates in or out)
@@ -591,16 +582,15 @@ ApplicationWindow {
     ArtifactViewer { id: artifactViewer; objectName: "artifactViewer"; onBrowseRequested: artifactsBrowser.open() }
     // a video the agent made: watch it and send notes on it (VideoViewer.qml)
     VideoViewer { id: videoViewer }
-    // The open chat's changes (ChangesViewer.qml)
-    ChangesViewer { id: changesViewer; objectName: "changesViewer" }
     // Pull requests: the coordinator's lists only the open ones
     DockDialog {
         id: pullsDialog
         objectName: "pullsDialog"
         title: win.lean ? qsTr("Open pull requests") : qsTr("Pull requests")
         icon: "git-pull-request"
-        maxWidth: 960
-        PullsPanel { anchors.fill: parent; visible: pullsDialog.visible; openOnly: win.lean; onChatOpened: pullsDialog.close() }
+        bare: pullsPanel.detailed
+        maxWidth: pullsPanel.detailed ? 1500 : 960 // (a diff wants the room)
+        PullsPanel { id: pullsPanel; anchors.fill: parent; visible: pullsDialog.visible; openOnly: win.lean; onChatOpened: pullsDialog.close(); onClosed: pullsDialog.close() }
     }
     // Memory: the files (one opens over it, in the MemoryViewer)
     DockDialog {

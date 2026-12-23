@@ -5,7 +5,7 @@
 #include <QVariantMap>
 #include <QVector>
 
-// One file's unified diff as the rows the Changes panel shows, with each line's number in
+// One file's unified diff as the rows the diff view shows, with each line's number in
 // the old and the new file, and the anchors review comments use: a side (new or old), a
 // line range in that side's file, and the code those lines hold.
 //   DiffModel { patch: file.patch }  ->  rows: [{kind, text, old, new, h, oi, ni}]

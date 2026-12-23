@@ -176,7 +176,7 @@ Item {
                 }
             }
 
-            ReviewGrants { text: area.text; key: box.composer ? "composer:" + box.composer.repo + "|" + box.composer.path : "" } // (for Send now)
+            ReviewGrants { text: area.text; key: box.composer ? "composer:" + box.composer.repo + "|" + box.composer.path : "" } // (for Send to agent)
 
             RowLayout { // the keys (a line of their own: the box can be narrow)
                 Layout.fillWidth: true
@@ -223,7 +223,7 @@ Item {
                     onClicked: box.cancelled()
                 }
                 PrimaryButton {
-                    text: qsTr("Send now")
+                    text: qsTr("Send to agent")
                     icon: "send"
                     quiet: true
                     implicitHeight: 30

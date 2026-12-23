@@ -4,7 +4,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 // The changed files of a diff, one row each: the path, its review comments (when counts are
-// given), and "+added −removed" or "binary". Shared by the Changes view and the approval
+// given), and "+added −removed" or "binary". Shared by a request's Changes and the approval
 // card's diff (StagedDiff.qml). Paths are agent-written: plain text only.
 ListView {
     id: fl

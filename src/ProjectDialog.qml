@@ -426,7 +426,7 @@ Popup {
                     SettingsSection {
                         title: qsTr("Repositories")
                         description: qsTr("Each chat gets its own copy under /work/<name>, on its own branch.")
-                        hint: qsTr("Leave the list empty for a fresh repository. A repository comes from a connected GitHub or GitLab account, or any git URL the server's repository policy allows (Settings → Connections → Repositories). Each works on its default branch unless you name another, develop say: agents start from it, their pull requests go into it, and Changes compares with it. Removing one here takes effect when you save.")
+                        hint: qsTr("Leave the list empty for a fresh repository. A repository comes from a connected GitHub or GitLab account, or any git URL the server's repository policy allows (Settings → Connections → Repositories). Each works on its default branch unless you name another, develop say: agents start from it, their pull requests go into it, and a chat's changes are compared with it. Removing one here takes effect when you save.")
                         actions: PrimaryButton {
                             visible: repoRows.count > 0
                             text: qsTr("Add repository")

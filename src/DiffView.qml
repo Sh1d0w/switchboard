@@ -17,9 +17,9 @@ FocusScope {
     property string commit: ""      // the branch tip the diff shows (new comments anchor to it)
     property var file: null         // {path, patch, added, removed}
     property bool truncated: false
-    // false: a diff to read only (an approval card's): no comments or comment boxes, and its
-    // scroll position isn't kept with the Changes view's
-    property bool reviewable: true
+    property bool reviewable: true // false: a diff to read only, no comments or comment boxes
+    property bool keepScroll: reviewable // where each file was scrolled to (Review.scroll)
+    property string emptyText: qsTr("No text changes: a binary file or a mode change.")
     readonly property string path: file ? file.path : ""
     readonly property string fileKey: repo + "|" + path
     readonly property var rows: dm.rows
@@ -185,14 +185,14 @@ FocusScope {
         function onRowsChanged() { dv.placedKey = ""; dv.place(); Qt.callLater(dv.placeComposer); Qt.callLater(dv.restoreScroll) } // (the box: once the tip has changed too)
     }
     function saveScroll() {
-        if (restoring || !path || rows.length === 0 || !reviewable) return
+        if (restoring || !path || rows.length === 0 || !keepScroll) return
         const i = list.indexAt(10, list.contentY + 1)
         if (i < 0) return
         const it = list.itemAtIndex(i)
         Review.scroll[fileKey] = { old: rows[i].old, new: rows[i].new, text: rows[i].text, offset: it ? list.contentY - it.y : 0 }
     }
     function restoreScroll() {
-        const s = reviewable ? Review.scroll[fileKey] : null
+        const s = keepScroll ? Review.scroll[fileKey] : null
         cursor = -1
         if (s) {
             // the same code nearest where it was (lines above it may have come or gone), else
@@ -435,7 +435,7 @@ FocusScope {
         y: 24
         visible: dv.file !== null && dv.rows.length === 0
         textFormat: Text.PlainText
-        text: qsTr("No text changes: a binary file or a mode change.")
+        text: dv.emptyText
         color: Ui.muted
         font.pixelSize: Ui.fontBody
     }

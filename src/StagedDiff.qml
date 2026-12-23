@@ -5,7 +5,7 @@ import QtQuick.Layouts
 // A push or PR approval's changes: the staged commit's own diff, as the server will publish
 // it on approval (GET /inbox/{id}/diff, read from its host-only stage copy, not the agent's
 // mirror). Folded until asked for; loaded on the first unfold, reloaded on request. The
-// files and patch use the Changes view's pieces (ChangedFileList, DiffView, read only). All
+// files and patch use the pull request's pieces (ChangedFileList, DiffView, read only). All
 // of it is agent-written: plain text only.
 ColumnLayout {
     id: sd

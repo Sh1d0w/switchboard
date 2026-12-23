@@ -1,7 +1,7 @@
 pragma Singleton
 import QtQuick
 
-// The open chat's code review: its comments on the diff (drafts too, kept on the server, so
+// A chat's code review: its comments on the diff (drafts too, kept on the server, so
 // they survive closing the panel or switching chats) and what the review UI remembers per
 // chat while the app runs: each file's open comment box and its text, which threads are
 // open, the overall message, the permission chips of each box and where each file's diff was
@@ -9,7 +9,10 @@ import QtQuick
 //   Review.comments, Review.drafts, Review.addDraft(...), Review.reveal(...)
 Item {
     id: rv
-    readonly property string tid: backend.threadId
+    // the chat whose review this is: a request's shown in the Pull requests view, else the open one
+    property string shownFor: ""
+    readonly property string tid: shownFor || backend.threadId
+    property var pullDrafts: ({})    // "project/repo#number" -> the comment being written on a request
     property var comments: []
     readonly property var drafts: comments.filter(c => c.state === "draft")
     property bool loading: false
@@ -31,8 +34,8 @@ Item {
     property var perChat: ({})
     property string shownTid: ""
 
-    // A file:line chip in the chat asks for the diff at that line; the Changes panel opens
-    // there (Main opens the panel, ChangesView picks the file and scrolls).
+    // A file:line chip in the chat asks for the diff at that line: the Pull requests view opens
+    // the repository's request there (PullsPanel, then PullDetail or BranchDetail scrolls).
     signal revealRequested(string repo, string path, string side, int line, string commentId)
     property var pendingReveal: null
     function reveal(repo, path, side, line, commentId) {
@@ -159,7 +162,7 @@ Item {
                  commit: c.commit, snippet: cutSnippet(c.snippet || ""), body: text }
     }
     // What the user wrote and hasn't added yet: open boxes with text (any file) and draft
-    // edits not saved. Send review asks before leaving them behind.
+    // edits not saved. Sending asks before leaving them behind.
     function unfinished() {
         const out = []
         for (const k in composers)
