@@ -60,7 +60,8 @@ Rectangle {
                             [[{ t: "", i: "arrow-up" }, { t: "", i: "arrow-down" }], qsTr("In Changes: move the line cursor (Shift: select lines)")],
                             [["C", "Enter"], qsTr("In Changes: comment on the line or lines")], [["N", "P"], qsTr("In Changes: next / previous comment")],
                             ["Ctrl+Enter", qsTr("In a comment: add it to your review (in the review's message: send it)")],
-                            ["Ctrl+Shift+Enter", qsTr("In a comment: send it to the agent now")]]],
+                            ["Ctrl+Shift+Enter", qsTr("In a comment: send it to the agent now")],
+                            [["+", "-", "0", "1"], qsTr("In a picture: zoom in / out, fit, actual size")]]],
                         [qsTr("Video"), [
                             [["Space", "K", "M", "F"], qsTr("Play / pause, mute, fullscreen")],
                             [["J", "L", "Home", "End"], qsTr("Slower, faster, the start, the end")],
