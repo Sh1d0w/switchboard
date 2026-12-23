@@ -147,8 +147,16 @@ ColumnLayout {
                     spacing: 2
                     RowLayout {
                         spacing: 8
-                        Text { textFormat: Text.PlainText; text: opt.modelData.label; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
-                        Chip { visible: !!opt.modelData.recommended; text: qsTr("Recommended"); tint: Ui.accent; filled: true }
+                        Text {
+                            Layout.fillWidth: true
+                            Layout.maximumWidth: implicitWidth
+                            textFormat: Text.PlainText
+                            text: opt.modelData.label
+                            color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold
+                            wrapMode: Text.Wrap
+                        }
+                        Chip { visible: !!opt.modelData.recommended; Layout.alignment: Qt.AlignTop; text: qsTr("Recommended"); tint: Ui.accent; filled: true }
+                        Item { Layout.fillWidth: true }
                     }
                     Text {
                         textFormat: Text.PlainText
