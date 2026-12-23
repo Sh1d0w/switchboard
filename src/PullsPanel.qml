@@ -6,8 +6,8 @@ import QtQuick.Layouts
 // The Pull requests view (the dock's pill, large over the window): the project's pull and
 // merge requests (agents' drafts, followed by Switchboard until they're merged), grouped by
 // the agent that opened them. The coordinator's (openOnly) lists only the open ones. "This chat" shows the open chat's and its helpers' (theirs too), "Project" every
-// request, the open chat's first. A row opens the request in the
-// browser; its chat button opens the helper's chat.
+// request, the open chat's first. A row opens the request in
+// full (PullDetail).
 Item {
     id: pp
     objectName: "pullsPanel"
@@ -55,14 +55,22 @@ Item {
     function known(id) { return (backend.threads, backend.chatTitle(id) !== "") }
     property var detail: null // { repo, number, row }: the request opened in full
     readonly property bool detailed: detail !== null || branchRepo !== ""
+    onDetailedChanged: if (!detailed && visible) forceActiveFocus() // (the one that had it is gone: else Esc closes nothing)
     // the open chat's commits that no request shows, per repository: read when the list shows
     property string branchRepo: "" // the one opened in full
     BranchChanges { id: committed; thread: pp.openOnly ? "" : backend.threadId }
     readonly property var loose: !pp.visible || pp.openOnly ? [] : committed.repos.filter(r => {
         const prs = backend.pulls.filter(pr => pr.thread_id === committed.thread && pr.repo === r.repo)
+        if (prs.length && committed.loading) return false // (its head may be the older one)
         if (r.error) return prs.length === 0 && r.error !== "Nothing committed yet."
         return (r.files || []).length > 0 && !prs.some(pr => pr.head_sha === r.head)
     })
+    // (a push, or a turn's end, changes what the branch has)
+    readonly property string heads: backend.pulls.filter(pr => pr.thread_id === backend.threadId).map(pr => pr.repo + pr.head_sha).join()
+    readonly property bool working: backend.thread.status === "running" || backend.thread.status === "starting"
+    function reread() { if (visible && committed.known) committed.load() }
+    onHeadsChanged: reread()
+    onWorkingChanged: if (!working) reread()
     function openBranch(repo) { pp.detail = null; pp.branchRepo = repo }
     // a file:line chip in the chat: the request of that repository (the open one, else the last),
     // or the branch when it has none
@@ -334,7 +342,7 @@ Item {
                     spacing: 8
                     Text {
                         textFormat: Text.PlainText
-                        text: qsTr("Not in a request yet")
+                        text: qsTr("On this chat's branch")
                         color: Ui.muted
                         font.pixelSize: Ui.fontSmall
                         font.weight: Font.Medium

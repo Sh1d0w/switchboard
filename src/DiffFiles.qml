@@ -41,7 +41,7 @@ Item {
     function reveal(path, side, line, comment) {
         if (!files.some(f => f.path === path)) return false
         df.path = path
-        Qt.callLater(() => diff.reveal(side, line, comment || ""))
+        Qt.callLater(diff.reveal, side, line, comment || "")
         return true
     }
 

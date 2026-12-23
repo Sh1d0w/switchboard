@@ -441,7 +441,7 @@ Item {
                     }
                     const dir = e.angleDelta.y < 0 ? 1 : -1, v = verticalVelocity * dir
                     const step = Math.abs(e.angleDelta.y) / 120 * Application.styleHints.wheelScrollLines * 24
-                    flick(0, -dir * Math.sqrt((v > 0 ? v * v : 0) + 2 * flickDeceleration * step))
+                    flick.flick(0, -dir * Math.sqrt((v > 0 ? v * v : 0) + 2 * flickDeceleration * step))
                 }
 
                 ColumnLayout {
@@ -501,9 +501,10 @@ Item {
                                     onWheel: (e) => {
                                         const dy = -(e.pixelDelta.y || e.angleDelta.y * 0.8)
                                         const y = desc.scrollPosition.y, over = descBox.overflow
-                                        if (over > 0 && ((dy > 0 && y < over - 0.5) || (dy < 0 && y > 0.5)))
+                                        if (over > 0 && ((dy > 0 && y < over - 0.5) || (dy < 0 && y > 0.5))) {
+                                            flick.cancelFlick()
                                             desc.runJavaScript("window.scrollBy(0," + Math.round(dy) + ")")
-                                        else
+                                        } else
                                             flick.wheelBy(e)
                                     }
                                 }

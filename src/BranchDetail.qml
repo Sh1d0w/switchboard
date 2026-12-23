@@ -39,7 +39,7 @@ Item {
                     Layout.fillWidth: true
                     textFormat: Text.PlainText
                     elide: Text.ElideRight
-                    text: qsTr("Commits not in a request yet")
+                    text: qsTr("Changes on this chat's branch")
                     color: Ui.strong
                     font.pixelSize: Ui.fontLarge
                     font.weight: Font.DemiBold

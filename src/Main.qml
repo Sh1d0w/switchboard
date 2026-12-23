@@ -321,7 +321,7 @@ ApplicationWindow {
             win.sidebarPeek = false // (picked from the sidebar shown over the chat: it goes)
             if (draft) Qt.callLater(() => { if (backend.threadId === draft.thread) chat.putDraft(draft.text) })
             else if (win.pendingCompose !== "") { const t = win.pendingCompose; win.pendingCompose = ""; Qt.callLater(() => win.compose(t)) }
-            else if (!win.popupOpen) Qt.callLater(() => chat.composer.forceActiveFocus())
+            else Qt.callLater(() => { if (!win.popupShown) chat.composer.forceActiveFocus() })
         }
         function onProjectChanged() { // a different project: back to its chat (not its data refreshing)
             if (backend.projectId === win.shownProject)
