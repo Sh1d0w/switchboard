@@ -123,23 +123,14 @@ Rectangle {
                 onActivated: (i) => card.save({ schedule: card.schedules[i] })
             }
             Text { textFormat: Text.PlainText; text: qsTr("Model"); color: Ui.text; font.pixelSize: Ui.fontSmall + 1 }
-            Select {
-                id: model
+            ModelSelect {
                 objectName: "tidyModel"
                 Layout.fillWidth: true
-                readonly property string saved: card.s.model || ""
-                readonly property var ids: { // (the saved one too when the list lacks it)
-                    const all = [""].concat(backend.models.map(m => m.id))
-                    return all.indexOf(saved) >= 0 ? all : all.concat([saved])
-                }
-                function sync() { currentIndex = Math.max(0, ids.indexOf(card.s.model || "")) }
-                model: [backend.project && backend.project.default_model
-                        ? qsTr("The project's model (%1)").arg(backend.modelLabel(backend.project.default_model))
-                        : qsTr("The project's model")].concat(ids.slice(1).map(id => (backend.providers, backend.chosenModelLabel(id))))
-                onModelChanged: sync() // (a new list starts at 0)
-                Component.onCompleted: sync()
-                Connections { target: card; function onSChanged() { model.sync() } }
-                onActivated: (i) => card.save({ model: ids[i] })
+                models: backend.models
+                choices: [{ id: "", name: qsTr("The project's model"),
+                            note: (backend.models, backend.providers, backend.project && backend.project.default_model ? backend.modelText(backend.project.default_model) : "") }]
+                value: card.s.model || ""
+                onPicked: (id) => { if (id !== value) card.save({ model: id }) }
             }
         }
         Text {

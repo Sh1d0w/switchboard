@@ -5806,9 +5806,48 @@ QString Backend::modelLabel(const QString &modelId) const {
     return provider.isEmpty() ? name : provider + QStringLiteral(" · ") + name;
 }
 
-QString Backend::chosenModelLabel(const QString &modelId) const {
-    const QString label = modelLabel(modelId);
-    return m_modelsLoaded && modelInfo(modelId).isEmpty() ? tr("%1 (not available)").arg(label) : label;
+const QHash<QString, ModelNames::Name> &Backend::modelNames() const {
+    if (!m_namedModels.isSharedWith(m_models) || !m_namedProviders.isSharedWith(m_providers)) {
+        m_namedModels = m_models;
+        m_namedProviders = m_providers;
+        m_modelNames = ModelNames::names(m_models, m_providers);
+    }
+    return m_modelNames;
+}
+
+QVariantMap Backend::modelParts(const QString &modelId) const {
+    const auto &names = modelNames();
+    if (const auto n = names.constFind(modelId); n != names.cend())
+        return {{"name", n->name}, {"account", n->account}, {"shared", n->shared && !n->account.isEmpty()}, {"gone", false}};
+    return {{"name", ModelNames::shortName({{"name", modelId}})}, {"account", QString()}, {"shared", false}, {"gone", m_modelsLoaded && !modelId.isEmpty()}};
+}
+
+QString Backend::modelText(const QString &modelId) const {
+    const QVariantMap p = modelParts(modelId);
+    const QString name = p.value("name").toString();
+    if (p.value("gone").toBool())
+        return tr("%1 (not available)").arg(name);
+    return p.value("shared").toBool() ? name + QStringLiteral(" · ") + p.value("account").toString() : name;
+}
+
+QVariantList Backend::modelRows(const QVariantList &models, const QString &query, const QStringList &keep, const QStringList &unfolded) const {
+    return ModelNames::rows(models, m_providers, modelNames(), query, keep, unfolded);
+}
+
+QVariantList Backend::accountModels(const QString &providerId) const {
+    QVariantList own;
+    for (const auto &m : m_models)
+        if (m.toMap().value("provider_id").toString() == providerId)
+            own << m;
+    QString kind;
+    for (const auto &p : m_providers)
+        if (p.toMap().value("id").toString() == providerId)
+            kind = p.toMap().value("kind").toString();
+    return ModelNames::ordered(own, kind);
+}
+
+QStringList Backend::olderModels(const QVariantList &models, const QStringList &keep) const {
+    return ModelNames::olderIds(models, keep).values();
 }
 
 // ---------- live events (SSE) ----------

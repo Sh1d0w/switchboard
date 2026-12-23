@@ -392,6 +392,7 @@ ApplicationWindow {
                 Layout.fillHeight: true
                 visible: win.view === "chat" // a page stands in its place while it shows
                 onPickModel: picker.open()
+                modelPickerOpen: picker.visible
                 onOpenImage: (items, index) => lightbox.show(items, index)
                 onOpenDocument: (doc) => docViewer.show(doc)
                 onSaveImage: (item) => imageSaver.save(item, win.activeFocusItem)
@@ -524,7 +525,7 @@ ApplicationWindow {
         HelpOverlay { id: help }
     }
 
-    ModelPicker { id: picker; objectName: "picker" }
+    ModelPicker { id: picker; objectName: "picker"; chip: chat.modelChipItem }
     ChatSwitcher { id: switcher }
     ProjectActions { id: actions; onAct: (what) => win.runAction(what) }
     Settings { id: settings; objectName: "settings" }

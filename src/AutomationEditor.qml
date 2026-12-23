@@ -408,17 +408,14 @@ Item {
                             ToolTip.text: qsTr("An automation stays in its project. Duplicate it (its menu) to copy it to another.")
                             ToolTip.delay: 400
                         }
-                        Select {
-                            id: modelSel
+                        ModelSelect { // (a model it names that's gone, or can't use tools, stays chosen)
+                            objectName: "automationModel"
                             Layout.fillWidth: true
-                            readonly property var usable: backend.models.filter(m => !m.caps || m.caps.tools !== false)
-                            // a model it names that's gone (or can't use tools) stays chosen, marked
-                            readonly property bool missing: (ed.d.model || "") !== "" && !usable.some(m => m.id === ed.d.model)
-                            readonly property var models: missing ? usable.concat([{ id: ed.d.model, missing: true }]) : usable
-                            model: [qsTr("Project default (%1)").arg(ed.project.default_model ? backend.modelLabel(ed.project.default_model) : qsTr("none"))]
-                                   .concat(models.map(m => m.missing && backend.modelsLoaded ? qsTr("%1 (not available)").arg(backend.modelLabel(m.id)) : backend.modelLabel(m.id)))
-                            currentIndex: (ed.d.model || "") === "" ? 0 : models.findIndex(m => m.id === ed.d.model) + 1
-                            onActivated: (i) => br.setField("model", i === 0 ? "" : models[i - 1].id)
+                            models: backend.models.filter(m => !m.caps || m.caps.tools !== false)
+                            choices: [{ id: "", name: qsTr("Project default"),
+                                        note: (backend.models, backend.providers, ed.project.default_model ? backend.modelText(ed.project.default_model) : qsTr("none")) }]
+                            value: ed.d.model || ""
+                            onPicked: (id) => br.setField("model", id)
                         }
                     }
 

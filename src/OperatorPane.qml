@@ -76,24 +76,14 @@ ColumnLayout {
                 description: pane.usable.length > 0 ? qsTr("Only models that passed the tool-call test can run it.")
                                                     : qsTr("No model has passed the tool-call test yet: test one in Models.")
                 controlWidth: 300
-                Select {
-                    id: modelSel
+                ModelSelect { // (its model stays the choice when it can't be used now: the line below says so)
                     objectName: "operatorModel"
                     Layout.preferredWidth: 240
                     enabled: pane.loaded
-                    // (its model stays the choice when it can't be used now: the line below says so)
-                    readonly property string saved: pane.s.model_id || ""
-                    readonly property var ids: {
-                        const usable = [""].concat(pane.usable.map(m => m.id))
-                        return usable.indexOf(saved) >= 0 ? usable : usable.concat([saved])
-                    }
-                    model: [qsTr("None")].concat(ids.slice(1).map(id => (backend.providers, backend.chosenModelLabel(id))))
-                    rows: model
-                    function sync() { currentIndex = Math.max(0, ids.indexOf(pane.s.model_id || "")) }
-                    Component.onCompleted: sync()
-                    onModelChanged: sync()
-                    Connections { target: backend; function onOperatorSettingsChanged() { modelSel.sync() } }
-                    onActivated: (i) => { if (ids[i] !== (pane.s.model_id || "")) backend.setOperatorSettings({ model_id: ids[i] }) }
+                    models: pane.usable
+                    choices: [{ id: "", name: qsTr("None") }]
+                    value: pane.s.model_id || ""
+                    onPicked: (id) => { if (id !== value) backend.setOperatorSettings({ model_id: id }) }
                 }
                 below: [
                     RowLayout { // what it reads leaves this network

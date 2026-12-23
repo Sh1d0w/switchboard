@@ -32,6 +32,7 @@ HEADERS += \
     src/hexcolors.h \
     src/markdown.h \
     src/mentions.h \
+    src/modelnames.h \
     src/netguard.h \
     src/notifier.h \
     src/posterimage.h \
@@ -66,6 +67,7 @@ SOURCES += \
     src/hexcolors.cpp \
     src/markdown.cpp \
     src/mentions.cpp \
+    src/modelnames.cpp \
     src/notifier.cpp \
     src/posterimage.cpp \
     src/prefs.cpp \

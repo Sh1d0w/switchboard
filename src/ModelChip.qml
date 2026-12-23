@@ -8,6 +8,7 @@ Rectangle {
     id: modelChip
     objectName: "modelChip"
     signal clicked()
+    property bool open: false // its picker shows
     readonly property var t: backend.thread
     readonly property bool locked: (t.consult || "") !== ""
     readonly property var effortLevels: (((backend.models, backend.modelInfo(t.model_id || "")).caps || {}).efforts) || []
@@ -19,30 +20,34 @@ Rectangle {
     readonly property string effortShown: effortOwn || effortProject
     readonly property string effortText: effortShown ? Ui.effortName(effortShown) : qsTr("Default")
     readonly property bool hasEffort: effortLevels.length > 0 && !locked
-    implicitWidth: mrow.implicitWidth + 20
+    // squeezed, the account gives way, never the model's name
+    readonly property real leastWidth: besides + Math.min(240, Math.ceil(modelText.nameWidth))
+    readonly property real besides: 20 + 6 + mrow.spacing + (effortRow.visible ? effortRow.implicitWidth + mrow.spacing : 0) + (locked ? 0 : 14 + mrow.spacing)
+    implicitWidth: besides + modelText.implicitWidth
     implicitHeight: 28
     radius: 14
-    color: mHover.hovered && !locked ? Ui.selection : "transparent"
-    border.color: mHover.hovered && !locked ? Ui.line : "transparent"
+    color: (mHover.hovered || open) && !locked ? Ui.selection : "transparent"
+    border.color: open ? Ui.accent : mHover.hovered && !locked ? Ui.line : "transparent"
     Behavior on color { ColorAnimation { duration: Ui.fast } }
     Row {
         id: mrow
-        anchors.centerIn: parent
+        x: 10
+        anchors.verticalCenter: parent.verticalCenter
         spacing: 7
         Rectangle { width: 6; height: 6; radius: 3; color: Ui.ok; anchors.verticalCenter: parent.verticalCenter }
-        Text {
+        ModelText {
             id: modelText
-            objectName: "modelChipText"
-            width: Math.min(implicitWidth, 200)
-            elide: Text.ElideRight
-            textFormat: Text.PlainText
+            nameObject: "modelChipText"
             anchors.verticalCenter: parent.verticalCenter
-            text: (backend.models, backend.providers, backend.modelLabel(modelChip.t.model_id || backend.project.default_model || ""))
-                  || qsTr("Default model")
-            color: Ui.strong
-            font.pixelSize: Ui.fontSmall + 1
+            width: fit(Math.max(0, Math.min(implicitWidth, modelChip.width - modelChip.besides)))
+            pixelSize: Ui.fontSmall + 1
+            readonly property string modelId: modelChip.t.model_id || backend.project.default_model || ""
+            readonly property var parts: (backend.models, backend.providers, backend.modelParts(modelId))
+            name: modelId === "" ? qsTr("Default model") : parts.name
+            account: parts.shared ? parts.account : ""
         }
         Row { // the effort in effect
+            id: effortRow
             visible: modelChip.hasEffort
             anchors.verticalCenter: parent.verticalCenter
             spacing: 6
@@ -56,18 +61,18 @@ Rectangle {
                 font.pixelSize: Ui.fontSmall + 1
             }
         }
-        Icon { visible: !modelChip.locked; anchors.verticalCenter: parent.verticalCenter; name: "chevron-down"; size: 14; color: mHover.hovered ? Ui.strong : Ui.muted }
+        Icon { visible: !modelChip.locked; anchors.verticalCenter: parent.verticalCenter; name: "chevron-down"; size: 14; color: mHover.hovered || modelChip.open ? Ui.strong : Ui.muted; rotation: modelChip.open ? 180 : 0; Behavior on rotation { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } } }
     }
     HoverHandler { id: mHover; cursorShape: modelChip.locked ? Qt.ArrowCursor : Qt.PointingHandCursor }
     TapHandler { enabled: !modelChip.locked; onTapped: modelChip.clicked() }
-    ToolTip.visible: mHover.hovered
-    ToolTip.text: modelChip.locked ? qsTr("The model this consult agent was asked of")
+    ToolTip.visible: mHover.hovered && !open
+    ToolTip.text: (modelText.cut ? modelText.full + "\n" : "") + (modelChip.locked ? qsTr("The model this consult agent was asked of")
                      : modelChip.effortLevels.length === 0 ? qsTr("Switch model")
-                     : qsTr("Switch model or effort")
+                     : qsTr("Switch model or effort"))
     ToolTip.delay: 500
     Accessible.role: locked ? Accessible.StaticText : Accessible.Button
-    Accessible.name: !hasEffort ? qsTr("Model: %1").arg(modelText.text)
-                                : qsTr("Model: %1, reasoning effort: %2").arg(modelText.text).arg(effortText)
+    Accessible.name: !hasEffort ? qsTr("Model: %1").arg(modelText.full)
+                                : qsTr("Model: %1, reasoning effort: %2").arg(modelText.full).arg(effortText)
     Accessible.description: locked ? "" : effortLevels.length === 0 ? qsTr("Switch model") : qsTr("Switch model or effort")
     Accessible.onPressAction: if (!locked) clicked()
 }

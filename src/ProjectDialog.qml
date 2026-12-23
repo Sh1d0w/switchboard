@@ -46,49 +46,23 @@ Popup {
     property var allow: []
     property string secretScope: "chat" // the secret being added
     property string serverAdvisor: "" // the server's default advisor model ("": none set)
-    // the project's advisor as chosen: "" the server's default, "off", or a model id (the
-    // Select shows it; its list changes when the server's default arrives, so it's kept here)
+    // the project's advisor as chosen: "" the server's default, "off", or a model id
     property string advisorChoice: ""
-    readonly property var advisorModels: withSet(backend.advisorModels, ["off", ""].includes(stored.advisor || "") ? "" : stored.advisor,
-                                                 advisorChoice === "off" ? "" : advisorChoice)
-    function advisorIndex() {
-        if (advisorChoice === "off") return 1
-        return advisorChoice === "" ? 0 : advisorModels.findIndex(m => m.id === advisorChoice) + 2
-    }
     // the project's models and effort as they were when the form opened
     property var stored: ({})
     readonly property var modelKeys: ["default_model", "default_agent_model", "fallback_model", "advisor", "default_effort"]
-    // models, with those that are set but not in the list (this app's copy may be behind the
-    // server's, or the model is gone): they stay the choice, and are never saved over
-    function withSet(models, ...ids) {
-        const missing = ids.filter((id, i) => id && ids.indexOf(id) === i && !models.some(m => m.id === id))
-        return missing.length ? models.concat(missing.map(id => ({ id: id }))) : models
-    }
-    // the default and fallback models as chosen (ids), kept like the advisor's: when the list of
-    // models changes the Selects go back to them, and an untouched choice isn't a change
+    // the default and fallback models as chosen (ids): one the list lacks (this app's copy may be
+    // behind the server's, or the model is gone) stays the choice, and is never saved over
     property string modelChoice: ""
     property string fallbackChoice: ""
     // the model agents start on ("": the model of the chat that starts them); only models that
     // can use tools run agents (not embedding models either, as the server's list for agents)
     property string agentChoice: ""
     readonly property var agentModels: backend.models.filter(m => m.caps.tools !== false && !/embed/i.test(m.name))
-    property bool modelsTouched: false
     // the reasoning effort its chats start at ("": each model's own default)
     property string effortChoice: ""
-    readonly property var defaultRows: withSet(backend.models, stored.default_model, modelChoice)
-    readonly property var agentRows: withSet(agentModels, stored.default_agent_model, agentChoice)
-    readonly property var fallbackRows: withSet(backend.models, stored.fallback_model, fallbackChoice)
     // (none set: the first model that can use tools)
     function defaultModel() { return modelChoice || (backend.models.find(m => m.caps.tools !== false) || { id: "" }).id }
-    function modelIndex() { return defaultRows.findIndex(m => m.id === defaultModel()) }
-    function fallbackIndex() { return fallbackRows.findIndex(m => m.id === fallbackChoice) + 1 }
-    function agentIndex() { return agentRows.findIndex(m => m.id === agentChoice) + 1 }
-    // the models arrived or changed: what Save would send for them is the starting point again
-    function modelsMoved() {
-        if (!base || modelsTouched) return
-        const d = draft()
-        base = Object.assign({}, base, { default_model: d.default_model, fallback_model: d.fallback_model, default_agent_model: d.default_agent_model })
-    }
 
     // ---- the sections ----
     property string section: "general"
@@ -145,17 +119,12 @@ Popup {
         backend.reloadModels(true)
         stored = modelKeys.reduce((o, k) => { o[k] = src[k] || ""; return o }, {})
         modelChoice = src.default_model || ""
-        model.currentIndex = modelIndex() // (none set: the first model that can use tools)
         fallbackChoice = src.fallback_model || ""
-        fallback.currentIndex = fallbackIndex()
         agentChoice = src.default_agent_model || ""
-        agentSel.currentIndex = agentIndex()
         effortChoice = src.default_effort || ""
         effortSel.currentIndex = Math.max(0, [""].concat(Ui.effortLevels).indexOf(effortChoice))
-        modelsTouched = false
         // the advisor: the server's default, off, or a model of its own
         advisorChoice = src.advisor || ""
-        advisorSel.currentIndex = advisorIndex()
         backend.request("GET", "/settings/advisor", null, (e, r) => dlg.serverAdvisor = e || !r ? "" : (r.model || ""))
         secName.text = ""
         secValue.text = ""
@@ -205,7 +174,7 @@ Popup {
             default_agent_model: agentChoice,
             advisor: advisorChoice,
             default_effort: effortChoice,
-            default_model: defaultModel()
+            default_model: editing ? modelChoice : defaultModel() // (none set: the one shown is only what chats fall back to)
         }
     }
 
@@ -216,7 +185,6 @@ Popup {
         // (only what differs from the project's: the server refuses a model that's gone, and what
         //  another device set meanwhile stays)
         if (editing) for (const k of modelKeys) if (b[k] === stored[k]) delete b[k]
-        if (editing && modelChoice === "") delete b.default_model // (none set: the one shown is only what chats fall back to)
         saving = true
         const path = editing ? "/projects/" + backend.projectId : "/projects"
         const done = (e, r) => {
@@ -934,15 +902,14 @@ Popup {
                             title: qsTr("Default model")
                             description: qsTr("New chats use it unless you pick another.")
                             controlWidth: 300
-                            Select {
-                                id: model
+                            ModelSelect {
                                 objectName: "defaultModelSelect"
                                 Layout.fillWidth: true
                                 Layout.preferredWidth: 300
                                 Layout.minimumWidth: 292 // (the column, less the slot's spacing)
-                                model: dlg.defaultRows.map(m => (backend.providers, backend.chosenModelLabel(m.id)))
-                                onModelChanged: { currentIndex = dlg.modelIndex(); dlg.modelsMoved() } // (a new list starts at 0)
-                                onActivated: (i) => { dlg.modelChoice = dlg.defaultRows[i].id; dlg.modelsTouched = true }
+                                models: backend.models
+                                value: (backend.models, dlg.defaultModel()) // (none set: the first that can use tools)
+                                onPicked: (id) => dlg.modelChoice = id
                             }
                         }
                         SettingRow {
@@ -951,15 +918,15 @@ Popup {
                             description: qsTr("Agents run on it, unless you name a model in your message.")
                             hint: qsTr("The model every agent starts on, whoever starts it. A model you name in your message (in words or with @) wins; memory rules don't. Same as the chat that starts them: agents run on the coordinator's model (or their parent agent's).")
                             controlWidth: 300
-                            Select {
-                                id: agentSel
+                            ModelSelect {
                                 objectName: "agentModelSelect"
                                 Layout.fillWidth: true
                                 Layout.preferredWidth: 300
                                 Layout.minimumWidth: 292 // (the column, less the slot's spacing)
-                                model: [qsTr("Same as the chat that starts them")].concat(dlg.agentRows.map(m => (backend.providers, backend.chosenModelLabel(m.id))))
-                                onModelChanged: { currentIndex = dlg.agentIndex(); dlg.modelsMoved() }
-                                onActivated: (i) => { dlg.agentChoice = i > 0 ? dlg.agentRows[i - 1].id : ""; dlg.modelsTouched = true }
+                                models: dlg.agentModels
+                                choices: [{ id: "", name: qsTr("Same as the chat that starts them") }]
+                                value: dlg.agentChoice
+                                onPicked: (id) => dlg.agentChoice = id
                             }
                         }
                         SettingRow {
@@ -986,15 +953,16 @@ Popup {
                             description: qsTr("When its provider keeps limiting requests.")
                             hint: qsTr("A wait of a minute or more, or rate limits in three separate 20-second spells within two minutes. The chat then switches to this model and carries on, or waits and retries.")
                             controlWidth: 300
-                            Select {
-                                id: fallback
+                            ModelSelect {
                                 objectName: "fallbackSelect"
                                 Layout.fillWidth: true
                                 Layout.preferredWidth: 300
                                 Layout.minimumWidth: 292 // (the column, less the slot's spacing)
-                                model: [qsTr("Wait and retry")].concat(dlg.fallbackRows.map(m => (backend.providers, qsTr("Switch to %1").arg(backend.chosenModelLabel(m.id)))))
-                                onModelChanged: { currentIndex = dlg.fallbackIndex(); dlg.modelsMoved() }
-                                onActivated: (i) => { dlg.fallbackChoice = i > 0 ? dlg.fallbackRows[i - 1].id : ""; dlg.modelsTouched = true }
+                                models: backend.models
+                                choices: [{ id: "", name: qsTr("Wait and retry") }]
+                                phrase: qsTr("Switch to %1")
+                                value: dlg.fallbackChoice
+                                onPicked: (id) => dlg.fallbackChoice = id
                             }
                         }
                         SettingRow {
@@ -1003,16 +971,17 @@ Popup {
                             description: qsTr("A model its agents and plain chats consult for a second opinion — and that reviews their finished work before they hand it over.")
                             hint: qsTr("A model its agents and plain chats consult for a second opinion: on their plan, when stuck, or when you ask — and that reviews their finished work before they hand it over. The coordinator only delegates and has none. Each consultation shows in the chat and counts in Usage.")
                             controlWidth: 300
-                            Select {
-                                id: advisorSel
+                            ModelSelect {
                                 objectName: "advisorSelect"
                                 Layout.fillWidth: true
                                 Layout.preferredWidth: 300
                                 Layout.minimumWidth: 292 // (the column, less the slot's spacing)
-                                model: [dlg.serverAdvisor ? qsTr("Server default (%1)").arg(backend.modelLabel(dlg.serverAdvisor)) : qsTr("Server default (none set)"),
-                                        qsTr("Off for this project")].concat(dlg.advisorModels.map(m => (backend.providers, backend.chosenModelLabel(m.id))))
-                                onModelChanged: currentIndex = dlg.advisorIndex() // (a new list starts at 0: show the choice again)
-                                onActivated: (i) => dlg.advisorChoice = i === 0 ? "" : i === 1 ? "off" : dlg.advisorModels[i - 2].id
+                                models: backend.advisorModels
+                                choices: [{ id: "", name: qsTr("Server default"),
+                                            note: (backend.models, backend.providers, dlg.serverAdvisor ? backend.modelText(dlg.serverAdvisor) : qsTr("none set")) },
+                                          { id: "off", name: qsTr("Off for this project") }]
+                                value: dlg.advisorChoice
+                                onPicked: (id) => dlg.advisorChoice = id
                             }
                         }
                     }
