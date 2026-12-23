@@ -864,7 +864,9 @@ void Backend::callKeyed(const QString &method, const QString &path, const QVaria
     // the server answers that it still runs: a little longer than that)
     const bool storage = path.startsWith("/machines/") && path.contains("/storage");
     const bool slow = path.startsWith("/models/test") || path.startsWith("/websearch/");
-    req.setTransferTimeout(storage ? 660000 : slow ? 600000 : 60000);
+    // (a repository's resync reads its whole history: the server gives up after 20 minutes)
+    const bool resync = path.startsWith("/projects/") && path.endsWith("/resync");
+    req.setTransferTimeout(resync ? 1500000 : storage ? 660000 : slow ? 600000 : 60000);
     const QByteArray data = jsonBytes(body);
     const QString sentToken = m_device.token; // (which token this request carries: a 401's answer to an older one is stale)
     QNetworkReply *reply = m_net.sendCustomRequest(req, method.toUtf8(), data);
@@ -3387,6 +3389,8 @@ void Backend::loadProject() {
         m_project = r.value("project").toMap();
         m_project.insert("secrets", r.value("secrets"));
         m_project.insert("repo_problems", r.value("repo_problems")); // (the repository policy's flags)
+        if (r.contains("repo_mirrors")) // (the server's shared copies; a server from before sends none, and has no Resync)
+            m_project.insert("repo_mirrors", r.value("repo_mirrors"));
         // its registry logins ({host, username}), beside the secrets; a server without them sends
         // none, and Project settings then shows none (switchboard-core:
         // docs/site/reference/client-contract.md, "Registry logins")
@@ -6237,11 +6241,14 @@ void Backend::handleEvent(const QVariantMap &ev) {
         }
         if (p.value("id") == m_projectId) {
             const QVariant secrets = m_project.value("secrets"), problems = m_project.value("repo_problems");
-            const bool logins = m_project.contains("registry_logins");
+            const bool logins = m_project.contains("registry_logins"), mirrors = m_project.contains("repo_mirrors");
+            const QVariant mirrorMap = m_project.value("repo_mirrors");
             const QVariant loginList = m_project.value("registry_logins");
             m_project = p;
             m_project.insert("secrets", secrets);
             m_project.insert("repo_problems", problems); // (until loadProject brings the new ones)
+            if (mirrors)
+                m_project.insert("repo_mirrors", mirrorMap);
             if (logins)
                 m_project.insert("registry_logins", loginList);
             emit projectChanged();

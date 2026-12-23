@@ -15688,6 +15688,90 @@ private slots:
         QVERIFY2(bad.isEmpty(), qPrintable(bad.join("\n")));
     }
 
+    // Resync (switchboard-core: docs/site/reference/client-contract.md): a chip for a shared copy
+    // that's missing or damaged, a button on saved repositories, and the server's own answer
+    // under the row; no button on a server without repo_mirrors.
+    void repoResync() {
+        const QVariantMap project = {
+            {"id", "pj"}, {"name", "Storefront"},
+            {"repos", QVariantList{
+                QVariantMap{{"name", "api"}, {"url", "https://github.com/northwind/api.git"}, {"branch", "develop"}},
+                QVariantMap{{"name", "web"}, {"url", "https://github.com/northwind/web.git"}},
+                QVariantMap{{"name", "docs"}, {"url", "https://github.com/northwind/docs.git"}}}},
+        };
+        QVariantMap mirrors = {
+            {"api", QVariantMap{{"state", "damaged"}, {"message", "the commit of refs/heads/develop is missing"}}},
+            {"web", QVariantMap{{"state", "missing"}, {"message", "the server's shared copy is gone"}}},
+            {"docs", QVariantMap{{"state", "ok"}}}};
+        MockGitHost host;
+        QStringList asked;
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.path.endsWith("/resync")) {
+                asked << r.path;
+                if (r.path.contains("/web/")) {
+                    status = 400;
+                    body = R"x({"error":"the shared copy of web is damaged and can't be repaired without losing work that isn't on its remote: sb/main (1f2e3d4c5b)"})x";
+                } else {
+                    mirrors["api"] = QVariantMap{{"state", "ok"}, {"message", "it was damaged, and was repaired"}};
+                    body = R"({"state":"ok","message":"it was damaged, and was repaired","problems":["Couldn't update api: the remote didn't answer"]})";
+                }
+                return true;
+            }
+            if (r.path == "/connections") { body = "[]"; return true; }
+            if (r.path == "/projects/pj") {
+                body = QJsonDocument::fromVariant(QVariantMap{{"project", project}, {"secrets", QVariantList()}, {"repo_mirrors", mirrors}}).toJson();
+                return true;
+            }
+            body = "{}";
+            return true;
+        };
+        QmlHarness h(1000, 880, host.url());
+        Markdown md(&h.theme);
+        PreviewSandbox preview;
+        h.view.rootContext()->setContextProperty("markdown", &md);
+        h.view.rootContext()->setContextProperty("preview", &preview);
+        h.backend.m_projectId = "pj";
+        h.backend.m_project = project;
+        QVERIFY2(h.load("import QtQuick\nItem { width: 2400; height: 1500; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
+        h.backend.setEngine(h.view.engine());
+        QObject *pd = h.find("pd");
+        QVERIFY(pd);
+        QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
+        QTest::qWait(50);
+        auto shown = [&](const char *name) {
+            QList<QQuickItem *> l;
+            for (QQuickItem *i : itemsNamed(h.view.contentItem(), name))
+                if (i->isVisible()) l << i;
+            return l;
+        };
+        QCOMPARE(shown("repoResync").size(), 0); // (a server from before)
+        h.backend.m_project.insert("repo_mirrors", mirrors);
+        emit h.backend.projectChanged();
+        QTRY_COMPARE(shown("repoResync").size(), 3);
+        QCOMPARE(shown("repoMirror").size(), 2);
+        QCOMPARE(shown("repoMirror")[0]->property("tip").toString(), QString("The commit of refs/heads/develop is missing"));
+        QCOMPARE(shown("repoResyncResult").size(), 0);
+        h.shot("repo-resync-state");
+        h.click(shown("repoResync")[0]);
+        QTRY_COMPARE(shown("repoResyncResult").size(), 1);
+        QTRY_COMPARE(shown("repoResyncResult")[0]->property("text").toString(), QString("Resynced: It was damaged, and was repaired\nCouldn't update api: the remote didn't answer"));
+        QTRY_COMPARE(shown("repoMirror").size(), 1); // (the project is read again)
+        h.click(shown("repoResync")[1]);
+        QTRY_COMPARE(shown("repoResyncResult").size(), 2);
+        QTRY_VERIFY(shown("repoResyncResult")[1]->property("text").toString().startsWith("Resync failed: The shared copy of web is damaged"));
+        QCOMPARE(asked, QStringList({"/projects/pj/repos/api/resync", "/projects/pj/repos/web/resync"}));
+        QCOMPARE(h.eval(pd, "dirty").toBool(), false);
+        h.shot("repo-resync-result");
+        // a repository not saved yet has nothing to resync
+        h.eval(pd, "repoRows.append({ rname: 'new', url: 'https://github.com/northwind/new.git', conn: '', branch: '' })");
+        QTest::qWait(50);
+        QCOMPARE(shown("repoResync").size(), 3);
+        QStringList bad;
+        for (const QString &w : h.warnings)
+            if (!w.contains("Connection refused")) bad << w;
+        QVERIFY2(bad.isEmpty(), qPrintable(bad.join("\n")));
+    }
+
     // Registry logins (switchboard-core: docs/site/reference/client-contract.md, "Registry
     // logins"): the project carries them beside its secrets (GET /projects/{id}'s registry_logins,
     // kept through a project event); a server without them shows nothing and isn't asked for the
@@ -30014,19 +30098,19 @@ Rectangle {
         QTRY_VERIFY(h.texts().contains("Fix the login redirect loop"));
         auto strip = qobject_cast<QQuickItem *>(h.find("pullGates"));
         QVERIFY(strip);
-        const double right = strip->mapToScene(QPointF(strip->width(), 0)).x();
+        auto right = [&] { return strip->mapToScene(QPointF(strip->width(), 0)).x(); };
         int chips = 0;
         QString checks, tip;
         for (QQuickItem *c : strip->childItems()) {
             if (c->objectName() != "pullGate")
                 continue;
             ++chips;
+            QTRY_VERIFY(c->mapToScene(QPointF(c->width(), 0)).x() <= right() + 0.5); // (the strip is laid out a frame later)
             const QString text = c->property("text").toString();
             if (text.startsWith("Checks")) {
                 checks = text;
                 tip = c->property("tip").toString();
             }
-            QVERIFY2(c->mapToScene(QPointF(c->width(), 0)).x() <= right + 0.5, qPrintable(text));
             QVERIFY2(c->width() >= c->implicitWidth(), qPrintable(text));
         }
         QCOMPARE(chips, 5);
