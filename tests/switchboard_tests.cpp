@@ -9676,7 +9676,7 @@ private slots:
         auto bar = [&] { return h.find("mergeBarText")->property("text").toString(); };
         auto button = [&] { return qobject_cast<QQuickItem *>(h.find("mergeButton")); };
         QVERIFY(h.texts().contains("Checks 1/2 · ui-tests"));
-        QVERIFY(h.texts().contains("No advisor set"));
+        QVERIFY(!h.texts().contains("No advisor set")); // (it holds nothing: no chip)
         QVERIFY(h.texts().contains("tests/ui/tst_wrap.qml:88"));
         QVERIFY2(bar().contains("Can't merge yet: ui-tests failing"), qPrintable(bar()));
         QVERIFY(!button()->isEnabled());
@@ -9686,7 +9686,7 @@ private slots:
         checks = "passing";
         QMetaObject::invokeMethod(pd, "load", Q_ARG(QVariant, true));
         QTRY_VERIFY(button()->isEnabled());
-        QVERIFY2(bar().contains("All 3 gates green. Merges exactly") && bar().contains("7be0d13"), qPrintable(bar()));
+        QVERIFY2(bar().contains("All 2 gates green. Merges exactly") && bar().contains("7be0d13"), qPrintable(bar()));
 
         // a failed poll keeps the preview on screen and says why; the next one clears it
         auto pollError = [&] { return qobject_cast<QQuickItem *>(h.find("pullPollError")); };
@@ -30336,7 +30336,7 @@ Rectangle {
             }
             QVERIFY2(c->width() >= c->implicitWidth(), qPrintable(text));
         }
-        QCOMPARE(chips, 5);
+        QCOMPARE(chips, 4); // (no advisor: no chip for it)
         QCOMPARE(checks, QString("Checks 1/4 · 3 failing"));
         QCOMPARE(tip, QString("failing: The app's tests (Qt 6, offscreen), Shell scripts, Android instrumentation (API 34)"));
         h.shot("pull-detail-gates-narrow");

@@ -231,6 +231,10 @@ Item {
         confirming = false
         return true
     }
+    // (the advisor holds nothing any more: its gate shows only on a server where it does, or when it reviews)
+    function shownGates(p) {
+        return p ? p.gates.filter(g => g.key !== "open" && !(g.key === "advisor" && g.ok && p.agent.advisor === "none")) : []
+    }
     function gateText(g) {
         if (g.key === "checks" && pv) {
             const n = runs.length
@@ -465,7 +469,7 @@ Item {
                         Layout.fillWidth: true
                         spacing: 6
                         Repeater {
-                            model: pd.pv ? pd.pv.gates.filter(g => g.key !== "open") : []
+                            model: pd.shownGates(pd.pv)
                             delegate: Chip {
                                 required property var modelData
                                 objectName: "pullGate"
@@ -887,7 +891,7 @@ Item {
                             case "merging": return qsTr("Merging at %1…").arg(code(pd.short(p.head_sha)))
                             case "confirm": return qsTr("Merge #%1 into %2 at exactly %3?").arg(pd.number).arg(esc(p.base)).arg(code(pd.short(p.head_sha)))
                             case "ready": {
-                                const n = p.gates.filter(g => g.key !== "open").length
+                                const n = pd.shownGates(p).length
                                 return (n === 1 ? qsTr("The gate is green. Merges exactly %1; refused if the branch moves.").arg(code(pd.short(p.head_sha)))
                                                 : qsTr("All %1 gates green. Merges exactly %2; refused if the branch moves.").arg(n).arg(code(pd.short(p.head_sha))))
                             }
