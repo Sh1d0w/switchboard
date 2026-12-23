@@ -33,6 +33,7 @@ ColumnLayout {
         set_project_models: qsTr("A project's models"),
         set_project_effort: qsTr("A project's default effort"),
         set_project_advisor: qsTr("A project's advisor model"),
+        set_project_stage: qsTr("A project's stage agent"),
         set_project_resources: qsTr("A project's Docker and Android devices"),
         set_project_machines: qsTr("Which machines a project's agents run on"),
         tighten_project_permissions: qsTr("Tighter project permissions"),

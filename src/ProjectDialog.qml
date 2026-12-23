@@ -50,7 +50,29 @@ Popup {
     property string advisorChoice: ""
     // the project's models and effort as they were when the form opened
     property var stored: ({})
-    readonly property var modelKeys: ["default_model", "default_agent_model", "fallback_model", "advisor", "default_effort"]
+    readonly property var modelKeys: ["default_model", "default_agent_model", "fallback_model", "default_effort"].concat(staged ? [] : ["advisor"])
+    // the stage agents (a server before them has only the advisor, in Models)
+    property bool staged: false
+    readonly property var stageRows: [
+        { key: "planner", agent: true, name: qsTr("Planner"), text: qsTr("Plans a feature or fix once the agent has researched it, before it implements.") },
+        { key: "advisor", agent: false, name: qsTr("Advisor"), text: qsTr("Gives a second opinion when an agent is stuck or unsure.") },
+        { key: "tester", agent: true, name: qsTr("Tester"), text: qsTr("Builds, runs and exercises the finished work, and passes or fails it.") },
+        { key: "reviewer", agent: true, name: qsTr("Reviewer"), text: qsTr("Code-reviews the work once the tester passes.") }
+    ]
+    property var stages: ({}) // as chosen: planner… → { model, effort }
+    function setStage(key, model, effort) { stages = Object.assign({}, stages, { [key]: { model: model, effort: model ? effort : "" } }) }
+    function effortsOf(model) { return ((model && backend.modelInfo(model).caps) || {}).efforts || [] }
+    function pickStageModel(key, id) {
+        const was = stages[key]
+        if (id !== was.model) setStage(key, id, effortsOf(id).indexOf(was.effort) >= 0 ? was.effort : "")
+    }
+    // the stages that differ from the project's (a new project: those set)
+    function changedStages(all) {
+        const out = {}
+        for (const s of stageRows)
+            if (JSON.stringify(all[s.key]) !== JSON.stringify(stored.stages[s.key])) out[s.key] = all[s.key]
+        return out
+    }
     // the default and fallback models as chosen (ids): one the list lacks (this app's copy may be
     // behind the server's, or the model is gone) stays the choice, and is never saved over
     property string modelChoice: ""
@@ -74,7 +96,8 @@ Popup {
         { key: "image", icon: "package", name: qsTr("Image"), blurb: qsTr("The container image every chat starts from, built by the bootstrap script.") },
         { key: "environment", icon: "terminal", name: qsTr("Environment"), blurb: qsTr("What each chat's container starts with: a start hook, variables and secrets.") },
         { group: qsTr("Agents") },
-        { key: "models", icon: "bot", name: qsTr("Models"), blurb: qsTr("The model its chats and agents use, what happens when its provider is busy, and the advisor.") },
+        { key: "models", icon: "bot", name: qsTr("Models"), blurb: qsTr("The model its chats and agents use, and what happens when its provider is busy.") },
+        { key: "stages", icon: "workflow", name: qsTr("Stage agents"), visible: staged, blurb: qsTr("Models that plan, advise on, test and review its agents' work. Each is off until you pick one, and adds its own time and cost.") },
         { key: "permissions", icon: "shield-check", name: qsTr("Permissions"), blurb: qsTr("What agents may do without asking you first.") },
         { key: "network", icon: "globe", name: qsTr("Network & tools"), blurb: qsTr("What chat containers can reach, and the outside tools its agents may use.") },
         { group: qsTr("Running") },
@@ -117,15 +140,19 @@ Popup {
         backend.request("GET", "/presets", null, (e, r) => { if (!e && r) dlg.presetHosts = r })
         labelsField.text = (src.machine_labels || []).join(", ")
         backend.reloadModels(true)
+        staged = backend.stagesSupported
         stored = modelKeys.reduce((o, k) => { o[k] = src[k] || ""; return o }, {})
         modelChoice = src.default_model || ""
         fallbackChoice = src.fallback_model || ""
         agentChoice = src.default_agent_model || ""
         effortChoice = src.default_effort || ""
         effortSel.currentIndex = Math.max(0, [""].concat(Ui.effortLevels).indexOf(effortChoice))
-        // the advisor: the server's default, off, or a model of its own
+        const st = src.stages || {}
+        stored.stages = stageRows.reduce((o, s) => { const v = st[s.key] || {}; o[s.key] = { model: v.model || "", effort: v.effort || "" }; return o }, {})
+        stages = stored.stages
+        // an older server's advisor: the server's default, off, or a model of its own
         advisorChoice = src.advisor || ""
-        backend.request("GET", "/settings/advisor", null, (e, r) => dlg.serverAdvisor = e || !r ? "" : (r.model || ""))
+        if (!staged) backend.request("GET", "/settings/advisor", null, (e, r) => dlg.serverAdvisor = e || !r ? "" : (r.model || ""))
         secName.text = ""
         secValue.text = ""
         secretScope = "chat"
@@ -166,16 +193,18 @@ Popup {
                              branch: (r.branch || "").trim() }) // (sent back as read: the server clears a branch left out)
         }
         const custom = allowField.text.split(/[,\s]+/).map(s => s.trim()).filter(s => s)
-        return {
+        const out = {
             name: name.text.trim(), repos: repos, bootstrap: bootstrap.text, start_hook: hook.text, env: envVars,
             network: network, allow: allow.filter(a => a.startsWith("@")).concat(custom), permission: permission,
             machine_labels: wanted(),
             fallback_model: fallbackChoice,
             default_agent_model: agentChoice,
-            advisor: advisorChoice,
             default_effort: effortChoice,
             default_model: editing ? modelChoice : defaultModel() // (none set: the one shown is only what chats fall back to)
         }
+        if (staged) out.stages = stages
+        else out.advisor = advisorChoice
+        return out
     }
 
     function save() {
@@ -185,6 +214,10 @@ Popup {
         // (only what differs from the project's: the server refuses a model that's gone, and what
         //  another device set meanwhile stays)
         if (editing) for (const k of modelKeys) if (b[k] === stored[k]) delete b[k]
+        if (staged) {
+            b.stages = changedStages(b.stages)
+            if (Object.keys(b.stages).length === 0) delete b.stages
+        }
         saving = true
         const path = editing ? "/projects/" + backend.projectId : "/projects"
         const done = (e, r) => {
@@ -211,6 +244,7 @@ Popup {
         image: differs(["bootstrap"]),
         environment: differs(["start_hook", "env"]),
         models: differs(["default_model", "default_agent_model", "default_effort", "fallback_model", "advisor"]),
+        stages: differs(["stages"]),
         permissions: differs(["permission"]),
         network: differs(["network", "allow"]),
         machines: differs(["machine_labels"])
@@ -966,6 +1000,7 @@ Popup {
                             }
                         }
                         SettingRow {
+                            visible: !dlg.staged
                             divider: true
                             title: qsTr("Advisor")
                             description: qsTr("A model its agents and plain chats consult for a second opinion — and that reviews their finished work before they hand it over.")
@@ -984,6 +1019,60 @@ Popup {
                                 onPicked: (id) => dlg.advisorChoice = id
                             }
                         }
+                    }
+                }
+
+                // ---------- Stage agents ----------
+                PanelPage {
+                    current: dlg.section === "stages"
+
+                    SettingsCard {
+                        padding: 0
+                        spacing: 0
+                        Repeater {
+                            model: dlg.stageRows
+                            SettingRow {
+                                id: srow
+                                required property var modelData
+                                required property int index
+                                readonly property var chosen: dlg.stages[modelData.key] || { model: "", effort: "" }
+                                divider: index > 0
+                                title: modelData.name
+                                description: modelData.text
+                                controlWidth: 388
+                                ModelSelect {
+                                    objectName: srow.modelData.key + "StageModel"
+                                    Layout.fillWidth: true
+                                    Layout.preferredWidth: 236
+                                    Layout.minimumWidth: 220
+                                    models: srow.modelData.agent ? dlg.agentModels : backend.advisorModels
+                                    choices: [{ id: "", name: qsTr("None") }]
+                                    value: srow.chosen.model
+                                    onPicked: (id) => dlg.pickStageModel(srow.modelData.key, id)
+                                }
+                                Select {
+                                    objectName: srow.modelData.key + "StageEffort"
+                                    Layout.preferredWidth: 136
+                                    readonly property var levels: (backend.models, dlg.effortsOf(srow.chosen.model))
+                                    // (a stored level the model doesn't list still shows)
+                                    readonly property var keys: [""].concat(levels, srow.chosen.effort && levels.indexOf(srow.chosen.effort) < 0 ? [srow.chosen.effort] : [])
+                                    enabled: levels.length > 0
+                                    Accessible.name: qsTr("%1 effort").arg(srow.modelData.name)
+                                    meterKeys: keys
+                                    model: keys.map(l => l ? Ui.effortName(l) : qsTr("Default"))
+                                    currentIndex: keys.indexOf(srow.chosen.effort)
+                                    onActivated: (i) => dlg.setStage(srow.modelData.key, srow.chosen.model, keys[i])
+                                }
+                            }
+                        }
+                    }
+                    Text {
+                        textFormat: Text.PlainText
+                        Layout.fillWidth: true
+                        text: qsTr("Default effort is the project's own when the model has that level, else the model's.")
+                        color: Ui.muted
+                        font.pixelSize: Ui.fontSmall + 1
+                        wrapMode: Text.Wrap
                     }
                 }
 
