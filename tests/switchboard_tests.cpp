@@ -5625,7 +5625,7 @@ private slots:
 
             // every description wraps within its own width and stays inside the card's padding
             const auto descs = itemsNamed(card, "helpDesc");
-            QCOMPARE(descs.size(), 25); // (every row of the model)
+            QCOMPARE(descs.size(), 26); // (every row of the model)
             for (QQuickItem *d : descs) {
                 const QString t = d->property("text").toString();
                 QVERIFY2(d->property("contentWidth").toReal() <= d->width() + 0.5,
@@ -24738,7 +24738,8 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         blobs.insert(QString(64, 'c'), "not a picture");
         serveBlobs(host, blobs);
         AppHarness h(host.url(), "dark", 1280, 800);
-        QVERIFY2(h.load("Rectangle { color: Ui.bg; property int wheels: 0; WheelHandler { onWheel: parent.wheels++ }"
+        QVERIFY2(h.load("Rectangle { color: Ui.bg; property int wheels: 0;"
+                        " WheelHandler { acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad; onWheel: parent.wheels++ }"
                         " Lightbox { objectName: \"lightbox\" } }"), qPrintable(h.warnings.join("\n")));
         QObject *box = h.find("lightbox");
         QVERIFY(box);
@@ -24798,6 +24799,18 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
             QCoreApplication::sendEvent(&h.view, &wheel);
         }
         QCOMPARE(zoom(), at);
+        // a notch as Hyprland sends it, from a TouchPad-typed device; a touchpad's gesture by its pixels
+        QPointingDevice pad("touchpad", 8589934597, QInputDevice::DeviceType::TouchPad, QPointingDevice::PointerType::Finger,
+                            QInputDevice::Capability::Position | QInputDevice::Capability::Scroll | QInputDevice::Capability::PixelScroll, 2, 3);
+        const auto padWheel = [&](QPoint pixels, QPoint angle, Qt::ScrollPhase phase) {
+            QWheelEvent wheel(QPointF(mid), h.view.mapToGlobal(QPointF(mid)), pixels, angle, Qt::NoButton, Qt::NoModifier, phase, false, Qt::MouseEventNotSynthesized, &pad);
+            QCoreApplication::sendEvent(&h.view, &wheel);
+        };
+        padWheel({0, 15}, {0, 120}, Qt::NoScrollPhase);
+        QVERIFY(qAbs(zoom() / at - std::pow(1.0015, 120)) < 0.001);
+        const qreal notched = zoom();
+        padWheel({0, 10}, {0, 120}, Qt::ScrollUpdate);
+        QVERIFY(qAbs(zoom() / notched - std::pow(1.004, 10)) < 0.001);
         QCOMPARE(h.view.rootObject()->property("wheels").toInt(), 0);
 
         // the buttons and keys; quick clicks on + up to the limit don't count as a double click
@@ -24818,8 +24831,15 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         QTest::mouseClick(&h.view, Qt::LeftButton, {}, h.showing("lightboxFit")->mapToScene({20, 20}).toPoint());
         QCOMPARE(zoom(), 1.0);
 
-        // a smaller window: still within its bounds
+        // another window size: the same size on screen, the same line in the middle
         QTest::keyClick(&h.view, Qt::Key_1);
+        QTest::keyClick(&h.view, Qt::Key_PageDown);
+        auto lineInTheMiddle = [&] { return (top() + bottom()) / 2 - h.showing("lightboxPrev")->mapToScene({0, h.showing("lightboxPrev")->height() / 2}).y(); };
+        const qreal line = lineInTheMiddle();
+        h.view.resize(1280, 1000);
+        QTRY_COMPARE(box->property("height").toReal(), 1000.0);
+        QTRY_COMPARE(percent(), QString("100%"));
+        QVERIFY2(qAbs(lineInTheMiddle() - line) < 1, qPrintable(QString("%1, was %2").arg(lineInTheMiddle()).arg(line)));
         QTest::keyClick(&h.view, Qt::Key_End);
         h.view.resize(900, 560);
         QTRY_VERIFY(bottom() <= h.showing("lightboxName")->mapToScene({0, 0}).y() && bottom() > 400);
@@ -24842,6 +24862,20 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         QTRY_VERIFY(box->property("ready").toBool());
         QVERIFY(!h.showing("lightboxError"));
         QCOMPARE(pic->implicitWidth(), 300.0);
+        // closed: the picture is let go
+        QMetaObject::invokeMethod(box, "hide");
+        QTRY_VERIFY(!box->property("visible").toBool());
+        QCOMPARE(pic->property("source").toUrl(), QUrl());
+
+        // one still on its way: a click where it will be doesn't close the viewer
+        QTcpServer silent;
+        QVERIFY(silent.listen(QHostAddress::LocalHost));
+        const QVariantList slow{QVariantMap{{"url", QString("http://127.0.0.1:%1/x.png").arg(silent.serverPort())}, {"name", "x.png"}, {"mime", "image/png"}}};
+        QMetaObject::invokeMethod(box, "show", Q_ARG(QVariant, slow), Q_ARG(QVariant, 0));
+        QTRY_COMPARE(box->property("opacity").toReal(), 1.0);
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, QPoint(450, 300));
+        QVERIFY(box->property("shown").toBool());
+        QMetaObject::invokeMethod(box, "hide");
         const QStringList bad = h.bad().filter(QRegularExpression("^(?!.*Error decoding: .*/blobs/c)")); // (the broken one's own)
         QVERIFY2(bad.isEmpty(), qPrintable(bad.join("\n")));
     }

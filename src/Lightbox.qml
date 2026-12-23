@@ -103,16 +103,24 @@ Rectangle {
         clampPan()
     }
     function refit() { zoom = Math.max(minZoom, Math.min(maxZoom, zoom)); clampPan() } // (the window changed size)
+    property real lastFit: 0
+    onFitScaleChanged: { // a zoomed picture keeps its size on screen, so what was being read stays in the middle
+        if (zoom !== 1 && lastFit > 0 && fitScale > 0) zoom *= lastFit / fitScale
+        lastFit = fitScale
+    }
+    onVisibleChanged: if (!visible && !shown) items = [] // (a long picture is a lot of memory to keep)
     // whether a point (in box's coordinates) is on the picture as shown
     function onPicture(p) {
         if (isVideo) {
             const v = videoLoader.item
             return !!v && v.contains(v.mapFromItem(box, p.x, p.y))
         }
+        const img = ready ? pic : small
+        if (img.status !== Image.Ready) return pic.status === Image.Loading // (nothing to aim at yet)
         const q = pic.mapFromItem(box, p.x, p.y)
         // (at least 200 px of it: a long picture is a sliver at fit, and a near miss would close the viewer)
-        const w = Math.max(pic.paintedWidth, 200 / zoom), h = Math.max(pic.paintedHeight, 200 / zoom)
-        return ready && Math.abs(q.x - pic.width / 2) <= w / 2 && Math.abs(q.y - pic.height / 2) <= h / 2
+        const w = Math.max(img.paintedWidth, 200 / zoom), h = Math.max(img.paintedHeight, 200 / zoom)
+        return Math.abs(q.x - pic.width / 2) <= w / 2 && Math.abs(q.y - pic.height / 2) <= h / 2
     }
     function onBar(p) {
         if (!barsVisible) // (folded: the strip is backdrop or picture again, not a control)
@@ -140,12 +148,12 @@ Rectangle {
             anchors.fill: parent
             anchors.leftMargin: 64
             anchors.rightMargin: 64
-            Image { // the chat's small copy (its tiles' decode, already in memory) until the picture is drawn
+            Image { // the chat tile's decode, already in memory, until the picture is drawn
                 id: small
                 objectName: "lightboxSmall"
                 anchors.fill: pic
                 source: box.shown && pic.opacity < 1 ? box.url : ""
-                sourceSize.width: 400
+                sourceSize.width: Ui.tileDecode
                 fillMode: Image.PreserveAspectFit
                 asynchronous: true
                 transform: [
@@ -158,15 +166,10 @@ Rectangle {
             Image {
                 id: pic
                 objectName: "lightboxImage"
-                property bool bounded: false
                 anchors.fill: parent
                 anchors.margins: 8
                 source: box.url
-                // its own size (a sourceSize would also scale a smaller picture up to it); one too
-                // large to load whole is tried once more, bounded
-                sourceSize: bounded ? Qt.size(4096, 4096) : undefined
-                onSourceChanged: bounded = false
-                onStatusChanged: if (status === Image.Error && !bounded) Qt.callLater(() => { if (status === Image.Error) bounded = true })
+                // (its own size: a sourceSize would also scale a smaller picture up to it)
                 fillMode: Image.PreserveAspectFit
                 asynchronous: true
                 mipmap: true // (a long picture at fit is far below its own size)
@@ -185,7 +188,7 @@ Rectangle {
                 objectName: "lightboxError"
                 anchors.centerIn: parent
                 spacing: 10
-                visible: !box.isVideo && pic.status === Image.Error && pic.bounded
+                visible: !box.isVideo && pic.status === Image.Error
                 Icon { anchors.horizontalCenter: parent.horizontalCenter; name: "circle-alert"; size: 22; color: "white" }
                 Text {
                     textFormat: Text.PlainText
@@ -238,9 +241,12 @@ Rectangle {
 
     WheelHandler { // (everywhere, a video and the bars too: the chat under the viewer doesn't scroll)
         id: wheel
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad // (TranscriptWheel says why, and its rule for the delta)
         onWheel: (event) => {
             const p = wheel.point.position
-            if (!box.isVideo && !box.onBar(p)) box.zoomAt(box.zoom * Math.pow(1.0015, event.angleDelta.y), stage.mapFromItem(box, p.x, p.y))
+            const touch = event.phase !== Qt.NoScrollPhase && event.pixelDelta.y !== 0
+            const by = touch ? Math.pow(1.004, event.pixelDelta.y) : Math.pow(1.0015, event.angleDelta.y)
+            if (!box.isVideo && !box.onBar(p)) box.zoomAt(box.zoom * by, stage.mapFromItem(box, p.x, p.y))
         }
     }
 
@@ -449,16 +455,14 @@ Rectangle {
     Keys.onRightPressed: box.isVideo && box.count === 1 && videoLoader.item ? videoLoader.item.seekBy(5000) : box.next()
     Keys.onSpacePressed: if (box.isVideo && videoLoader.item) videoLoader.item.toggle()
     Keys.onPressed: (e) => {
-        if (e.modifiers & (Qt.AltModifier | Qt.MetaModifier)) return
-        const ctrl = e.modifiers & Qt.ControlModifier
+        if (e.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) return
         if (box.isVideo) {
-            if (e.key !== Qt.Key_F || ctrl) return
+            if (e.key !== Qt.Key_F) return
             box.setFullscreen(!box.fullscreen)
         } else if (e.key === Qt.Key_Plus || e.key === Qt.Key_Equal) box.zoomIn()
         else if (e.key === Qt.Key_Minus) box.zoomOut()
         else if (e.key === Qt.Key_0) box.resetZoom()
         else if (e.key === Qt.Key_1) box.zoomTo(box.actualZoom)
-        else if (ctrl) return
         else if (e.key === Qt.Key_Up) box.panBy(80)
         else if (e.key === Qt.Key_Down) box.panBy(-80)
         else if (e.key === Qt.Key_PageUp) box.panBy(view.height * 0.9)

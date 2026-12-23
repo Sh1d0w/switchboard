@@ -52,6 +52,7 @@ QtObject {
         }
     }
     readonly property int slow: 320
+    readonly property int tileDecode: 480 // the width a chat's picture tiles decode at (one, so the viewer finds the copy in memory)
 
     function fileSize(bytes) {
         if (bytes >= 1073741824) return qsTr("%1 GB").arg((bytes / 1073741824).toFixed(1))
