@@ -162,6 +162,8 @@ class Backend : public QObject {
     Q_PROPERTY(bool resourcesSupported READ resourcesSupported NOTIFY machinesChanged)
     // Whether the server has the project's feed: /whoami's "feed" (additive: no level for it).
     Q_PROPERTY(bool feedSupported READ feedSupported NOTIFY serverChanged)
+    // Whether the server has usage over time and plan limits: /whoami's "usage_report" (additive).
+    Q_PROPERTY(bool usageReportSupported READ usageReportSupported NOTIFY serverChanged)
     // Whether the server previews and merges requests: /whoami's "pull_preview" (additive).
     Q_PROPERTY(bool pullPreviewSupported READ pullPreviewSupported NOTIFY serverChanged)
     Q_PROPERTY(bool pullReviewSupported READ pullReviewSupported NOTIFY serverChanged)
@@ -216,6 +218,7 @@ public:
     QVariantList timers() const { return m_timers; }
     bool resourcesSupported() const;
     bool feedSupported() const;
+    bool usageReportSupported() const;
     bool pullPreviewSupported() const;
     bool pullReviewSupported() const;
     QVariantList resources() const { return m_resources.values(); }

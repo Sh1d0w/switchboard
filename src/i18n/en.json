@@ -11,7 +11,6 @@
   "%n files": { "one": "%n file", "other": "%n files" },
   "%n repositories": { "one": "%n repository", "other": "%n repositories" },
   "%n repo(s)": { "one": "%n repo", "other": "%n repos" },
-  "%n request(s)": { "one": "%n request", "other": "%n requests" },
   "%n chat(s)": { "one": "%n chat", "other": "%n chats" },
   "%n event(s)": { "one": "%n event", "other": "%n events" },
   "%n chat(s) in the range": { "one": "%n chat in the range", "other": "%n chats in the range" },

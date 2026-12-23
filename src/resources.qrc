@@ -123,6 +123,13 @@
         <file>RowMenu.qml</file>
         <file>ConnectionsPane.qml</file>
         <file>UsagePane.qml</file>
+        <file>UsagePlanCard.qml</file>
+        <file>UsageProjects.qml</file>
+        <file>UsageList.qml</file>
+        <file>UsageFilter.qml</file>
+        <file>UsageChart.qml</file>
+        <file>UsageBar.qml</file>
+        <file>usage.js</file>
         <file>ExportPane.qml</file>
         <file>ServerPane.qml</file>
         <file>SecurityPane.qml</file>

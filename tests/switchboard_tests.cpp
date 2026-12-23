@@ -12133,6 +12133,7 @@ private slots:
         QTest::keyClick(&h.view, Qt::Key_Return);
         QTRY_COMPARE(mem, 4);
         QCOMPARE(puts.last(), (QJsonObject{{"browser_memory_gb", 4}}));
+        QTRY_VERIFY(!h.find("pane")->property("savingBrowser").toBool()); // (answered: until then the saved value is the old one)
         QMetaObject::invokeMethod(h.find("pane"), "setBrowserNumber", Q_ARG(QVariant, "browser_memory_gb"), Q_ARG(QVariant, QVariant::fromValue<QObject *>(memField)),
                                   Q_ARG(QVariant, 1), Q_ARG(QVariant, 8));
         memField->setProperty("text", "99");
@@ -17007,35 +17008,110 @@ private slots:
 
     // Settings → Usage opens on today, as the dashboard's Today card, and totals every token
     // the rows answer, the cache included.
-    void usagePaneOpensOnTodayAndTotalsTheCache() {
+    // A server without /usage/report: the totals and splits of GET /usage, cache reads in them
+    // (its rows may have no total), and nothing that needs time.
+    void usagePaneOfAnOlderServer() {
         MockGitHost host;
-        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
-            if (r.path == "/usage") {
-                body = QJsonDocument(QJsonArray{QJsonObject{{"project_id", "p"}, {"model_id", "opus"}, {"input", 400000}, {"output", 310000},
-                                                            {"cached", 1800000}, {"cache_write", 200000}, {"tokens", 2710000}, {"cost", 0}, {"requests", 120}},
-                                                // (an older server's row: no total, the four added up)
-                                                QJsonObject{{"project_id", "p"}, {"model_id", "gpt"}, {"input", 128000}, {"output", 26000},
-                                                            {"cached", 360000}, {"cache_write", 0}, {"cost", 0.49}, {"requests", 40}}}).toJson();
-                return true;
-            }
-            return false;
+        host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &body) {
+            if (r.path != "/usage") return false;
+            body = QJsonDocument(QJsonArray{QJsonObject{{"project_id", "p"}, {"model_id", "a/claude-opus-5-6"}, {"input", 400000}, {"output", 310000},
+                                                        {"cached", 1800000}, {"cache_write", 200000}, {"tokens", 2710000}, {"cost", 0}, {"requests", 120}},
+                                            QJsonObject{{"project_id", "p"}, {"model_id", "b/gpt"}, {"input", 128000}, {"output", 26000},
+                                                        {"cached", 360000}, {"cache_write", 0}, {"cost", 0.49}, {"requests", 40}}}).toJson();
+            return true;
         };
-        QmlHarness h(1000, 880, host.url());
-        QVERIFY2(h.load("import QtQuick\nRectangle { width: 1000; height: 880; color: Ui.bg; UsagePane { objectName: \"pane\"; width: 900 } }"), qPrintable(h.warnings.join("\n")));
+        QmlHarness h(1000, 1500, host.url());
+        QVERIFY2(h.load("import QtQuick\nRectangle { width: 1000; height: 1500; color: Ui.bg; UsagePane { objectName: \"pane\"; width: 702 } }"), qPrintable(h.warnings.join("\n")));
         h.backend.setEngine(h.view.engine());
         QObject *pane = h.find("pane");
         QVERIFY(pane);
-        QCOMPARE(pane->property("days").toInt(), 1);
         QMetaObject::invokeMethod(pane, "load");
-        QTRY_VERIFY(pane->property("loaded").toBool());
-        bool today = false;
-        for (const auto &r : host.log)
-            today |= r.path == "/usage" && r.query == "days=1";
-        QVERIFY(today);
-        QTRY_VERIFY2(h.texts().contains("3.2M tokens  ·  160 request"), qPrintable(h.texts()));
-        // the cards: input with cache writes, cache reads apart (the older row's too)
-        for (const char *t : {"728k", "2.2M", "336k"})
+        QTRY_VERIFY2(h.texts().contains("3.2M"), qPrintable(h.texts()));
+        QVERIFY(std::any_of(host.log.cbegin(), host.log.cend(), [](const auto &r) { return r.path == "/usage" && r.query == "days=7"; }));
+        for (const char *t : {"Cached 2.2M", "Input 728k", "Output 336k", "$0.49", "Opus 5.6", "160"})
             QVERIFY2(h.texts().contains(t), qPrintable(t + QStringLiteral(": ") + h.texts()));
+        for (const char *t : {"1 year", "Per day", "Today so far", "before", "plan limits"})
+            QVERIFY2(!h.texts().contains(t), qPrintable(t + QStringLiteral(": ") + h.texts()));
+        h.shot("usage-older-server");
+    }
+
+    // The report, its filters and the plan card, clicked through; then an answer that comes late.
+    void usagePaneFiltersAndPlans() {
+        const qint64 hour = 3600000, now = QDateTime::currentMSecsSinceEpoch();
+        const auto row = [](int bucket, const char *project, const char *account, const char *model, double tokens, double cost, int requests) {
+            return QJsonObject{{"bucket", bucket}, {"project_id", project}, {"provider_id", account}, {"model_id", QString(account) + "/" + model}, {"input", 0},
+                               {"output", 0}, {"cached", tokens}, {"cache_write", 0}, {"tokens", tokens}, {"cost", cost}, {"requests", requests}};
+        };
+        QJsonObject plan{{"provider_id", "sub"}, {"name", "Claude Personal"}, {"read_at", now - 2 * 60000}, {"tokens_5h", 29900000}, {"tokens_7d", 60000000},
+                         {"windows", QJsonArray{QJsonObject{{"key", "5h"}, {"used_percent", 42}, {"resets_at", now + 2 * hour + 30000}, {"length", 5 * hour}},
+                                                QJsonObject{{"key", "7d"}, {"used_percent", 88.6}, {"resets_at", now + 42 * hour}, {"length", 168 * hour}}}}};
+        bool complete = true;
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &body) {
+            if (r.path != "/usage/report") return false;
+            const bool week = r.query == "days=7";
+            QJsonArray buckets;
+            for (int i = 0; i < 7; i++) {
+                const QDateTime day = QDate::currentDate().addDays(i - 6).startOfDay();
+                buckets << QJsonObject{{"start", day.toMSecsSinceEpoch()}, {"local", day.toString("yyyy-MM-ddTHH:mm")}};
+            }
+            const QJsonArray rows = !week ? QJsonArray{} : QJsonArray{row(0, "p", "sub", "claude-opus-5-6", 40e6, 0, 100), row(6, "p", "sub", "claude-haiku-5-5", 20e6, 0, 60),
+                                                                      row(6, "q", "api", "claude-opus-5-6", 30e6, 12.5, 40), row(6, "q", "gone", "claude-opus-5-6", 10e6, 1, 5)};
+            body = QJsonDocument(QJsonObject{{"days", r.query.mid(5).toInt()}, {"bucket", "day"}, {"now", now}, {"buckets", buckets}, {"rows", rows},
+                                             {"today", week ? QJsonArray{rows[1], rows[2], rows[3]} : QJsonArray{}}, {"plans", QJsonArray{plan}},
+                                             {"previous", QJsonObject{{"complete", complete}, {"rows", QJsonArray{row(0, "p", "sub", "claude-opus-5-6", 80e6, 0, 1)}}}}}).toJson();
+            return true;
+        };
+        QmlHarness h(1000, 1700, host.url());
+        h.backend.m_server = {{"usage_report", true}};
+        h.backend.m_providers = {QVariantMap{{"id", "sub"}, {"name", "Claude Personal"}, {"kind", "claude-subscription"}, {"has_key", true}},
+                                 QVariantMap{{"id", "api"}, {"name", "Work"}, {"kind", "anthropic"}, {"has_key", true}}};
+        QVERIFY2(h.load("import QtQuick\nRectangle { width: 1000; height: 1700; color: Ui.bg; UsagePane { objectName: \"pane\"; width: 702 } }"), qPrintable(h.warnings.join("\n")));
+        h.backend.setEngine(h.view.engine());
+        QObject *pane = h.find("pane");
+        QMetaObject::invokeMethod(pane, "load");
+        QTRY_VERIFY2(h.texts().contains("100.0M"), qPrintable(h.texts()));
+        const auto has = [&](std::initializer_list<const char *> texts) {
+            for (const char *t : texts)
+                if (!h.texts().contains(t)) return QString("no \"%1\" in: %2").arg(t, h.texts());
+            return QString();
+        };
+        QCOMPARE(has({"25% more than the 7 days before", "$13.50", "80% of tokens", "Subscription", "API key", "Removed account", "Claude Personal is covered by its plan.",
+                      "Claude Personal plan limits", "Reported by Anthropic, 2 min ago", "42%", "in 2 h 0 min", "88%", "in 1 d 18 h"}), QString());
+        QCOMPARE(itemsNamed(h.view.contentItem(), "usageBar").size(), 7);
+        const auto rows = [&](const char *list) { return itemsNamed(h.view.contentItem(), list).value(0) ? itemsNamed(itemsNamed(h.view.contentItem(), list)[0], "usageRow") : QList<QQuickItem *>(); };
+
+        // a row is the filter for itself; its list still offers the others
+        h.click(rows("usageByAccount").value(0));
+        QTRY_COMPARE(has({"Showing", "60% of all tokens in these 7 days", "60.0M", "None", "covered by the plan", "Models on Claude Personal", "Shown", "Add"}), QString());
+        QVERIFY(!h.texts().contains("API key\n$")); // (no price on the plan's use)
+        QCOMPARE(rows("usageByAccount").size(), 3);
+        QCOMPARE(rows("usageByModel").size(), 2);
+        h.click(rows("usageByModel").value(1));
+        QTRY_COMPARE(has({"20% of all tokens", "Accounts using Haiku 5.5", "Limits count every model on this plan."}), QString());
+        h.shot("usage-filtered");
+        h.click(itemsNamed(h.view.contentItem(), "usageClear").value(0));
+        QTRY_VERIFY(!h.texts().contains("Showing"));
+
+        // the period before isn't all there, the 5-hour window lifted, then nothing read at all
+        complete = false;
+        plan["windows"] = QJsonArray{QJsonObject{{"key", "7d"}, {"used_percent", 100}, {"limited", true}, {"resets_at", now + hour}, {"length", 168 * hour}}};
+        QMetaObject::invokeMethod(pane, "load");
+        QTRY_COMPARE(has({"205 requests", "100%", "move to their project's fallback model"}), QString());
+        QVERIFY(!h.texts().contains("before") && !h.texts().contains("5-hour"));
+        plan["windows"] = QJsonArray{};
+        plan["read_at"] = 0;
+        QMetaObject::invokeMethod(pane, "load");
+        QTRY_COMPARE(has({"No reading yet", "29.9M", "tokens in the last 5 hours", "Counted by Switchboard."}), QString());
+        QVERIFY(!h.texts().contains("% used"));
+
+        // a period picked while another's answer is on its way: the picked one shows
+        QMetaObject::invokeMethod(pane, "load");
+        pane->setProperty("days", 30);
+        QMetaObject::invokeMethod(pane, "fetch", Q_ARG(QVariant, false));
+        QTRY_VERIFY2(h.texts().contains("No usage in the last 30 days"), qPrintable(h.texts()));
+        QTRY_COMPARE(host.count("GET", "/usage/report"), 5);
+        QVERIFY(h.texts().contains("No usage in the last 30 days"));
     }
 
     // Project settings' header close: present and wired, and the click closes the dialog.
