@@ -54,6 +54,7 @@ class PreviewSandbox : public QObject {
     Q_PROPERTY(QQuickWebEngineProfile *profile READ profile CONSTANT)
 public:
     explicit PreviewSandbox(QObject *parent = nullptr);
+    ~PreviewSandbox() override;
     QQuickWebEngineProfile *profile();
 
     // Whether the user pressed a key, a button or the screen in the last second: WebEngine

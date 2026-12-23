@@ -322,6 +322,13 @@ PreviewSandbox::PreviewSandbox(QObject *parent) : QObject(parent) {
         QCoreApplication::instance()->installEventFilter(this);
 }
 
+PreviewSandbox::~PreviewSandbox() {
+    // (before the members go: a page's request may still reach the handler as the profile closes)
+    m_fetch = nullptr;
+    m_pages.clear();
+    delete m_profile;
+}
+
 bool PreviewSandbox::eventFilter(QObject *o, QEvent *e) {
     switch (e->type()) {
     case QEvent::MouseButtonPress:
