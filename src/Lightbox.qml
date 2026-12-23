@@ -116,9 +116,9 @@ Rectangle {
             return !!v && v.contains(v.mapFromItem(box, p.x, p.y))
         }
         const img = ready ? pic : small
-        if (img.status !== Image.Ready) return pic.status === Image.Loading // (nothing to aim at yet)
+        if (img.status !== Image.Ready && pic.status !== Image.Loading) return false
         const q = pic.mapFromItem(box, p.x, p.y)
-        // (at least 200 px of it: a long picture is a sliver at fit, and a near miss would close the viewer)
+        // (at least 200 px in the middle: one still loading has no size, a long one is a sliver at fit)
         const w = Math.max(img.paintedWidth, 200 / zoom), h = Math.max(img.paintedHeight, 200 / zoom)
         return Math.abs(q.x - pic.width / 2) <= w / 2 && Math.abs(q.y - pic.height / 2) <= h / 2
     }
