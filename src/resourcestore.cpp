@@ -26,6 +26,7 @@ bool kindLess(const QVariantMap &a, const QVariantMap &b) {
 } // namespace
 
 bool Backend::feedSupported() const { return m_server.value("feed").toBool(); }
+bool Backend::usageReportSupported() const { return m_server.value("usage_report").toBool(); }
 bool Backend::pullPreviewSupported() const { return m_server.value("pull_preview").toBool(); }
 bool Backend::pullReviewSupported() const { return m_server.value("pull_review").toBool(); }
 

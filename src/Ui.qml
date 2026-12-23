@@ -212,6 +212,8 @@ QtObject {
     // background: on a light one the tints' own colours read too pale, so a shade darker.
     readonly property bool light: bg.hslLightness > 0.5
     function ink(tint) { return light ? Qt.darker(tint, 1.3) : tint }
+    // whether two colours are too close to tell two things apart by (themes share some)
+    function alike(a, b) { return Math.abs(a.r - b.r) + Math.abs(a.g - b.g) + Math.abs(a.b - b.b) < 0.3 }
     // the accent as text and icons on its soft fill (a selected pill): darkened on a light
     // theme until it reads (a yellow accent on white doesn't), lightened on a dark one
     function contrast(a, b) {
