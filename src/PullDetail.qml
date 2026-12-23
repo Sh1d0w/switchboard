@@ -24,6 +24,7 @@ Item {
     property var pv: null
     property string error: ""
     property bool loading: false
+    property bool again: false // (a fresh read was asked for during another)
     property string seen: "" // the head the user has looked at
     property string method: "squash"
     property bool merging: false
@@ -54,7 +55,7 @@ Item {
     readonly property bool reviewable: open && agentThread !== "" && diffHead !== "" && !!branchRepo && branchRepo.head === diffHead
     readonly property string diffNote: {
         if (!pv || !diffFiles.length) return ""
-        if (diffHead !== pv.head_sha) return hostReviews ? qsTr("A new commit came in: reading it…") : qsTr("The agent's branch as it is now; the request is at %1.").arg(short(pv.head_sha))
+        if (diffHead !== pv.head_sha) return hostReviews ? (diffError !== "" ? qsTr("The new commit's changes couldn't be read: %1").arg(diffError) : qsTr("A new commit came in: reading it…")) : qsTr("The agent's branch as it is now; the request is at %1.").arg(short(pv.head_sha))
         if (open && agentThread !== "" && branchRepo && branchRepo.head && branchRepo.head !== diffHead)
             return qsTr("The agent's branch has moved past this request, so lines can't be commented on until it is pushed.")
         return ""
@@ -64,12 +65,13 @@ Item {
         if (tab === "changes" && agentThread !== "" && (open || !hostReviews)) branch.load()
         if (!hostReviews || diffLoading || (!refresh && diff && diff.head_sha === pv.head_sha)) return
         diffLoading = true
-        const want = pd.repo + "#" + pd.number
+        const want = pd.repo + "#" + pd.number, head = pv.head_sha
         backend.request("GET", path() + "/diff" + (refresh ? "?refresh=1" : ""), null, (err, data) => {
             if (want !== pd.repo + "#" + pd.number) return
             pd.diffLoading = false
             pd.diffError = err || data.files_note || ""
             if (!pd.diffError) pd.diff = data
+            if (pd.headSha !== head) pd.loadDiff(false) // (a push while it was read)
         })
     }
     onTabChanged: if (tab === "changes") loadDiff(false)
@@ -178,6 +180,7 @@ Item {
     onCanMergeChanged: if (!canMerge) confirming = false
     function path() { return "/projects/" + pd.projectId + "/pulls/" + encodeURIComponent(pd.repo) + "/" + pd.number }
     function load(refresh) {
+        if (pd.loading && refresh) pd.again = true
         if (pd.repo === "" || pd.projectId === "" || pd.loading) return // (the change handlers run before onCompleted takes the project)
         pd.loading = true
         const want = pd.repo + "#" + pd.number
@@ -185,6 +188,7 @@ Item {
             if (want !== pd.repo + "#" + pd.number) return
             pd.loading = false
             pd.now = Date.now()
+            if (pd.again) { pd.again = false; return pd.load(true) }
             if (err) {
                 pd.error = err
                 return
@@ -258,7 +262,7 @@ Item {
 
     onRepoChanged: reset()
     onNumberChanged: reset()
-    function reset() { pv = null; error = ""; seen = ""; mergeError = ""; pendingLink = ""; merging = false; confirming = false; method = "squash"; loading = false; flick.contentY = 0
+    function reset() { pv = null; error = ""; seen = ""; mergeError = ""; pendingLink = ""; merging = false; confirming = false; method = "squash"; loading = false; again = false; flick.contentY = 0
         tab = "overview"; diff = null; diffError = ""; diffLoading = false; goTo = null; posting = false; postError = ""; changes.path = ""; load(false) }
     // a push, a check or a review while the user reads: seen on the next look (the server
     // reads the host again only when the request changed there)
