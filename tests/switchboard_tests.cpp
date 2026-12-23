@@ -21243,8 +21243,9 @@ private slots:
         const qreal y = list->property("contentY").toReal();
         click(named("pullTab-overview"));
         QTRY_VERIFY(named("pullOverview")->isVisible());
+        const int polls = mw.host.count("GET", at + "/preview");
         QMetaObject::invokeMethod(pd, "load", Q_ARG(QVariant, true)); // (a poll meanwhile)
-        QTest::qWait(200);
+        QTRY_VERIFY(mw.host.count("GET", at + "/preview") > polls && !pd->property("loading").toBool());
         click(named("pullTab-changes"));
         QTRY_VERIFY(named("pullChanges")->isVisible());
         QCOMPARE(list->property("contentY").toReal(), y);
@@ -21271,7 +21272,7 @@ private slots:
         QTest::mouseClick(w, Qt::LeftButton, {}, line->mapToScene(QPointF(20, line->height() / 2)).toPoint());
         QTRY_COMPARE(pd->property("tab").toString(), QString("changes"));
         QTRY_COMPARE(diff->property("path").toString(), QString("src/auth/session.ts"));
-        QTRY_VERIFY(diff->property("cursor").toInt() >= 0);
+        QTRY_COMPARE(diff->property("cursor").toInt(), 3); // (line 3, under the hunk's header)
 
         // the box: its text outlives a tab, a refusal and a close
         click(named("pullTab-comments"));
@@ -21323,7 +21324,7 @@ private slots:
         QTRY_COMPARE(pd->property("tab").toString(), QString("changes"));
         diff = named("pullChanges")->findChild<QQuickItem *>("diffView");
         QTRY_COMPARE(diff->property("path").toString(), QString("src/auth/session.ts"));
-        QTRY_VERIFY(diff->property("cursor").toInt() >= 0);
+        QTRY_COMPARE(diff->property("cursor").toInt(), 2);
 
         // a repository without a request: its branch, then back to the list
         js("Review.reveal('infra', 'assets/logo.png', 'new', 1, '')");
