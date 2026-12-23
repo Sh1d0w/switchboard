@@ -34211,7 +34211,23 @@ Rectangle {
         QVERIFY(h.texts().contains("Second opinions"));
         pd->setProperty("section", "models");
         QTRY_VERIFY(h.showing("advisorSelect"));
+        // the level comes in while the form is open: read again, but never over a change
+        auto level = [&](int n) {
+            api = n;
+            h.backend.m_server = {{"api", n}, {"api_min", 1}};
+            emit h.backend.serverChanged();
+        };
+        level(3);
+        QVERIFY(sections().contains("stages"));
+        QCOMPARE(pd->property("section").toString(), QString("models"));
+        level(2);
+        open(true);
+        pd->setProperty("section", "models");
+        QTRY_VERIFY(h.showing("advisorSelect"));
         QMetaObject::invokeMethod(h.find("advisorSelect"), "picked", Q_ARG(QString, "off"));
+        level(3);
+        QVERIFY(!sections().contains("stages"));
+        level(2);
         QVERIFY(pd->property("marks").toMap().value("models").toBool());
         QMetaObject::invokeMethod(pd, "save");
         QTRY_COMPARE(sent.size(), 4);

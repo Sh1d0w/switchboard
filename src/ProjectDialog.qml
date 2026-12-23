@@ -163,6 +163,18 @@ Popup {
         open()
     }
 
+    // opened before the server said its level: read again, unless something was typed meanwhile
+    Connections {
+        target: backend
+        function onServerChanged() {
+            if (!dlg.visible || dlg.staged || !backend.stagesSupported || secName.text !== "" || secValue.text !== "") return
+            if (JSON.stringify(dlg.draft()) !== JSON.stringify(dlg.base)) return
+            const at = dlg.section
+            dlg.openFor(dlg.editing)
+            dlg.section = at
+        }
+    }
+
     function wanted() { return labelsField.text.split(",").map(s => s.trim().toLowerCase()).filter(s => s) }
 
     function body() {
