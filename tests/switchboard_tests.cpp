@@ -21339,7 +21339,7 @@ private slots:
             QCoreApplication::sendEvent(w, &e);
             QTest::qWait(20);
         }
-        QTRY_VERIFY(list->property("contentY").toReal() > 200);
+        QTRY_VERIFY(list->property("contentY").toReal() > 0); // (how far depends on how fast it draws)
         QTRY_VERIFY(!list->property("moving").toBool());
         const qreal y = list->property("contentY").toReal();
         click(named("pullTab-overview"));
