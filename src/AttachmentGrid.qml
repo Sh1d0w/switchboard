@@ -90,7 +90,7 @@ Column {
                         radius: 14
                         visible: !cellBox.video || (cellBox.posterSha !== "" && pic.status !== Image.Error)
                         source: cellBox.video ? (cellBox.posterSha !== "" ? backend.posterUrl(cellBox.posterSha) : "") : cell.url
-                        decodeWidth: grid.single ? 2 * grid.thumb : 400
+                        decodeWidth: Ui.tileDecode
                         onStatusChanged: if (status === Image.Ready && !(cellBox.modelData.w > 0) && !cellBox.video) Ui.imageSize(cellBox.modelData.sha, pictureWidth, pictureHeight)
                     }
                     Rectangle { // a grouped video's play disc, over its poster (the film icon below stands in when there is none)
