@@ -21306,6 +21306,7 @@ private slots:
             if (i->inherits("QQuickListView") && (!list || i->height() > list->height()))
                 list = i;
         QVERIFY(list);
+        QTRY_VERIFY(list->property("contentHeight").toReal() > list->height() + 200); // (its lines are laid out: before, the wheel has nothing to scroll)
         const QPointF mid = diff->mapToScene(QPointF(diff->width() / 2, diff->height() / 2));
         for (int i = 0; i < 6; ++i) {
             QWheelEvent e(mid, w->mapToGlobal(mid), {}, {0, -120}, Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
