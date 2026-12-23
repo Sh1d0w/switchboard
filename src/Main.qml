@@ -336,6 +336,7 @@ ApplicationWindow {
     // Right-to-left languages mirror the window; the Translator sets the
     // application's layout direction.
     Item {
+        id: page
         anchors.fill: parent
         LayoutMirroring.enabled: Qt.application.layoutDirection === Qt.RightToLeft
         LayoutMirroring.childrenInherit: true
@@ -493,7 +494,12 @@ ApplicationWindow {
             }
         }
 
-        Toast { id: toast; objectName: "toast"; z: 250 } // (over the viewer: a download from it says so)
+        Toast { // over the viewer (a download from it says so) and over an open dialog
+            id: toast
+            objectName: "toast"
+            parent: win.popupShown || confirmDialog.visible ? Overlay.overlay : page
+            z: 250
+        }
 
         // the grace period's banner (an upgraded server serves unpaired devices for 14 days):
         // how long is left, what it has served, and the way out

@@ -21143,10 +21143,14 @@ private slots:
             if (r.method == "POST" && r.path == "/threads/h1/messages")
                 said = r.body.value("text").toString();
         QVERIFY2(said.startsWith("About portal #42") && said.endsWith("Add a test"), qPrintable(said));
+        auto *toast = w->findChild<QQuickItem *>("toast"); // over the view, not under it
+        QTRY_VERIFY(toast->isVisible() && toast->property("message").toString().contains("agent"));
+        QCOMPARE(toast->parentItem()->metaObject()->className(), "QQuickOverlay");
 
         // a chat's file:line chip: from the closed view to that line
         click(named("pullClose"));
         QTRY_VERIFY(!dialog->property("visible").toBool());
+        QTRY_VERIFY(QByteArray(toast->parentItem()->metaObject()->className()) != "QQuickOverlay");
         js("Review.reveal('portal', 'src/auth/session.ts', 'new', 2, '')");
         QTRY_VERIFY(dialog->property("opened").toBool());
         QTRY_VERIFY((pd = dialog->findChild<QObject *>("pullDetail")));
