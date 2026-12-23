@@ -177,7 +177,9 @@ Item {
                     Text {
                         textFormat: Text.PlainText
                         anchors.verticalCenter: parent.verticalCenter
+                        width: Math.min(implicitWidth, Math.max(0, parent.width - x))
                         text: backend.modelLabel(msg.meta.model || "") + (msg.meta.ms ? " · " + (msg.meta.ms / 1000).toFixed(1) + " s" : "")
+                        elide: Text.ElideRight
                         color: Ui.muted; font.pixelSize: Ui.fontSmall
                     }
                 }
@@ -865,7 +867,13 @@ Item {
                         id: summaryText
                         anchors.verticalCenter: parent.verticalCenter
                         textFormat: Text.PlainText
+                        width: Math.min(implicitWidth, doneRow.width - 13)
                         text: wk.summary
+                        elide: Text.ElideRight
+                        HoverHandler { id: summaryHover }
+                        ToolTip.visible: summaryHover.hovered && summaryText.truncated
+                        ToolTip.text: summaryText.text
+                        ToolTip.delay: 500
                         color: Ui.muted
                         font.pixelSize: Ui.fontSmall + 1
                     }
@@ -1316,14 +1324,17 @@ Item {
                     x: 14; y: 12
                     width: parent.width - 28
                     spacing: 8
-                    Row {
+                    RowLayout {
+                        width: parent.width
                         spacing: 8
-                        Icon { anchors.verticalCenter: parent.verticalCenter; name: "messages-square"; size: 14; color: Ui.agent }
+                        Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 1; name: "messages-square"; size: 14; color: Ui.agent }
                         Text {
+                            objectName: "agentMessageHeader"
+                            Layout.fillWidth: true
                             textFormat: Text.PlainText
-                            anchors.verticalCenter: parent.verticalCenter
-                            // who wrote to whom, by name
-                            text: (backend.helperRev, backend.helper(msg.meta.from || "").title || msg.meta.from || "") + "  →  " + (backend.helper(msg.meta.to || "").title || msg.meta.to || "")
+                            wrapMode: Text.Wrap
+                            // who wrote to whom, by name (no-break spaces: the arrow wraps with the name after it)
+                            text: (backend.helperRev, backend.helper(msg.meta.from || "").title || msg.meta.from || "") + "  →\u00a0\u00a0" + (backend.helper(msg.meta.to || "").title || msg.meta.to || "")
                                   + (msg.status === "report" ? qsTr("  ·  report") : "")
                             color: Ui.agent
                             font.pixelSize: Ui.fontSmall
@@ -2139,6 +2150,8 @@ Item {
                 Text {
                     textFormat: Text.PlainText
                     visible: !!msg.meta.commit
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
                     text: qsTr("Commit %1 — exactly this commit is published if you approve").arg((msg.meta.commit || "").slice(0, 12))
                     color: Ui.muted
                     font.pixelSize: Ui.fontSmall
@@ -2159,6 +2172,8 @@ Item {
                     Text {
                         textFormat: Text.PlainText
                         visible: !isTool
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
                         text: qsTr("Tip: tick “Allow push / open PR/MR” in the composer when you ask, to skip this.")
                         color: Ui.muted; font.pixelSize: Ui.fontSmall; Layout.leftMargin: 6
                     }

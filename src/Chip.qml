@@ -6,6 +6,7 @@ import QtQuick.Controls.Material
 Rectangle {
     id: chip
     property alias text: label.text
+    property alias elide: label.elide
     property color tint: Ui.muted
     property bool filled: false
     property color ink: filled ? Qt.lighter(tint, 1.15) : tint // the text's and icon's colour
