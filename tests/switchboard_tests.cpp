@@ -34402,6 +34402,24 @@ Rectangle {
         QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
     }
 
+    // The open project is read again after the stream comes back: a server updated meanwhile may
+    // hold it in a newer shape (level 3 moves its advisor into its stages), with no event for it.
+    void openProjectReloadsAfterReconnect() {
+        MockGitHost host;
+        host.custom = [](const MockGitHost::Req &r, int &, QByteArray &out) {
+            const QByteArray project = R"({"id":"pj","name":"Storefront","advisor":"pv/a","stages":{"advisor":{"model":"pv/a","effort":""}}})";
+            if (r.method != "GET" || (r.path != "/projects" && r.path != "/projects/pj"))
+                return false;
+            out = r.path == "/projects" ? "[" + project + "]" : "{\"project\":" + project + "}";
+            return true;
+        };
+        Backend b(host.url());
+        b.m_projectId = "pj";
+        b.m_project = QVariantMap{{"id", "pj"}, {"name", "Storefront"}, {"advisor", "pv/a"}}; // (as a level 2 server gave it)
+        b.resync();
+        QTRY_COMPARE(b.project().value("stages").toMap().value("advisor").toMap().value("model").toString(), QString("pv/a"));
+    }
+
     // The list of models is read again after the stream comes back (an updated server has new
     // ones, and their event isn't replayed); one that came back the same is no change, one that
     // failed leaves the copy, and a fresh one asked for while another loads still goes.
