@@ -462,6 +462,8 @@ Item {
                         view.contentY = Math.max(0, Math.min(view.contentY - e.pixelDelta.y, end))
                         return
                     }
+                    if (e.angleDelta.y === 0) // (a swipe's end, a sideways step)
+                        return
                     const dir = e.angleDelta.y < 0 ? 1 : -1, v = view.verticalVelocity * dir
                     const step = Math.abs(e.angleDelta.y) / 120 * Application.styleHints.wheelScrollLines * 24
                     view.flick(0, -dir * Math.sqrt((v > 0 ? v * v : 0) + 2 * view.flickDeceleration * step))
