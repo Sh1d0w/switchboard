@@ -31514,6 +31514,7 @@ Rectangle {
         host.failError = "a connection named \"Team\" already exists";
         h.eval("git.ghAdding = true; ghName.text = 'Team'; git.ghAuth = 'app'; git.ghStep = 2");
         QTRY_VERIFY(h.showing("ghCreateApp"));
+        h.shot("git-github-app-permissions");
         h.click(h.showing("ghCreateApp"), false);
         h.click(h.showing("ghCreateApp"));
         QCOMPARE(h.eval("ghName.text").toString(), QString("Team")); // (not emptied before the answer)

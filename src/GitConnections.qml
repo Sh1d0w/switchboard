@@ -540,12 +540,14 @@ ColumnLayout {
                     [qsTr("Contents · read & write"), qsTr("clone and push the agents' branches")],
                     [qsTr("Pull requests · read & write"), qsTr("open pull requests for finished work")],
                     [qsTr("Issues · read & write"), qsTr("read and comment on issues")],
+                    [qsTr("Workflows · read & write"), qsTr("optional: push changes to GitHub Actions workflows, which GitHub may run with the repository's secrets")],
                     [qsTr("Commit statuses · read"), qsTr("see results that CI reports as statuses")],
                     [qsTr("Metadata · read"), qsTr("list those repositories (GitHub adds it by itself)")]
                 ] : [
                     [qsTr("Contents · read & write"), qsTr("clone the repositories you allow and push the agents' branches when you say so")],
                     [qsTr("Pull requests · read & write"), qsTr("open pull requests for finished work")],
                     [qsTr("Issues · read & write"), qsTr("read and comment on issues")],
+                    [qsTr("Workflows · read & write"), qsTr("push changes to GitHub Actions workflows, which GitHub may run with the repository's secrets")],
                     [qsTr("Checks, Commit statuses · read"), qsTr("show whether a pull request's checks pass")],
                     [qsTr("Metadata · read"), qsTr("list those repositories")]
                 ]
