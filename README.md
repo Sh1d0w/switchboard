@@ -72,7 +72,7 @@ Agents open draft pull requests and nothing merges without your click. When an a
 it can ask the **advisor**, a stronger model of your choice, and carry on with a second opinion.
 The advice arrives as a card in the chat, and its open state is kept per client, so a chat you
 re-open shows what you left open. A project can also give its planning, testing and code review
-models of their own (Project settings → Stage agents).
+models of their own (Project settings → Models).
 
 ## Point at the part you want changed
 

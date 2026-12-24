@@ -34250,7 +34250,7 @@ Rectangle {
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
-    // Project settings: "Default effort" by the default model, saved with the form.
+    // Project settings: the default model with its effort (the stage agents' picker), saved with the form.
     void projectDefaultEffort() {
         AppHarness h("http://127.0.0.1:1", "dark", 1100, 760);
         stubMentionModels(h.backend);
@@ -34263,14 +34263,14 @@ Rectangle {
         pd->setProperty("section", "models");
         QObject *sel = h.find("defaultEffort");
         QVERIFY(sel);
-        QCOMPARE(sel->property("currentIndex").toInt(), 4); // Model's default, Minimal, Low, Medium, High
+        QCOMPARE(asVariant(sel->property("keys")).toStringList(), QStringList({"", "low", "medium", "high", "xhigh", "max"})); // (Opus 5.5's own)
         QCOMPARE(sel->property("displayText").toString(), QString("High"));
         QVariant body;
         QMetaObject::invokeMethod(pd, "body", Q_RETURN_ARG(QVariant, body));
         QCOMPARE(body.toMap().value("default_effort").toString(), QString("high"));
         QVERIFY(!pd->property("dirty").toBool());
         h.shot("project-default-effort");
-        QMetaObject::invokeMethod(sel, "activated", Q_ARG(int, 6));
+        QMetaObject::invokeMethod(sel, "activated", Q_ARG(int, 5));
         QMetaObject::invokeMethod(pd, "body", Q_RETURN_ARG(QVariant, body));
         QCOMPARE(body.toMap().value("default_effort").toString(), QString("max"));
         QVERIFY(pd->property("dirty").toBool());
@@ -34278,6 +34278,25 @@ Rectangle {
         QMetaObject::invokeMethod(sel, "activated", Q_ARG(int, 0));
         QMetaObject::invokeMethod(pd, "body", Q_RETURN_ARG(QVariant, body));
         QCOMPARE(body.toMap().value("default_effort").toString(), QString()); // the model's own
+        // a model without levels: the effort goes back to Default, and is off
+        QObject *model = h.find("defaultModel");
+        QMetaObject::invokeMethod(sel, "activated", Q_ARG(int, 5));
+        QMetaObject::invokeMethod(model, "picked", Q_ARG(QString, "pv_w/claude-opus-5-5")); // (the same one: nothing changes)
+        QCOMPARE(pd->property("effortChoice").toString(), QString("max"));
+        QMetaObject::invokeMethod(model, "picked", Q_ARG(QString, "pv_w/claude-haiku-5"));
+        QCOMPARE(sel->property("displayText").toString(), QString("Default"));
+        QVERIFY(!sel->property("enabled").toBool());
+        QMetaObject::invokeMethod(pd, "body", Q_RETURN_ARG(QVariant, body));
+        QCOMPARE(body.toMap().value("default_effort").toString(), QString());
+        // an effort saved before that the model doesn't have: shown, no change, and can be cleared
+        QMetaObject::invokeMethod(pd, "close");
+        h.backend.m_project.insert("default_model", "pv_w/claude-haiku-5");
+        QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
+        QCOMPARE(sel->property("displayText").toString(), QString("High"));
+        QVERIFY(sel->property("enabled").toBool() && !pd->property("dirty").toBool());
+        QMetaObject::invokeMethod(sel, "activated", Q_ARG(int, 0));
+        QCOMPARE(sel->property("displayText").toString(), QString("Default"));
+        QVERIFY(!sel->property("enabled").toBool() && pd->property("dirty").toBool());
         QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
     }
 
@@ -34294,7 +34313,7 @@ Rectangle {
         QObject *pd = h.find("pd");
         QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
         pd->setProperty("section", "models");
-        QObject *sel = h.find("agentModelSelect");
+        QObject *sel = h.find("agentModel");
         QVERIFY(sel);
         QCOMPARE(asVariant(sel->property("models")).toList().size(), 5); // (not the embedding model, nor the one without tools)
         QCOMPARE(sel->property("displayText").toString(), QString("Haiku 5"));
@@ -34317,10 +34336,66 @@ Rectangle {
         QTest::qWait(20);
         QCOMPARE(sel->property("displayText").toString(), QString("gone · not available"));
         QVERIFY(!pd->property("dirty").toBool());
+        // its effort: only on a server that has it, picked as a stage agent's
+        QObject *effort = h.find("agentEffort");
+        pd->setProperty("section", "models");
+        QTRY_VERIFY(h.showing("agentModel"));
+        QVERIFY(!effort->property("visible").toBool() && !body().contains("default_agent_effort"));
+        QMetaObject::invokeMethod(pd, "close");
+        h.backend.m_server = {{"api", 4}, {"api_min", 1}};
+        h.backend.m_project.insert("default_agent_model", "pv_w/claude-opus-5-5");
+        h.backend.m_project.insert("default_agent_effort", "high");
+        emit h.backend.serverChanged();
+        QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
+        pd->setProperty("section", "models");
+        QTRY_VERIFY(h.showing("agentEffort"));
+        QCOMPARE(effort->property("displayText").toString(), QString("High"));
+        QVERIFY(!pd->property("dirty").toBool());
+        QMetaObject::invokeMethod(effort, "activated", Q_ARG(int, 5));
+        QCOMPARE(body().value("default_agent_effort").toString(), QString("max"));
+        QVERIFY(pd->property("marks").toMap().value("models").toBool());
+        QMetaObject::invokeMethod(sel, "picked", Q_ARG(QString, "")); // (the chat's that starts them: no effort of its own)
+        QCOMPARE(body().value("default_agent_effort").toString(), QString());
+        QVERIFY(!effort->property("enabled").toBool());
         QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
     }
 
-    // Project settings → Stage agents: a row per stage, its effort the picked model's own levels;
+    // The smallest windows: a model and its effort stay inside their card.
+    void projectModelsFitNarrowWindows() {
+        for (const int width : {900, 980, 991, 992, 1100}) { // (991 | 992: where the section list opens up)
+            AppHarness h("http://127.0.0.1:1", "dark", width, 640);
+            stubMentionModels(h.backend);
+            h.backend.m_server = {{"api", 4}, {"api_min", 1}};
+            h.backend.m_project = {{"id", "pj"}, {"name", "Demo"}, {"default_model", "pv_w/claude-opus-5-5"}};
+            h.backend.m_projectId = "pj";
+            QVERIFY2(h.load("Rectangle { color: Ui.bg; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
+            QObject *pd = h.find("pd");
+            QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
+            pd->setProperty("section", "models");
+            QTRY_VERIFY(h.showing("agentEffort"));
+            QTRY_VERIFY(pd->property("opened").toBool()); // (it scales in, and the section list's width animates)
+            QQuickItem *list = h.showing("projectSections");
+            QVERIFY(list);
+            QCOMPARE(list->property("compact").toBool(), width < 992);
+            QTRY_COMPARE(list->width(), list->implicitWidth());
+            QVERIFY(settledOn(h.view, h.showing("agentEffort")));
+            for (const char *name : {"defaultEffort", "agentEffort", "fallbackSelect", "plannerStageEffort", "reviewerStageEffort"}) {
+                QQuickItem *item = h.showing(name);
+                QVERIFY2(item, name);
+                QQuickItem *row = item->parentItem();
+                while (row && !row->property("controlWidth").isValid()) row = row->parentItem();
+                QVERIFY2(row, name);
+                const qreal right = item->mapToItem(row, QPointF(item->width(), 0)).x();
+                const qreal inset = row->property("inset").toReal();
+                QVERIFY2(right <= row->width() - inset, qPrintable(QString("%1 at %2: %3 of %4").arg(name).arg(width).arg(right).arg(row->width())));
+                QVERIFY2(row->width() <= row->parentItem()->width(), qPrintable(QString("%1's row at %2: %3 of %4").arg(name).arg(width).arg(row->width()).arg(row->parentItem()->width())));
+            }
+            h.shot(qPrintable(QString("project-models-%1").arg(width)));
+            QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
+        }
+    }
+
+    // Project settings → Models → Stage agents: a row per stage, its effort the picked model's own levels;
     // Save sends only the stages that changed. A server before them keeps the advisor in Models.
     void projectStageAgents() {
         MockGitHost host;
@@ -34363,7 +34438,7 @@ Rectangle {
             const QList<QQuickItem *> found = itemsNamed(h.view.contentItem(), name);
             return found.isEmpty() ? nullptr : found.first();
         };
-        auto open = [&](bool edit) { QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, edit)); pd->setProperty("section", "stages"); QTest::qWait(20); };
+        auto open = [&](bool edit) { QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, edit)); pd->setProperty("section", "models"); QTest::qWait(20); };
         auto shown = [&](const QString &name) { return item(name)->property("displayText").toString(); };
         auto pick = [&](const char *name, const char *id) { QMetaObject::invokeMethod(item(name), "picked", Q_ARG(QString, id)); };
         auto effort = [&](const char *name, const QString &level) {
@@ -34378,7 +34453,7 @@ Rectangle {
             return keys;
         };
         open(true);
-        QCOMPARE(sections().indexOf("stages"), sections().indexOf("models") + 1);
+        QVERIFY(!sections().contains("stages") && h.showing("stageAgents")); // (part of Models)
         QVERIFY(h.texts().contains("Memory search") && !h.texts().contains("Second opinions")); // (Settings → Models)
         QVERIFY(!pd->property("dirty").toBool());
         QCOMPARE(shown("plannerStageModel"), QString("None"));
@@ -34403,8 +34478,7 @@ Rectangle {
         effort("plannerStageEffort", "minimal");
         pick("reviewerStageModel", "pv/kimi-k3"); // (no levels)
         QVERIFY(!item("reviewerStageEffort")->property("enabled").toBool());
-        QVERIFY(pd->property("marks").toMap().value("stages").toBool());
-        QVERIFY(!pd->property("marks").toMap().value("models").toBool());
+        QVERIFY(pd->property("marks").toMap().value("models").toBool());
         h.shot("project-stage-agents");
         QMetaObject::invokeMethod(pd, "save");
         QTRY_COMPARE(sent.size(), 1);
@@ -34426,8 +34500,7 @@ Rectangle {
         // a new project: only those set
         QTRY_VERIFY(!pd->property("visible").toBool());
         open(false);
-        pd->setProperty("section", "models");
-        QTRY_VERIFY(h.showing("agentModelSelect"));
+        QTRY_VERIFY(h.showing("agentModel"));
         QVERIFY(!h.showing("advisorSelect"));
         QCOMPARE(shown("advisorStageModel"), QString("None"));
         pick("testerStageModel", "pv/gpt-5");
@@ -34441,10 +34514,9 @@ Rectangle {
         h.backend.m_server = {{"api", 2}, {"api_min", 1}};
         emit h.backend.serverChanged();
         open(true);
-        QVERIFY(!sections().contains("stages"));
         QVERIFY(h.texts().contains("Second opinions"));
-        pd->setProperty("section", "models");
         QTRY_VERIFY(h.showing("advisorSelect"));
+        QVERIFY(!h.showing("stageAgents"));
         // the level comes in while the form is open: read again, but never over a change
         auto level = [&](int n) {
             api = n;
@@ -34452,15 +34524,14 @@ Rectangle {
             emit h.backend.serverChanged();
         };
         level(3);
-        QVERIFY(sections().contains("stages"));
+        QTRY_VERIFY(h.showing("stageAgents"));
         QCOMPARE(pd->property("section").toString(), QString("models"));
         level(2);
         open(true);
-        pd->setProperty("section", "models");
         QTRY_VERIFY(h.showing("advisorSelect"));
         QMetaObject::invokeMethod(h.find("advisorSelect"), "picked", Q_ARG(QString, "off"));
         level(3);
-        QVERIFY(!sections().contains("stages"));
+        QVERIFY(!h.showing("stageAgents"));
         level(2);
         QVERIFY(pd->property("marks").toMap().value("models").toBool());
         QMetaObject::invokeMethod(pd, "save");
@@ -34510,8 +34581,8 @@ Rectangle {
                 QCOMPARE(r.query, QString("fresh=1"));
         auto shown = [&](const char *name) { return h.find(name)->property("displayText").toString(); };
         QTest::qWait(50);
-        QCOMPARE(shown("defaultModelSelect"), QString("Opus 5.6 · not available"));
-        QCOMPARE(shown("agentModelSelect"), QString("Sonnet 5.6 · not available"));
+        QCOMPARE(shown("defaultModel"), QString("Opus 5.6 · not available"));
+        QCOMPARE(shown("agentModel"), QString("Sonnet 5.6 · not available"));
         QCOMPARE(shown("fallbackSelect"), QString("Switch to Haiku 6 · not available"));
         QCOMPARE(shown("advisorSelect"), QString("Fable 6 · not available"));
         QVERIFY(!pd->property("dirty").toBool());
@@ -34520,8 +34591,8 @@ Rectangle {
         for (const char *n : {"claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-6"})
             models.prepend(model(n));
         h.backend.handleEvent({{"id", 0}, {"type", "models"}, {"payload", QVariantMap{{"provider_id", "pv"}}}});
-        QTRY_COMPARE(shown("defaultModelSelect"), QString("Opus 5.6"));
-        QCOMPARE(shown("agentModelSelect"), QString("Sonnet 5.6"));
+        QTRY_COMPARE(shown("defaultModel"), QString("Opus 5.6"));
+        QCOMPARE(shown("agentModel"), QString("Sonnet 5.6"));
         QCOMPARE(shown("fallbackSelect"), QString("Switch to Haiku 6"));
         QCOMPARE(shown("advisorSelect"), QString("Fable 6 · not available")); // (this one is really gone)
         QVERIFY(!pd->property("dirty").toBool());
@@ -34540,7 +34611,7 @@ Rectangle {
         // a model picked is sent, the others still aren't
         QTRY_VERIFY(!pd->property("visible").toBool());
         QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
-        QMetaObject::invokeMethod(h.find("defaultModelSelect"), "picked", Q_ARG(QString, "pv/gpt-5"));
+        QMetaObject::invokeMethod(h.find("defaultModel"), "picked", Q_ARG(QString, "pv/gpt-5"));
         QVERIFY(pd->property("dirty").toBool());
         QMetaObject::invokeMethod(pd, "save");
         QTRY_COMPARE(patches.size(), 2);
@@ -34559,7 +34630,7 @@ Rectangle {
         QTRY_VERIFY(!pd->property("visible").toBool());
         QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
         QVERIFY(!pd->property("dirty").toBool());
-        QObject *field = h.find("defaultModelSelect");
+        QObject *field = h.find("defaultModel");
         const QString id = field->property("value").toString();
         QVERIFY(!id.isEmpty());
         QMetaObject::invokeMethod(field, "picked", Q_ARG(QString, id));
@@ -35296,7 +35367,10 @@ Rectangle {
         QVERIFY(d.load("Item { ProjectDialog { objectName: \"pd\" } }"));
         QObject *pd = d.find("pd");
         QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
-        QMetaObject::invokeMethod(d.find("defaultEffort"), "activated", Q_ARG(int, 6));
+        QObject *effort = d.find("defaultEffort");
+        const int max = asVariant(effort->property("keys")).toStringList().indexOf("max");
+        QVERIFY(max > 0);
+        QMetaObject::invokeMethod(effort, "activated", Q_ARG(int, max));
         QVariant draft;
         QMetaObject::invokeMethod(pd, "body", Q_RETURN_ARG(QVariant, draft));
         QCOMPARE(draft.toMap().value("default_effort").toString(), QString("max"));
