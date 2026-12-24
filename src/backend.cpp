@@ -5947,6 +5947,8 @@ void Backend::resync() {
         if (!m_projectId.isEmpty() && !open) { // deleted while away (an older server's project_deleted isn't replayed)
             m_projectId.clear(); // refresh opens another, as project_deleted does
             refresh();
+        } else if (open) {
+            loadProject(); // (an updated server may hold it in a newer shape: no event says so)
         }
     });
 }

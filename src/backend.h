@@ -365,7 +365,7 @@ public:
     Q_INVOKABLE void stopWork(); // its callback hears "Stopped."
     // The client API levels this app speaks: C (sent as Switchboard-Client-Api) and C_min, the
     // oldest server level it works with. tests/fixtures/compat.json keeps them honest.
-    static constexpr int clientApi = 2;
+    static constexpr int clientApi = 3;
     static constexpr int clientApiMin = 1;
     // the app's levels against the server's api_min..api (an answer without api_min: api_min =
     // api; without api: "", unknown): "app-too-old" | "server-too-old" | "app-older" |
