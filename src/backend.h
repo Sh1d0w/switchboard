@@ -164,7 +164,7 @@ class Backend : public QObject {
     Q_PROPERTY(bool feedSupported READ feedSupported NOTIFY serverChanged)
     // Whether projects have stage agents: client API level 3
     Q_PROPERTY(bool stagesSupported READ stagesSupported NOTIFY serverChanged)
-    Q_PROPERTY(bool agentEffortSupported READ agentEffortSupported NOTIFY serverChanged) // (default_agent_effort)
+    Q_PROPERTY(bool agentEffortSupported READ agentEffortSupported NOTIFY serverChanged) // (default_agent_effort: client API level 4)
     // Whether the server has usage over time and plan limits: /whoami's "usage_report" (additive).
     Q_PROPERTY(bool usageReportSupported READ usageReportSupported NOTIFY serverChanged)
     // Whether the server previews and merges requests: /whoami's "pull_preview" (additive).
@@ -367,7 +367,7 @@ public:
     Q_INVOKABLE void stopWork(); // its callback hears "Stopped."
     // The client API levels this app speaks: C (sent as Switchboard-Client-Api) and C_min, the
     // oldest server level it works with. tests/fixtures/compat.json keeps them honest.
-    static constexpr int clientApi = 3;
+    static constexpr int clientApi = 4;
     static constexpr int clientApiMin = 1;
     // the app's levels against the server's api_min..api (an answer without api_min: api_min =
     // api; without api: "", unknown): "app-too-old" | "server-too-old" | "app-older" |

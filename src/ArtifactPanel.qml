@@ -516,9 +516,10 @@ Rectangle {
             }
             TextEdit {
                 objectName: "artifactReadText"
-                // (a column that stays readable on a wide screen)
-                width: Math.min(parent.width, 980)
-                x: (parent.width - width) / 2
+                // (a column that stays readable on a wide screen; by the view's width, not the parent's:
+                // a text that wraps again while ScrollView sets that one keeps its old height there)
+                width: Math.min(readView.availableWidth, 980)
+                x: (readView.availableWidth - width) / 2
                 padding: 28
                 // (only while shown: hidden, it was laid out for nothing, as a plan's is behind its
                 // page. Kept while an edit hides what showed, the read view or the source, so its
