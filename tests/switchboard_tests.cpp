@@ -30867,6 +30867,19 @@ Rectangle {
         auto *popup = w->findChild<QObject *>("memoryViewerPopup");
         QVERIFY(popup);
 
+        QQuickItem *read = popup->property("contentItem").value<QQuickItem *>()->findChild<QQuickItem *>("memoryRead");
+        QVERIFY(read);
+        QObject *flick = read->property("contentItem").value<QObject *>();
+        QVERIFY(flick);
+        // a file that arrives before the viewer's first layout: the read view follows its text's
+        // height all the same (Qt's ScrollView kept the narrow first layout's, for every file after)
+        QMetaObject::invokeMethod(popup, "openFile", Q_ARG(QVariant, "RULES.md"));
+        popup->setProperty("content", "# Rules\n\n- Never use emoji as icons (2026-11-01)\n");
+        QTRY_VERIFY(popup->property("opened").toBool());
+        QTRY_VERIFY2(flick->property("contentHeight").toDouble() < 200, qPrintable(QString("a short file is %1 tall").arg(flick->property("contentHeight").toDouble())));
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!popup->property("visible").toBool());
+
         winDo(w, "win.inspect('memory')"); // the Memory view
         QTRY_VERIFY(findText("notes/testing.md"));
         // the user's rules first, then the facts, notes, the work log (newest first), the archive
@@ -30887,10 +30900,6 @@ Rectangle {
         QTest::mouseClick(w, Qt::LeftButton, {}, centre(findText("notes/testing.md")));
         QTRY_VERIFY(popup->property("opened").toBool());
         QTRY_VERIFY(popup->property("content").toString().startsWith("# Testing notes"));
-        QQuickItem *read = itemsNamed(w->contentItem(), "memoryRead").value(0);
-        QVERIFY(read);
-        QObject *flick = read->property("contentItem").value<QObject *>();
-        QVERIFY(flick);
         QTRY_VERIFY2(flick->property("contentHeight").toDouble() > read->height() + 500,
                      qPrintable(QString("the note doesn't overflow: %1 in %2").arg(flick->property("contentHeight").toDouble()).arg(read->height())));
         // the modal is large
