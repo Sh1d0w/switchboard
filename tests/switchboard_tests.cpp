@@ -10171,7 +10171,9 @@ private slots:
         viewer->setProperty("text", QString("A line long enough to wrap in a narrow window, and once more in a narrower one, as prose in a skill's reference files does.\n").repeated(100));
         QQuickItem *fileText = itemsNamed(h.view.contentItem(), "skillFileText").value(0);
         QVERIFY(fileText);
+        QVERIFY(fileText->parentItem());
         QQuickItem *fileFlick = fileText->parentItem()->parentItem();
+        QVERIFY(fileFlick);
         QTRY_COMPARE(fileFlick->property("contentHeight").toReal(), fileText->height());
         const qreal tall = fileText->height();
         const QSize size = h.view.size();
