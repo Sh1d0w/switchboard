@@ -3511,7 +3511,7 @@ private slots:
         QVERIFY2(r[1].contains("Docker isn't installed"), qPrintable(r[1]));
         QVERIFY(readFile(d + "/argv").contains("setup server --here --yes --json --schema 1\n"));
         QVERIFY(!b.setupDone()); // (not chosen yet: the warning first)
-        QVERIFY(local.to("/api/v1/health").first().headers.value("switchboard-client-api") == "2");
+        QVERIFY(local.to("/api/v1/health").first().headers.value("switchboard-client-api") == QByteArray::number(Backend::clientApi));
         r = runHere();
         QCOMPARE(r, (QStringList{"", ""}));
         QVERIFY(b.setupDone());
@@ -3562,9 +3562,9 @@ private slots:
         QCOMPARE(offer(with({{"version", "0.8.1-dev.3+gabcdef0"}})), QString()); // (a development server: nothing to offer)
         QCOMPARE(offer(with({{"version", "dev"}})), QString());
         QCOMPARE(offer({{"version", "0.1.0.r900.g1e276b0"}, {"updatable", true}}), QString("by-hand")); // (from before the levels and the releases)
-        QCOMPARE(offer(with({{"version", "1.0.0"}, {"api", 3}})), QString("app-older"));
-        QCOMPARE(offer(with({{"version", "1.0.0"}, {"api", 3}, {"api_min", 3}})), QString("app-too-old"));
-        QCOMPARE(offer(with({{"version", "0.8.0"}, {"api", 3}, {"api_min", 3}})), QString("app-too-old"));
+        QCOMPARE(offer(with({{"version", "1.0.0"}, {"api", Backend::clientApi + 1}})), QString("app-older"));
+        QCOMPARE(offer(with({{"version", "1.0.0"}, {"api", Backend::clientApi + 1}, {"api_min", Backend::clientApi + 1}})), QString("app-too-old"));
+        QCOMPARE(offer(with({{"version", "0.8.0"}, {"api", Backend::clientApi + 1}, {"api_min", Backend::clientApi + 1}})), QString("app-too-old"));
         QCOMPARE(offer(with({{"version", "0.8.0"}, {"api", 0}, {"api_min", 0}})), QString("update")); // (no level is 0: no comparison)
         // a server too old for an app that needs level 2 (today's app takes 1 on, so none is)
         b.m_clientApiMin = 2;
@@ -3584,12 +3584,12 @@ private slots:
         b.m_clientApiMin = Backend::clientApiMin;
         b.m_server = with({{"version", "0.8.0"}});
         QVERIFY(b.canUpdateServer());
-        b.m_server = with({{"version", "0.8.0"}, {"api", 3}, {"api_min", 3}});
+        b.m_server = with({{"version", "0.8.0"}, {"api", Backend::clientApi + 1}, {"api_min", Backend::clientApi + 1}});
         QVERIFY(!b.canUpdateServer()); // (this app too old for it)
         // a pin without hashes (this build's placeholder lock): nothing to offer
         sw.setLock(Swbctl::parseLock(R"({"version":"0.9.0","repo":"o/r","assets":{}})"));
         QCOMPARE(offer(with({{"version", "0.8.0"}})), QString());
-        QCOMPARE(offer(with({{"version", "0.8.0"}, {"api", 3}, {"api_min", 3}})), QString("app-too-old"));
+        QCOMPARE(offer(with({{"version", "0.8.0"}, {"api", Backend::clientApi + 1}, {"api_min", Backend::clientApi + 1}})), QString("app-too-old"));
     }
 
     // Update server: swbctl fetches the pinned release for the server's CPU (checked against its
@@ -3679,7 +3679,7 @@ private slots:
         int iBin = -1, iSig = -1, iPost = -1;
         for (int i = 0; i < server.log.size(); ++i) {
             const auto &r = server.log[i];
-            QVERIFY2(r.headers.value("switchboard-client-api") == "2", qPrintable(r.path));
+            QVERIFY2(r.headers.value("switchboard-client-api") == QByteArray::number(Backend::clientApi), qPrintable(r.path));
             if (r.path == "/api/v1/server/update/swbctl") iBin = i;
             if (r.path == "/api/v1/server/update/swbctl.sig") iSig = i;
             if (r.path == "/api/v1/server/update") iPost = i;
@@ -3762,7 +3762,7 @@ private slots:
         ReleaseHost server;
         server.handle = [&](const ReleaseHost::Req &r) -> ReleaseHost::Resp {
             if (r.path == "/api/v1/whoami")
-                return {200, R"({"version":"1.4.0","api":4,"api_min":3,"arch":"amd64","updatable":true})", {}, -1};
+                return {200, R"({"version":"1.4.0","api":99,"api_min":99,"arch":"amd64","updatable":true})", {}, -1};
             return {426, R"({"error":"this app is older than the server: update the app"})", {}, -1};
         };
         Backend b(server.url());
@@ -3827,9 +3827,9 @@ private slots:
         };
         as({{"version", "0.8.0"}, {"api", 2}, {"api_min", 1}, {"updatable", false}}, "package", "installed there by a package");
         as({{"version", "0.1.0.r900.g1e276b0"}, {"updatable", true}}, "by-hand", "from before Switchboard's releases");
-        as({{"version", "1.2.0"}, {"api", 3}, {"api_min", 1}}, "app-older", "The server is newer than this app: everything works");
+        as({{"version", "1.2.0"}, {"api", Backend::clientApi + 1}, {"api_min", 1}}, "app-older", "The server is newer than this app: everything works");
         QVERIFY(!h.texts().contains("Update server"));
-        as({{"version", "1.2.0"}, {"api", 3}, {"api_min", 3}}, "app-too-old", "This app is too old for this server: update the app.");
+        as({{"version", "1.2.0"}, {"api", Backend::clientApi + 1}, {"api_min", Backend::clientApi + 1}}, "app-too-old", "This app is too old for this server: update the app.");
         h.backend.m_server = QVariantMap{{"version", "0.9.0"}, {"api", 2}, {"api_min", 1}};
         emit h.backend.serverChanged();
         QTRY_VERIFY(!h.texts().contains("Update server") && !h.texts().contains("newer than this app"));
@@ -3839,7 +3839,7 @@ private slots:
         QmlHarness v(900, 600);
         v.backend.setSwbctl(&sw);
         v.view.rootContext()->setContextProperty("swbctl", &sw);
-        v.backend.m_server = QVariantMap{{"version", "1.2.0"}, {"api", 3}, {"api_min", 3}};
+        v.backend.m_server = QVariantMap{{"version", "1.2.0"}, {"api", Backend::clientApi + 1}, {"api_min", Backend::clientApi + 1}};
         QVERIFY2(v.load("import QtQuick\nItem { VersionBlock { objectName: \"block\"; anchors.fill: parent } }"), qPrintable(v.warnings.join("\n")));
         auto *block = qobject_cast<QQuickItem *>(v.find("block"));
         QVERIFY(block && block->isVisible());
@@ -4345,7 +4345,7 @@ private slots:
         bool tooOld = true;
         server.handle = [&](const ReleaseHost::Req &r) -> ReleaseHost::Resp {
             if (r.path == "/api/v1/whoami" || r.path == "/api/v1/health")
-                return {200, tooOld ? R"({"version":"1.4.0","api":4,"api_min":3,"arch":"amd64","updatable":true})" : R"({"version":"99.0.0","api":2,"api_min":1,"arch":"amd64","updatable":true})", {}, -1};
+                return {200, tooOld ? R"({"version":"1.4.0","api":99,"api_min":99,"arch":"amd64","updatable":true})" : R"({"version":"99.0.0","api":2,"api_min":1,"arch":"amd64","updatable":true})", {}, -1};
             if (tooOld)
                 return {426, R"({"error":"this app is older than the server: update the app"})", {}, -1};
             if (r.path.startsWith("/api/v1/stream"))
@@ -4576,7 +4576,7 @@ private slots:
         bool tooOld = true;
         server.handle = [&](const ReleaseHost::Req &r) -> ReleaseHost::Resp {
             if (r.path == "/api/v1/whoami" || r.path == "/api/v1/health")
-                return {200, tooOld ? R"({"version":"1.4.0","api":4,"api_min":3,"arch":"amd64","updatable":true})" : R"({"version":"99.0.0","api":2,"api_min":1,"arch":"amd64","updatable":true})", {}, -1};
+                return {200, tooOld ? R"({"version":"1.4.0","api":99,"api_min":99,"arch":"amd64","updatable":true})" : R"({"version":"99.0.0","api":2,"api_min":1,"arch":"amd64","updatable":true})", {}, -1};
             if (tooOld)
                 return {426, R"({"error":"too old"})", {}, -1};
             if (r.path.startsWith("/api/v1/stream"))
