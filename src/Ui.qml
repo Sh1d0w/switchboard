@@ -55,6 +55,11 @@ QtObject {
     function modalWidth(size) { return ({ small: 440, medium: 640, large: 960, viewer: 1600 })[size] || 640 }
     property int modals: 0          // open now: buttons and rows are Tab stops while there is one
     property bool keyFocus: false   // the focus was moved with the keyboard (its ring shows)
+    // Tab leaving a text box (which keeps the key to itself)
+    function tabOn(from, forward) {
+        keyFocus = true
+        from.nextItemInFocusChain(forward).forceActiveFocus(forward ? Qt.TabFocusReason : Qt.BacktabFocusReason)
+    }
     // whether the keyboard is on something inside `item` (a row's buttons show for it as for the pointer)
     function keyedIn(item, focused) {
         if (!keyFocus) return false

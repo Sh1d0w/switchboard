@@ -21057,7 +21057,7 @@ private slots:
     // wasn't reached, or how Tab left it. Empty when all is well.
     static QString tabMisses(QQuickWindow *w, QQuickItem *body) {
         QSet<QQuickItem *> reached;
-        QStringList order, missed;
+        QStringList order, missed, unseen;
         for (int i = 0; i < 150; ++i) {
             QTest::keyClick(w, Qt::Key_Tab);
             QQuickItem *at = w->activeFocusItem();
@@ -21067,7 +21067,23 @@ private slots:
                 return "Tab stops on something unseen after " + order.join(" > ");
             if (reached.contains(at) && i > 2 * reached.size())
                 break;
+            // (seen where it is: the ring, or the cursor of what's typed in)
+            bool shown = at->property("cursorPosition").isValid();
+            const QObject *theme = qmlContext(at)->contextProperty("theme").value<QObject *>();
+            const QColor accent(theme->property("accent").toString()), strong(theme->property("strong").toString());
+            for (QQuickItem *near : QList<QQuickItem *>{at} + at->findChildren<QQuickItem *>() + (at->parentItem() ? at->parentItem()->childItems() : QList<QQuickItem *>()) + at->childItems()) {
+                const QColor line = QQmlProperty(near, "border.color").read().value<QColor>();
+                const bool bordered = line.isValid() && QQmlProperty(near, "border.width").read().toReal() > 0 && line.alphaF() > 0.5
+                                      && (line.rgb() == accent.rgb() || line.rgb() == strong.rgb());
+                shown |= near->isVisible() && (bordered || QString(near->metaObject()->className()).startsWith("FocusRing"));
+            }
+            if (!shown && !reached.contains(at))
+                unseen << QString("%1 \"%2\" %3 [%4]").arg(at->metaObject()->className(), textsIn(at).simplified().left(40), at->objectName(), qmlContext(at) ? qmlContext(at)->baseUrl().fileName() : QString());
             reached << at;
+            // (the arrows go on from a list's current row)
+            for (QQuickItem *p = at; p && p != body; p = p->parentItem())
+                if (p->inherits("QQuickListView") && p->property("currentItem").value<QQuickItem *>() == at)
+                    reached << p;
             order << QString(at->metaObject()->className()).section("_QMLTYPE_", 0, 0) + ":" + at->property("text").toString().left(20);
         }
         int found = 0;
@@ -21088,6 +21104,19 @@ private slots:
             }
         };
         go(body);
+        QSet<QQuickItem *> back, comes; // (and the other way round; some show only on the row the keyboard is on)
+        for (int i = 0; i < 150; ++i) {
+            QTest::keyClick(w, Qt::Key_Backtab, Qt::ShiftModifier);
+            back << w->activeFocusItem();
+            for (QQuickItem *r : std::as_const(reached))
+                if (!r->isVisible())
+                    comes << r;
+        }
+        for (QQuickItem *r : std::as_const(reached))
+            if (!comes.contains(r) && !back.contains(r) && !r->inherits("QQuickListView"))
+                missed << "(Shift+Tab) " + QString(r->metaObject()->className()) + " " + textsIn(r).simplified().left(40) + " " + r->objectName();
+        if (!unseen.isEmpty())
+            return "no ring on " + unseen.join(", ");
         return !found ? QString("nothing to press in it") : missed.isEmpty() ? QString() : "Tab misses " + missed.join(", ") + " (went " + order.join(" > ") + ")";
     }
 
@@ -21221,13 +21250,92 @@ private slots:
         w->resize(900, 560);
         QObject *help = openModal(mw, w, "help");
         QVERIFY(help);
-        auto *scroller = help->property("scroller").value<QQuickItem *>();
+        QVariant view;
+        QMetaObject::invokeMethod(help, "scroller", Q_RETURN_ARG(QVariant, view));
+        auto *scroller = view.value<QQuickItem *>();
         QVERIFY(scroller);
         QTest::keyClick(w, Qt::Key_Down);
         QTRY_COMPARE(scroller->property("contentY").toReal(), 60.0);
         QTest::keyClick(w, Qt::Key_End);
         QTRY_COMPARE(scroller->property("contentY").toReal(), scroller->property("contentHeight").toReal() - scroller->height());
+        winDo(w, "help.close(); settings.openTab(0)"); // (its panes scroll themselves)
+        QTest::qWait(400);
+        QMetaObject::invokeMethod(w->findChild<QObject *>("settings"), "scroller", Q_RETURN_ARG(QVariant, view));
+        scroller = view.value<QQuickItem *>();
+        QVERIFY(scroller);
+        QTest::keyClick(w, Qt::Key_End);
+        QTRY_VERIFY(scroller->property("atYEnd").toBool());
         QVERIFY2(wrong.isEmpty(), qPrintable(wrong.join("\n")));
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+    }
+
+    // What a modal opened (another one, a menu) gives the keyboard back to the control that had it.
+    void modalsGiveTheFocusBack() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedModals(mw);
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        w->resize(900, 560);
+        auto tabTo = [&](const std::function<bool(QQuickItem *)> &is) {
+            for (int i = 0; i < 80; ++i) {
+                QTest::keyClick(w, Qt::Key_Tab);
+                if (w->activeFocusItem() && is(w->activeFocusItem()))
+                    return w->activeFocusItem();
+            }
+            return static_cast<QQuickItem *>(nullptr);
+        };
+        auto isOpen = [&](const char *name) { QObject *o = w->findChild<QObject *>(name); return o && o->property("opened").toBool(); };
+        auto shut = [&](const char *name) { return !w->findChild<QObject *>(name)->property("visible").toBool(); };
+
+        // a confirmation over Project settings
+        winDo(w, "projectDlg.openFor(true)");
+        QTRY_VERIFY(isOpen("projectDlg"));
+        winDo(w, "projectDlg.section = 'danger'");
+        QTest::qWait(300);
+        QQuickItem *opener = tabTo([](QQuickItem *i) { return i->objectName() == "projectDelete"; });
+        QVERIFY(opener);
+        QTest::keyClick(w, Qt::Key_Return);
+        QTRY_VERIFY(isOpen("projectDeleteAsk"));
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(shut("projectDeleteAsk"));
+        QTRY_COMPARE(w->activeFocusItem(), opener);
+        winDo(w, "projectDlg.close()");
+        QTRY_VERIFY(shut("projectDlg"));
+
+        // a note over Memory
+        winDo(w, "memoryDialog.open()");
+        QTRY_VERIFY(isOpen("memoryDialog"));
+        opener = tabTo([](QQuickItem *i) { return textsIn(i->parentItem()).contains("deploy.md"); });
+        QVERIFY(opener);
+        QTest::keyClick(w, Qt::Key_Return);
+        QTRY_VERIFY(isOpen("memoryViewerPopup"));
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(shut("memoryViewerPopup"));
+        QTRY_COMPARE(w->activeFocusItem(), opener);
+        winDo(w, "memoryDialog.close()");
+        QTRY_VERIFY(shut("memoryDialog"));
+
+        // the menu of an automation; Delete on its row arms the deletion, Delete again does it
+        winDo(w, "automations.open()");
+        QTRY_VERIFY(isOpen("automations"));
+        opener = tabTo([](QQuickItem *i) { return i->property("icon").toString() == "ellipsis"; });
+        QVERIFY(opener);
+        QTest::keyClick(w, Qt::Key_Return);
+        QTRY_VERIFY(isOpen("automationMoreMenu"));
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(shut("automationMoreMenu"));
+        QTRY_COMPARE(w->activeFocusItem(), opener);
+        QVERIFY(tabTo([](QQuickItem *i) { return textsIn(i).contains("Nightly dependency check"); }));
+        QStringList deleted;
+        mw.custom = [&](const MockGitHost::Req &r, int &, QByteArray &) { if (r.method == "DELETE") deleted << r.path; return false; };
+        QTest::keyClick(w, Qt::Key_Delete);
+        QTRY_VERIFY(isOpen("automationMoreMenu"));
+        QTest::qWait(600); // (sooner, it would be a double press)
+        QCOMPARE(deleted, QStringList());
+        QTest::keyClick(w, Qt::Key_Delete);
+        QTRY_COMPARE(deleted.size(), 1);
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     }
 

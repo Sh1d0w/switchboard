@@ -417,7 +417,6 @@ ModalFrame {
                     color: Ui.lit
                 }
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-                activeFocusOnTab: true
                 Keys.onSpacePressed: if (currentIndex >= 0 && currentIndex < rows.count) { br.setSelected(rows.get(currentIndex).aid, !br.selected[rows.get(currentIndex).aid]); br.anchorId = rows.get(currentIndex).aid }
                 Keys.onReturnPressed: br.openRow(currentIndex)
                 Keys.onEnterPressed: br.openRow(currentIndex) // (the keypad's)
@@ -475,6 +474,10 @@ ModalFrame {
                     property bool armed: false
                     width: list.width
                     height: 62
+                    // (one Tab stop: the current row, else the first; the arrows go on from it)
+                    activeFocusOnTab: list.currentIndex < 0 ? index === 0 : ListView.isCurrentItem
+                    onActiveFocusChanged: if (activeFocus && list.currentIndex < 0) list.currentIndex = index
+                    FocusRing { inset: true }
 
                     Rectangle {
                         objectName: "artifactBrowserRowFill"

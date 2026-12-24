@@ -124,7 +124,6 @@ ModalFrame {
     }
 
     fillHeight: editing ? Ui.modalHeight : readText.implicitHeight + (error !== "" ? 40 : 0)
-    scroller: readView.contentItem
     fill: Item {
         objectName: "memoryViewer"
         anchors.fill: parent
@@ -216,8 +215,8 @@ ModalFrame {
                     color: Ui.strong
                     wrapMode: TextEdit.Wrap
                     background: Rectangle { color: Qt.rgba(Ui.bg.r, Ui.bg.g, Ui.bg.b, 0.55) }
-                    Keys.onTabPressed: nextItemInFocusChain(true).forceActiveFocus(Qt.TabFocusReason) // (to Save, not a tab in the note)
-                    Keys.onBacktabPressed: nextItemInFocusChain(false).forceActiveFocus(Qt.BacktabFocusReason)
+                    Keys.onTabPressed: Ui.tabOn(this, true) // (to Save, not a tab in the note)
+                    Keys.onBacktabPressed: Ui.tabOn(this, false)
                     selectionColor: Ui.selection
                 }
             }

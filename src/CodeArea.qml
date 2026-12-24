@@ -62,8 +62,8 @@ Rectangle {
             onCursorRectangleChanged: flick.ensureVisible(cursorRectangle)
             activeFocusOnTab: true
             // (Tab goes on to the next control: a tab character can be pasted)
-            Keys.onTabPressed: nextItemInFocusChain(true).forceActiveFocus(Qt.TabFocusReason)
-            Keys.onBacktabPressed: nextItemInFocusChain(false).forceActiveFocus(Qt.BacktabFocusReason)
+            Keys.onTabPressed: Ui.tabOn(this, true)
+            Keys.onBacktabPressed: Ui.tabOn(this, false)
             // (deleting text shrinks the line: keep the view within it)
             onWidthChanged: flick.contentX = Math.max(0, Math.min(flick.contentX, width - flick.width))
         }

@@ -11,16 +11,17 @@ Item {
     anchors.fill: parent
     activeFocusOnTab: Ui.modals > 0 || activeFocus
     function press(e) { if (!e.isAutoRepeat) kp.pressed() }
-    // (only between rows: past the last one the focus stays)
-    function step(forward) {
+    // (only between rows: past the last one the view scrolls)
+    function step(e, forward) {
         const next = nextItemInFocusChain(forward)
-        if (next && next.beside !== undefined) next.forceActiveFocus(forward ? Qt.TabFocusReason : Qt.BacktabFocusReason)
+        e.accepted = !!next && next.beside !== undefined
+        if (e.accepted) next.forceActiveFocus(forward ? Qt.TabFocusReason : Qt.BacktabFocusReason)
     }
     readonly property bool beside: true
     Keys.onReturnPressed: (e) => press(e)
     Keys.onEnterPressed: (e) => press(e)
     Keys.onSpacePressed: (e) => press(e)
-    Keys.onDownPressed: step(true)
-    Keys.onUpPressed: step(false)
+    Keys.onDownPressed: (e) => step(e, true)
+    Keys.onUpPressed: (e) => step(e, false)
     FocusRing { inset: kp.inset; corner: kp.corner }
 }

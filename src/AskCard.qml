@@ -198,6 +198,7 @@ ColumnLayout {
             font.underline: activeFocus
             activeFocusOnTab: card.open
             function act() { card.writing = true; free.forceActiveFocus() }
+            FocusRing {}
             Keys.onSpacePressed: act()
             Keys.onReturnPressed: act()
             Accessible.role: Accessible.Button

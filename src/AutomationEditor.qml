@@ -141,11 +141,12 @@ Item {
                     objectName: "automationMoreMenu"
                     y: more.height + 4
                     x: more.width - width
-                    width: 260
+                    width: 290
                     padding: 5
                     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
                     focus: true
-                    onOpened: contentItem.nextItemInFocusChain().forceActiveFocus(Qt.TabFocusReason)
+                    // (on Delete when that key opened it)
+                    onOpened: (ed.delArmed ? menuRows.itemAt(menuRows.count - 1) : contentItem).nextItemInFocusChain().forceActiveFocus(Qt.TabFocusReason)
                     onClosed: ed.delArmed = false
                     enter: Transition {
                         NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast }
@@ -155,7 +156,9 @@ Item {
                     background: Rectangle { radius: Math.max(Ui.radius, 8); color: Ui.raised; border.color: Ui.line }
                     contentItem: Column {
                         spacing: 1
+                        Keys.onDeletePressed: (e) => { if (!e.isAutoRepeat) ed.confirmDelete() }
                         Repeater {
+                            id: menuRows
                             model: [
                                 { key: "dup", icon: "copy", label: qsTr("Duplicate"), keys: "" },
                                 { key: "pause", icon: (br.isNew ? ed.d.enabled : ed.live.enabled) ? "pause" : "play",
@@ -167,7 +170,7 @@ Item {
                                 required property var modelData
                                 readonly property bool danger: modelData.key === "del"
                                 readonly property bool armed: danger && ed.delArmed
-                                width: 250
+                                width: 280
                                 height: 32
                                 radius: Math.max(Ui.smallRadius, 5)
                                 color: armed ? Ui.bad : mh.hovered ? (danger ? Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.14) : Ui.selection) : "transparent"
@@ -363,8 +366,8 @@ Item {
                                     else if (taskFlick.contentY + taskFlick.height <= r.y + r.height) taskFlick.contentY = r.y + r.height - taskFlick.height
                                 }
                                 activeFocusOnTab: true
-                                Keys.onTabPressed: nextItemInFocusChain(true).forceActiveFocus(Qt.TabFocusReason)
-                                Keys.onBacktabPressed: nextItemInFocusChain(false).forceActiveFocus(Qt.BacktabFocusReason)
+                                Keys.onTabPressed: Ui.tabOn(this, true)
+                                Keys.onBacktabPressed: Ui.tabOn(this, false)
                             }
                             Text {
                                 visible: taskEdit.text === "" && !taskEdit.activeFocus
@@ -500,9 +503,7 @@ Item {
                                 implicitHeight: rc.implicitHeight + 22
                                 radius: Math.max(Ui.smallRadius, 8)
                                 color: on ? Ui.accentSoft : rh.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
-                                border.color: on ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.6) : activeFocus ? Ui.accent : Ui.line
-                                activeFocusOnTab: true
-                                Keys.onSpacePressed: br.setField("mode", modelData.key)
+                                border.color: on ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.6)  : Ui.line
                                 Behavior on color { ColorAnimation { duration: Ui.fast } }
                                 Behavior on border.color { ColorAnimation { duration: Ui.fast } }
                                 RowLayout {

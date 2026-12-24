@@ -38,7 +38,7 @@ Item {
     FocusRing { inset: true }
     // ReleaseWithinBounds takes the tap, so a handler on a row around the button doesn't fire too
     TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: btn.clicked() }
-    ToolTip.visible: (hover.hovered || btn.activeFocus && Ui.keyFocus) && btn.tip !== ""
+    ToolTip.visible: btn.visible && (hover.hovered || btn.activeFocus && Ui.keyFocus) && btn.tip !== ""
     ToolTip.text: btn.tip
     ToolTip.delay: 500
 }

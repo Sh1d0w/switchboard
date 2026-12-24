@@ -39,7 +39,6 @@ Popup {
     property string closeName: "modalClose"
     property bool closable: true // (false: an edit is open, its own buttons end it)
     property Item initialFocus: null
-    property Flickable scroller: scroll.contentItem // what the arrows, Page Up and Page Down, Home and End scroll
     // Something typed or running would be lost: a click outside does nothing
     property bool holdOpen: false
     property bool form: false    // has fields to type in (one that changed holds it open)
@@ -47,6 +46,22 @@ Popup {
     readonly property bool touched: watch.touched
     function pressEscape() { close() }
 
+    // What the arrows, Page Up and Page Down, Home and End scroll: the view the focus is in,
+    // else the largest one that has more than it shows
+    function scroller() {
+        const more = (i) => i instanceof Flickable && i.visible && i.height > 0 && i.contentHeight > i.height + 1
+        for (let p = focused; p && p !== scope; p = p.parent) if (more(p)) return p
+        let best = null
+        const look = (item) => {
+            for (const c of item.children) {
+                if (!c.visible) continue
+                if (more(c) && (!best || c.width * c.height > best.width * best.height)) best = c
+                look(c)
+            }
+        }
+        look(scope)
+        return best
+    }
     function scrollToTop() { scroll.contentItem.contentY = 0 }
     function scrollToEnd() { const f = scroll.contentItem; f.contentY = Math.max(0, f.contentHeight - f.height) }
     // an item of the content, scrolled to the top of the view (as far as the content goes)
@@ -104,10 +119,12 @@ Popup {
         takeFocus()
     }
     function takeFocus() { (initialFocus && initialFocus.enabled ? initialFocus : start).forceActiveFocus() }
-    // Another modal that closes as this one opens hands the focus to the window: it comes back here
+    // Another modal or menu that closes hands the focus to the window: it comes back here
     function keepFocus() {
         for (let p = focused; p; p = p.parent) if (p === parent) return // (in this or another popup)
-        if (opened && focused) takeFocus()
+        if (!opened || !focused) return
+        scope.forceActiveFocus() // (to the control that had it, when that's still there)
+        if (focused === scope || !focused.visible) takeFocus()
     }
     onOpened: { settle(); keepFocus() }
     onClosed: { tally(false); placed = false }
@@ -124,10 +141,10 @@ Popup {
         Keys.onEscapePressed: (e) => { if (!frame.escapes) e.accepted = false; else if (!e.isAutoRepeat) frame.pressEscape() }
         PointHandler { onActiveChanged: if (active) Ui.keyFocus = false }
         Keys.onPressed: (e) => { // (what the focused control didn't take)
-            const f = frame.scroller, page = f ? f.height - 40 : 0
+            const f = frame.scroller(), page = f ? f.height - 40 : 0
             const by = { [Qt.Key_Down]: 60, [Qt.Key_Up]: -60, [Qt.Key_PageDown]: page, [Qt.Key_PageUp]: -page, [Qt.Key_Home]: -Infinity, [Qt.Key_End]: Infinity }[e.key]
-            if (!f || !f.visible || by === undefined || e.modifiers & ~Qt.KeypadModifier) { e.accepted = false; return }
-            f.contentY = Math.max(0, Math.min(f.contentY + by, f.contentHeight - f.height))
+            if (!f || by === undefined || e.modifiers & ~Qt.KeypadModifier) { e.accepted = false; return }
+            f.contentY = Math.max(f.originY, Math.min(f.contentY + by, f.originY + f.contentHeight - f.height))
         }
 
         // Tab goes on from here to the body's first control, then the footer (Cancel, the main

@@ -57,6 +57,7 @@ Item {
         spacing: 11
         MiniSwitch {
             small: true
+            activeFocusOnTab: false // (Space on the row)
             checked: !!row.a.enabled
             tip: checked ? qsTr("On: pause it") : qsTr("Paused: turn it on")
             onToggled: (on) => row.toggled(on)

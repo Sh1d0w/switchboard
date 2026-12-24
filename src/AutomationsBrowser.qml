@@ -513,7 +513,6 @@ ModalFrame {
                         clip: true
                         model: rows
                         currentIndex: -1
-                        activeFocusOnTab: true
                         boundsBehavior: Flickable.StopAtBounds
                         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
                         Keys.onUpPressed: br.step(-1)
@@ -547,6 +546,9 @@ ModalFrame {
                             required property string project
                             required property int index
                             readonly property bool header: kind === "h"
+                            // (one Tab stop: the current row, else the first; the arrows go on from it)
+                            activeFocusOnTab: !header && (list.currentIndex < 0 ? index < 2 : ListView.isCurrentItem)
+                            onActiveFocusChanged: if (activeFocus && list.currentIndex < 0) list.currentIndex = index
                             width: list.width
                             implicitHeight: header ? groupText.implicitHeight : 52
                             Text {
@@ -572,6 +574,7 @@ ModalFrame {
                                 onClicked: { list.forceActiveFocus(); br.select(item.aid) }
                                 onToggled: (on) => br.setEnabled(item.aid, on)
                                 onRunNow: br.runNow(item.aid, null)
+                                FocusRing { inset: true; visible: parent.current && Ui.keyFocus }
                             }
                         }
                     }
