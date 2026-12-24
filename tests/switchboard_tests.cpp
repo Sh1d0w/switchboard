@@ -20820,6 +20820,225 @@ private slots:
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     }
 
+    // ---- the window's modals (ModalFrame.qml) ----
+    // A project as its owner would see it, for the modal tests: requests in two agents' names, a
+    // question and a push to approve, skills, memory, artifacts, an automation, two machines.
+    static void seedModals(MainWindowHarness &mw) {
+        Backend &b = mw.backend;
+        seedWindow(b, mw.pid);
+        const qint64 now = QDateTime::currentMSecsSinceEpoch(), min = 60 * 1000;
+        b.m_projects = {QVariantMap{{"id", mw.pid}, {"name", "Storefront"}}, QVariantMap{{"id", "pj_two"}, {"name", "Website"}}};
+        b.m_project = {{"id", mw.pid}, {"name", "Storefront"}, {"network", "open"}, {"permission", "auto"}, {"build_status", "ready"},
+                       {"bootstrap", "apt-get update\napt-get install -y nodejs npm\n"}, {"env", QVariantMap{{"NODE_ENV", "development"}}},
+                       {"repos", QVariantList{QVariantMap{{"name", "shop-web"}, {"url", "https://github.com/harbor-goods/shop-web.git"}, {"conn", "cn_1"}, {"branch", "main"}},
+                                              QVariantMap{{"name", "gateway"}, {"url", "https://github.com/harbor-goods/gateway.git"}, {"conn", "cn_1"}}}}};
+        b.m_connections = {QVariantMap{{"id", "cn_1"}, {"kind", "github"}, {"account", "harbor-goods"}, {"ready", true}}};
+        for (auto [id, title] : std::initializer_list<std::pair<const char *, const char *>>{
+                 {"main", "Storefront"}, {"h1", "Fix the checkout retry"}, {"h2", "Add gateway rate limits"}}) {
+            QVariantMap t = b.m_threads.value(id).toMap();
+            t["title"] = title;
+            b.m_threads[id] = t;
+        }
+        b.m_models = {QVariantMap{{"id", "pv/claude-opus-5-5"}, {"name", "claude-opus-5-5"}, {"caps", QVariantMap{{"tools", true}}}},
+                      QVariantMap{{"id", "pv/claude-haiku-5"}, {"name", "claude-haiku-5"}, {"caps", QVariantMap{{"tools", true}}}}};
+        auto pr = [&](const char *thread, const char *repo, int number, const char *title, bool draft, bool conflict) {
+            return QVariantMap{{"thread_id", thread}, {"repo", repo}, {"project_id", mw.pid}, {"kind", "pull_request"}, {"number", number},
+                               {"url", QString("https://example.invalid/%1/pull/%2").arg(repo).arg(number)}, {"title", title}, {"branch", "sb/x"}, {"base", "main"},
+                               {"state", "open"}, {"draft", draft}, {"checks", "passing"}, {"conflict", conflict}, {"reviews", 1}, {"changes_requested", false},
+                               {"checked", now - 2 * min}, {"created", now - 60 * min}, {"updated", now}};
+        };
+        b.m_pulls = {pr("h1", "shop-web", 212, "Checkout: stop the flaky retry", false, false),
+                     pr("h2", "gateway", 214, "Rate limiting for the gateway", true, true), pr("h2", "gateway", 205, "Bump the router", false, false)};
+        b.m_inbox = {QVariantMap{{"id", "ib_q"}, {"project_id", mw.pid}, {"thread_id", "h1"}, {"kind", "question"}, {"created", now - 4 * min},
+                                 {"body", "Which store should sessions use?"},
+                                 {"ask", QVariantMap{{"kind", "choice"}, {"allow_other", true},
+                                                     {"options", QVariantList{QVariantMap{{"label", "Redis"}, {"description", "Fast, one more service to run"}, {"recommended", true}},
+                                                                              QVariantMap{{"label", "Postgres"}, {"description", "Nothing new to run, slower at peak"}}}}}}},
+                     QVariantMap{{"id", "ib_push"}, {"project_id", mw.pid}, {"thread_id", "h2"}, {"kind", "approval"}, {"created", now - 12 * min},
+                                 {"body", R"({"action":"push_branch","repo":"gateway","chat_branch":"sb/rate-limit","commit":"4c1e9a7b02d3"})"}}};
+        b.m_automations = {QVariantMap{{"id", "au_1"}, {"project_id", mw.pid}, {"name", "Nightly dependency check"}, {"enabled", true}, {"cron", "0 3 * * *"}, {"tz", "Europe/Berlin"},
+                                       {"task", "Check both lockfiles for known advisories and open a request for each fix."}, {"next", QVariantList{now + 540 * min}}},
+                           QVariantMap{{"id", "au_2"}, {"project_id", mw.pid}, {"name", "Monday changelog"}, {"enabled", true}, {"cron", "0 9 * * 1"}, {"tz", "Europe/Berlin"},
+                                       {"task", "Write the changelog from last week's merged pull requests."}, {"next", QVariantList{now + 4000 * min}}},
+                           QVariantMap{{"id", "au_3"}, {"project_id", mw.pid}, {"name", "Broken link sweep"}, {"enabled", false}, {"cron", "0 6 1 * *"}, {"tz", "Europe/Berlin"},
+                                       {"task", "Find broken links in the help pages."}}};
+        b.m_machines = {QVariantMap{{"id", "local"}, {"name", "This machine"}, {"online", true}, {"state", "active"}, {"capacity", 4}, {"labels", QVariantList{}}, {"info", QVariantMap{{"cpus", 16}, {"memory_mb", 65536}}}},
+                        QVariantMap{{"id", "m_2"}, {"name", "gpu-box"}, {"online", true}, {"state", "active"}, {"capacity", 2}, {"labels", QVariantList{"gpu"}},
+                                    {"info", QVariantMap{{"hostname", "atlas"}, {"cpus", 16}, {"memory_mb", 64512}}}}};
+        QVariantList arts;
+        int n = 0;
+        for (const char *t : {"Checkout retry: what happened", "Gateway rate limits", "Session store comparison", "Product page redesign", "Release plan 4.2"})
+            arts << QVariantMap{{"id", QString("ar_%1").arg(++n, 10, 10, QChar('0'))}, {"project_id", mw.pid}, {"thread_id", n % 2 ? "h1" : "h2"}, {"title", t},
+                                {"kind", n % 3 ? "plan" : "markdown"}, {"version", n}, {"versions", n}, {"latest", n}, {"size", 2100 * n}, {"author", "h1"},
+                                {"created", now - 900 * min}, {"updated", now - n * 47 * min}};
+        b.m_artifacts = arts;
+        mw.custom = [arts, &mw](const MockGitHost::Req &r, int &, QByteArray &out) {
+            if (r.method != "GET") {
+                out = "{}";
+                return true;
+            }
+            const QString p = "/projects/" + mw.pid;
+            if (r.path == p + "/skills") {
+                out = R"([{"name":"release-notes","source":"project","description":"Write the release notes from merged pull requests","files":[{"path":"scripts/collect.sh","size":66,"text":true}]},
+                          {"name":"code-review","source":"system","description":"Review a change against the whole codebase"}])";
+            } else if (r.path.startsWith(p + "/skills/release-notes")) {
+                if (r.path.contains("/files/"))
+                    out = "#!/bin/sh\nset -eu\ngh pr list --state merged --limit 50\n";
+                else
+                    out = R"({"name":"release-notes","source":"project","description":"Write the release notes from merged pull requests","files":[{"path":"scripts/collect.sh","size":66,"text":true}],
+                              "body":"# What to do\n\n1. Run `scripts/collect.sh`.\n2. Group the requests by area.\n3. Write one line for each.\n"})";
+            } else if (r.path == p + "/memory") {
+                out = R"(["RULES.md","MEMORY.md","notes/deploy.md","notes/testing.md","work/2026-12.md"])";
+            } else if (r.path.startsWith(p + "/memory/") && r.path.endsWith(".md")) {
+                out = R"({"content":"# Deploying\n\n- Deploys go out from `main` at 10:00 and 15:00.\n- The gateway goes first, then the shop.\n- Roll back with `make rollback`.\n"})";
+            } else if (r.path == p + "/artifacts") {
+                out = QJsonDocument(QJsonArray::fromVariantList(arts)).toJson();
+            } else if (r.path.startsWith("/artifacts/ar_")) {
+                QVariantMap a = arts.at(r.path.mid(11, 13).mid(3).toInt() - 1).toMap();
+                a["content"] = "# " + a["title"].toString() + "\n\nThe retry loop sent the order twice when the gateway answered late.\n\n## What changes\n\n- One request id per checkout.\n- The gateway drops the second one.\n";
+                out = QJsonDocument(QJsonObject::fromVariantMap(a)).toJson();
+            } else if (r.path == "/mcp/catalog") {
+                out = R"({"callback_port":33418,"presets":[{"id":"linear","name":"Linear","url":"https://mcp.linear.app/mcp","auth":["oauth"]},{"id":"github","name":"GitHub","url":"https://api.githubcopilot.com/mcp/","auth":["header"]},{"id":"sentry","name":"Sentry","url":"https://mcp.sentry.dev/mcp","auth":["oauth"]}]})";
+            } else if (r.path == p + "/mcp") {
+                out = R"({"servers":[{"id":"ms_1","name":"Jira","host":"mcp.atlassian.com","auth":"oauth","status":"connected","global_on":true,"project_id":"","enabled":true,"choice":"","allowed":2,"asked":2,"off":0,"tools":[
+                          {"name":"getJiraIssue","title":"Get one issue","description":"","read_only":true,"policy":"allow"},{"name":"searchJiraIssuesUsingJql","title":"Search with JQL","description":"","read_only":true,"policy":"allow"},
+                          {"name":"createJiraIssue","title":"Create an issue","description":"","read_only":false,"policy":"ask"},{"name":"transitionJiraIssue","title":"Move an issue","description":"","read_only":false,"destructive":true,"policy":"ask"}]}]})";
+            } else if (r.path == "/providers/pv/catalog") {
+                QJsonArray ms;
+                for (auto [id, name, ctx, in, ex, on] : std::initializer_list<std::tuple<const char *, const char *, int, double, double, bool>>{
+                         {"anthropic/claude-opus-5.5", "Claude Opus 5.5", 1000000, 5, 25, true}, {"anthropic/claude-haiku-5", "Claude Haiku 5", 200000, 1, 5, true},
+                         {"google/gemini-3-pro", "Gemini 3 Pro", 1000000, 2, 12, false}, {"mistral/large-3", "Mistral Large 3", 256000, 2, 6, false},
+                         {"openai/gpt-5.5", "GPT-5.5", 400000, 1.25, 10, false}, {"qwen/qwen3-coder", "Qwen3 Coder", 256000, 0.3, 1.2, false},
+                         {"x-ai/grok-4", "Grok 4", 256000, 3, 15, false}, {"z-ai/glm-5", "GLM 5", 200000, 0.6, 2.2, false}})
+                    ms << QJsonObject{{"id", id}, {"name", name}, {"context", ctx}, {"price_in", in}, {"price_out", ex}, {"enabled", on}, {"usable", true}, {"vision", in > 1}, {"reasoning", in > 1.5}};
+                out = QJsonDocument(ms).toJson();
+            } else if (r.path == "/machines/m_2/usage") {
+                out = R"({"hostname":"atlas","os":"Arch Linux","kernel":"6.18.4-arch1-1","arch":"amd64","uptime_s":180000,"cpu":{"percent":23,"cores":16,"load":[1.85,1.75,1.30]},
+                      "memory":{"used":31138512896,"total":67645734912,"available":35433480192,"swap_used":8375186227,"swap_total":67645734912},
+                      "disks":[{"mount":"/","fs":"btrfs","roles":["system","docker"],"total":510027366400,"free":126701535232,"percent":74}],
+                      "docker":{"chats":1,"containers":5,"images":8,"root":"/var/lib/docker"}})";
+            } else
+                return false;
+            return true;
+        };
+        b.rebuildTree();
+    }
+    // One of the modals, opened as the app opens it: its popup, once it's in place
+    static QObject *openModal(MainWindowHarness &mw, QQuickWindow *w, const QString &key) {
+        Backend &b = mw.backend;
+        const char *name = nullptr;
+        if (key.startsWith("settings")) {
+            winDo(w, qPrintable("settings.openTab(" + key.mid(9) + ")"));
+            name = "settings";
+        } else if (key.startsWith("project-")) {
+            winDo(w, qPrintable("projectDlg.openFor(true); projectDlg.section = '" + key.mid(8) + "'"));
+            name = "projectDlg";
+        } else if (key == "new-project") {
+            winDo(w, "projectDlg.openFor(false)");
+            name = "projectDlg";
+        } else if (key == "help") {
+            winDo(w, "help.toggle()");
+            name = "help";
+        } else if (key == "skill-file") {
+            winDo(w, "skillsDialog.open()");
+            QTest::qWait(300);
+            QMetaObject::invokeMethod(w->findChild<QObject *>("skillsDialog")->findChild<QObject *>("skillFileViewer"), "showText",
+                                      Q_ARG(QVariant, "release-notes/scripts/collect.sh"), Q_ARG(QVariant, "#!/bin/sh\nset -eu\ngh pr list --state merged --limit 50\n"));
+            name = "skillFileViewer";
+        } else if (key == "memory-note") {
+            winDo(w, "memoryViewer.openFile('notes/deploy.md')");
+            name = "memoryViewerPopup";
+        } else if (key == "artifact") {
+            b.openArtifact("ar_0000000001", 0, false, true);
+            name = "artifactViewer";
+        } else if (key == "confirm") {
+            b.m_confirm.active = true;
+            b.m_confirm.method = "POST";
+            b.m_confirm.path = "/api/v1/backup/enable";
+            b.m_confirm.purpose = "Turn backups on";
+            emit b.confirmChanged();
+            name = "confirmDialog";
+        } else if (key == "approve") {
+            b.m_secDevices = {QVariantMap{{"id", "dev_p"}, {"name", "Pixel 9"}}};
+            b.m_approvals = {QVariantMap{{"id", "cf_1"}, {"device_id", "dev_p"}, {"method", "POST"}, {"path", "/api/v1/backup/enable"}, {"purpose", "Turn backups on"},
+                                         {"status", "pending"}, {"created", QDateTime::currentMSecsSinceEpoch() - 90000}, {"expires_at", QDateTime::currentMSecsSinceEpoch() + 208000}}};
+            emit b.approvalsChanged();
+            name = "approvalRequest";
+        } else if (key == "archive-delete") {
+            QMetaObject::invokeMethod(w->findChild<QObject *>("archiveDelete"), "ask", Q_ARG(QVariant, mw.pid), Q_ARG(QVariant, 14));
+            name = "archiveDelete";
+        } else if (key == "machine-usage") {
+            winDo(w, "settings.openTab(4)");
+            QTest::qWait(300);
+            QMetaObject::invokeMethod(w->findChild<QObject *>("machineSheet"), "show",
+                                      Q_ARG(QVariant, (QVariantMap{{"id", "m_2"}, {"name", "gpu-box"}, {"online", true}, {"info", QVariantMap{{"hostname", "atlas"}}}})),
+                                      Q_ARG(QVariant, "usage"));
+            name = "machineSheet";
+        } else if (key == "or-models") {
+            winDo(w, "settings.openTab(0)");
+            QTest::qWait(300);
+            QMetaObject::invokeMethod(w->findChild<QObject *>("orModels"), "show", Q_ARG(QVariant, "pv"));
+            name = "orModels";
+        } else if (key == "mcp-connect") {
+            winDo(w, "settings.openTab(1)");
+            QTest::qWait(300);
+            QMetaObject::invokeMethod(w->findChild<QObject *>("mcpConnect"), "openNew", Q_ARG(QVariant, ""));
+            name = "mcpConnect";
+        } else if (key == "mcp-tools") {
+            winDo(w, "projectDlg.openFor(true); projectDlg.section = 'network'");
+            QTest::qWait(300);
+            QMetaObject::invokeMethod(w->findChild<QObject *>("mcpTools"), "openFor", Q_ARG(QVariant, mw.pid), Q_ARG(QVariant, "ms_1"));
+            name = "mcpTools";
+        } else if (key == "repo-picker") {
+            winDo(w, "projectDlg.openFor(true)");
+            QMetaObject::invokeMethod(w->findChild<QObject *>("repoPicker"), "open");
+            name = "repoPicker";
+        } else {
+            static const QHash<QString, std::pair<const char *, const char *>> plain{
+                {"inbox", {"inbox.open()", "inbox"}}, {"pulls", {"pullsDialog.open()", "pullsDialog"}}, {"memory", {"memoryDialog.open()", "memoryDialog"}},
+                {"skills", {"skillsDialog.open()", "skillsDialog"}}, {"artifacts", {"artifactsBrowser.open()", "artifactsBrowser"}},
+                {"automations", {"automations.open()", "automations"}}, {"switcher", {"switcher.open()", "switcher"}}, {"actions", {"actions.open()", "actions"}}};
+            const auto p = plain.value(key);
+            if (!p.first)
+                return nullptr;
+            winDo(w, p.first);
+            name = p.second;
+        }
+        QObject *m = w->findChild<QObject *>(name);
+        if (m && m->metaObject()->indexOfProperty("opened") >= 0 && !QTest::qWaitFor([&] { return m->property("opened").toBool(); }, 5000))
+            qWarning() << key << "didn't open";
+        return m;
+    }
+
+    // Opt-in pictures of every modal at the window's usual and smallest size (SB_SHOTS: the
+    // folder, with SB_MODAL_SHOTS set). Nothing is sent.
+    void modalShots() {
+        const QString dir = qEnvironmentVariable("SB_SHOTS");
+        if (dir.isEmpty() || qEnvironmentVariableIsEmpty("SB_MODAL_SHOTS"))
+            QSKIP("set SB_SHOTS and SB_MODAL_SHOTS");
+        const QString only = qEnvironmentVariable("SB_MODAL_SHOTS");
+        for (const QSize size : {QSize(1440, 900), QSize(900, 560)})
+            for (const char *k : {"confirm", "approve", "archive-delete", "inbox", "pulls", "memory", "skills", "mcp-connect", "mcp-tools", "or-models", "skill-file",
+                                  "settings-0", "settings-1", "settings-5", "settings-3", "project-general", "project-models", "project-danger", "new-project", "automations",
+                                  "artifacts", "machine-usage", "help", "memory-note", "artifact", "repo-picker", "switcher", "actions"}) {
+                const QString key(k);
+                if (only != "1" && !only.split(",").contains(key))
+                    continue;
+                MainWindowHarness mw;
+                QVERIFY(mw.ready);
+                seedModals(mw);
+                std::unique_ptr<QQmlApplicationEngine> engine;
+                QQuickWindow *w = mw.open(engine);
+                QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+                w->resize(size);
+                QTest::qWait(200);
+                QObject *m = openModal(mw, w, key);
+                QTest::qWait(900); // (its rows, and what moves)
+                w->grabWindow().save(dir + QString("/%1-%2.png").arg(size.width()).arg(key));
+                qInfo().noquote() << size.width() << key << (m ? m->property("width").toInt() : 0) << "x" << (m ? m->property("height").toInt() : 0);
+            }
+    }
+
     // The coordinator's chat has the Overview panel at its right: what needs you (the project's),
     // its agents and their open pull requests (its tree's), the project's latest artifacts, in
     // that order, with the counts, caps and sort rules of the spec; rows open what they show,
