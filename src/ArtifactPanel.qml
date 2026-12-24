@@ -509,6 +509,7 @@ Rectangle {
                 height: readView.height - 8
                 policy: readView.contentHeight > readView.availableHeight ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded
                 contentItem: Rectangle {
+                    visible: readBar.size < 1
                     implicitWidth: 6
                     radius: 3
                     color: Qt.rgba(Ui.text.r, Ui.text.g, Ui.text.b, readBar.pressed ? 0.55 : readBar.hovered ? 0.42 : 0.28)

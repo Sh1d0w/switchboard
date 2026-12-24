@@ -43,6 +43,18 @@ Item {
     }
     readonly property int openCount: shown.filter(pr => pr.state === "open").length
     readonly property int mergedCount: shown.filter(pr => pr.state === "merged").length
+    // what the dialog's header says and offers
+    readonly property bool any: all.length > 0 || loose.length > 0
+    readonly property string summary: {
+        if (!any) return ""
+        const parts = [openCount === 1 ? qsTr("1 open") : qsTr("%1 open").arg(openCount)]
+        if (mergedCount > 0) parts.push(qsTr("%1 merged").arg(mergedCount))
+        const rest = shown.length - openCount - mergedCount
+        if (rest > 0) parts.push(qsTr("%1 closed").arg(rest))
+        return parts.join("  ·  ")
+    }
+    function recheck() { backend.loadPulls(true); committed.load() }
+    implicitHeight: scroller.visible ? rows.implicitHeight + 16 : empty.implicitHeight + 64
     function who(id) { return (backend.threads, backend.chatTitle(id)) || qsTr("An agent") }
     // a chat the app knows (one gone with its project can't be opened)
     function checkedAgo(ms) {
@@ -118,47 +130,6 @@ Item {
         spacing: 0
         visible: !pp.detailed
 
-        RowLayout { // what's shown, and which
-            Layout.fillWidth: true
-            Layout.leftMargin: 16
-            Layout.rightMargin: 10
-            Layout.topMargin: 12
-            Layout.bottomMargin: 4
-            visible: pp.all.length > 0 || pp.loose.length > 0
-            spacing: 8
-            Text {
-                objectName: "pullsSummary"
-                Layout.fillWidth: true
-                textFormat: Text.PlainText
-                wrapMode: Text.Wrap
-                text: {
-                    const parts = [pp.openCount === 1 ? qsTr("1 open") : qsTr("%1 open").arg(pp.openCount)]
-                    if (pp.mergedCount > 0) parts.push(qsTr("%1 merged").arg(pp.mergedCount))
-                    const rest = pp.shown.length - pp.openCount - pp.mergedCount
-                    if (rest > 0) parts.push(qsTr("%1 closed").arg(rest))
-                    return parts.join("  ·  ")
-                }
-                color: Ui.muted
-                font.pixelSize: Ui.fontSmall + 1
-            }
-            Segmented {
-                objectName: "pullsScope"
-                visible: pp.root !== ""
-                small: true
-                options: [{ key: "chat", label: qsTr("This chat") }, { key: "project", label: qsTr("Project") }]
-                cellMin: pp.width >= 440 ? 72 : 62
-                current: pp.scope
-                onPicked: (k) => pp.scope = k
-            }
-            IconButton {
-                objectName: "pullsReload"
-                icon: "refresh-cw"; iconSize: 14; tip: qsTr("Check again on GitHub/GitLab")
-                enabled: !backend.pullsLoading
-                onClicked: { backend.loadPulls(true); committed.load() }
-                RotationAnimator on rotation { running: backend.pullsLoading; from: 0; to: 360; duration: 900; loops: Animation.Infinite; onStopped: if (target) target.rotation = 0 }
-            }
-        }
-
         ScrollView {
             id: scroller
             Layout.fillWidth: true
@@ -166,7 +137,10 @@ Item {
             visible: pp.shown.length > 0 || pp.loose.length > 0
             contentWidth: availableWidth
             clip: true
+            contentHeight: rows.implicitHeight + 16
             ColumnLayout {
+                id: rows
+                y: 4
                 width: scroller.availableWidth
                 spacing: 0
                 Repeater {
@@ -179,49 +153,51 @@ Item {
                         readonly property bool firstElsewhere: !pp.scoped && !modelData.tree && pp.root !== ""
                                                               && index > 0 && pp.groups[index - 1].tree
                         Layout.fillWidth: true
-                        Layout.leftMargin: 14
-                        Layout.rightMargin: 14
-                        Layout.topMargin: index === 0 ? 8 : 0
-                        Layout.bottomMargin: 14
-                        spacing: 8
+                        spacing: 0
 
+                        Rectangle { visible: grp.index > 0; Layout.fillWidth: true; Layout.topMargin: 4; implicitHeight: 1; color: Ui.line }
                         Text { // the project view: the open chat's tree, then the rest
                             visible: grp.firstElsewhere
-                            Layout.topMargin: 6
+                            Layout.topMargin: 14
+                            Layout.leftMargin: 20
                             textFormat: Text.PlainText
                             text: qsTr("Elsewhere in the project")
-                            color: Ui.muted
-                            font.pixelSize: Ui.fontSmall
-                            font.weight: Font.Medium
-                            font.capitalization: Font.AllUppercase
-                            font.letterSpacing: 0.6
+                            color: Ui.strong
+                            font.pixelSize: Ui.fontBody
+                            font.weight: Font.DemiBold
                         }
                         RowLayout { // the helper that opened them
                             Layout.fillWidth: true
-                            spacing: 8
-                            IconTile { icon: "bot"; size: 22; tint: Ui.agent }
+                            Layout.leftMargin: 20
+                            Layout.rightMargin: 20
+                            Layout.topMargin: 12
+                            Layout.bottomMargin: 2
+                            spacing: 6
+                            Icon { name: "bot"; size: 14; color: Ui.agent }
                             Text {
                                 objectName: "pullsHelper"
                                 Layout.fillWidth: true
+                                Layout.maximumWidth: implicitWidth + 1
                                 textFormat: Text.PlainText
                                 text: pp.who(grp.modelData.thread)
                                 elide: Text.ElideRight
-                                color: hh.hovered && pp.known(grp.modelData.thread) ? Ui.link : Ui.strong
+                                color: hh.hovered && pp.known(grp.modelData.thread) ? Ui.link : Ui.secondary
                                 font.pixelSize: Ui.fontBody
-                                font.weight: Font.DemiBold
                                 HoverHandler { id: hh; cursorShape: pp.known(grp.modelData.thread) ? Qt.PointingHandCursor : Qt.ArrowCursor }
                                 TapHandler { enabled: pp.known(grp.modelData.thread); onTapped: { backend.selectThread(grp.modelData.thread); pp.chatOpened() } }
+                                KeyPress { inset: false; enabled: pp.known(grp.modelData.thread); onPressed: { backend.selectThread(grp.modelData.thread); pp.chatOpened() } }
                             }
+                            Item { Layout.fillWidth: true }
                             Text {
                                 textFormat: Text.PlainText
                                 visible: grp.modelData.thread === backend.threadId
                                 text: qsTr("this chat")
-                                color: Ui.muted
+                                color: Ui.secondary
                                 font.pixelSize: Ui.fontSmall
                             }
                         }
-                        SettingsCard {
-                            padding: 0
+                        ColumnLayout {
+                            Layout.fillWidth: true
                             spacing: 0
                             Repeater {
                                 model: KeyedModel { key: "repo,number"; rows: grp.modelData.items }
@@ -252,21 +228,23 @@ Item {
                                                      : qsTr("Switchboard can't read this request's checks: the GitHub App needs the Checks and Commit statuses read permissions."))
                                         return out.filter(x => x).join("\n")
                                     }
+                                    readonly property bool lit: lr.hovered || Ui.keyedIn(rowItem, rowItem.Window.activeFocusItem)
+                                    function openIt() {
+                                        if (backend.pullPreviewSupported) pp.openDetail(rowItem.modelData.repo, rowItem.modelData.number)
+                                        else if (rowItem.modelData.url) backend.openLink(rowItem.modelData.url)
+                                    }
                                     Layout.fillWidth: true
                                     implicitHeight: lr.implicitHeight
                                     Rectangle {
                                         anchors.fill: parent
-                                        anchors.margins: 3
-                                        anchors.topMargin: rowItem.index > 0 ? 4 : 3
-                                        radius: Math.max(Ui.smallRadius, 6)
-                                        color: lr.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.6) : "transparent"
+                                        color: lr.hovered ? Ui.lit : "transparent"
                                         Behavior on color { ColorAnimation { duration: Ui.fast } }
                                     }
+                                    KeyPress { onPressed: rowItem.openIt() } // (before the row's own buttons)
                                     SettingsListRow {
                                         id: lr
                                         width: parent.width
-                                        divider: rowItem.index > 0
-                                        inset: 14
+                                        inset: 20
                                         title: rowItem.modelData.title || qsTr("Untitled request")
                                         subtitle: [qsTr("%1 #%2").arg(rowItem.modelData.repo).arg(rowItem.modelData.number)].concat(rowItem.facts).join("  ·  ")
                                         leadingWidth: 24
@@ -281,24 +259,24 @@ Item {
                                             tint: rowItem.status.tint
                                             ink: Ui.light ? Ui.ink(tint) : filled ? Qt.lighter(tint, 1.15) : tint
                                         }
-                                        actionsWidth: lr.hovered ? 84 : 0 // (the chip keeps the row's edge until the actions show)
+                                        actionsWidth: rowItem.lit ? 84 : 0 // (the chip keeps the row's edge until the actions show)
                                         actions: [
                                             CopyButton {
                                                 objectName: "pullCopyLink"
-                                                visible: lr.hovered && !!rowItem.modelData.url
+                                                visible: rowItem.lit && !!rowItem.modelData.url
                                                 text: rowItem.modelData.url || ""
                                                 icon: "link"; word: qsTr("Copy link")
                                             },
                                             IconButton {
                                                 objectName: "pullOpenBrowser"
-                                                visible: lr.hovered && !!rowItem.modelData.url
+                                                visible: rowItem.lit && !!rowItem.modelData.url
                                                 icon: "external-link"
                                                 tip: qsTr("Open on GitHub/GitLab")
                                                 onClicked: backend.openLink(rowItem.modelData.url)
                                             },
                                             IconButton {
                                                 objectName: "pullOpenChat"
-                                                visible: lr.hovered && pp.known(rowItem.modelData.thread_id)
+                                                visible: rowItem.lit && pp.known(rowItem.modelData.thread_id)
                                                 icon: "message-square"
                                                 tip: qsTr("Open the agent's chat") // (static: a tooltip may render rich text)
                                                 onClicked: { backend.selectThread(rowItem.modelData.thread_id); pp.chatOpened() }
@@ -309,10 +287,7 @@ Item {
                                     ToolTip.text: rowItem.tip
                                     ToolTip.delay: 600
                                     HoverHandler { cursorShape: Qt.PointingHandCursor }
-                                    TapHandler {
-                                        onTapped: backend.pullPreviewSupported ? pp.openDetail(rowItem.modelData.repo, rowItem.modelData.number)
-                                                                               : rowItem.modelData.url && backend.openLink(rowItem.modelData.url)
-                                    }
+                                    TapHandler { onTapped: rowItem.openIt() }
                                 }
                             }
                         }
@@ -322,35 +297,32 @@ Item {
                     objectName: "pullsWindow"
                     visible: pp.openCount < pp.shown.length
                     Layout.fillWidth: true
-                    Layout.leftMargin: 16
-                    Layout.rightMargin: 16
-                    Layout.bottomMargin: 14
+                    Layout.leftMargin: 20
+                    Layout.rightMargin: 20
+                    Layout.topMargin: 8
+                    Layout.bottomMargin: 8
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
-                    horizontalAlignment: Text.AlignHCenter
                     text: qsTr("Merged and closed requests stay here for a week (the latest 20).")
-                    color: Ui.muted
+                    color: Ui.secondary
                     font.pixelSize: Ui.fontSmall
                 }
                 ColumnLayout { // what the chat committed that no request shows
                     visible: pp.loose.length > 0
                     Layout.fillWidth: true
-                    Layout.leftMargin: 14
-                    Layout.rightMargin: 14
-                    Layout.topMargin: 8
-                    Layout.bottomMargin: 18
-                    spacing: 8
+                    spacing: 0
+                    Rectangle { visible: pp.shown.length > 0; Layout.fillWidth: true; Layout.topMargin: 4; implicitHeight: 1; color: Ui.line }
                     Text {
+                        Layout.leftMargin: 20
+                        Layout.topMargin: 12
+                        Layout.bottomMargin: 2
                         textFormat: Text.PlainText
                         text: qsTr("On this chat's branch")
-                        color: Ui.muted
-                        font.pixelSize: Ui.fontSmall
-                        font.weight: Font.Medium
-                        font.capitalization: Font.AllUppercase
-                        font.letterSpacing: 0.6
+                        color: Ui.secondary
+                        font.pixelSize: Ui.fontBody
                     }
-                    SettingsCard {
-                        padding: 0
+                    ColumnLayout {
+                        Layout.fillWidth: true
                         spacing: 0
                         Repeater {
                             model: KeyedModel { key: "repo"; rows: pp.loose }
@@ -361,17 +333,12 @@ Item {
                                 required property int index
                                 Layout.fillWidth: true
                                 implicitHeight: br.implicitHeight
-                                Rectangle {
-                                    anchors.fill: parent
-                                    anchors.margins: 3
-                                    radius: Math.max(Ui.smallRadius, 6)
-                                    color: br.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.6) : "transparent"
-                                }
+                                Rectangle { anchors.fill: parent; color: br.hovered ? Ui.lit : "transparent" }
+                                KeyPress { onPressed: pp.openBranch(looseRow.modelData.repo) }
                                 SettingsListRow {
                                     id: br
                                     width: parent.width
-                                    divider: looseRow.index > 0
-                                    inset: 14
+                                    inset: 20
                                     title: looseRow.modelData.repo
                                     subtitle: {
                                         const r = looseRow.modelData, files = r.files || [], n = (r.commits || []).length
@@ -398,6 +365,7 @@ Item {
             Layout.fillHeight: true
             visible: pp.shown.length === 0 && pp.loose.length === 0
             EmptyState {
+                id: empty
                 objectName: "pullsEmpty"
                 anchors.centerIn: parent
                 width: Math.min(parent.width - 48, 380)

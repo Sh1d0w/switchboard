@@ -79,7 +79,7 @@ Rectangle {
                     width: parent.width
                     textFormat: Text.PlainText
                     text: card.meta.tool || ""
-                    color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono
+                    color: Ui.secondary; font.pixelSize: Ui.fontSmall; font.family: Ui.mono
                     elide: Text.ElideRight
                 }
             }
@@ -122,7 +122,7 @@ Rectangle {
                             Layout.alignment: Qt.AlignTop
                             textFormat: Text.PlainText
                             text: argRow.modelData
-                            color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono
+                            color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono
                             elide: Text.ElideRight
                         }
                         Column {
@@ -153,7 +153,7 @@ Rectangle {
             visible: card.keys.length === 0
             textFormat: Text.PlainText
             text: qsTr("No arguments.")
-            color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+            color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1
         }
 
         RowLayout {
@@ -163,7 +163,7 @@ Rectangle {
                 Layout.fillWidth: true
                 textFormat: Text.PlainText
                 text: qsTr("This runs with your %1 sign-in, with exactly these arguments.").arg(card.server)
-                color: Ui.muted; font.pixelSize: Ui.fontSmall
+                color: Ui.secondary; font.pixelSize: Ui.fontSmall
                 wrapMode: Text.Wrap
             }
         }
@@ -172,7 +172,7 @@ Rectangle {
             Layout.fillWidth: true
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
-            color: Ui.muted; font.pixelSize: Ui.fontSmall
+            color: Ui.secondary; font.pixelSize: Ui.fontSmall
             text: card.automation ? qsTr("From the automation “%1”. Its runs wait for you on 'Ask' tools unless “May use 'Ask' tools without asking” is on in its settings.").arg(card.automation.name || "") : ""
         }
 

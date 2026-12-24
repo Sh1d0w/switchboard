@@ -5,23 +5,18 @@ import QtQuick.Layouts
 // Automations across projects: work that starts on a timetable, each run an agent in its
 // own container. The list on the left (this project's by default), the selected one's
 // editor on the right. Edits are a draft until saved; a draft is never thrown away by
-// accident: picking another row nudges the save bar, and Esc asks once before closing.
+// accident: picking another row nudges the footer, and Esc asks once before closing.
 // The enabled switches act at once.
-Popup {
+ModalFrame {
     id: br
-    anchors.centerIn: Overlay.overlay
-    width: Math.min(1040, (parent ? parent.width : 1100) - 80)
-    height: Math.min(760, (parent ? parent.height : 820) - 70)
-    modal: true
-    padding: 0
-    closePolicy: Popup.NoAutoClose // Esc is ours: with unsaved edits it asks first
-    Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.5) }
-    enter: Transition {
-        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast }
-        NumberAnimation { property: "scale"; from: 0.97; to: 1; duration: Ui.slow; easing.type: Easing.OutCubic }
-    }
-    exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Ui.fast } }
-    background: Rectangle { color: Ui.raised; radius: Math.max(Ui.radius, 8); border.color: Ui.line }
+    size: "large"
+    title: qsTr("Automations")
+    note: hasAny ? qsTr("%1 on  ·  %2 in all").arg(backend.automations.filter(a => a.enabled).length).arg(backend.automations.length)
+                 : qsTr("Recurring work, on a timetable")
+    closeName: "automationsClose"
+    fixedHeight: 600
+    holdOpen: dirty || saving
+    initialFocus: search
 
     // ---- state ----
     property string projectFilter: ""  // "" = all projects
@@ -98,7 +93,9 @@ Popup {
     }
 
     // ---- selection, never losing a draft ----
-    function nudge() { saveBar.nudge() }
+    function nudge() { warned = true; unwarn.restart(); shake.restart() }
+    property bool warned: false
+    Timer { id: unwarn; interval: 2200; onTriggered: br.warned = false }
     // the list's highlight back on what the editor holds (after a refused move)
     function keepCurrent() { list.currentIndex = isNew ? -1 : rowOf(selectedId) }
     function select(id) {
@@ -278,7 +275,7 @@ Popup {
         if (!dirty) projectFilter = backend.projectId
         sync()
     }
-    onOpened: { search.forceActiveFocus(); const first = firstRow(); if (selectedId === "" && !isNew && first !== "") select(first) }
+    onOpened: { const first = firstRow(); if (selectedId === "" && !isNew && first !== "") select(first) }
     onClosed: { // a draft goes with the popup
         if (isNew) { isNew = false; draft = null; base = null }
         else if (dirty) discard()
@@ -287,7 +284,7 @@ Popup {
     }
     function pressEscape() {
         if (editor.dismiss()) return
-        if (dirty && !escArmed) { escArmed = true; disarmEsc.restart(); saveBar.nudge(); return }
+        if (dirty && !escArmed) { escArmed = true; disarmEsc.restart(); nudge(); return }
         close()
     }
     Timer { id: disarmEsc; interval: 4000; onTriggered: br.escArmed = false }
@@ -386,73 +383,48 @@ Popup {
     Shortcut { sequences: ["Ctrl+Return", "Ctrl+Enter"]; context: Qt.ApplicationShortcut; enabled: br.opened && !br.isNew && br.selectedId !== "" && !br.dirty; onActivated: editor.run() }
     Shortcut { sequence: "Ctrl+F"; context: Qt.ApplicationShortcut; enabled: br.opened; onActivated: { search.forceActiveFocus(); search.selectAll() } }
 
-    contentItem: ColumnLayout {
-        spacing: 0
-        Keys.onEscapePressed: br.pressEscape()
+    headerActions: [
+        Select {
+            id: projectBox
+            Layout.preferredWidth: 190
+            readonly property var options: [{ id: "", label: qsTr("All projects") }].concat(
+                backend.projects.map(p => ({ id: p.id, label: p.id === backend.projectId ? qsTr("%1 (this project)").arg(p.name) : p.name })))
+            model: options
+            textRole: "label"
+            currentIndex: Math.max(0, options.findIndex(o => o.id === br.projectFilter))
+            onActivated: (i) => br.projectFilter = options[i].id
+        },
+        Field {
+            id: search
+            Layout.preferredWidth: 220
+            leftPadding: 30
+            rightPadding: 30
+            placeholderText: qsTr("Search (Ctrl+F)")
+            Icon { x: 10; anchors.verticalCenter: parent.verticalCenter; name: "search"; size: 14; color: search.activeFocus ? Ui.accent : Ui.muted }
+            IconButton {
+                anchors.right: parent.right; anchors.rightMargin: 3; anchors.verticalCenter: parent.verticalCenter
+                width: 26; height: 26; iconSize: 13; tint: Ui.muted
+                visible: search.text !== ""
+                icon: "x"; tip: qsTr("Clear search")
+                onClicked: { search.text = ""; search.forceActiveFocus() }
+            }
+            Keys.onDownPressed: { br.step(1); list.forceActiveFocus() } // (into the list: Space and Delete act on it)
+            Keys.onUpPressed: { br.step(-1); list.forceActiveFocus() }
+        },
+        PrimaryButton { text: qsTr("New"); icon: "plus"; quiet: true; onClicked: br.newAutomation() }
+    ]
 
-        // ---- header ----
-        RowLayout {
-            Layout.fillWidth: true
-            Layout.leftMargin: 20
-            Layout.rightMargin: 14
-            Layout.topMargin: 16
-            Layout.bottomMargin: 14
-            spacing: 10
-            Rectangle {
-                implicitWidth: 32; implicitHeight: 32
-                radius: Math.max(Ui.smallRadius, 8)
-                color: Ui.accentSoft
-                Icon { anchors.centerIn: parent; name: "calendar-clock"; size: 17; color: Ui.accent }
-            }
-            Column {
-                spacing: 1
-                Text { textFormat: Text.PlainText; text: qsTr("Automations"); color: Ui.strong; font.pixelSize: Ui.fontTitle; font.weight: Font.DemiBold }
-                Text {
-                    textFormat: Text.PlainText
-                    readonly property int on: backend.automations.filter(a => a.enabled).length
-                    text: br.hasAny ? qsTr("%1 on  ·  %2 in all").arg(on).arg(backend.automations.length) : qsTr("Recurring work, on a timetable")
-                    color: Ui.muted
-                    font.pixelSize: Ui.fontSmall + 1
-                }
-            }
-            Item { Layout.fillWidth: true }
-            Select {
-                id: projectBox
-                Layout.preferredWidth: 190
-                readonly property var options: [{ id: "", label: qsTr("All projects") }].concat(
-                    backend.projects.map(p => ({ id: p.id, label: p.id === backend.projectId ? qsTr("%1 (this project)").arg(p.name) : p.name })))
-                model: options
-                textRole: "label"
-                currentIndex: Math.max(0, options.findIndex(o => o.id === br.projectFilter))
-                onActivated: (i) => br.projectFilter = options[i].id
-            }
-            Field {
-                id: search
-                Layout.preferredWidth: 220
-                leftPadding: 30
-                rightPadding: 30
-                placeholderText: qsTr("Search (Ctrl+F)")
-                Icon { x: 10; anchors.verticalCenter: parent.verticalCenter; name: "search"; size: 14; color: search.activeFocus ? Ui.accent : Ui.muted }
-                IconButton {
-                    anchors.right: parent.right; anchors.rightMargin: 3; anchors.verticalCenter: parent.verticalCenter
-                    width: 26; height: 26; iconSize: 13; tint: Ui.muted
-                    visible: search.text !== ""
-                    icon: "x"; tip: qsTr("Clear search")
-                    onClicked: { search.text = ""; search.forceActiveFocus() }
-                }
-                Keys.onDownPressed: { br.step(1); list.forceActiveFocus() } // (into the list: Space and Delete act on it)
-                Keys.onUpPressed: { br.step(-1); list.forceActiveFocus() }
-            }
-            PrimaryButton { text: qsTr("New"); icon: "plus"; onClicked: br.newAutomation() }
-            CloseButton { objectName: "automationsClose"; onClicked: br.pressEscape() }
-        }
+    fill: ColumnLayout {
+        anchors.fill: parent
+        spacing: 0
 
         // the one-time note for schedules made before this screen
         Rectangle {
             Layout.fillWidth: true
-            Layout.leftMargin: 14
-            Layout.rightMargin: 14
-            Layout.bottomMargin: br.showHint ? 10 : 0
+            Layout.leftMargin: 20
+            Layout.rightMargin: 20
+            Layout.topMargin: br.showHint ? 12 : 0
+            Layout.bottomMargin: br.showHint ? 12 : 0
             Layout.preferredHeight: br.showHint ? 36 : 0
             clip: true
             radius: Math.max(Ui.smallRadius, 6)
@@ -477,7 +449,7 @@ Popup {
                 IconButton { icon: "x"; iconSize: 13; tip: qsTr("Got it"); onClicked: { backend.setPref("automations/hintDismissed", true); br.hintGone = true } }
             }
         }
-        Rectangle { Layout.fillWidth: true; height: 1; color: Ui.line }
+        Rectangle { visible: br.showHint; Layout.fillWidth: true; implicitHeight: 1; color: Ui.line }
 
         // ---- body ----
         Item {
@@ -508,7 +480,7 @@ Popup {
                     wrapMode: Text.Wrap
                     textFormat: Text.PlainText
                     text: qsTr("An automation starts an agent with your instructions on a schedule: a nightly dependency check, a Monday changelog, an hourly issue triage.")
-                    color: Ui.muted
+                    color: Ui.secondary
                     font.pixelSize: Ui.fontBody
                 }
                 PrimaryButton { anchors.horizontalCenter: parent.horizontalCenter; text: qsTr("New automation"); icon: "plus"; onClicked: br.newAutomation() }
@@ -518,7 +490,7 @@ Popup {
                     wrapMode: Text.Wrap
                     textFormat: Text.PlainText
                     text: qsTr("Or ask in chat: “every weekday at 9, summarise yesterday's merged PRs”")
-                    color: Ui.muted
+                    color: Ui.secondary
                     font.pixelSize: Ui.fontSmall + 1
                     font.italic: true
                 }
@@ -531,7 +503,7 @@ Popup {
 
                 // ---- the list ----
                 Item {
-                    Layout.preferredWidth: 340
+                    Layout.preferredWidth: 320
                     Layout.fillHeight: true
                     ListView {
                         id: list
@@ -585,11 +557,8 @@ Popup {
                                 bottomPadding: 4
                                 textFormat: Text.PlainText
                                 text: item.project
-                                color: Ui.muted
-                                font.pixelSize: Ui.fontSmall
-                                font.weight: Font.DemiBold
-                                font.capitalization: Font.AllUppercase
-                                font.letterSpacing: 0.8
+                                color: Ui.secondary
+                                font.pixelSize: Ui.fontBody
                                 elide: Text.ElideRight
                             }
                             AutomationRow {
@@ -663,7 +632,6 @@ Popup {
                     AutomationEditor {
                         id: editor
                         anchors.fill: parent
-                        anchors.bottomMargin: saveBar.height
                         br: br
                         visible: br.draft !== null
                     }
@@ -676,69 +644,61 @@ Popup {
                             anchors.horizontalCenter: parent.horizontalCenter
                             textFormat: Text.PlainText
                             text: qsTr("Select an automation, or create one (Ctrl+N)")
-                            color: Ui.muted
+                            color: Ui.secondary
                             font.pixelSize: Ui.fontBody
-                        }
-                    }
-
-                    // ---- unsaved changes: slides up while there are some ----
-                    Rectangle {
-                        id: saveBar
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.bottom: parent.bottom
-                        height: br.dirty ? 54 : 0
-                        clip: true
-                        color: warned ? Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.14) : Ui.surface
-                        property bool warned: false
-                        function nudge() { warned = true; unwarn.restart(); shake.restart() }
-                        Timer { id: unwarn; interval: 2200; onTriggered: saveBar.warned = false }
-                        Behavior on height { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
-                        Behavior on color { ColorAnimation { duration: Ui.normal } }
-                        Rectangle { width: parent.width; height: 1; color: saveBar.warned ? Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.6) : Ui.line }
-                        RowLayout {
-                            id: barRow
-                            x: 20
-                            width: parent.width - 34
-                            height: 54
-                            spacing: 8
-                            transform: Translate { id: shiftX }
-                            Icon {
-                                name: br.saveError !== "" ? "circle-alert" : br.escArmed || saveBar.warned ? "triangle-alert" : "pencil"
-                                size: 15
-                                color: br.saveError !== "" ? Ui.bad : br.escArmed || saveBar.warned ? Ui.warn : Ui.muted
-                            }
-                            Text {
-                                Layout.fillWidth: true
-                                textFormat: Text.PlainText // (a server error)
-                                elide: Text.ElideRight
-                                text: br.saveError !== "" ? br.saveError
-                                    : br.escArmed ? qsTr("Discard changes? Press Esc again to close without saving")
-                                    : saveBar.warned ? qsTr("Save or discard your changes first")
-                                    : !br.canSave ? (br.draft && br.draft.name.trim() === "" ? qsTr("Give it a name") : br.draft && br.draft.task.trim() === "" ? qsTr("Write its instructions") : qsTr("Fix the timetable"))
-                                    : br.isNew ? qsTr("New automation, not saved yet") : qsTr("Unsaved changes")
-                                color: br.saveError !== "" ? Ui.bad : br.escArmed || saveBar.warned ? Ui.warn : Ui.text
-                                font.pixelSize: Ui.fontBody
-                            }
-                            KeyCap { text: "Ctrl+S"; visible: br.canSave && br.saveError === "" && !br.escArmed }
-                            PrimaryButton { text: br.conflict ? qsTr("Reload") : qsTr("Discard"); quiet: true; onClicked: br.discard() }
-                            PrimaryButton {
-                                text: br.conflict ? qsTr("Overwrite") : br.isNew ? qsTr("Create") : qsTr("Save")
-                                enabled: br.canSave; busy: br.saving
-                                onClicked: br.conflict ? br.overwrite() : br.save()
-                            }
-                        }
-                        SequentialAnimation {
-                            id: shake
-                            NumberAnimation { target: shiftX; property: "x"; to: 8; duration: 45 }
-                            NumberAnimation { target: shiftX; property: "x"; to: -7; duration: 70 }
-                            NumberAnimation { target: shiftX; property: "x"; to: 4; duration: 60 }
-                            NumberAnimation { target: shiftX; property: "x"; to: 0; duration: 50 }
                         }
                     }
                 }
             }
         }
+    }
+
+    // ---- unsaved changes: the footer is there while there are some ----
+    footerShown: dirty
+    footerStart: RowLayout {
+        id: state
+        readonly property bool failed: br.saveError !== ""
+        readonly property bool warning: br.escArmed || br.warned
+        spacing: 8
+        transform: Translate { id: shiftX }
+        Icon {
+            visible: state.failed || state.warning
+            name: state.failed ? "circle-alert" : "triangle-alert"
+            size: 15
+            color: state.failed ? Ui.bad : Ui.warn
+        }
+        Text {
+            objectName: "automationState"
+            Layout.fillWidth: true
+            textFormat: Text.PlainText // (a server error)
+            elide: Text.ElideRight
+            text: state.failed ? br.saveError
+                : br.escArmed ? qsTr("Discard changes? Press Esc again to close without saving")
+                : br.warned ? qsTr("Save or discard your changes first")
+                : !br.canSave ? (br.draft && br.draft.name.trim() === "" ? qsTr("Give it a name") : br.draft && br.draft.task.trim() === "" ? qsTr("Write its instructions") : qsTr("Fix the timetable"))
+                : br.isNew ? qsTr("New automation, not saved yet") : qsTr("Unsaved changes")
+            color: state.failed ? Ui.bad : state.warning ? Ui.warn : Ui.text
+            font.pixelSize: Ui.fontBody
+        }
+    }
+    footer: [
+        PrimaryButton { objectName: "automationDiscard"; text: br.conflict ? qsTr("Reload") : qsTr("Discard"); quiet: true; onClicked: br.discard() },
+        PrimaryButton {
+            objectName: "automationSave"
+            text: br.conflict ? qsTr("Overwrite") : br.isNew ? qsTr("Create") : qsTr("Save")
+            enabled: br.canSave; busy: br.saving
+            onClicked: br.conflict ? br.overwrite() : br.save()
+            ToolTip.visible: hovered
+            ToolTip.delay: 600
+            ToolTip.text: qsTr("Ctrl+S")
+        }
+    ]
+    SequentialAnimation {
+        id: shake
+        NumberAnimation { target: shiftX; property: "x"; to: 8; duration: 45 }
+        NumberAnimation { target: shiftX; property: "x"; to: -7; duration: 70 }
+        NumberAnimation { target: shiftX; property: "x"; to: 4; duration: 60 }
+        NumberAnimation { target: shiftX; property: "x"; to: 0; duration: 50 }
     }
 
     // Up/Down: the next row (group headers are skipped), selected (unless a draft holds the editor)

@@ -13,7 +13,7 @@ ColumnLayout {
     property string title: ""
     property string subtitle: ""
     property bool mono: false            // the subtitle is an address, a path
-    property color subtitleColor: Ui.muted
+    property color subtitleColor: Ui.secondary
     property bool subtitleWraps: false   // the subtitle is a sentence to read whole (up to three lines)
     property bool divider: false         // a line above: the rows after the first
     property bool header: false          // column names, small and muted
@@ -67,7 +67,7 @@ ColumnLayout {
                     textFormat: Text.PlainText
                     text: lr.title
                     elide: Text.ElideRight
-                    color: lr.header ? Ui.muted : Ui.strong
+                    color: lr.header ? Ui.secondary : Ui.strong
                     font.pixelSize: lr.header ? Ui.fontSmall : Ui.fontBody
                     font.weight: lr.header ? Font.Medium : lr.titleWeight
                 }

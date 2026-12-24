@@ -62,7 +62,7 @@ Item {
         // ---- header ----
         RowLayout {
             Layout.fillWidth: true
-            Layout.leftMargin: 24
+            Layout.leftMargin: 20
             Layout.rightMargin: 16
             Layout.topMargin: 16
             spacing: 10
@@ -74,7 +74,7 @@ Item {
                     textFormat: Text.PlainText
                     text: (ed.d.name || "").trim() !== "" ? ed.d.name : br.isNew ? qsTr("New automation") : qsTr("Untitled")
                     color: Ui.strong
-                    font.pixelSize: Ui.fontLarge + 2
+                    font.pixelSize: 15
                     font.weight: Font.DemiBold
                     elide: Text.ElideRight
                 }
@@ -85,7 +85,7 @@ Item {
                     text: (ed.project.name || "")
                           + ((ed.live.created_by || "user") !== "user" ? "  ·  " + qsTr("made by the coordinator") : "")
                           + (br.isNew ? "  ·  " + qsTr("not saved yet") : "")
-                    color: Ui.muted
+                    color: Ui.secondary
                     font.pixelSize: Ui.fontSmall + 1
                 }
             }
@@ -95,7 +95,7 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     textFormat: Text.PlainText
                     text: (br.isNew ? ed.d.enabled : ed.live.enabled) ? qsTr("On") : qsTr("Paused")
-                    color: (br.isNew ? ed.d.enabled : ed.live.enabled) ? Ui.text : Ui.muted
+                    color: (br.isNew ? ed.d.enabled : ed.live.enabled) ? Ui.text : Ui.secondary
                     font.pixelSize: Ui.fontSmall + 1
                 }
                 MiniSwitch {
@@ -109,6 +109,7 @@ Item {
                 id: runBtn
                 property string phase: "" // "" | "starting" | "started"
                 property string thread: ""
+                quiet: br.dirty // (Save is the one to press then)
                 text: phase === "started" ? qsTr("Started · Open chat") : qsTr("Run now")
                 icon: phase === "started" ? "" : "play"
                 trailingIcon: phase === "started" ? "chevron-right" : ""
@@ -227,7 +228,7 @@ Item {
                             anchors.verticalCenter: parent.verticalCenter
                             textFormat: Text.PlainText
                             text: modelData.label
-                            color: parent.parent.on ? Ui.strong : tabHover.hovered ? Ui.text : Ui.muted
+                            color: parent.parent.on ? Ui.strong : tabHover.hovered ? Ui.text : Ui.secondary
                             font.pixelSize: Ui.fontBody
                             font.weight: parent.parent.on ? Font.DemiBold : Font.Normal
                         }
@@ -282,8 +283,8 @@ Item {
                 Behavior on opacity { NumberAnimation { duration: Ui.normal } }
                 ColumnLayout {
                     id: form
-                    x: 24
-                    width: setupScroll.availableWidth - 48
+                    x: 20
+                    width: setupScroll.availableWidth - 40
                     spacing: 10
 
                     Item { implicitHeight: 6 }
@@ -379,7 +380,7 @@ Item {
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
                         text: qsTr("The agent starts fresh each run and sees only this text plus the project's memory and skills.")
-                        color: Ui.muted
+                        color: Ui.secondary
                         font.pixelSize: Ui.fontSmall
                     }
                     Note {
@@ -465,7 +466,7 @@ Item {
                         wrapMode: Text.Wrap
                         text: (ed.d.repos || []).length === 0 ? qsTr("All of them, and any added to the project later. A run's container checks out only the repositories chosen here.")
                                                              : qsTr("A run's container checks out only these. At least one.")
-                        color: Ui.muted
+                        color: Ui.secondary
                         font.pixelSize: Ui.fontSmall
                     }
 
@@ -528,7 +529,7 @@ Item {
                                             Icon { name: modelData.icon; size: 14; color: Ui.text }
                                             Text { textFormat: Text.PlainText; text: modelData.title; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
                                         }
-                                        Text { Layout.fillWidth: true; textFormat: Text.PlainText; wrapMode: Text.Wrap; text: modelData.text; color: Ui.muted; font.pixelSize: Ui.fontSmall }
+                                        Text { Layout.fillWidth: true; textFormat: Text.PlainText; wrapMode: Text.Wrap; text: modelData.text; color: Ui.secondary; font.pixelSize: Ui.fontSmall }
                                     }
                                 }
                                 HoverHandler { id: rh; cursorShape: Qt.PointingHandCursor }
@@ -563,7 +564,7 @@ Item {
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
                         text: qsTr("“Needs me”: it couldn't start, it failed or was stopped, or it asked you something. A run that needs you is never archived.")
-                        color: Ui.muted
+                        color: Ui.secondary
                         font.pixelSize: Ui.fontSmall
                     }
 
@@ -583,7 +584,7 @@ Item {
                                 Layout.fillWidth: true
                                 spacing: 1
                                 Text { Layout.fillWidth: true; textFormat: Text.PlainText; text: modelData.title; color: Ui.strong; font.pixelSize: Ui.fontBody }
-                                Text { Layout.fillWidth: true; textFormat: Text.PlainText; text: modelData.text; color: Ui.muted; font.pixelSize: Ui.fontSmall }
+                                Text { Layout.fillWidth: true; textFormat: Text.PlainText; text: modelData.text; color: Ui.secondary; font.pixelSize: Ui.fontSmall }
                             }
                             MiniSwitch {
                                 checked: !!ed.d[modelData.key]
@@ -606,7 +607,7 @@ Item {
                                 textFormat: Text.PlainText
                                 wrapMode: Text.Wrap
                                 text: qsTr("Connected tools set to Ask (creating or changing things in Jira, for example) run without waiting for you, only while this automation is running. Tools set to Off stay off.")
-                                color: Ui.muted; font.pixelSize: Ui.fontSmall
+                                color: Ui.secondary; font.pixelSize: Ui.fontSmall
                             }
                         }
                         MiniSwitch {
@@ -620,7 +621,7 @@ Item {
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
                         text: qsTr("Only you can turn these on: an automation an agent proposes always starts with them off. Without them a run asks you before it pushes, or before it uses a connected tool set to Ask.")
-                        color: Ui.muted
+                        color: Ui.secondary
                         font.pixelSize: Ui.fontSmall
                     }
                     Item { implicitHeight: 24 }
@@ -640,8 +641,6 @@ Item {
             color: Ui.strong
             font.pixelSize: Ui.fontBody
             font.weight: Font.DemiBold
-            font.capitalization: Font.AllUppercase
-            font.letterSpacing: 0.6
         }
         Rectangle { Layout.fillWidth: true; height: 1; color: Ui.line }
     }

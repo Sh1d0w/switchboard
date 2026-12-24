@@ -106,6 +106,12 @@ Item {
         }
     }
 
+    function press(e) { if (!e.isAutoRepeat) btn.copy() }
+    activeFocusOnTab: (Ui.modals > 0 || activeFocus)
+    Keys.onReturnPressed: (e) => press(e)
+    Keys.onEnterPressed: (e) => press(e)
+    Keys.onSpacePressed: (e) => press(e)
+    FocusRing { inset: true }
     HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
     TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: btn.copy() }
     Accessible.role: Accessible.Button

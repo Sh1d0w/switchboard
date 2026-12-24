@@ -166,7 +166,7 @@ ColumnLayout {
                         visible: (pane.s.proposable || []).length === 0
                         textFormat: Text.PlainText
                         text: pane.loaded ? qsTr("Nothing: it only reads.") : qsTr("Loading…")
-                        color: Ui.muted
+                        color: Ui.secondary
                         font.pixelSize: Ui.fontSmall + 1
                     }
                 }

@@ -92,7 +92,7 @@ ColumnLayout {
                   ? qsTr("None is on everywhere: only projects that switch one on carry its tools in their agents' instructions.")
                   : qsTr("On everywhere: %1. Every project's agents carry up to %2 tool names from them in their instructions; switch off what most projects don't need, and switch it on in those that do.")
                         .arg(mc.everywhere.map(s => s.name).join(", ")).arg(mc.listedEverywhere)
-            color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+            color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1
         }
     }
 
@@ -144,7 +144,7 @@ ColumnLayout {
                                 Layout.fillWidth: true
                                 spacing: 10
                                 Text { textFormat: Text.PlainText; text: row.modelData.name; color: Ui.strong; font.pixelSize: Ui.fontBody + 1; font.weight: Font.DemiBold; elide: Text.ElideRight; Layout.maximumWidth: 200 }
-                                Text { textFormat: Text.PlainText; text: row.modelData.host; color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono; elide: Text.ElideMiddle; Layout.fillWidth: true }
+                                Text { textFormat: Text.PlainText; text: row.modelData.host; color: Ui.secondary; font.pixelSize: Ui.fontSmall; font.family: Ui.mono; elide: Text.ElideMiddle; Layout.fillWidth: true }
                                 Row {
                                     spacing: 5
                                     Icon { anchors.verticalCenter: parent.verticalCenter; name: row.lk.icon; size: 13; color: row.lk.tint }
@@ -159,7 +159,7 @@ ColumnLayout {
                                         anchors.verticalCenter: parent.verticalCenter
                                         textFormat: Text.PlainText
                                         text: qsTr("Everywhere")
-                                        color: row.modelData.global_on ? Ui.strong : Ui.muted
+                                        color: row.modelData.global_on ? Ui.strong : Ui.secondary
                                         font.pixelSize: Ui.fontSmall + 1
                                     }
                                     MiniSwitch {
@@ -178,7 +178,7 @@ ColumnLayout {
                                     Layout.fillWidth: true
                                     textFormat: Text.PlainText // the server's own words
                                     text: mc.detail(row.modelData)
-                                    color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+                                    color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1
                                     elide: Text.ElideRight
                                 }
                                 Spinner { visible: mc.busyId === row.modelData.id; size: 14 }
@@ -312,5 +312,5 @@ ColumnLayout {
         }
     }
 
-    McpConnect { id: connectDlg; parent: Overlay.overlay }
+    McpConnect { id: connectDlg; objectName: "mcpConnect"; parent: Overlay.overlay }
 }

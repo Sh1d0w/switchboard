@@ -92,7 +92,7 @@ ColumnLayout {
                 width: parent.width
                 wrapMode: Text.Wrap
                 text: qsTr("One account for hundreds of models from many vendors. You pay OpenRouter; Usage shows what every request cost.")
-                color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+                color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1
             }
         }
     }
@@ -178,7 +178,7 @@ ColumnLayout {
                             wrapMode: Text.Wrap
                             visible: orc.step === "browser"
                             text: qsTr("Approve Switchboard on openrouter.ai. This page carries on by itself when you do.")
-                            color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+                            color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1
                         }
                     }
                     PrimaryButton { visible: orc.step === "browser"; text: qsTr("Cancel"); quiet: true; onClicked: backend.cancelOpenRouter() }

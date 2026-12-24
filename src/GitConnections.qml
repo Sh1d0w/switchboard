@@ -241,7 +241,7 @@ ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 2
                         Text { textFormat: Text.PlainText; text: modelData.name; color: sel ? Ui.accent : Ui.strong; font.pixelSize: Ui.fontBody + 1; font.weight: Font.DemiBold }
-                        Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: modelData.status; color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; elide: Text.ElideRight }
+                        Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: modelData.status; color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1; elide: Text.ElideRight }
                     }
                 }
                 HoverHandler { id: pHover; cursorShape: Qt.PointingHandCursor }
@@ -394,7 +394,7 @@ ColumnLayout {
                         textFormat: Text.PlainText
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap
-                        color: Ui.muted
+                        color: Ui.secondary
                         font.pixelSize: Ui.fontSmall + 1
                         text: qsTr("Paste a new token for @%1. The account keeps its name, and its projects keep working.").arg(modelData.account)
                     }
@@ -498,7 +498,7 @@ ColumnLayout {
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                color: Ui.muted
+                color: Ui.secondary
                 font.pixelSize: Ui.fontSmall + 1
                 text: git.ghAuth === "pat"
                       ? qsTr("Paste a token you create on GitHub. Quicker to set up; pull requests and pushes show as you. Tokens expire: Switchboard warns you a week before.")
@@ -559,7 +559,7 @@ ColumnLayout {
                         wrapMode: Text.Wrap
                         font.pixelSize: Ui.fontSmall + 1
                         textFormat: Text.StyledText
-                        color: Ui.muted
+                        color: Ui.secondary
                         text: "<b><font color='" + Ui.strong + "'>" + modelData[0] + "</font></b> — " + modelData[1]
                     }
                 }
@@ -569,7 +569,7 @@ ColumnLayout {
                 visible: git.ghAuth === "pat"
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                color: Ui.muted
+                color: Ui.secondary
                 font.pixelSize: Ui.fontSmall + 1
                 text: qsTr("GitHub has no Checks permission for fine-grained tokens, so results from check runs (GitHub Actions, for one) show as unknown. A GitHub App can read them.")
             }
@@ -723,7 +723,7 @@ ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 10
                     Text { textFormat: Text.PlainText; text: modelData[0]; color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.family: modelData[0].indexOf("_") > 0 ? Ui.mono : Qt.application.font.family; Layout.preferredWidth: 130 }
-                    Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: modelData[1]; color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap }
+                    Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: modelData[1]; color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap }
                 }
             }
             RowLayout {

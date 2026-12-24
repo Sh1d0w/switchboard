@@ -4,11 +4,16 @@ import QtQuick.Controls.Material
 import QtQuick.Layouts
 
 // Questions agents asked you, across all projects.
-Sheet {
+ModalFrame {
     id: dlg
     title: qsTr("Needs you")
+    list: true
+    gap: 0
+    above: 0
+    below: 0
+    readonly property int waiting: backend.inbox.length + laterApprovals.length
+    note: waiting > 0 ? qsTr("%1 waiting").arg(waiting) : ""
     readonly property var laterApprovals: backend.approvalRequests.filter(c => c.later)
-    subtitle: backend.inbox.length === 0 && laterApprovals.length === 0 ? qsTr("Nothing is waiting for you.") : qsTr("Questions and approvals from your agents. They carry on with other work while they wait.")
     // One item in view and marked for a moment (the coordinator's Overview panel: a click on
     // its row); everything is answered here, as always.
     property string markId: ""
@@ -30,41 +35,48 @@ Sheet {
     // another Owner device's card, put off with Later: reviewed in the approval modal
     property real nowMs: Date.now() + backend.clockOffset
     Timer { interval: 1000; repeat: true; running: dlg.visible && dlg.laterApprovals.length > 0; onTriggered: dlg.nowMs = Date.now() + backend.clockOffset }
+    EmptyState {
+        visible: dlg.waiting === 0
+        Layout.topMargin: 28
+        Layout.bottomMargin: 28
+        icon: "inbox"
+        title: qsTr("Nothing is waiting for you.")
+        text: qsTr("Questions and approvals from your agents show here. They carry on with other work while they wait.")
+    }
     Repeater {
         model: dlg.laterApprovals
-        delegate: Rectangle {
+        delegate: Item {
             required property var modelData
+            required property int index
             objectName: "inboxApproval"
             Layout.fillWidth: true
-            implicitHeight: apCol.implicitHeight + 24
-            radius: Ui.radius
-            color: Ui.surface
-            border.color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.4)
+            implicitHeight: apCol.implicitHeight + 36
+            Rectangle { visible: parent.index > 0; width: parent.width; height: 1; color: Ui.line }
             ColumnLayout {
                 id: apCol
-                x: 14; y: 12
-                width: parent.width - 28
+                x: 20; y: 16
+                width: parent.width - 40
                 spacing: 8
                 RowLayout {
                     spacing: 8
                     Text {
                         textFormat: Text.PlainText
                         text: qsTr("Approval request")
-                        color: Ui.warn; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.DemiBold
+                        color: Ui.warn; font.pixelSize: Ui.fontBody
                     }
                     Text {
                         textFormat: Text.PlainText
                         Layout.fillWidth: true
                         text: modelData.device_name
                         elide: Text.ElideRight
-                        color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+                        color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1
                     }
                     Text {
                         objectName: "inboxApprovalLeft"
                         textFormat: Text.PlainText
                         readonly property int s: Math.max(0, Math.ceil((modelData.expires_at - dlg.nowMs) / 1000))
                         text: qsTr("%1 left").arg(Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"))
-                        color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+                        color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1
                     }
                 }
                 Text {
@@ -75,6 +87,7 @@ Sheet {
                     color: Ui.strong; font.pixelSize: Ui.fontBody; font.family: Ui.mono
                 }
                 PrimaryButton {
+                    Layout.alignment: Qt.AlignRight
                     objectName: "inboxApprovalReview"
                     text: qsTr("Review")
                     onClicked: { dlg.close(); backend.reviewApproval(modelData.id) }
@@ -88,39 +101,41 @@ Sheet {
         delegate: Rectangle {
             id: card
             required property var modelData
+            required property int index
             objectName: "inboxCard"
             property bool details: false // the commit and its diff, folded under Details
             readonly property bool marked: dlg.markId !== "" && dlg.markId === modelData.id
             Layout.fillWidth: true
-            implicitHeight: col.implicitHeight + 24
-            radius: Ui.radius
-            color: marked ? Qt.tint(Ui.surface, Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.08)) : Ui.surface
-            border.color: marked ? Ui.accent : Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.4)
-            border.width: marked ? 2 : 1
+            implicitHeight: col.implicitHeight + 36
+            color: marked ? Ui.accentSoft : "transparent"
             Behavior on color { ColorAnimation { duration: Ui.normal } }
-            Behavior on border.color { ColorAnimation { duration: Ui.normal } }
+            Rectangle { visible: card.index > 0 || dlg.laterApprovals.length > 0; width: parent.width; height: 1; color: Ui.line }
             ColumnLayout {
                 id: col
-                x: 14; y: 12
-                width: parent.width - 28
+                x: 20; y: 16
+                width: parent.width - 40
                 spacing: 8
                 RowLayout {
-                    spacing: 8
+                    spacing: 5
                     Text {
                         textFormat: Text.PlainText
-                        text: col.auto ? qsTr("Automation") : col.signIn ? qsTr("Sign-in") : col.res ? qsTr("Machine") : modelData.kind === "approval" ? qsTr("Approval") : qsTr("Question")
-                        color: Ui.warn; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.DemiBold
+                        text: col.auto ? qsTr("Automation") : col.signIn ? qsTr("Sign-in") : col.res ? qsTr("Machine") : modelData.kind === "approval" ? (from.text !== "" ? qsTr("Approval for") : qsTr("Approval")) : (from.text !== "" ? qsTr("Question from") : qsTr("Question"))
+                        color: Ui.secondary; font.pixelSize: Ui.fontBody
                     }
                     Text {
+                        id: from
                         textFormat: Text.PlainText
                         Layout.fillWidth: true
+                        Layout.maximumWidth: implicitWidth + 1
                         text: (backend.threads, backend.machines, col.res ? (backend.machines.find(m => m.id === col.req.machine_id) || {}).name || col.req.machine_id || ""
                                : modelData.thread_id ? backend.chatLabel(modelData.thread_id) : (backend.projects.find(p => p.id === modelData.project_id) || {}).name || "")
                         elide: Text.ElideRight
-                        color: Ui.link; font.pixelSize: Ui.fontSmall + 1
+                        color: Ui.link; font.pixelSize: Ui.fontBody
                         TapHandler { onTapped: dlg.openItem(modelData, col.req) }
                         HoverHandler { cursorShape: Qt.PointingHandCursor }
+                        KeyPress { inset: false; visible: from.text !== ""; onPressed: dlg.openItem(modelData, col.req) }
                     }
+                    Item { Layout.fillWidth: true }
                 }
                 readonly property var req: modelData.kind === "approval" || modelData.kind === "automation" || modelData.kind === "mcp_auth" || modelData.kind === "resource" ? JSON.parse(modelData.body) : null
                 // a machine's notice: Docker for agents can't run there, or couldn't be prepared
@@ -177,30 +192,36 @@ Sheet {
                     Layout.fillWidth: true
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
-                    color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+                    color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1
                     text: col.signIn ? (col.req.reason || "") + qsTr(". Its tools fail until then; chats carry on without them.") : ""
                 }
                 RowLayout {
                     visible: col.signIn
                     spacing: 8
-                    PrimaryButton { text: qsTr("Sign in"); icon: "log-in"; onClicked: { dlg.close(); backend.openSettings(1) } }
+                    Item { Layout.fillWidth: true }
                     PrimaryButton { text: qsTr("Dismiss"); quiet: true; onClicked: backend.answer(modelData.id, "dismiss") }
+                    PrimaryButton { text: qsTr("Sign in"); icon: "log-in"; onClicked: { dlg.close(); backend.openSettings(1) } }
                 }
                 readonly property bool staged: modelData.kind === "approval" && !!col.req && (col.req.action === "push_branch" || col.req.action === "open_pull_request") && !!col.req.commit
-                RowLayout {
+                Item {
                     objectName: "inboxDetails"
                     visible: col.staged
-                    spacing: 4
-                    Icon { name: card.details ? "chevron-down" : "chevron-right"; size: 13; color: Ui.muted }
-                    Text {
-                        textFormat: Text.PlainText
-                        text: qsTr("Details")
-                        color: detHover.hovered ? Ui.strong : Ui.muted
-                        font.pixelSize: Ui.fontSmall + 1
-                        font.weight: Font.Medium
+                    implicitWidth: det.implicitWidth
+                    implicitHeight: det.implicitHeight
+                    Row {
+                        id: det
+                        spacing: 4
+                        Icon { anchors.verticalCenter: parent.verticalCenter; name: card.details ? "chevron-down" : "chevron-right"; size: 13; color: Ui.secondary }
+                        Text {
+                            textFormat: Text.PlainText
+                            text: qsTr("Details")
+                            color: detHover.hovered ? Ui.strong : Ui.secondary
+                            font.pixelSize: Ui.fontBody
+                        }
                     }
                     HoverHandler { id: detHover; cursorShape: Qt.PointingHandCursor }
                     TapHandler { onTapped: card.details = !card.details }
+                    KeyPress { inset: false; onPressed: card.details = !card.details }
                 }
                 Text { // the exact commit, and what it changes (from the server's staged copy)
                     visible: stagedDiff.visible
@@ -208,7 +229,7 @@ Sheet {
                     wrapMode: Text.Wrap
                     textFormat: Text.PlainText
                     text: qsTr("Commit %1 — exactly this commit is published if you approve").arg((col.req && col.req.commit || "").slice(0, 12))
-                    color: Ui.muted
+                    color: Ui.secondary
                     font.pixelSize: Ui.fontSmall
                     font.family: Ui.mono
                 }
@@ -245,15 +266,21 @@ Sheet {
                     Layout.fillWidth: true
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
-                    color: col.req && col.req.error ? Ui.bad : Ui.muted
+                    color: col.req && col.req.error ? Ui.bad : Ui.secondary
                     font.pixelSize: Ui.fontSmall + 1
                     text: !col.auto ? "" : col.req.error ? col.req.error : qsTr("Why: %1").arg(col.req.reason || "")
                 }
                 RowLayout {
                     visible: col.auto
                     spacing: 8
+                    Item { Layout.fillWidth: true }
                     PrimaryButton {
-                        visible: col.auto && col.req.action === "automation_save"
+                        text: col.notice ? qsTr("Dismiss") : qsTr("Decline")
+                        quiet: true
+                        onClicked: backend.answer(modelData.id, col.notice ? "dismiss" : "deny")
+                    }
+                    PrimaryButton {
+                        visible: !col.notice
                         text: qsTr("Open in chat")
                         onClicked: { backend.selectProject(modelData.project_id); backend.selectThread(modelData.thread_id); dlg.close() }
                     }
@@ -262,25 +289,14 @@ Sheet {
                         text: col.auto && col.req.action === "automations_paused" ? qsTr("Open Automations") : qsTr("Open automation")
                         onClicked: dlg.openItem(modelData, col.req)
                     }
-                    PrimaryButton {
-                        visible: col.notice
-                        text: qsTr("Dismiss")
-                        quiet: true
-                        onClicked: backend.answer(modelData.id, "dismiss")
-                    }
-                    PrimaryButton {
-                        visible: col.auto && col.req.action === "automation_save"
-                        text: qsTr("Decline")
-                        quiet: true
-                        onClicked: backend.answer(modelData.id, "deny")
-                    }
                 }
                 RowLayout {
                     Layout.fillWidth: true
                     visible: modelData.kind === "approval" && !(col.req && (col.req.action || "").startsWith("skill_")) && !col.auto && !col.mcp && !col.boot
                     spacing: 8
-                    PrimaryButton { visible: !(col.req && col.req.action === "workflow_save"); text: qsTr("Approve"); onClicked: backend.answer(modelData.id, "approve") }
+                    Item { Layout.fillWidth: true }
                     PrimaryButton { text: qsTr("Deny"); quiet: true; onClicked: backend.answer(modelData.id, "deny") }
+                    PrimaryButton { visible: !(col.req && col.req.action === "workflow_save"); text: qsTr("Approve"); onClicked: backend.answer(modelData.id, "approve") }
                 }
                 Text {
                     visible: col.boot
@@ -295,17 +311,18 @@ Sheet {
                     Layout.fillWidth: true
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
-                    color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+                    color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1
                     text: col.boot ? qsTr("Why: %1").arg(col.req.reason || "") : ""
                 }
                 RowLayout {
                     visible: col.boot
                     spacing: 8
+                    Item { Layout.fillWidth: true }
+                    PrimaryButton { text: qsTr("Decline"); quiet: true; onClicked: backend.answer(modelData.id, "deny") }
                     PrimaryButton { // the diff is read in the chat's card before approving
                         text: qsTr("Open in chat")
                         onClicked: { backend.selectProject(modelData.project_id); backend.selectThread(modelData.thread_id); dlg.close() }
                     }
-                    PrimaryButton { text: qsTr("Decline"); quiet: true; onClicked: backend.answer(modelData.id, "deny") }
                 }
                 RowLayout { // a machine's notice: its words, and Open (the machine's Resources)
                     objectName: "inboxResource"
@@ -328,7 +345,7 @@ Sheet {
                             Layout.fillWidth: true
                             textFormat: Text.PlainText
                             wrapMode: Text.Wrap
-                            color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+                            color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1
                             text: col.res ? (col.req.text || "") : "" // (the server's words, as they are: "qemu isn't installed")
                         }
                     }
@@ -336,9 +353,10 @@ Sheet {
                 RowLayout {
                     visible: col.res
                     spacing: 8
-                    PrimaryButton { objectName: "inboxResourceOpen"; text: qsTr("Open"); icon: "container"; onClicked: dlg.openItem(modelData, col.req) }
+                    Item { Layout.fillWidth: true }
                     // (answered with anything: nothing goes to a chat; the server also takes it back when the cause goes)
                     PrimaryButton { objectName: "inboxResourceDismiss"; text: qsTr("Dismiss"); quiet: true; onClicked: backend.answer(modelData.id, "dismiss") }
+                    PrimaryButton { objectName: "inboxResourceOpen"; text: qsTr("Open"); icon: "container"; onClicked: dlg.openItem(modelData, col.req) }
                 }
                 AskCard {
                     Layout.fillWidth: true
@@ -376,5 +394,4 @@ Sheet {
         backend.selectProject(item.project_id)
         backend.selectThread(item.thread_id)
     }
-    footer: [ Item { Layout.fillWidth: true }, PrimaryButton { text: qsTr("Close"); quiet: true; onClicked: dlg.close() } ]
 }

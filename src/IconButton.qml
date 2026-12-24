@@ -30,9 +30,15 @@ Item {
         color: btn.active ? Ui.accent : hover.hovered ? btn.hoverTint : btn.tint
     }
     HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
+    function press(e) { if (!e.isAutoRepeat) btn.clicked() }
+    activeFocusOnTab: (Ui.modals > 0 || activeFocus)
+    Keys.onReturnPressed: (e) => press(e)
+    Keys.onEnterPressed: (e) => press(e)
+    Keys.onSpacePressed: (e) => press(e)
+    FocusRing { inset: true }
     // ReleaseWithinBounds takes the tap, so a handler on a row around the button doesn't fire too
     TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: btn.clicked() }
-    ToolTip.visible: hover.hovered && btn.tip !== ""
+    ToolTip.visible: (hover.hovered || btn.activeFocus && Ui.keyFocus) && btn.tip !== ""
     ToolTip.text: btn.tip
     ToolTip.delay: 500
 }

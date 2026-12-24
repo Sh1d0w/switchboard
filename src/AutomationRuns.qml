@@ -114,7 +114,7 @@ Item {
                     visible: !!rr.r.thread_id && rr.r.thread_gone
                     textFormat: Text.PlainText
                     text: qsTr("chat deleted")
-                    color: Ui.muted
+                    color: Ui.secondary
                     font.pixelSize: Ui.fontSmall
                 }
                 PrimaryButton {
@@ -146,7 +146,7 @@ Item {
             anchors.horizontalCenter: parent.horizontalCenter
             textFormat: Text.PlainText
             text: qsTr("Each run shows here with its chat. Run now (Ctrl+Enter) to try it.")
-            color: Ui.muted
+            color: Ui.secondary
             font.pixelSize: Ui.fontSmall + 1
         }
     }

@@ -25,7 +25,11 @@
         <file>Sidebar.qml</file>
         <file>AgentState.qml</file>
         <file>ContextGauge.qml</file>
-        <file>DockDialog.qml</file>
+        <file>ModalFrame.qml</file>
+        <file>ModalFooter.qml</file>
+        <file>ModalBackdrop.qml</file>
+        <file>FocusRing.qml</file>
+        <file>KeyPress.qml</file>
         <file>DiffFiles.qml</file>
         <file>BranchChanges.qml</file>
         <file>BranchDetail.qml</file>
@@ -165,7 +169,6 @@
         <file>SendButton.qml</file>
         <file>ProjectDialog.qml</file>
         <file>InboxPopup.qml</file>
-        <file>Sheet.qml</file>
         <file>FieldLabel.qml</file>
         <file>Field.qml</file>
         <file>AskCard.qml</file>

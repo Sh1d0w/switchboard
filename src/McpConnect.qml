@@ -7,12 +7,14 @@ import QtQuick.Layouts
 // first) or with a key. From Settings it's a global server, on for every project or not
 // (everywhere); from a project's settings (projectId) it's that project's own. The browser comes back to a listener on this computer, port 33418
 // (another when it's taken); or the user pastes the address it ended on.
-Sheet {
+ModalFrame {
     id: dlg
     title: serverId !== "" && signingOnly ? qsTr("Sign in to %1").arg(name.text)
          : projectId !== "" ? qsTr("Add a tool server for this project") : qsTr("Add a tool server")
-    subtitle: signingOnly ? "" : projectId !== "" ? qsTr("An outside service only this project's agents can use, such as its own Jira or Sentry. The sign-in stays on the Switchboard machine.")
-                                                  : qsTr("An outside service agents can use, such as Jira or Linear. The sign-in stays on the Switchboard machine.")
+    form: true
+    holdOpen: busy || step !== "" || preset !== ""
+    initialFocus: signingOnly ? null : name
+    gap: 14
 
     property string projectId: ""      // a project's own server ("": a global one)
     property bool everywhere: true     // a global one: on for every project once added
@@ -141,13 +143,23 @@ Sheet {
         })
     }
 
+    Text {
+        visible: !dlg.signingOnly
+        Layout.fillWidth: true
+        textFormat: Text.PlainText
+        wrapMode: Text.Wrap
+        text: dlg.projectId !== "" ? qsTr("An outside service only this project's agents can use, such as its own Jira or Sentry. The sign-in stays on the Switchboard machine.")
+                                   : qsTr("An outside service agents can use, such as Jira or Linear. The sign-in stays on the Switchboard machine.")
+        color: Ui.secondary; font.pixelSize: Ui.fontBody
+    }
+
     // ---- presets ----
     Flow {
         visible: !dlg.signingOnly
         Layout.fillWidth: true
         spacing: 8
         Repeater {
-            model: dlg.catalog.concat([{ id: "", name: qsTr("Other…") }])
+            model: dlg.catalog.concat([{ id: "", name: qsTr("Other") }])
             delegate: Rectangle {
                 required property var modelData
                 readonly property bool sel: dlg.preset === modelData.id
@@ -167,6 +179,7 @@ Sheet {
                 }
                 HoverHandler { id: ph; cursorShape: Qt.PointingHandCursor }
                 TapHandler { enabled: dlg.serverId === ""; onTapped: dlg.pick(modelData.id) }
+                KeyPress { inset: false; corner: 16; enabled: dlg.serverId === ""; onPressed: dlg.pick(modelData.id) }
             }
         }
     }
@@ -176,115 +189,79 @@ Sheet {
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
         text: dlg.presetInfo ? (dlg.presetInfo.notes || "") : ""
-        color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+        color: Ui.secondary; font.pixelSize: Ui.fontBody
     }
 
-    // ---- name and address ----
+    // ---- the form: one column of names, one of fields ----
+    component RowName: Text {
+        Layout.preferredWidth: 96
+        textFormat: Text.PlainText
+        color: Ui.secondary
+        font.pixelSize: Ui.fontBody
+    }
     GridLayout {
-        visible: !dlg.signingOnly
+        id: grid
+        visible: !dlg.signingOnly || dlg.needClient
         Layout.fillWidth: true
         columns: 2
         columnSpacing: 12
-        rowSpacing: 8
-        FieldLabel { text: qsTr("Name") }
-        Field { id: name; Layout.fillWidth: true; placeholderText: qsTr("Jira"); maximumLength: 40; enabled: dlg.serverId === "" }
-        FieldLabel { text: qsTr("Address") }
-        Field { id: address; Layout.fillWidth: true; placeholderText: "https://mcp.example.com/mcp"; enabled: dlg.serverId === "" }
-    }
-    // the endpoints of a service whose own documents disagree
-    ColumnLayout {
-        visible: !dlg.signingOnly && !!dlg.presetInfo && !!dlg.presetInfo.alternatives && dlg.serverId === ""
-        Layout.fillWidth: true
-        spacing: 4
-        Repeater {
-            model: dlg.presetInfo && dlg.presetInfo.alternatives ? dlg.presetInfo.alternatives : []
-            delegate: Rectangle {
-                required property var modelData
-                readonly property bool sel: address.text === modelData.url
-                Layout.fillWidth: true
-                implicitHeight: 40
-                radius: Math.min(Ui.radius, Ui.cardRadiusFor(height))
-                color: sel ? Ui.accentSoft : ah.hovered ? Ui.surface : "transparent"
-                border.color: sel ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.5) : Ui.line
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: 10; anchors.rightMargin: 10
-                    spacing: 8
-                    Icon { name: sel ? "circle-check" : "circle"; size: 14; color: sel ? Ui.accent : Ui.muted }
-                    Text { textFormat: Text.PlainText; text: modelData.url; color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono }
-                    Text { Layout.fillWidth: true; textFormat: Text.PlainText; text: modelData.note; color: Ui.muted; font.pixelSize: Ui.fontSmall; elide: Text.ElideRight }
-                }
-                HoverHandler { id: ah; cursorShape: Qt.PointingHandCursor }
-                TapHandler { onTapped: address.text = modelData.url }
-            }
-        }
-    }
-
-    // ---- where it's used ----
-    SettingsCard {
-        visible: !dlg.signingOnly
-        padding: 12
-        RowLayout {
+        rowSpacing: 10
+        readonly property bool oauth: dlg.auth === "oauth"
+        readonly property bool key: dlg.auth === "header" && !dlg.signingOnly
+        RowName { visible: !dlg.signingOnly; text: qsTr("Name") }
+        Field { id: name; visible: !dlg.signingOnly; Layout.fillWidth: true; placeholderText: qsTr("Jira"); maximumLength: 40; enabled: dlg.serverId === "" }
+        RowName { visible: !dlg.signingOnly; text: qsTr("Address") }
+        Field { id: address; visible: !dlg.signingOnly; Layout.fillWidth: true; placeholderText: "https://mcp.example.com/mcp"; enabled: dlg.serverId === "" }
+        // the endpoints of a service whose own documents disagree
+        ColumnLayout {
+            Layout.column: 1
+            visible: !dlg.signingOnly && !!dlg.presetInfo && !!dlg.presetInfo.alternatives && dlg.serverId === ""
             Layout.fillWidth: true
-            spacing: 10
-            Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 2; name: dlg.projectId !== "" ? "folder-git-2" : "globe"; size: 16; color: Ui.accent }
-            ColumnLayout {
-                Layout.fillWidth: true
-                spacing: 2
-                Text {
-                    textFormat: Text.PlainText
-                    text: dlg.projectId !== "" ? qsTr("This project's own") : qsTr("On for every project")
-                    color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold
-                }
-                Text {
+            spacing: 4
+            Repeater {
+                model: dlg.presetInfo && dlg.presetInfo.alternatives ? dlg.presetInfo.alternatives : []
+                delegate: Rectangle {
+                    required property var modelData
+                    readonly property bool sel: address.text === modelData.url
                     Layout.fillWidth: true
-                    textFormat: Text.PlainText
-                    wrapMode: Text.Wrap
-                    text: dlg.projectId !== "" ? qsTr("Only this project's agents can use it, and it's removed with the project. Tools for every project are added in Settings → Connections.")
-                        : dlg.everywhere ? qsTr("Every project's agents get it; a project can switch it off for itself. Its tool names go in every agent's instructions.")
-                        : qsTr("Only the projects that switch it on in their settings get it.")
-                    color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+                    implicitHeight: 40
+                    radius: Math.min(Ui.radius, Ui.cardRadiusFor(height))
+                    color: sel ? Ui.accentSoft : ah.hovered ? Ui.surface : "transparent"
+                    border.color: sel ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.5) : Ui.line
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 10; anchors.rightMargin: 10
+                        spacing: 8
+                        Icon { name: sel ? "circle-check" : "circle"; size: 14; color: sel ? Ui.accent : Ui.muted }
+                        Text { textFormat: Text.PlainText; text: modelData.url; color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono }
+                        Text { Layout.fillWidth: true; textFormat: Text.PlainText; text: modelData.note; color: Ui.secondary; font.pixelSize: Ui.fontSmall; elide: Text.ElideRight }
+                    }
+                    HoverHandler { id: ah; cursorShape: Qt.PointingHandCursor }
+                    TapHandler { onTapped: address.text = modelData.url }
+                    KeyPress { onPressed: address.text = modelData.url }
                 }
-            }
-            MiniSwitch {
-                visible: dlg.projectId === ""
-                Layout.alignment: Qt.AlignVCenter
-                checked: dlg.everywhere
-                tip: qsTr("On for every project")
-                onToggled: (v) => dlg.everywhere = v
             }
         }
-    }
-
-    // ---- how it signs in ----
-    RowLayout {
-        visible: !dlg.signingOnly
-        Layout.fillWidth: true
-        spacing: 12
-        FieldLabel { text: qsTr("Sign in") }
+        RowName { visible: !dlg.signingOnly; text: qsTr("Sign in") }
         Segmented {
+            visible: !dlg.signingOnly
+            Layout.fillWidth: true
             enabled: dlg.serverId === ""
             options: [{ key: "oauth", label: qsTr("In the browser") }, { key: "header", label: qsTr("With a key or token") }, { key: "none", label: qsTr("None") }]
                 .filter(o => dlg.authChoices.indexOf(o.key) >= 0)
-            cellMin: 140
             current: dlg.auth
             onPicked: (k) => { dlg.auth = k; dlg.err = "" }
         }
-        Item { Layout.fillWidth: true }
-    }
-
-    // in the browser: an optional client ID, and the address to register it with
-    ColumnLayout {
-        visible: dlg.auth === "oauth" && (!dlg.signingOnly || dlg.needClient)
-        Layout.fillWidth: true
-        spacing: 8
+        // in the browser: an optional client ID, and the address to register it with
+        RowName { visible: grid.oauth; text: qsTr("Client ID") }
         RowLayout {
+            visible: grid.oauth
             Layout.fillWidth: true
             spacing: 8
             Field {
                 id: clientId
                 Layout.fillWidth: true
-                placeholderText: dlg.needClient ? qsTr("Client ID (this service needs one)") : qsTr("Client ID (only if the service asks for one)")
+                placeholderText: dlg.needClient ? qsTr("This service needs one") : qsTr("Only if the service asks for one")
             }
             Field {
                 id: clientSecret
@@ -294,59 +271,87 @@ Sheet {
                 echoMode: TextInput.Password
             }
         }
+        RowName { visible: grid.oauth; text: qsTr("Callback") }
         RowLayout {
+            visible: grid.oauth
             Layout.fillWidth: true
+            Layout.minimumHeight: 34
             spacing: 6
             Text {
                 textFormat: Text.PlainText
-                text: qsTr("Register this address there:")
-                color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
-            }
-            Text {
-                textFormat: Text.PlainText
                 text: "http://127.0.0.1:" + dlg.callbackPort + "/callback"
-                color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono
+                color: Ui.strong; font.pixelSize: Ui.fontBody; font.family: Ui.mono
+                HoverHandler { id: callbackHover }
+                ToolTip.visible: callbackHover.hovered
+                ToolTip.delay: 400
+                ToolTip.text: qsTr("Register this address with the client ID")
             }
             CopyButton { text: "http://127.0.0.1:" + dlg.callbackPort + "/callback"; tip: qsTr("Copy the callback address") }
             Item { Layout.fillWidth: true }
         }
-    }
-
-    // with a key or token
-    GridLayout {
-        visible: dlg.auth === "header" && !dlg.signingOnly
-        Layout.fillWidth: true
-        columns: 4
-        columnSpacing: 10
-        rowSpacing: 8
-        FieldLabel { text: qsTr("Sent as") }
+        // with a key or token
+        RowName { visible: grid.key; text: qsTr("Sent as") }
         Select {
             id: schemeSel
-            Layout.preferredWidth: 190
+            visible: grid.key
+            Layout.fillWidth: true
             model: [qsTr("Bearer token"), qsTr("Basic (user:token)"), qsTr("Raw value")]
             readonly property var keys: ["bearer", "basic", "raw"]
             currentIndex: Math.max(0, keys.indexOf(dlg.scheme))
             onActivated: (i) => dlg.scheme = keys[i]
         }
-        FieldLabel { text: qsTr("Header") }
-        Field { id: headerName; Layout.fillWidth: true; text: "Authorization" }
-        FieldLabel { text: qsTr("Key") }
+        RowName { visible: grid.key; text: qsTr("Header") }
+        Field { id: headerName; visible: grid.key; Layout.fillWidth: true; text: "Authorization" }
+        RowName { visible: grid.key; text: qsTr("Key") }
         Field {
             id: keyField
-            Layout.columnSpan: 3
+            visible: grid.key
             Layout.fillWidth: true
             echoMode: TextInput.Password
             placeholderText: dlg.scheme === "basic" ? qsTr("user:token") : qsTr("Paste the key or token")
             onAccepted: if (addBtn.enabled) dlg.submit()
         }
         Text {
-            Layout.columnSpan: 4
+            Layout.column: 1
             Layout.fillWidth: true
-            visible: !!dlg.presetInfo && !!dlg.presetInfo.key_help
+            visible: grid.key && !!dlg.presetInfo && !!dlg.presetInfo.key_help
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
             text: dlg.presetInfo && dlg.presetInfo.key_help ? qsTr("Where to make one: %1").arg(dlg.presetInfo.key_help) : ""
-            color: Ui.muted; font.pixelSize: Ui.fontSmall
+            color: Ui.secondary; font.pixelSize: Ui.fontBody
+        }
+    }
+
+    // ---- where it's used ----
+    RowLayout {
+        visible: !dlg.signingOnly
+        Layout.fillWidth: true
+        Layout.topMargin: 6
+        spacing: 24
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: 2
+            Text {
+                textFormat: Text.PlainText
+                text: dlg.projectId !== "" ? qsTr("This project's own") : qsTr("On for every project")
+                color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold
+            }
+            Text {
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                text: dlg.projectId !== "" ? qsTr("Only this project's agents can use it, and it's removed with the project. Tools for every project are added in Settings → Connections.")
+                    : dlg.everywhere ? qsTr("Every project's agents get it; a project can switch it off for itself. Its tool names go in every agent's instructions.")
+                    : qsTr("Only the projects that switch it on in their settings get it.")
+                color: Ui.secondary; font.pixelSize: Ui.fontBody
+            }
+        }
+        MiniSwitch {
+            visible: dlg.projectId === ""
+            Layout.alignment: Qt.AlignVCenter
+            checked: dlg.everywhere
+            tip: qsTr("On for every project")
+            onToggled: (v) => dlg.everywhere = v
         }
     }
 
@@ -392,6 +397,7 @@ Sheet {
                     color: Ui.link; font.pixelSize: Ui.fontSmall + 1
                     HoverHandler { cursorShape: Qt.PointingHandCursor }
                     TapHandler { onTapped: dlg.showAllScopes = !dlg.showAllScopes }
+                    KeyPress { inset: false; onPressed: dlg.showAllScopes = !dlg.showAllScopes }
                 }
             }
             Text {
@@ -400,7 +406,7 @@ Sheet {
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
                 text: qsTr("Sign in and approve Switchboard in the browser; this carries on by itself. On another device, or if the browser can't come back, paste the address it ended on.")
-                color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+                color: Ui.secondary; font.pixelSize: Ui.fontBody
             }
             RowLayout {
                 visible: dlg.step === "scopes" || dlg.step === "browser"
@@ -446,13 +452,11 @@ Sheet {
     }
 
     footer: [
-        Item { Layout.fillWidth: true },
         PrimaryButton { text: qsTr("Cancel"); quiet: true; onClicked: dlg.close() },
         PrimaryButton {
             id: addBtn
             visible: dlg.step === "" && !(dlg.signingOnly && !dlg.needClient)
             text: dlg.auth === "oauth" ? qsTr("Continue") : qsTr("Add")
-            icon: dlg.auth === "oauth" ? "log-in" : "plus"
             busy: dlg.busy
             enabled: !dlg.busy && name.text.trim() !== "" && address.text.trim() !== "" && (dlg.auth !== "header" || keyField.text !== "")
                      && (!dlg.needClient || clientId.text.trim() !== "")
@@ -461,7 +465,6 @@ Sheet {
         PrimaryButton {
             visible: dlg.step === "" && dlg.signingOnly && !dlg.needClient
             text: qsTr("Try again")
-            icon: "refresh-cw"
             onClicked: dlg.startSignIn()
         }
     ]

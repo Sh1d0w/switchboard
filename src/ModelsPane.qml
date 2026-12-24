@@ -370,7 +370,7 @@ ColumnLayout {
                             Layout.maximumWidth: 250
                             textFormat: Text.PlainText
                             text: pane.sharedText(pane.shared(card.models))
-                            color: Ui.muted
+                            color: Ui.secondary
                             font.pixelSize: Ui.fontSmall
                             elide: Text.ElideRight
                         }
@@ -514,7 +514,7 @@ ColumnLayout {
                                 Layout.fillWidth: true
                                 textFormat: Text.PlainText
                                 text: tierRow.tier.about
-                                color: Ui.muted
+                                color: Ui.secondary
                                 font.pixelSize: Ui.fontSmall
                                 wrapMode: Text.Wrap
                             }
@@ -590,7 +590,7 @@ ColumnLayout {
                                      : qsTr("Not tested yet, so chats on it can't see images. Switchboard tests it on its own; Test runs it now.")
                                 textFormat: Text.PlainText
                                 text: mrow.busy ? qsTr("testing") : mrow.modelData.tested ? pane.agoText(mrow.modelData.tested) : qsTr("untested")
-                                color: mrow.busy || !mrow.modelData.tested ? Ui.warn : Ui.muted
+                                color: mrow.busy || !mrow.modelData.tested ? Ui.warn : Ui.secondary
                                 font.pixelSize: Ui.fontSmall
                                 HoverHandler { id: testedHover }
                                 ToolTip.visible: testedHover.hovered && !mrow.modelData.tested
@@ -725,7 +725,7 @@ ColumnLayout {
                     Layout.bottomMargin: 14
                     textFormat: Text.PlainText
                     text: card.modelData.kind === "openrouter" ? qsTr("No models chosen yet.") : qsTr("No models found yet: refresh once the server is up.")
-                    color: Ui.muted
+                    color: Ui.secondary
                     font.pixelSize: Ui.fontSmall + 1
                 }
             }
@@ -836,7 +836,7 @@ ColumnLayout {
                             textFormat: Text.PlainText
                             Layout.fillWidth: true
                             text: qsTr("%1 of %2 memory passages embedded").arg(pane.memSearch.embedded || 0).arg(pane.memSearch.chunks || 0)
-                            color: Ui.muted; font.pixelSize: Ui.fontSmall
+                            color: Ui.secondary; font.pixelSize: Ui.fontSmall
                         }
                     }
                 ]
@@ -859,7 +859,7 @@ ColumnLayout {
                 visible: pane.kind === "anthropic" || pane.kindInfo.under === "anthropic"
                 Layout.fillWidth: true
                 spacing: 10
-                Text { textFormat: Text.PlainText; text: qsTr("Connect with"); color: Ui.muted; font.pixelSize: Ui.fontSmall + 1 }
+                Text { textFormat: Text.PlainText; text: qsTr("Connect with"); color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1 }
                 Segmented {
                     objectName: "anthropicHow"
                     Layout.preferredWidth: 320
@@ -875,7 +875,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 8
                 Icon { name: pane.kindInfo.icon; size: 14; color: Ui.muted; Layout.alignment: Qt.AlignTop; Layout.topMargin: 1 }
-                Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: pane.kindInfo.hint; color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap }
+                Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: pane.kindInfo.hint; color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap }
                 PrimaryButton {
                     visible: pane.kindInfo.url !== ""
                     quiet: true

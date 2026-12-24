@@ -78,7 +78,7 @@ ColumnLayout {
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
         text: qsTr("Each chat's Docker runs as a rootless engine on this machine's own kernel, without a VM: a container can't get root here, but a kernel bug would reach the machine, and containers' own memory limits aren't applied.")
-        color: Ui.muted
+        color: Ui.secondary
         font.pixelSize: Ui.fontSmall
     }
     PrimaryButton {

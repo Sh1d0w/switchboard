@@ -6,11 +6,12 @@ import Switchboard
 // Choose tools: a server's tools in one project, each Allow / Ask / Off (applied at once),
 // grouped into what only reads and what changes things; and Activity, the calls this
 // project's chats made to it. Tool names and descriptions are the server's words: plain text.
-Sheet {
+ModalFrame {
     id: dlg
-    title: server ? qsTr("Choose tools · %1").arg(server.name) : qsTr("Choose tools")
-    subtitle: qsTr("Allow runs at once; Ask waits for your approval; Off hides the tool from agents.")
-    fixedHeight: 620
+    title: qsTr("Choose tools")
+    note: server ? server.name : ""
+    holdHeight: true // (its search, its tabs)
+    initialFocus: query
     property string projectId: ""
     property string serverId: ""
     property var server: null
@@ -61,23 +62,26 @@ Sheet {
         function onProjectMcpChanged(pid) { if (dlg.visible && pid === dlg.projectId) dlg.load() }
     }
 
-    RowLayout {
+    headerActions: Segmented {
+        options: [{ key: "tools", label: qsTr("Tools") }, { key: "activity", label: qsTr("Activity") }]
+        current: dlg.activity ? "activity" : "tools"
+        onPicked: (k) => { dlg.activity = k === "activity"; if (dlg.activity) dlg.loadCalls() }
+    }
+    Field {
+        id: query
         Layout.fillWidth: true
-        spacing: 8
-        Field {
-            id: query
-            Layout.fillWidth: true
-            visible: !dlg.activity
-            placeholderText: qsTr("Search tools")
-            leftPadding: 32
-            Icon { x: 10; anchors.verticalCenter: parent.verticalCenter; name: "search"; size: 14; color: Ui.muted }
-        }
-        Item { visible: dlg.activity; Layout.fillWidth: true }
-        Segmented {
-            options: [{ key: "tools", label: qsTr("Tools") }, { key: "activity", label: qsTr("Activity") }]
-            current: dlg.activity ? "activity" : "tools"
-            onPicked: (k) => { dlg.activity = k === "activity"; if (dlg.activity) dlg.loadCalls() }
-        }
+        visible: !dlg.activity
+        placeholderText: qsTr("Search tools")
+        leftPadding: 32
+        Icon { x: 10; anchors.verticalCenter: parent.verticalCenter; name: "search"; size: 14; color: Ui.muted }
+    }
+    Text {
+        visible: !dlg.activity
+        Layout.fillWidth: true
+        textFormat: Text.PlainText
+        wrapMode: Text.Wrap
+        text: qsTr("Allow runs at once; Ask waits for your approval; Off hides the tool from agents.")
+        color: Ui.secondary; font.pixelSize: Ui.fontBody
     }
 
     // ---- the tools, in two groups ----
@@ -97,7 +101,7 @@ Sheet {
                 Layout.fillWidth: true
                 Layout.topMargin: 6
                 Text { textFormat: Text.PlainText; text: group.title; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
-                Text { textFormat: Text.PlainText; text: "(" + group.list.length + ")"; color: Ui.muted; font.pixelSize: Ui.fontSmall }
+                Text { textFormat: Text.PlainText; text: "(" + group.list.length + ")"; color: Ui.secondary; font.pixelSize: Ui.fontSmall }
                 Item { Layout.fillWidth: true }
                 PrimaryButton { text: qsTr("Allow all"); quiet: true; flat: true; onClicked: dlg.setAll(group.list, "allow") }
                 PrimaryButton { text: qsTr("Ask all"); quiet: true; flat: true; onClicked: dlg.setAll(group.list, "ask") }
@@ -109,15 +113,16 @@ Sheet {
                     objectName: "mcpToolRow"
                     required property var modelData
                     Layout.fillWidth: true
+                    Layout.leftMargin: -20 // (the row runs to the modal's edges, its text on the 20 px line)
+                    Layout.rightMargin: -20
                     implicitHeight: tcol.implicitHeight + 16
-                    radius: Math.min(Ui.radius, Ui.cardRadiusFor(height))
                     color: th.hovered ? Ui.surface : "transparent"
                     Behavior on color { ColorAnimation { duration: Ui.fast } }
                     HoverHandler { id: th }
                     RowLayout {
                         id: tcol
-                        x: 10; y: 8
-                        width: parent.width - 20
+                        x: 20; y: 8
+                        width: parent.width - 40
                         spacing: 12
                         ColumnLayout {
                             Layout.fillWidth: true
@@ -134,7 +139,7 @@ Sheet {
                                 Layout.fillWidth: true
                                 textFormat: Text.PlainText // the server's words
                                 text: trow.modelData.title || trow.modelData.description.split("\n")[0]
-                                color: Ui.muted; font.pixelSize: Ui.fontSmall
+                                color: Ui.secondary; font.pixelSize: Ui.fontSmall
                                 elide: Text.ElideRight
                             }
                         }
@@ -157,7 +162,7 @@ Sheet {
         Layout.fillWidth: true
         textFormat: Text.PlainText
         text: query.text !== "" ? qsTr("No tool matches.") : qsTr("This server lists no tools yet. Read its tools again in Settings → Connections.")
-        color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+        color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1
         wrapMode: Text.Wrap
     }
 
@@ -168,22 +173,22 @@ Sheet {
             required property var modelData
             Layout.fillWidth: true
             spacing: 12
-            Text { textFormat: Text.PlainText; text: new Date(modelData.ts).toLocaleString(Qt.locale(), "d MMM HH:mm"); color: Ui.muted; font.pixelSize: Ui.fontSmall; Layout.preferredWidth: 82 }
+            Text { textFormat: Text.PlainText; text: new Date(modelData.ts).toLocaleString(Qt.locale(), "d MMM HH:mm"); color: Ui.secondary; font.pixelSize: Ui.fontSmall; Layout.preferredWidth: 82 }
             Text { textFormat: Text.PlainText; text: (backend.threads, backend.chatLabel(modelData.thread_id)); color: Ui.text; font.pixelSize: Ui.fontSmall; elide: Text.ElideRight; Layout.preferredWidth: 150 }
             Text { textFormat: Text.PlainText; text: modelData.tool; color: Ui.strong; font.pixelSize: Ui.fontSmall; font.family: Ui.mono; elide: Text.ElideRight; Layout.fillWidth: true }
             Text {
                 textFormat: Text.PlainText
                 text: ({ allow: qsTr("allowed"), ask: qsTr("approved"), automation: qsTr("automation"), off: qsTr("off") })[modelData.policy] || modelData.policy
-                color: modelData.policy === "automation" ? Ui.agent : Ui.muted; font.pixelSize: Ui.fontSmall; Layout.preferredWidth: 72
+                color: modelData.policy === "automation" ? Ui.agent : Ui.secondary; font.pixelSize: Ui.fontSmall; Layout.preferredWidth: 72
             }
             Row {
                 Layout.preferredWidth: 80
                 spacing: 4
                 Icon { anchors.verticalCenter: parent.verticalCenter; name: modelData.outcome === "ok" ? "circle-check" : modelData.outcome === "declined" || modelData.outcome === "refused" ? "circle-x" : "triangle-alert"; size: 12
                        color: modelData.outcome === "ok" ? Ui.ok : Ui.muted }
-                Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: modelData.outcome; color: Ui.muted; font.pixelSize: Ui.fontSmall }
+                Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: modelData.outcome; color: Ui.secondary; font.pixelSize: Ui.fontSmall }
             }
-            Text { textFormat: Text.PlainText; text: qsTr("%1 ms").arg(modelData.ms); color: Ui.muted; font.pixelSize: Ui.fontSmall; Layout.preferredWidth: 56; horizontalAlignment: Text.AlignRight }
+            Text { textFormat: Text.PlainText; text: qsTr("%1 ms").arg(modelData.ms); color: Ui.secondary; font.pixelSize: Ui.fontSmall; Layout.preferredWidth: 56; horizontalAlignment: Text.AlignRight }
         }
     }
     Text {
@@ -191,10 +196,8 @@ Sheet {
         Layout.fillWidth: true
         textFormat: Text.PlainText
         text: qsTr("No calls yet. The log follows each chat: it goes when its chat is deleted.")
-        color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+        color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1
         wrapMode: Text.Wrap
     }
     Text { visible: dlg.err !== ""; Layout.fillWidth: true; textFormat: Text.PlainText; wrapMode: Text.Wrap; text: dlg.err; color: Ui.bad; font.pixelSize: Ui.fontSmall }
-
-    footer: [ Item { Layout.fillWidth: true }, PrimaryButton { text: qsTr("Done"); quiet: true; onClicked: dlg.close() } ]
 }

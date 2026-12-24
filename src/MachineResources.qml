@@ -96,7 +96,7 @@ ColumnLayout {
                 textFormat: Text.PlainText
                 text: view.memUsed <= 0 ? "" : view.memTotal > 0 ? qsTr("%1 memory").arg(Res.bytesOf(view.memUsed, view.memTotal))
                                                                  : qsTr("%1 memory").arg(Res.bytes(view.memUsed))
-                color: Ui.muted
+                color: Ui.secondary
                 font.pixelSize: Ui.fontSmall + 1
             }
         }
@@ -206,7 +206,7 @@ ColumnLayout {
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
                 text: Res.apparmorNote
-                color: Ui.muted
+                color: Ui.secondary
                 font.pixelSize: Ui.fontSmall
             }
             FixHelp { // the browser's: the how-to's "What a machine needs"
@@ -236,7 +236,7 @@ ColumnLayout {
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
                 text: view.err !== "" ? view.err : !view.loaded ? qsTr("Reading…") : qsTr("Nothing extra runs on this machine now.")
-                color: view.err !== "" ? Ui.bad : Ui.muted
+                color: view.err !== "" ? Ui.bad : Ui.secondary
                 font.pixelSize: Ui.fontSmall + 1
             }
             Repeater {
@@ -275,7 +275,7 @@ ColumnLayout {
             Layout.fillWidth: true
             textFormat: Text.PlainText
             text: qsTr("Kept on disk (stopped): %1 · %2").arg(view.kept.length).arg(Res.bytes(view.keptBytes))
-            color: Ui.muted
+            color: Ui.secondary
             font.pixelSize: Ui.fontSmall + 1
         }
         Row {

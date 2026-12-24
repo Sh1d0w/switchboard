@@ -3,13 +3,14 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 
-// One memory file, large over the window (as an artifact opens): read it, edit and save it,
+// One memory file: read it, edit and save it,
 // delete it, or write a new note. The Memory view (the dock's pill) lists the files and opens them
 // here (Main wires the Memory view's openFile/newNote to openFile/newNote). It closes on
 // Esc, a click outside or its close button; never while an edit is open, so nothing typed is
 // lost. git on the server keeps every version.
-Popup {
+ModalFrame {
     id: viewer
+    size: "large"
     property string path: ""    // the open file ("" while a new note has no name yet)
     property string content: ""
     property bool editing: false
@@ -19,18 +20,36 @@ Popup {
     readonly property bool isNew: editing && path === ""
     readonly property string pid: backend.projectId
 
-    parent: Overlay.overlay
-    anchors.centerIn: parent
-    width: Math.min(1400, (parent ? parent.width : 1200) - 80)
-    height: (parent ? parent.height : 800) - 80
-    modal: true
-    focus: true // (Esc reaches it at once)
-    padding: 0
-    closePolicy: editing ? Popup.NoAutoClose : Popup.CloseOnEscape | Popup.CloseOnPressOutside
-    Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.55) }
-    background: Rectangle { color: Ui.sidebar; radius: Ui.radius; border.color: Ui.line }
-    enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast } }
-    exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Ui.fast } }
+    titleName: "memoryPath"
+    title: isNew ? qsTr("New note") : path.slice(path.lastIndexOf("/") + 1)
+    note: isNew ? "" : path.slice(0, Math.max(0, path.lastIndexOf("/")))
+    mono: !isNew
+    closeName: "memoryClose"
+    closable: !editing
+    holdOpen: editing
+    holdHeight: true
+    function pressEscape() { if (!editing) close() }
+    headerActions: [
+        ConfirmButton {
+            visible: viewer.path !== "" && !Ui.memoryKept(viewer.path) && !viewer.editing
+            text: qsTr("Delete")
+            confirmText: qsTr("Delete?")
+            onConfirmed: viewer.remove()
+        },
+        IconButton {
+            objectName: "memoryEdit"
+            visible: !viewer.editing
+            implicitWidth: 32; implicitHeight: 32
+            icon: "pencil"
+            tip: qsTr("Edit")
+            onClicked: viewer.startEdit()
+        }
+    ]
+    footerShown: editing
+    footer: [
+        PrimaryButton { objectName: "memoryDiscard"; text: qsTr("Cancel"); quiet: true; enabled: !viewer.saving; onClicked: viewer.cancelEdit() },
+        PrimaryButton { objectName: "memorySave"; text: qsTr("Save"); busy: viewer.saving; onClicked: viewer.save() }
+    ]
     onPidChanged: { ++fileGen; editing = false; saving = false; close() } // (another project's memory)
     onClosed: { editing = false; saving = false; error = "" }
 
@@ -104,77 +123,41 @@ Popup {
         if (path === "") close()
     }
 
-    contentItem: Rectangle {
+    fillHeight: editing ? Ui.modalHeight : readText.implicitHeight + (error !== "" ? 40 : 0)
+    fill: Item {
         objectName: "memoryViewer"
-        color: Ui.sidebar
-        radius: Ui.radius
-        clip: true
+        anchors.fill: parent
         ColumnLayout {
             anchors.fill: parent
             spacing: 0
-            RowLayout {
+            ColumnLayout {
+                visible: viewer.isNew
                 Layout.fillWidth: true
-                Layout.margins: 10
-                Layout.leftMargin: 16
+                Layout.margins: 20
+                Layout.bottomMargin: 12
                 spacing: 6
-                Icon { name: Ui.memoryIcon(viewer.path || "notes/"); size: 16; color: viewer.path === "RULES.md" ? Ui.accent : Ui.muted }
-                Text {
-                    objectName: "memoryPath"
-                    textFormat: Text.PlainText
-                    visible: !viewer.isNew
-                    Layout.fillWidth: true
-                    text: viewer.path
-                    color: Ui.strong
-                    font.pixelSize: Ui.fontBody
-                    font.family: Ui.mono
-                    elide: Text.ElideMiddle
-                }
+                FieldLabel { topPadding: 0; text: qsTr("File name") }
                 Field {
                     id: newName
                     objectName: "memoryNewName"
-                    visible: viewer.isNew
                     Layout.fillWidth: true
-                    placeholderText: qsTr("File name")
+                    placeholderText: "notes/testing.md"
                     font.family: Ui.mono
-                    font.pixelSize: Ui.fontBody
-                }
-                ConfirmButton {
-                    visible: viewer.path !== "" && !Ui.memoryKept(viewer.path) && !viewer.editing
-                    text: qsTr("Delete")
-                    confirmText: qsTr("Delete?")
-                    onConfirmed: viewer.remove()
-                }
-                IconButton {
-                    visible: viewer.editing
-                    icon: "x"
-                    tip: qsTr("Discard the edit")
-                    onClicked: viewer.cancelEdit()
-                }
-                IconButton {
-                    objectName: "memoryEdit"
-                    icon: viewer.saving ? "loader" : viewer.editing ? "check" : "pencil"
-                    tip: viewer.editing ? qsTr("Save (Ctrl+S)") : qsTr("Edit")
-                    active: viewer.editing
-                    onClicked: viewer.editing ? viewer.save() : viewer.startEdit()
-                }
-                CloseButton {
-                    objectName: "memoryClose"
-                    visible: !viewer.editing
-                    onClicked: viewer.close()
                 }
             }
             Text {
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
-                Layout.leftMargin: 16
-                Layout.bottomMargin: 6
+                Layout.leftMargin: 20
+                Layout.rightMargin: 20
+                Layout.topMargin: viewer.isNew ? 0 : 12
+                Layout.bottomMargin: 10
                 visible: viewer.error !== ""
                 text: viewer.error
                 color: Ui.bad
-                font.pixelSize: Ui.fontSmall
+                font.pixelSize: Ui.fontBody
                 wrapMode: Text.Wrap
             }
-            Rectangle { Layout.fillWidth: true; height: 1; color: Ui.line }
 
             // read view (its scroll bar stays in sight while there's more than fits)
             ScrollView {
@@ -192,17 +175,18 @@ Popup {
                     height: readView.height - 8
                     policy: readView.contentHeight > readView.availableHeight ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded
                     contentItem: Rectangle {
+                        visible: readBar.size < 1
                         implicitWidth: 6
                         radius: 3
                         color: Qt.rgba(Ui.text.r, Ui.text.g, Ui.text.b, readBar.pressed ? 0.55 : readBar.hovered ? 0.42 : 0.28)
                     }
                 }
                 TextEdit {
-                    // (a column that stays readable on a wide screen; by the view's width, not the parent's:
-                    // a text that wraps again while ScrollView sets that one keeps its old height there)
-                    width: Math.min(readView.availableWidth, 980)
-                    x: (readView.availableWidth - width) / 2
-                    padding: 28
+                    id: readText
+                    // (by the view's width, not the parent's: a text that wraps again while ScrollView
+                    // sets that one keeps its old height there)
+                    width: readView.availableWidth
+                    padding: 20
                     text: (theme.accent, markdown.revision, markdown.render(viewer.content, Ui.fontBody))
                     textFormat: TextEdit.RichText
                     color: Ui.text
@@ -224,12 +208,14 @@ Popup {
                 TextArea {
                     id: editor
                     objectName: "memoryEditor"
-                    padding: 18
+                    padding: 20
                     font.family: Ui.mono
                     font.pixelSize: Ui.fontBody
                     color: Ui.strong
                     wrapMode: TextEdit.Wrap
-                    background: Rectangle { color: Ui.bg }
+                    background: Rectangle { color: Qt.rgba(Ui.bg.r, Ui.bg.g, Ui.bg.b, 0.55) }
+                    Keys.onTabPressed: nextItemInFocusChain(true).forceActiveFocus(Qt.TabFocusReason) // (to Save, not a tab in the note)
+                    Keys.onBacktabPressed: nextItemInFocusChain(false).forceActiveFocus(Qt.BacktabFocusReason)
                     selectionColor: Ui.selection
                 }
             }

@@ -5,11 +5,10 @@ import QtQuick.Layouts
 // A machine's live usage (Settings → Machines, the activity button): CPU, memory, its disks and Docker, with
 // facts about the host. It asks again a couple of seconds after each answer while Usage is open.
 // Storage, the other tab, is what Switchboard keeps on its disk, with clean-ups (MachineStorage).
-Sheet {
+ModalFrame {
     id: dlg
-    parent: Overlay.overlay // over Settings, not inside the pane that opens it
-    width: Math.min(820, (parent ? parent.width : 800) - 60)
-    fixedHeight: 700
+    size: "large"
+    holdHeight: true // (its tabs)
     property var machine: null
     property string tab: "usage" // usage | storage | resources
     readonly property bool usageTab: tab === "usage"
@@ -23,8 +22,8 @@ Sheet {
     // (what the machine said when it connected, until it answers: the line stays put)
     // (the hostname only when it says more than the name above it)
     readonly property string hostname: { const h = usage ? usage.hostname : machine && machine.info ? machine.info.hostname : ""; return h && (!machine || h !== machine.name) ? h : "" }
-    subtitle: usage ? [dlg.hostname, usage.os, usage.uptime_s > 0 ? qsTr("up %1").arg(dlg.uptime(usage.uptime_s)) : ""].filter(s => s).join("  ·  ")
-                    : dlg.hostname ? dlg.hostname : machine && machine.id === "local" ? qsTr("The server itself") : " "
+    note: usage ? [dlg.hostname, usage.os, usage.uptime_s > 0 ? qsTr("up %1").arg(dlg.uptime(usage.uptime_s)) : ""].filter(s => s).join("  ·  ")
+                    : dlg.hostname ? dlg.hostname : machine && machine.id === "local" ? qsTr("The server itself") : ""
 
     function show(m, which) {
         machine = m; usage = null; err = ""
@@ -90,16 +89,6 @@ Sheet {
         : [[String((backend.resources, backend.machineResources(machine.id).filter(r => r.state !== "stopped").length)), qsTr("VMs and devices"), "resources"]]
     function fixed(x, d) { return Number(x || 0).toLocaleString(Qt.locale(), 'f', d) }
 
-    Segmented {
-        Layout.alignment: Qt.AlignLeft
-        objectName: "machineTabs"
-        cellMin: 86 // ("Resources" whole)
-        options: [{ key: "usage", label: qsTr("Usage") }, { key: "storage", label: qsTr("Storage") }]
-                 .concat(backend.resourcesSupported ? [{ key: "resources", label: qsTr("Resources") }] : [])
-        current: dlg.tab
-        onPicked: (k) => dlg.pick(k)
-    }
-
     // ---- Storage ----
     MachineStorage {
         id: storage
@@ -137,7 +126,7 @@ Sheet {
             spacing: 4
             Text { textFormat: Text.PlainText; text: qsTr("Can't read this machine"); color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
             Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: dlg.err; color: Ui.text; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap }
-            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: qsTr("Trying again every few seconds while this is open."); color: Ui.muted; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap }
+            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: qsTr("Trying again every few seconds while this is open."); color: Ui.secondary; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap }
         }
     }
 
@@ -175,7 +164,7 @@ Sheet {
                     textFormat: Text.PlainText
                     Layout.fillWidth: true
                     text: dlg.usage ? qsTr("Load %1  %2  %3").arg(dlg.fixed(dlg.u.cpu.load[0], 2)).arg(dlg.fixed(dlg.u.cpu.load[1], 2)).arg(dlg.fixed(dlg.u.cpu.load[2], 2)) : " "
-                    color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono
+                    color: Ui.secondary; font.pixelSize: Ui.fontSmall; font.family: Ui.mono
                     HoverHandler { id: loadHover }
                     ToolTip.visible: loadHover.hovered
                     ToolTip.delay: 400
@@ -277,7 +266,7 @@ Sheet {
                     width: parent.width - 24
                     spacing: 2
                     Text { textFormat: Text.PlainText; text: modelData[0]; color: Ui.strong; font.pixelSize: Ui.fontLarge; font.weight: Font.DemiBold; font.family: Ui.mono }
-                    Text { textFormat: Text.PlainText; width: parent.width; text: modelData[1]; color: tile.hot ? Ui.accent : Ui.muted; font.pixelSize: Ui.fontSmall; elide: Text.ElideRight }
+                    Text { textFormat: Text.PlainText; width: parent.width; text: modelData[1]; color: tile.hot ? Ui.accent : Ui.secondary; font.pixelSize: Ui.fontSmall; elide: Text.ElideRight }
                 }
             }
         }
@@ -345,23 +334,26 @@ Sheet {
                 required property var modelData
                 Layout.fillWidth: true
                 spacing: 16
-                Text { textFormat: Text.PlainText; Layout.preferredWidth: 110; text: modelData[0]; color: Ui.muted; font.pixelSize: Ui.fontSmall + 1 }
+                Text { textFormat: Text.PlainText; Layout.preferredWidth: 110; text: modelData[0]; color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1 }
                 Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: modelData[1]; color: Ui.text; font.pixelSize: Ui.fontSmall + 1; elide: Text.ElideRight }
             }
         }
     }
 
-    // ---- footer: live, and close ----
-    footer: [
-        Item { implicitWidth: 6 },
+    // ---- header: how fresh it is, and the tabs ----
+    headerActions: [
         StatusLamp {
+            visible: dlg.width >= 700
             status: dlg.tab === "resources" ? "running"
                   : !dlg.usageTab ? (storage.loading || storage.cleaning !== "" ? "running" : storage.err !== "" ? "error" : "idle")
                   : dlg.live ? "running" : dlg.err !== "" ? "error" : "idle"
         },
         Text {
+            objectName: "machineFresh"
+            visible: dlg.width >= 700
+            Layout.maximumWidth: 220
+            Layout.rightMargin: 8
             textFormat: Text.PlainText
-            Layout.fillWidth: true
             text: dlg.tab === "resources" ? qsTr("Live")
                 : !dlg.usageTab ? (storage.cleaning !== "" ? qsTr("Cleaning up…") : storage.loading ? qsTr("Measuring…")
                                   : storage.report ? qsTr("Measured %1").arg(new Date(storage.report.taken).toLocaleTimeString(Qt.locale(), Locale.ShortFormat))
@@ -370,10 +362,17 @@ Sheet {
                 : dlg.err !== "" && dlg.usage !== null ? qsTr("Couldn't refresh: %1").arg(dlg.err)
                 : dlg.err !== "" ? qsTr("Not answering")
                 : qsTr("Reading…")
-            color: dlg.usageTab && dlg.err !== "" && dlg.usage !== null ? Ui.warn : Ui.muted
-            font.pixelSize: Ui.fontSmall + 1
+            color: dlg.usageTab && dlg.err !== "" && dlg.usage !== null ? Ui.warn : Ui.secondary
+            font.pixelSize: Ui.fontBody
             elide: Text.ElideRight
         },
-        PrimaryButton { quiet: true; text: qsTr("Close"); onClicked: dlg.close() }
+        Segmented {
+            objectName: "machineTabs"
+            cellMin: 86 // ("Resources" whole)
+            options: [{ key: "usage", label: qsTr("Usage") }, { key: "storage", label: qsTr("Storage") }]
+                     .concat(backend.resourcesSupported ? [{ key: "resources", label: qsTr("Resources") }] : [])
+            current: dlg.tab
+            onPicked: (k) => dlg.pick(k)
+        }
     ]
 }

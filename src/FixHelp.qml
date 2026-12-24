@@ -40,7 +40,7 @@ ColumnLayout {
         wrapMode: Text.Wrap
         // (its name is the row's title: "This machine" reads badly in a sentence)
         text: help.checkAgain ? qsTr("Run this on that machine, then Check again:") : qsTr("Run this on that machine:")
-        color: Ui.muted
+        color: Ui.secondary
         font.pixelSize: Ui.fontSmall
     }
     Rectangle {

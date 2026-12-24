@@ -4,12 +4,13 @@ import QtQuick.Layouts
 
 // The project's memory: the markdown files agents read at the start of every chat and
 // write when asked to remember something. Listed and searched here; a file opens large over
-// the window (MemoryViewer, through openFile), where it's read, edited and
-// deleted, and a new note is written. git on the server keeps every version.
+// the window (MemoryViewer, through openFile), where it's read, edited and deleted. git on the server keeps every version.
 Item {
     id: mv
     signal openFile(string path)
-    signal newNote()
+    readonly property alias searchField: msearch
+    readonly property bool searching: msearch.text.trim() !== ""
+    implicitHeight: 54 + (searching ? Math.max(hitList.contentHeight, 90) + 24 : tidyCard.implicitHeight + 20 + files.length * 40 + 16) + (error !== "" ? 40 : 0)
     property var files: []
     property string error: ""
     property int listGen: 0
@@ -78,8 +79,10 @@ Item {
             Field { // search by words (and meaning, with an embedding model)
                 id: msearch
                 Layout.fillWidth: true
-                Layout.margins: 12
+                Layout.margins: 20
                 Layout.bottomMargin: 0
+                leftPadding: 32
+                Icon { x: 11; anchors.verticalCenter: parent.verticalCenter; name: "search"; size: 14; color: Ui.muted }
                 placeholderText: qsTr("Search memory")
                 onTextEdited: { mv.searched = false; searchTimer.restart() }
                 Timer {
@@ -93,6 +96,7 @@ Item {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 visible: msearch.text.trim() !== ""
+                Layout.topMargin: 8
                 clip: true
                 model: mv.hits
                 spacing: 2
@@ -100,33 +104,34 @@ Item {
                     required property var modelData
                     width: hitList.width
                     implicitHeight: hcol.implicitHeight + 16
-                    color: hh.hovered ? Ui.selection : "transparent"
+                    color: hh.hovered ? Ui.lit : "transparent"
                     Column {
                         id: hcol
-                        x: 14; y: 8
-                        width: parent.width - 28
+                        x: 20; y: 8
+                        width: parent.width - 40
                         spacing: 3
                         Text { text: modelData.path + (modelData.heading ? "  ·  " + modelData.heading : ""); color: Ui.accent; font.pixelSize: Ui.fontSmall; font.family: Ui.mono; elide: Text.ElideRight; width: parent.width; textFormat: Text.PlainText }
                         Text { text: modelData.text; color: Ui.text; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap; maximumLineCount: 3; elide: Text.ElideRight; width: parent.width; textFormat: Text.PlainText }
                     }
                     HoverHandler { id: hh; cursorShape: Qt.PointingHandCursor }
                     TapHandler { onTapped: mv.openFile(modelData.path) }
+                    KeyPress { onPressed: mv.openFile(modelData.path) }
                 }
                 Text {
                     textFormat: Text.PlainText
                     anchors.centerIn: parent
                     visible: hitList.count === 0 && mv.searched
                     text: qsTr("Nothing found")
-                    color: Ui.muted; font.pixelSize: Ui.fontBody
+                    color: Ui.secondary; font.pixelSize: Ui.fontBody
                 }
             }
             MemoryTidyCard { // merges duplicates, drops stale facts (now, weekly or monthly)
                 id: tidyCard
                 visible: msearch.text.trim() === ""
                 Layout.fillWidth: true
-                Layout.leftMargin: 12
-                Layout.topMargin: 10
-                Layout.rightMargin: 12
+                Layout.leftMargin: 20
+                Layout.topMargin: 14
+                Layout.rightMargin: 20
                 Layout.bottomMargin: 6
             }
             ListView {
@@ -140,11 +145,11 @@ Item {
                     required property string modelData
                     width: list.width
                     height: 40
-                    color: h.hovered ? Ui.selection : "transparent"
+                    color: h.hovered ? Ui.lit : "transparent"
                     Behavior on color { ColorAnimation { duration: Ui.fast } }
                     RowLayout {
-                        x: 14
-                        width: parent.width - 28
+                        x: 20
+                        width: parent.width - 40
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: 10
                         Icon { name: Ui.memoryIcon(modelData); size: 15; color: modelData === "RULES.md" ? Ui.accent : Ui.muted }
@@ -154,28 +159,23 @@ Item {
                             Layout.fillWidth: true
                             textFormat: Text.PlainText
                             text: mv.summary(modelData)
-                            color: Ui.muted
+                            color: Ui.secondary
                             font.pixelSize: Ui.fontSmall + 1
                             elide: Text.ElideRight
                         }
                     }
                     HoverHandler { id: h; cursorShape: Qt.PointingHandCursor }
                     TapHandler { onTapped: mv.openFile(modelData) }
+                    KeyPress { onPressed: mv.openFile(modelData) }
                 }
-            }
-            PrimaryButton {
-                Layout.margins: 14
-                text: qsTr("New note")
-                icon: "plus"
-                quiet: true
-                onClicked: mv.newNote()
             }
         }
 
         Text {
             textFormat: Text.PlainText
             Layout.fillWidth: true
-            Layout.margins: 14
+            Layout.margins: 20
+            Layout.topMargin: 6
             visible: mv.error !== ""
             text: mv.error
             color: Ui.bad

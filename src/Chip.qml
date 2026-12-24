@@ -74,7 +74,7 @@ Rectangle {
     // colour and icon say nothing there). With tabStop, Tab reaches it too (a ring shows
     // where) and Enter or Space clicks.
     property bool tabStop: false
-    activeFocusOnTab: clickable && tabStop
+    activeFocusOnTab: clickable && (tabStop || (Ui.modals > 0 || activeFocus))
     Keys.onReturnPressed: (e) => { if (clickable) clicked(); else e.accepted = false }
     Keys.onEnterPressed: (e) => { if (clickable) clicked(); else e.accepted = false }
     Keys.onSpacePressed: (e) => { if (clickable) clicked(); else e.accepted = false }

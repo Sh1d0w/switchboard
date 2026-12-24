@@ -5,22 +5,20 @@ import QtQuick.Layouts
 // Every artifact of the open project: search (title and content), filter by kind, sort,
 // open one, and delete what's no longer needed (one, or a selection; deleting is for good).
 // Rows follow the server's list live and animate in, out and into their new places.
-Popup {
+ModalFrame {
     id: br
-    anchors.centerIn: Overlay.overlay
-    width: Math.min(960, (parent ? parent.width : 1000) - 80)
-    height: Math.min(740, (parent ? parent.height : 800) - 70)
-    modal: true
-    focus: true // (Esc reaches it at once)
-    padding: 0
-    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-    Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.5) }
-    enter: Transition {
-        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast }
-        NumberAnimation { property: "scale"; from: 0.97; to: 1; duration: Ui.slow; easing.type: Easing.OutCubic }
-    }
-    exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Ui.fast } }
-    background: Rectangle { color: Ui.raised; radius: Math.max(Ui.radius, 8); border.color: Ui.line }
+    size: "large"
+    title: qsTr("Artifacts")
+    note: notice !== "" ? notice
+        : loaded && rows.count >= pageSize ? qsTr("The first %1; search to narrow it down").arg(pageSize)
+        : loaded && filtered && rows.count > 0 ? (rows.count === 1 ? qsTr("1 match") : qsTr("%1 matches").arg(rows.count))
+        : (backend.project.name || "") + "  ·  " + (backend.artifacts.length === 1 ? qsTr("1 artifact") : qsTr("%1 artifacts").arg(backend.artifacts.length))
+    noteColor: notice === "" ? Ui.secondary : noticeBad ? Ui.bad : Ui.ok
+    help: qsTr("Click to open. Ctrl or Shift-click to select. Delete removes the selection, for good.")
+    closeName: "artifactsClose"
+    holdHeight: true
+    initialFocus: search
+    fillHeight: tools.implicitHeight + 32 + (rows.count > 0 ? rows.count * 62 + 16 : 240)
 
     // ---- state ----
     // the open artifact has an unsaved edit or notes: it isn't swapped or deleted from here
@@ -238,190 +236,173 @@ Popup {
     Timer { id: noticeTimer; interval: 3200; onTriggered: br.notice = "" }
 
     // ---- layout ----
-    contentItem: ColumnLayout {
+    fill: ColumnLayout {
+        anchors.fill: parent
         spacing: 0
-
-        // header
-        RowLayout {
+        ColumnLayout {
+            id: tools
             Layout.fillWidth: true
-            Layout.leftMargin: 22
-            Layout.rightMargin: 14
-            Layout.topMargin: 18
-            spacing: 10
-            Column {
+            Layout.topMargin: 20
+            Layout.bottomMargin: 12
+            spacing: 0
+            // search and sort
+            RowLayout {
                 Layout.fillWidth: true
-                spacing: 3
-                Text { textFormat: Text.PlainText; text: qsTr("Artifacts"); color: Ui.strong; font.pixelSize: Ui.fontTitle; font.weight: Font.DemiBold }
-                Text {
-                    textFormat: Text.PlainText
-                    width: parent.width
-                    elide: Text.ElideRight
-                    text: (backend.project.name || "") + "  ·  " + (backend.artifacts.length === 1 ? qsTr("1 artifact") : qsTr("%1 artifacts").arg(backend.artifacts.length))
-                    color: Ui.muted
-                    font.pixelSize: Ui.fontBody
+                Layout.leftMargin: 20
+                Layout.rightMargin: 20
+                spacing: 8
+                Field {
+                    id: search
+                    Layout.fillWidth: true
+                    leftPadding: 32
+                    rightPadding: 34
+                    placeholderText: qsTr("Search titles and content")
+                    Keys.onDownPressed: { br.keyed = true; list.currentIndex = Math.min(rows.count - 1, list.currentIndex + 1) }
+                    Keys.onUpPressed: { br.keyed = true; list.currentIndex = Math.max(0, list.currentIndex - 1) }
+                    Keys.onReturnPressed: br.openRow(Math.max(0, list.currentIndex)) // the highlighted row, or the first
+                    Keys.onEnterPressed: br.openRow(Math.max(0, list.currentIndex))
+                    Icon {
+                        anchors.verticalCenter: parent.verticalCenter
+                        x: 11
+                        name: "search"
+                        size: 15
+                        color: search.activeFocus ? Ui.accent : Ui.muted
+                    }
+                    Spinner {
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.right: parent.right
+                        anchors.rightMargin: 11
+                        size: 13
+                        running: br.loading && br.loaded
+                    }
+                    IconButton {
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.right: parent.right
+                        anchors.rightMargin: 3
+                        width: 26; height: 26
+                        visible: search.text !== "" && !(br.loading && br.loaded)
+                        icon: "x"
+                        iconSize: 14
+                        tint: Ui.muted
+                        tip: qsTr("Clear search")
+                        onClicked: { search.text = ""; search.forceActiveFocus() }
+                    }
                 }
-            }
-            CloseButton { objectName: "artifactsClose"; onClicked: br.close() }
-        }
-
-        // search and sort
-        RowLayout {
-            Layout.fillWidth: true
-            Layout.leftMargin: 22
-            Layout.rightMargin: 22
-            Layout.topMargin: 14
-            spacing: 8
-            Field {
-                id: search
-                Layout.fillWidth: true
-                leftPadding: 32
-                rightPadding: 34
-                placeholderText: qsTr("Search titles and content")
-                Keys.onDownPressed: { br.keyed = true; list.currentIndex = Math.min(rows.count - 1, list.currentIndex + 1) }
-                Keys.onUpPressed: { br.keyed = true; list.currentIndex = Math.max(0, list.currentIndex - 1) }
-                Keys.onReturnPressed: br.openRow(Math.max(0, list.currentIndex)) // the highlighted row, or the first
-                Keys.onEnterPressed: br.openRow(Math.max(0, list.currentIndex))
-                Icon {
-                    anchors.verticalCenter: parent.verticalCenter
-                    x: 11
-                    name: "search"
-                    size: 15
-                    color: search.activeFocus ? Ui.accent : Ui.muted
-                }
-                Spinner {
-                    anchors.verticalCenter: parent.verticalCenter
-                    anchors.right: parent.right
-                    anchors.rightMargin: 11
-                    size: 13
-                    running: br.loading && br.loaded
+                Select {
+                    id: sortBox
+                    Layout.preferredWidth: 150
+                    model: br.sorts
+                    textRole: "label"
+                    currentIndex: br.sorts.findIndex(s => s.key === br.sortKey)
+                    onActivated: (i) => {
+                        br.sortKey = br.sorts[i].key
+                        br.ascending = br.sortKey === "title" // A to Z; dates and sizes newest/largest first
+                    }
                 }
                 IconButton {
-                    anchors.verticalCenter: parent.verticalCenter
-                    anchors.right: parent.right
-                    anchors.rightMargin: 3
-                    width: 26; height: 26
-                    visible: search.text !== "" && !(br.loading && br.loaded)
-                    icon: "x"
-                    iconSize: 14
-                    tint: Ui.muted
-                    tip: qsTr("Clear search")
-                    onClicked: { search.text = ""; search.forceActiveFocus() }
+                    icon: br.ascending ? "arrow-up" : "arrow-down"
+                    tip: br.sortKey === "title" ? (br.ascending ? qsTr("A to Z") : qsTr("Z to A"))
+                       : br.sortKey === "size" ? (br.ascending ? qsTr("Smallest first") : qsTr("Largest first"))
+                       : (br.ascending ? qsTr("Oldest first") : qsTr("Newest first"))
+                    onClicked: br.ascending = !br.ascending
                 }
             }
-            Select {
-                id: sortBox
-                Layout.preferredWidth: 150
-                model: br.sorts
-                textRole: "label"
-                currentIndex: br.sorts.findIndex(s => s.key === br.sortKey)
-                onActivated: (i) => {
-                    br.sortKey = br.sorts[i].key
-                    br.ascending = br.sortKey === "title" // A to Z; dates and sizes newest/largest first
-                }
-            }
-            IconButton {
-                icon: br.ascending ? "arrow-up" : "arrow-down"
-                tip: br.sortKey === "title" ? (br.ascending ? qsTr("A to Z") : qsTr("Z to A"))
-                   : br.sortKey === "size" ? (br.ascending ? qsTr("Smallest first") : qsTr("Largest first"))
-                   : (br.ascending ? qsTr("Oldest first") : qsTr("Newest first"))
-                onClicked: br.ascending = !br.ascending
-            }
-        }
 
-        // kinds
-        Flow {
-            Layout.fillWidth: true
-            Layout.leftMargin: 22
-            Layout.rightMargin: 22
-            Layout.topMargin: 12
-            spacing: 6
-            Item {
-                width: 18; height: 24
-                Icon { anchors.verticalCenter: parent.verticalCenter; name: "filter"; size: 13; color: Ui.muted }
-            }
-            Chip {
-                text: qsTr("All  %1").arg(backend.artifacts.length)
-                clickable: true
-                filled: br.kind === ""
-                tint: br.kind === "" ? Ui.accent : Ui.muted
-                implicitHeight: 24
-                onClicked: br.kind = ""
-            }
-            Repeater {
-                model: br.kinds.filter(k => br.kindCounts[k.key] || br.kind === k.key)
+            // kinds
+            Flow {
+                Layout.fillWidth: true
+                Layout.leftMargin: 20
+                Layout.rightMargin: 20
+                Layout.topMargin: 12
+                spacing: 6
+                Item {
+                    width: 18; height: 24
+                    Icon { anchors.verticalCenter: parent.verticalCenter; name: "filter"; size: 13; color: Ui.muted }
+                }
                 Chip {
-                    required property var modelData
-                    readonly property bool on: br.kind === modelData.key
-                    text: modelData.label + "  " + (br.kindCounts[modelData.key] || 0)
+                    text: qsTr("All  %1").arg(backend.artifacts.length)
                     clickable: true
-                    filled: on
-                    tint: on ? Ui.accent : Ui.muted
+                    filled: br.kind === ""
+                    tint: br.kind === "" ? Ui.accent : Ui.muted
                     implicitHeight: 24
-                    onClicked: br.kind = on ? "" : modelData.key
+                    onClicked: br.kind = ""
+                }
+                Repeater {
+                    model: br.kinds.filter(k => br.kindCounts[k.key] || br.kind === k.key)
+                    Chip {
+                        required property var modelData
+                        readonly property bool on: br.kind === modelData.key
+                        text: modelData.label + "  " + (br.kindCounts[modelData.key] || 0)
+                        clickable: true
+                        filled: on
+                        tint: on ? Ui.accent : Ui.muted
+                        implicitHeight: 24
+                        onClicked: br.kind = on ? "" : modelData.key
+                    }
                 }
             }
-        }
 
-        // selection bar: slides open while something is selected
-        Item {
-            Layout.fillWidth: true
-            Layout.topMargin: 10
-            Layout.preferredHeight: br.selectedCount > 0 ? 46 : 0
-            clip: true
-            Behavior on Layout.preferredHeight { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
-            Rectangle {
-                anchors.fill: parent
-                anchors.leftMargin: 8
-                anchors.rightMargin: 8
-                radius: Math.max(Ui.smallRadius, 6)
-                color: Ui.accentSoft
-                opacity: br.selectedCount > 0 ? 1 : 0
-                Behavior on opacity { NumberAnimation { duration: Ui.normal } }
-                RowLayout {
+            // selection bar: slides open while something is selected
+            Item {
+                Layout.fillWidth: true
+                Layout.topMargin: 10
+                Layout.preferredHeight: br.selectedCount > 0 ? 46 : 0
+                clip: true
+                Behavior on Layout.preferredHeight { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
+                Rectangle {
                     anchors.fill: parent
-                    anchors.leftMargin: 12
-                    anchors.rightMargin: 6
-                    spacing: 6
-                    Text {
-                        textFormat: Text.PlainText
-                        text: br.selectedCount === 1 ? qsTr("1 selected") : qsTr("%1 selected").arg(br.selectedCount)
-                        color: Ui.strong
-                        font.pixelSize: Ui.fontBody
-                        font.weight: Font.DemiBold
-                    }
-                    PrimaryButton {
-                        quiet: true; flat: true
-                        implicitHeight: 30
-                        text: br.selectedCount < rows.count ? qsTr("Select all %1").arg(rows.count) : qsTr("Clear")
-                        onClicked: br.selectedCount < rows.count ? br.selectAll() : (br.selected = ({}))
-                    }
-                    Item { Layout.fillWidth: true }
-                    PrimaryButton { quiet: true; flat: true; implicitHeight: 30; text: qsTr("Cancel"); onClicked: br.selected = ({}) }
-                    ConfirmButton {
-                        id: bulkDelete
-                        implicitHeight: 30
-                        text: qsTr("Delete")
-                        confirmText: qsTr("Delete for good? Click again")
-                        busy: br.deleting
-                        onConfirmed: br.remove(Object.keys(br.selected))
-                        Connections { target: br; function onSelectedChanged() { bulkDelete.armed = false } }
+                    anchors.leftMargin: 20
+                    anchors.rightMargin: 20
+                    radius: Math.max(Ui.smallRadius, 6)
+                    color: Ui.accentSoft
+                    opacity: br.selectedCount > 0 ? 1 : 0
+                    Behavior on opacity { NumberAnimation { duration: Ui.normal } }
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 12
+                        anchors.rightMargin: 6
+                        spacing: 6
+                        Text {
+                            textFormat: Text.PlainText
+                            text: br.selectedCount === 1 ? qsTr("1 selected") : qsTr("%1 selected").arg(br.selectedCount)
+                            color: Ui.strong
+                            font.pixelSize: Ui.fontBody
+                            font.weight: Font.DemiBold
+                        }
+                        PrimaryButton {
+                            quiet: true; flat: true
+                            implicitHeight: 30
+                            text: br.selectedCount < rows.count ? qsTr("Select all %1").arg(rows.count) : qsTr("Clear")
+                            onClicked: br.selectedCount < rows.count ? br.selectAll() : (br.selected = ({}))
+                        }
+                        Item { Layout.fillWidth: true }
+                        PrimaryButton { quiet: true; flat: true; implicitHeight: 30; text: qsTr("Cancel"); onClicked: br.selected = ({}) }
+                        ConfirmButton {
+                            id: bulkDelete
+                            implicitHeight: 30
+                            text: qsTr("Delete")
+                            confirmText: qsTr("Delete for good? Click again")
+                            busy: br.deleting
+                            onConfirmed: br.remove(Object.keys(br.selected))
+                            Connections { target: br; function onSelectedChanged() { bulkDelete.armed = false } }
+                        }
                     }
                 }
             }
         }
+        Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Ui.line }
 
         // the list, and what shows instead of it
         Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            Layout.topMargin: 6
 
             ListView {
                 id: list
                 objectName: "artifactBrowserList"
                 anchors.fill: parent
-                anchors.leftMargin: 8
-                anchors.rightMargin: 8
+                topMargin: 8
+                bottomMargin: 8
                 clip: true
                 model: rows
                 currentIndex: -1
@@ -433,8 +414,7 @@ Popup {
                 highlight: Rectangle {
                     objectName: "artifactBrowserKeyRow"
                     visible: br.keyed
-                    color: Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.55)
-                    radius: Math.max(Ui.smallRadius, 6)
+                    color: Ui.lit
                 }
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
                 activeFocusOnTab: true
@@ -494,18 +474,13 @@ Popup {
                     readonly property bool hot: rowHover.hovered || checked || armed
                     property bool armed: false
                     width: list.width
-                    height: 66
+                    height: 62
 
                     Rectangle {
                         objectName: "artifactBrowserRowFill"
                         anchors.fill: parent
-                        anchors.topMargin: 2
-                        anchors.bottomMargin: 2
-                        radius: Math.max(Ui.smallRadius, 6)
-                        color: row.checked ? Ui.accentSoft : rowHover.hovered && !br.keyed ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.7) : "transparent"
-                        border.color: row.checked ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.35) : "transparent"
+                        color: row.checked ? Ui.accentSoft : rowHover.hovered && !br.keyed ? Ui.lit : "transparent"
                         Behavior on color { ColorAnimation { duration: Ui.fast } }
-                        Behavior on border.color { ColorAnimation { duration: Ui.fast } }
                     }
                     HoverHandler { id: rowHover; cursorShape: Qt.PointingHandCursor }
                     // (ReleaseWithinBounds: a default tap would also reach a tap handler at the
@@ -514,17 +489,28 @@ Popup {
 
                     RowLayout {
                         anchors.fill: parent
-                        anchors.leftMargin: 10
-                        anchors.rightMargin: 10
+                        anchors.leftMargin: 20
+                        anchors.rightMargin: 20
                         spacing: 12
 
-                        // checkbox: shows on hover, or while anything is selected
+                        // its kind; the checkbox in its place on hover, or while anything is selected
                         Item {
-                            implicitWidth: 20; implicitHeight: 20
-                            opacity: row.hot || br.selectedCount > 0 ? 1 : 0
-                            Behavior on opacity { NumberAnimation { duration: Ui.fast } }
+                            id: tile
+                            implicitWidth: 34; implicitHeight: 34
+                            readonly property bool box: row.hot || br.selectedCount > 0
                             Rectangle {
                                 anchors.fill: parent
+                                radius: Math.max(Ui.smallRadius, 8)
+                                color: Ui.accentSoft
+                                opacity: tile.box ? 0 : 1
+                                Behavior on opacity { NumberAnimation { duration: Ui.fast } }
+                                Icon { anchors.centerIn: parent; name: br.kindIcon(row.kind); size: 17; color: Ui.accent }
+                            }
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: 20; height: 20
+                                opacity: tile.box ? 1 : 0
+                                Behavior on opacity { NumberAnimation { duration: Ui.fast } }
                                 radius: Math.max(Ui.smallRadius, 4)
                                 color: row.checked ? Ui.accent : "transparent"
                                 border.width: row.checked ? 0 : 1.5
@@ -549,13 +535,6 @@ Popup {
                             }
                         }
 
-                        Rectangle {
-                            implicitWidth: 34; implicitHeight: 34
-                            radius: Math.max(Ui.smallRadius, 8)
-                            color: Ui.accentSoft
-                            Icon { anchors.centerIn: parent; name: br.kindIcon(row.kind); size: 17; color: Ui.accent }
-                        }
-
                         Column {
                             Layout.fillWidth: true
                             spacing: 3
@@ -573,7 +552,7 @@ Popup {
                                 width: parent.width
                                 visible: row.snippet !== ""
                                 text: (Ui.accent, br.highlight(row.snippet))
-                                color: Ui.muted
+                                color: Ui.secondary
                                 font.pixelSize: Ui.fontSmall + 1
                                 elide: Text.ElideRight
                                 maximumLineCount: 1
@@ -581,7 +560,7 @@ Popup {
                         }
 
                         Column {
-                            Layout.preferredWidth: 230
+                            Layout.preferredWidth: Math.min(320, row.width * 0.4)
                             spacing: 3
                             Text {
                                 textFormat: Text.PlainText
@@ -598,7 +577,7 @@ Popup {
                                 width: parent.width
                                 horizontalAlignment: Text.AlignRight
                                 text: (br.now, br.ago(row.updated)) + "  ·  " + (row.versions === 1 ? qsTr("1 version") : qsTr("%1 versions").arg(row.versions)) + "  ·  " + br.size(row.bytes)
-                                color: Ui.muted
+                                color: Ui.secondary
                                 font.pixelSize: Ui.fontSmall
                                 elide: Text.ElideLeft
                             }
@@ -661,7 +640,7 @@ Popup {
                 visible: opacity > 0
                 Behavior on opacity { NumberAnimation { duration: Ui.normal } }
                 Spinner { anchors.horizontalCenter: parent.horizontalCenter; size: 20; running: parent.visible }
-                Text { textFormat: Text.PlainText; text: qsTr("Loading artifacts…"); color: Ui.muted; font.pixelSize: Ui.fontBody }
+                Text { textFormat: Text.PlainText; text: qsTr("Loading artifacts…"); color: Ui.secondary; font.pixelSize: Ui.fontBody }
             }
 
             // nothing at all, nothing matching, or an error
@@ -706,7 +685,7 @@ Popup {
                     text: parent.state === "empty" ? qsTr("Agents create them for plans, specs, reports and diagrams. Ask for one in the chat, e.g. “write the plan as an artifact”.")
                         : parent.state === "nomatch" ? qsTr("Search looks in titles and in the text of each artifact's latest version.")
                         : br.error
-                    color: Ui.muted
+                    color: Ui.secondary
                     font.pixelSize: Ui.fontBody
                 }
                 PrimaryButton {
@@ -721,34 +700,6 @@ Popup {
                         search.forceActiveFocus()
                     }
                 }
-            }
-        }
-
-        // footer: what just happened, or how it works
-        Rectangle { Layout.fillWidth: true; height: 1; color: Ui.line }
-        RowLayout {
-            Layout.fillWidth: true
-            Layout.leftMargin: 22
-            Layout.rightMargin: 22
-            Layout.preferredHeight: 40
-            spacing: 8
-            Text {
-                textFormat: Text.PlainText
-                Layout.fillWidth: true
-                elide: Text.ElideRight
-                text: br.notice !== "" ? br.notice
-                    : rows.count >= br.pageSize ? qsTr("Showing the first %1; search to narrow it down.").arg(br.pageSize)
-                    : qsTr("Click to open  ·  Ctrl or Shift-click to select  ·  Delete removes the selection, for good")
-                color: br.notice !== "" ? (br.noticeBad ? Ui.bad : Ui.ok) : Ui.muted
-                font.pixelSize: Ui.fontSmall
-                Behavior on color { ColorAnimation { duration: Ui.normal } }
-            }
-            Text {
-                textFormat: Text.PlainText
-                visible: br.loaded && br.filtered && rows.count > 0
-                text: rows.count === 1 ? qsTr("1 match") : qsTr("%1 matches").arg(rows.count)
-                color: Ui.muted
-                font.pixelSize: Ui.fontSmall
             }
         }
     }

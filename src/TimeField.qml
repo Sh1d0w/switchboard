@@ -38,7 +38,7 @@ Rectangle {
             anchors.verticalCenter: parent.verticalCenter
             text: ":"
             textFormat: Text.PlainText
-            color: Ui.muted
+            color: Ui.secondary
             font.pixelSize: Ui.fontBody
         }
         TextInput {
@@ -76,7 +76,7 @@ Rectangle {
             anchors.verticalCenter: parent.verticalCenter
             text: ":"
             textFormat: Text.PlainText
-            color: Ui.muted
+            color: Ui.secondary
             font.pixelSize: Ui.fontBody
             font.family: Ui.mono
         }

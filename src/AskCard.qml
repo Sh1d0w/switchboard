@@ -164,7 +164,7 @@ ColumnLayout {
                         Layout.fillWidth: true
                         visible: !!opt.modelData.description
                         text: opt.modelData.description || ""
-                        color: Ui.muted
+                        color: Ui.secondary
                         font.pixelSize: Ui.fontSmall + 1
                         wrapMode: Text.Wrap
                     }
@@ -226,7 +226,7 @@ ColumnLayout {
         textFormat: Text.PlainText
         visible: !card.pending && card.answer === ""
         text: qsTr("No longer waiting for an answer.")
-        color: Ui.muted
+        color: Ui.secondary
         font.pixelSize: Ui.fontSmall + 1
     }
 
@@ -236,7 +236,7 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: !card.pending && card.answer !== "" && (card.kind === "text" || card.kind === "confirm" || card.chosen.some(c => !card.options.some(o => o.label === c)))
         text: qsTr("You answered: %1").arg(card.answer)
-        color: Ui.muted
+        color: Ui.secondary
         font.pixelSize: Ui.fontSmall + 1
         wrapMode: Text.Wrap
     }

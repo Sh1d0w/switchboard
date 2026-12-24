@@ -40,7 +40,7 @@ ColumnLayout {
         visible: text !== ""
         horizontalAlignment: Text.AlignHCenter
         text: es.text
-        color: Ui.muted
+        color: Ui.secondary
         font.pixelSize: Ui.fontSmall + 1
         wrapMode: Text.Wrap
         lineHeight: 1.1

@@ -10,15 +10,24 @@ import QtQuick.Layouts
 Item {
     id: se
     signal useSkill(string name) // put "/name " in the composer
+    signal closed() // a page's own X
+    property string query: "" // the list's search (the dialog's header has the field)
+    readonly property int ownCount: skills.filter(s => s.source === "project").length
 
     property var skills: []
     property bool builtinsOpen: false
     // the project's own, then the built-ins folded under one row
     readonly property var rows: {
+        const words = query.toLowerCase().trim().split(/\s+/).filter(w => w)
+        if (words.length) return skills.filter(s => words.every(w => (s.name + " " + s.description).toLowerCase().indexOf(w) >= 0))
         const own = skills.filter(s => s.source === "project"), built = skills.filter(s => s.source !== "project")
         if (built.length === 0) return own
         return own.concat([{ name: " builtins", description: "", fold: true, count: built.length }], builtinsOpen ? built : [])
     }
+    // the height each page would like (the dialog is as tall as the one that shows)
+    implicitHeight: mode === "edit" ? 720 : mode === "import" ? 57 + icol.implicitHeight + 40 + importFoot.implicitHeight
+                  : mode === "view" ? 57 + viewHead.implicitHeight + 26 + viewBody.implicitHeight + 8
+                  : 16 + Math.max(rows.reduce((h, r) => h + (r.fold ? 40 : 56), 0), rows.length ? 0 : 60) + (err !== "" ? 40 : 0) + 60
     property string err: ""
     property int gen: 0 // the open skill's request
     property int listGen: 0 // the list's (apart: reloading the list never drops an open)
@@ -176,23 +185,23 @@ Item {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true
-                Layout.topMargin: 6
+                Layout.topMargin: 8
+                Layout.bottomMargin: 8
                 model: KeyedModel { key: "name"; rows: se.rows } // (keyed: the rows stay when a skill is saved)
-                spacing: 2
                 delegate: Rectangle {
                     id: srow
                     required property var modelData
                     width: slist.width
-                    height: modelData.fold ? 40 : 62
-                    color: sh.hovered ? Ui.selection : "transparent"
+                    height: modelData.fold ? 40 : 56
+                    color: sh.hovered ? Ui.lit : "transparent"
                     opacity: modelData.shadowed ? 0.55 : 1
                     Behavior on color { ColorAnimation { duration: Ui.fast } }
                     RowLayout {
                         visible: !srow.modelData.fold
                         anchors.fill: parent
-                        anchors.leftMargin: 14
-                        anchors.rightMargin: 12
-                        spacing: 11
+                        anchors.leftMargin: 20
+                        anchors.rightMargin: 20
+                        spacing: 12
                         Rectangle {
                             implicitWidth: 32; implicitHeight: 32
                             radius: Math.max(Ui.smallRadius, 9)
@@ -238,17 +247,17 @@ Item {
                                 Layout.fillWidth: true
                                 textFormat: Text.PlainText
                                 text: srow.modelData.description
-                                color: Ui.muted
+                                color: Ui.secondary
                                 font.pixelSize: Ui.fontSmall + 1
-                                wrapMode: Text.Wrap
-                                maximumLineCount: 2
                                 elide: Text.ElideRight
                             }
                         }
                         Icon { name: "chevron-right"; size: 14; color: sh.hovered ? Ui.text : Ui.muted }
                     }
                     HoverHandler { id: sh; cursorShape: Qt.PointingHandCursor }
-                    TapHandler { onTapped: srow.modelData.fold ? (se.builtinsOpen = !se.builtinsOpen) : se.show(srow.modelData) }
+                    function act() { if (modelData.fold) se.builtinsOpen = !se.builtinsOpen; else se.show(modelData) }
+                    TapHandler { onTapped: srow.act() }
+                    KeyPress { onPressed: srow.act() }
                     Rectangle { // the built-ins' fold
                         objectName: "skillsBuiltinFold"
                         visible: !!srow.modelData.fold
@@ -256,8 +265,8 @@ Item {
                         color: "transparent"
                         RowLayout {
                             anchors.fill: parent
-                            anchors.leftMargin: 14
-                            anchors.rightMargin: 12
+                            anchors.leftMargin: 20
+                            anchors.rightMargin: 20
                             spacing: 8
                             Icon { name: se.builtinsOpen ? "chevron-down" : "chevron-right"; size: 14; color: Ui.muted }
                             Text {
@@ -274,7 +283,9 @@ Item {
             }
             Text {
                 Layout.fillWidth: true
-                Layout.leftMargin: 14
+                Layout.leftMargin: 20
+                Layout.rightMargin: 20
+                Layout.bottomMargin: 8
                 visible: se.err !== "" && se.mode === "list"
                 text: se.err
                 color: Ui.bad
@@ -282,16 +293,9 @@ Item {
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText
             }
-            RowLayout {
-                Layout.margins: 14
-                spacing: 8
-                PrimaryButton {
-                    text: qsTr("New skill")
-                    icon: "plus"
-                    quiet: true
-                    onClicked: se.create()
-                }
-                PrimaryButton {
+            ModalFooter {
+                main: PrimaryButton { text: qsTr("New skill"); icon: "plus"; onClicked: se.create() }
+                side: PrimaryButton {
                     objectName: "importSkillButton"
                     text: qsTr("Import from GitHub")
                     icon: "download"
@@ -299,6 +303,15 @@ Item {
                     onClicked: se.startImport()
                 }
             }
+        }
+        Text {
+            visible: se.query.trim() !== "" && se.rows.length === 0
+            anchors.centerIn: parent
+            anchors.verticalCenterOffset: -30
+            textFormat: Text.PlainText
+            text: qsTr("No skill matches.")
+            color: Ui.secondary
+            font.pixelSize: Ui.fontBody
         }
     }
 
@@ -317,9 +330,10 @@ Item {
             spacing: 0
             RowLayout {
                 Layout.fillWidth: true
-                Layout.margins: 8
-                Layout.leftMargin: 6
-                spacing: 4
+                Layout.preferredHeight: 56
+                Layout.leftMargin: 14
+                Layout.rightMargin: 12
+                spacing: 6
                 IconButton { icon: "chevron-left"; tip: qsTr("All skills"); onClicked: { se.mode = "list"; se.err = "" } }
                 Text {
                     Layout.fillWidth: true
@@ -327,8 +341,8 @@ Item {
                     text: "/" + (view.s.name || "")
                     color: Ui.strong
                     font.family: Ui.mono
-                    font.pixelSize: Ui.fontBody
-                    font.weight: Font.DemiBold
+                    font.pixelSize: Ui.fontLarge
+                    font.weight: Font.Bold
                     elide: Text.ElideRight
                 }
                 IconButton { icon: "play"; tip: qsTr("Use in the chat"); onClicked: se.useSkill(view.s.name) }
@@ -348,13 +362,15 @@ Item {
                     implicitHeight: 28
                     onClicked: view.s.shadowed ? se.show({ name: view.s.name, source: "project" }) : se.edit(true)
                 }
+                CloseButton { objectName: "skillClose"; onClicked: se.closed() }
             }
             Rectangle { Layout.fillWidth: true; height: 1; color: Ui.line }
             ColumnLayout {
+                id: viewHead
                 Layout.fillWidth: true
-                Layout.margins: 16
+                Layout.margins: 20
                 Layout.bottomMargin: 6
-                spacing: 6
+                spacing: 8
                 Text {
                     Layout.fillWidth: true
                     textFormat: Text.PlainText
@@ -403,18 +419,19 @@ Item {
                 Layout.fillHeight: true
                 contentWidth: availableWidth
                 Column {
+                    id: viewBody
                     width: viewScroll.availableWidth
                     SkillFileList { // (in the scroll: a long list doesn't push the instructions away)
                         objectName: "skillViewFiles"
-                        x: 14
-                        width: parent.width - 28
+                        x: 20
+                        width: parent.width - 40
                         files: view.s.files || []
                         onOpened: (path) => viewer.showFrom(se.url(view.s.name) + "/files/" + path.split("/").map(encodeURIComponent).join("/"), view.s.name + "/" + path)
                     }
                     Item { width: 1; height: 6; visible: (view.s.files || []).length > 0 }
                     TextEdit {
                         width: parent.width
-                        padding: 16
+                        padding: 20
                         topPadding: 6
                         text: (theme.accent, markdown.revision, markdown.render(se.open ? se.open.body : "", Ui.fontBody))
                         textFormat: TextEdit.RichText
@@ -431,7 +448,7 @@ Item {
             }
             Text {
                 Layout.fillWidth: true
-                Layout.margins: 14
+                Layout.margins: 20
                 visible: se.err !== "" && se.mode === "view"
                 text: se.err
                 color: Ui.bad
@@ -451,19 +468,21 @@ Item {
         transform: Translate { x: se.mode === "edit" ? 0 : 24; Behavior on x { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } } }
         ColumnLayout {
             anchors.fill: parent
-            anchors.margins: 14
+            anchors.margins: 20
+            anchors.topMargin: 0
+            anchors.bottomMargin: 60 + 20
             spacing: 6
             RowLayout {
                 Layout.fillWidth: true
-                spacing: 6
-                IconButton { icon: "chevron-left"; tip: qsTr("Cancel"); onClicked: { se.mode = se.open ? "view" : "list"; se.err = "" } }
+                Layout.preferredHeight: 56
+                Layout.maximumHeight: 56
                 Text {
                     Layout.fillWidth: true
                     textFormat: Text.PlainText
                     text: !se.isNew ? qsTr("Edit /%1").arg(nameField.text) : se.open ? qsTr("Copy /%1 to the project").arg(se.open.name) : qsTr("New skill")
                     color: Ui.strong
-                    font.pixelSize: Ui.fontBody
-                    font.weight: Font.DemiBold
+                    font.pixelSize: Ui.fontLarge
+                    font.weight: Font.Bold
                     elide: Text.ElideRight
                 }
             }
@@ -473,7 +492,7 @@ Item {
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
                 text: qsTr("Keep the name to replace the built-in skill in this project, or pick a new one for a skill of your own.")
-                color: Ui.muted
+                color: Ui.secondary
                 font.pixelSize: Ui.fontSmall
             }
             FieldLabel { text: qsTr("Name") }
@@ -502,7 +521,7 @@ Item {
             Text {
                 Layout.alignment: Qt.AlignRight
                 text: qsTr("%1/1024").arg(descField.text.length)
-                color: descField.text.length > 180 ? Ui.warn : Ui.muted
+                color: descField.text.length > 180 ? Ui.warn : Ui.secondary
                 font.pixelSize: Ui.fontSmall - 1
                 textFormat: Text.PlainText
             }
@@ -516,6 +535,7 @@ Item {
             FieldLabel { text: qsTr("Instructions") }
             CodeArea {
                 id: bodyArea
+                tabMoves: true
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 maxHeight: 100000
@@ -527,7 +547,7 @@ Item {
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
                 text: qsTr("Plain text agents follow like your own words. Never put secrets here; refer to them by name.")
-                color: Ui.muted
+                color: Ui.secondary
                 font.pixelSize: Ui.fontSmall
             }
             Text {
@@ -539,13 +559,15 @@ Item {
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText
             }
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 8
-                Item { Layout.fillWidth: true }
-                PrimaryButton { text: qsTr("Cancel"); quiet: true; onClicked: { se.mode = se.open ? "view" : "list"; se.err = "" } }
+        }
+        Rectangle { y: 56; width: parent.width; height: 1; color: Ui.line }
+        ModalFooter {
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+            height: implicitHeight
+            main: [
+                PrimaryButton { text: qsTr("Cancel"); quiet: true; enabled: !se.saving; onClicked: { se.mode = se.open ? "view" : "list"; se.err = "" } },
                 PrimaryButton { text: qsTr("Save"); enabled: se.canSave; busy: se.saving; onClicked: se.save() }
-            }
+            ]
         }
     }
     // "github.com/o/r/path@sha" → "o/r/path @ abc1234", and its page
@@ -571,37 +593,37 @@ Item {
             spacing: 0
             RowLayout {
                 Layout.fillWidth: true
-                Layout.margins: 8
-                Layout.leftMargin: 6
-                spacing: 4
-                IconButton { icon: "chevron-left"; tip: qsTr("All skills"); enabled: !se.saving; onClicked: se.dropImport() }
+                Layout.preferredHeight: 56
+                Layout.leftMargin: 20
+                Layout.rightMargin: 12
                 Text {
                     Layout.fillWidth: true
                     textFormat: Text.PlainText
                     text: qsTr("Import a skill from GitHub")
                     color: Ui.strong
-                    font.pixelSize: Ui.fontBody
-                    font.weight: Font.DemiBold
+                    font.pixelSize: Ui.fontLarge
+                    font.weight: Font.Bold
                 }
+                CloseButton { objectName: "importClose"; visible: !se.saving; onClicked: { se.dropImport(); se.closed() } }
             }
             Rectangle { Layout.fillWidth: true; height: 1; color: Ui.line }
             Flickable {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                contentHeight: icol.implicitHeight + 28
+                contentHeight: icol.implicitHeight + 40
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
                 ColumnLayout {
                     id: icol
-                    x: 14; y: 14
-                    width: parent.width - 28
-                    spacing: 10
+                    x: 20; y: 20
+                    width: parent.width - 40
+                    spacing: 12
                     Text {
                         Layout.fillWidth: true
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
                         text: qsTr("Paste the link to the skill's folder (or its SKILL.md). Only that folder is fetched, at its current commit; you see every file before installing it.")
-                        color: Ui.muted
+                        color: Ui.secondary
                         font.pixelSize: Ui.fontSmall + 1
                     }
                     RowLayout {
@@ -618,6 +640,7 @@ Item {
                             objectName: "importFetch"
                             text: se.fetching ? qsTr("Fetching…") : qsTr("Fetch")
                             busy: se.fetching
+                            quiet: !!se.imp // (Install is the one to press then)
                             enabled: importField.text.trim() !== "" && !se.fetching
                             onClicked: se.fetchImport()
                         }
@@ -712,24 +735,26 @@ Item {
                                 textFormat: Text.PlainText
                                 wrapMode: Text.Wrap
                                 text: qsTr("Left out (hidden files): %1").arg((preview.i.skipped || []).join(", "))
-                                color: Ui.muted
+                                color: Ui.secondary
                                 font.pixelSize: Ui.fontSmall
-                            }
-                            RowLayout {
-                                spacing: 8
-                                PrimaryButton {
-                                    objectName: "importInstall"
-                                    text: se.imp && se.imp.exists ? qsTr("Replace /%1").arg(se.imp.name) : qsTr("Install")
-                                    icon: "download"
-                                    busy: se.saving
-                                    enabled: !se.saving
-                                    onClicked: se.installImport()
-                                }
-                                PrimaryButton { text: qsTr("Cancel"); quiet: true; enabled: !se.saving; onClicked: se.dropImport() }
                             }
                         }
                     }
                 }
+            }
+            ModalFooter {
+                id: importFoot
+                main: [
+                    PrimaryButton { text: qsTr("Cancel"); quiet: true; enabled: !se.saving; onClicked: se.dropImport() },
+                    PrimaryButton {
+                        objectName: "importInstall"
+                        visible: !!se.imp
+                        text: se.imp && se.imp.exists ? qsTr("Replace /%1").arg(se.imp.name) : qsTr("Install")
+                        busy: se.saving
+                        enabled: !se.saving
+                        onClicked: se.installImport()
+                    }
+                ]
             }
         }
     }
