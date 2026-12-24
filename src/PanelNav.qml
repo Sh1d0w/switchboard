@@ -3,10 +3,9 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 // The section list on the left of a sectioned panel (Settings, Project settings): groups
-// with their name, then sections with an icon; a highlight slides to the open one. Compact,
-// it's a rail of icons (names in tooltips). What's above the list (a title) and below it
-// (a version) are the panel's own: header and footer.
-// (square: a footer under it takes the frame's round corner)
+// with their name, then sections with an icon; a highlight slides to the open one. What's
+// below the list (a version) is the panel's own: footer. With a footer of the frame's under
+// it, square leaves the round corner to that.
 //   PanelNav { sections: [{ group: qsTr("Agents") }, { key: 0, icon: "bot", name: qsTr("Models") }]; current: dlg.tab; onPicked: (k) => dlg.loadTab(k) }
 // A section can be hidden (visible: false), drawn as destructive (danger: true), or marked
 // with a dot (marks: { key: true }: unsaved changes there).
@@ -14,13 +13,12 @@ Rectangle {
     id: nav
     property var sections: []
     property var current
-    property bool compact: false
     property var marks: ({})
     property bool square: false
-    default property alias header: head.data
     property alias footer: foot.data
     signal picked(var key)
-    implicitWidth: compact ? 60 : 214
+    implicitWidth: 214
+    readonly property int rowHeight: height < 480 ? 30 : 34
     // one Tab stop: Up and Down open the section beside it
     function step(d) {
         const list = sections.filter(s => s.group === undefined && s.visible !== false)
@@ -38,14 +36,6 @@ Rectangle {
         anchors.fill: parent
         anchors.margins: 12
         spacing: 0
-        ColumnLayout {
-            id: head
-            visible: children.length > 0
-            Layout.fillWidth: true
-            Layout.leftMargin: nav.compact ? 0 : 8
-            Layout.bottomMargin: 18
-            spacing: 2
-        }
         Flickable { // (a short window: it scrolls)
             id: view
             Layout.fillWidth: true
@@ -97,11 +87,11 @@ Rectangle {
                         readonly property color ink: danger ? Ui.bad : Ui.accent
                         visible: shown
                         width: navCol.width
-                        height: !shown ? 0 : isGroup ? (nav.compact ? (index > 0 ? 14 : 0) : (index > 0 ? 34 : 22)) : 34
+                        height: !shown ? 0 : isGroup ? (index > 0 ? nav.rowHeight : 22) : nav.rowHeight
                         onOnChanged: if (on) hl.target = entry
                         Component.onCompleted: if (on) hl.target = entry
                         Text { // a group's name
-                            visible: entry.isGroup && !nav.compact
+                            visible: entry.isGroup
                             anchors.left: parent.left; anchors.leftMargin: 10
                             anchors.bottom: parent.bottom; anchors.bottomMargin: 6
                             textFormat: Text.PlainText
@@ -121,19 +111,16 @@ Rectangle {
                         RowLayout {
                             visible: !entry.isGroup
                             anchors.fill: parent
-                            anchors.leftMargin: nav.compact ? 0 : 12
+                            anchors.leftMargin: 12
                             anchors.rightMargin: 8
                             spacing: 10
                             Icon {
-                                Layout.alignment: nav.compact ? Qt.AlignHCenter : Qt.AlignVCenter
-                                Layout.fillWidth: nav.compact
                                 fillMode: Image.Pad
                                 name: entry.isGroup ? "" : entry.modelData.icon
                                 size: 16
                                 color: entry.on ? entry.ink : entry.danger && navHover.hovered ? Ui.bad : navHover.hovered ? Ui.strong : Ui.text
                             }
                             Text {
-                                visible: !nav.compact
                                 Layout.fillWidth: true
                                 textFormat: Text.PlainText
                                 text: entry.isGroup ? "" : entry.modelData.name
@@ -144,7 +131,7 @@ Rectangle {
                                 Behavior on color { ColorAnimation { duration: Ui.fast } }
                             }
                             Rectangle { // marked (unsaved changes there)
-                                visible: !nav.compact && (entry.marked || opacity > 0)
+                                visible: (entry.marked || opacity > 0)
                                 implicitWidth: 6; implicitHeight: 6; radius: 3
                                 color: Ui.accent
                                 opacity: entry.marked ? 1 : 0
@@ -153,17 +140,8 @@ Rectangle {
                                 Behavior on scale { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutBack } }
                             }
                         }
-                        Rectangle { // compact: the mark on the icon's corner
-                            visible: nav.compact && entry.marked
-                            x: parent.width / 2 + 6; y: 7
-                            width: 6; height: 6; radius: 3
-                            color: Ui.accent
-                        }
                         HoverHandler { id: navHover; enabled: !entry.isGroup; cursorShape: Qt.PointingHandCursor }
                         TapHandler { enabled: !entry.isGroup; onTapped: if (!entry.on) nav.picked(entry.modelData.key) }
-                        ToolTip.visible: nav.compact && navHover.hovered && !entry.isGroup
-                        ToolTip.delay: 300
-                        ToolTip.text: entry.isGroup ? "" : entry.modelData.name
                     }
                 }
             }

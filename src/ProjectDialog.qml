@@ -309,7 +309,6 @@ ModalFrame {
     readonly property real nextRun: mineOn.reduce((m, a) => a.next && a.next.length && (m === 0 || a.next[0] < m) ? a.next[0] : m, 0)
 
     readonly property int modelWidth: width < 888 ? 384 : 420 // a model and its effort
-    readonly property bool compact: width < 840 // narrow: the list shows only its icons (a model and its effort need the room)
     onClosed: { secValue.text = ""; registryLogins.reset() } // (a typed secret or login doesn't stay behind)
     Shortcut { sequence: "Ctrl+S"; enabled: dlg.opened && name.text.trim() !== "" && !dlg.saving; onActivated: dlg.save() }
 
@@ -415,7 +414,6 @@ ModalFrame {
             Behavior on Layout.preferredWidth { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
             sections: dlg.sections
             current: dlg.section
-            compact: dlg.compact
             marks: dlg.marks
             onPicked: (k) => dlg.section = k
             square: dlg.footerShown

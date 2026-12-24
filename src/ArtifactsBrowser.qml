@@ -71,7 +71,7 @@ ModalFrame {
         if (s < 7 * 86400) return qsTr("%1 days ago").arg(Math.round(s / 86400))
         return new Date(ms).toLocaleDateString(Qt.locale(), Locale.ShortFormat)
     }
-    function size(n) {
+    function sizeText(n) {
         if (n >= 1048576) return (n / 1048576).toFixed(1) + " MB"
         if (n >= 1024) return (n / 1024).toFixed(1) + " KB"
         return n + " B"
@@ -576,7 +576,7 @@ ModalFrame {
                                 textFormat: Text.PlainText
                                 width: parent.width
                                 horizontalAlignment: Text.AlignRight
-                                text: (br.now, br.ago(row.updated)) + "  ·  " + (row.versions === 1 ? qsTr("1 version") : qsTr("%1 versions").arg(row.versions)) + "  ·  " + br.size(row.bytes)
+                                text: (br.now, br.ago(row.updated)) + "  ·  " + (row.versions === 1 ? qsTr("1 version") : qsTr("%1 versions").arg(row.versions)) + "  ·  " + br.sizeText(row.bytes)
                                 color: Ui.secondary
                                 font.pixelSize: Ui.fontSmall
                                 elide: Text.ElideLeft

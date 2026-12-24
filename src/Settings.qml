@@ -64,8 +64,6 @@ ModalFrame {
     // a section opened on one of its parts (Connections: "git", "tools", "repos")
     function openPart(i, part) { if (i === 1) connectionsPane.part = part; openTab(i) }
 
-    // narrow: the list shows only its icons
-    readonly property bool compact: width < 780
     fill: RowLayout {
         anchors.fill: parent
         spacing: 0
@@ -77,10 +75,8 @@ ModalFrame {
             Behavior on Layout.preferredWidth { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
             sections: dlg.sections
             current: dlg.tab
-            compact: dlg.compact
             onPicked: (k) => dlg.loadTab(k)
             footer: Text { // this app's version, out of the way
-                visible: !dlg.compact
                 Layout.leftMargin: 10
                 textFormat: Text.PlainText
                 text: qsTr("Switchboard %1").arg(backend.appVersion)

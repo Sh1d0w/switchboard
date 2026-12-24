@@ -216,6 +216,17 @@ static void stepPause() {
 }
 static int keyPause() { return recording() ? 80 : 2; }
 
+// The context of a component's own file, where its ids are (one built on another, as the modals
+// on ModalFrame, has children of both files).
+static QQmlContext *ownContext(QObject *component) {
+    const QString file = "/" + QString(component->metaObject()->className()).section("_QMLTYPE_", 0, 0) + ".qml";
+    const auto children = component->findChildren<QObject *>();
+    for (QObject *c : children)
+        if (QQmlContext *context = qmlContext(c); context && context->baseUrl().path().endsWith(file))
+            return context;
+    return qmlContext(children.isEmpty() ? component : children.first());
+}
+
 // Same place on two drawn frames in a row (two polls with no frame between prove nothing).
 static bool settledOn(QQuickWindow &view, QQuickItem *item, int timeoutMs = 10000) {
     QElapsedTimer t;
@@ -286,8 +297,7 @@ struct QmlHarness {
     }
     // js in a component's own scope: its properties and the ids inside it
     QVariant eval(QObject *component, const QString &js) {
-        QObject *child = component->findChildren<QObject *>(Qt::FindDirectChildrenOnly).value(0);
-        QQmlExpression e(qmlContext(child ? child : component), component, js);
+        QQmlExpression e(ownContext(component), component, js);
         const QVariant v = e.evaluate();
         if (e.hasError())
             warnings << e.error().toString();
@@ -1305,8 +1315,7 @@ struct AppHarness {
     }
     // js in a component's own scope: its properties and the ids inside it
     QVariant eval(QObject *component, const QString &js) {
-        QObject *child = component->findChildren<QObject *>(Qt::FindDirectChildrenOnly).value(0);
-        QQmlExpression e(qmlContext(child ? child : component), component, js);
+        QQmlExpression e(ownContext(component), component, js);
         const QVariant v = e.evaluate();
         if (e.hasError())
             warnings << e.error().toString();
@@ -1457,7 +1466,7 @@ struct MainWindowHarness {
     QString ownWarnings() const {
         QStringList out;
         for (const QString &w : warnings)
-            if (QRegularExpression("(Main|Sidebar|ChatPane|ChatDock|DockChip|DockDialog|ArtifactViewer|PullsPanel|PullDetail|PullComments|DiffFiles|BranchDetail|BranchChanges|ChangedFileList|OverflowMenu|TimersList|Composer|OperatorEntry|OperatorPage|OperatorChangeCard|OperatorPane)\\.qml").match(w).hasMatch())
+            if (QRegularExpression("(Main|Sidebar|ChatPane|ChatDock|DockChip|ModalFrame|ArtifactViewer|PullsPanel|PullDetail|PullComments|DiffFiles|BranchDetail|BranchChanges|ChangedFileList|OverflowMenu|TimersList|Composer|OperatorEntry|OperatorPage|OperatorChangeCard|OperatorPane)\\.qml").match(w).hasMatch())
                 out << w;
         return out.join("\n");
     }
@@ -5604,25 +5613,27 @@ private slots:
             for (const QSize sz : sizes) {
                 QmlHarness h(sz.width(), sz.height());
                 QVERIFY2(h.load(qml), qPrintable(h.warnings.join("\n")));
-                QTRY_COMPARE(qobject_cast<QQuickItem *>(h.find("help"))->opacity(), 1.0);
+                QTRY_VERIFY(h.find("help")->property("opened").toBool());
                 h.shot(QString("help-%1x%2").arg(sz.width()).arg(sz.height()));
             }
         for (const QSize sz : sizes) {
             const QString tag = QString("%1x%2").arg(sz.width()).arg(sz.height());
             QmlHarness h(sz.width(), sz.height());
             QVERIFY2(h.load(qml), qPrintable(h.warnings.join("\n")));
-            auto *help = qobject_cast<QQuickItem *>(h.find("help"));
+            QObject *help = h.find("help");
             QVERIFY(help);
-            QTRY_COMPARE(help->opacity(), 1.0);
-            auto *card = qobject_cast<QQuickItem *>(h.find("helpCard"));
-            auto *list = qobject_cast<QQuickItem *>(h.find("helpList"));
-            QVERIFY2(card && list, qPrintable(tag));
+            QTRY_VERIFY(help->property("opened").toBool());
+            auto *card = help->property("contentItem").value<QQuickItem *>();
+            QVERIFY2(card, qPrintable(tag));
+            QQuickItem *list = itemsNamed(card, "helpGroup").value(0);
+            while (list && !list->inherits("QQuickFlickable")) list = list->parentItem();
+            QVERIFY2(list, qPrintable(tag));
 
             // the card lies inside the window
             const QRectF c = card->mapRectToScene(QRectF(0, 0, card->width(), card->height()));
             QVERIFY2(c.left() >= 0 && c.top() >= 0 && c.right() <= sz.width() && c.bottom() <= sz.height(),
                      qPrintable(tag + QString(": card %1,%2 %3x%4").arg(c.x()).arg(c.y()).arg(c.width()).arg(c.height())));
-            QVERIFY2(card->width() <= 940, qPrintable(tag));
+            QVERIFY2(card->width() <= 960, qPrintable(tag));
             QCOMPARE(itemsNamed(card, "helpGroup").size(), 4); // Chat, Viewer, Video, Navigate
 
             // every description wraps within its own width and stays inside the card's padding
@@ -5633,7 +5644,7 @@ private slots:
                 QVERIFY2(d->property("contentWidth").toReal() <= d->width() + 0.5,
                          qPrintable(tag + ": not wrapped: " + t));
                 const QRectF r = d->mapRectToItem(card, QRectF(0, 0, d->width(), d->height()));
-                QVERIFY2(r.left() >= 24 - 0.5 && r.right() <= card->width() - 24 + 0.5,
+                QVERIFY2(r.left() >= 20 - 0.5 && r.right() <= card->width() - 20 + 0.5,
                          qPrintable(tag + QString(": outside the card (%1..%2 of %3): ").arg(r.left()).arg(r.right()).arg(card->width()) + t));
             }
 
@@ -5655,10 +5666,10 @@ private slots:
             QTest::mouseClick(&h.view, Qt::LeftButton, {}, list->mapToScene(QPointF(list->width() / 2, 10)).toPoint());
             QTest::mouseClick(&h.view, Qt::LeftButton, {}, card->mapToScene(QPointF(card->width() / 2, 20)).toPoint());
             QTest::qWait(400);
-            QVERIFY2(help->opacity() == 1.0, qPrintable(tag + ": a click inside the card closed the help"));
+            QVERIFY2(help->property("opened").toBool(), qPrintable(tag + ": a click inside the card closed the help"));
             // one outside closes it
             QTest::mouseClick(&h.view, Qt::LeftButton, {}, QPoint(5, 5));
-            QTRY_COMPARE(help->opacity(), 0.0);
+            QTRY_VERIFY(!help->property("visible").toBool());
             QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
         }
     }
@@ -5848,7 +5859,7 @@ private slots:
             QTest::qWait(100);
             QVERIFY(automations->property("opened").toBool());
         }
-        qvariant_cast<QQuickItem *>(automations->property("contentItem"))->forceActiveFocus();
+        itemsNamed(w->contentItem(), "automationsClose").value(0)->forceActiveFocus();
         QTest::keyClick(w, Qt::Key_A, Qt::ControlModifier);
         QTRY_VERIFY(!automations->property("visible").toBool());
         // Ctrl+D from Automations: it closes, the Dashboard shows
@@ -5863,13 +5874,13 @@ private slots:
         // ---- the cheat sheet: Ctrl+? and F1 ----
         // (Ctrl+Shift+/ on a US layout: the platform's key mapper offers it as Ctrl+?; the
         //  offscreen one here doesn't, so the test sends what it offers)
-        QQuickItem *help = w->findChild<QQuickItem *>("helpCard");
+        QObject *help = w->findChild<QObject *>("help");
         QVERIFY(help);
-        auto helpShown = [&] { return help->parentItem()->opacity() > 0.99; };
-        auto helpGone = [&] { return help->parentItem()->opacity() < 0.01; };
+        auto helpShown = [&] { return help->property("opened").toBool(); };
+        auto helpGone = [&] { return !help->property("visible").toBool(); };
         QTest::keyClick(w, Qt::Key_Question, Qt::ControlModifier);
         QTRY_VERIFY(helpShown());
-        const QString sheet = textsIn(help);
+        const QString sheet = textsIn(help->property("contentItem").value<QQuickItem *>());
         for (const char *t : {"Go to a coordinator or agent", "The project's and the chat's actions", "Dashboard: an overview across projects", "Machines (the server's owner)", "This help"})
             QVERIFY2(sheet.contains(t), t);
         for (const char *old : {"Ctrl+K", "Ctrl+Shift+D", "Ctrl+I", "Ctrl+N", "Ctrl+Shift+B"})
@@ -9563,7 +9574,7 @@ private slots:
         QVERIFY(t.contains("Fix login")); // the helpers, by their own titles
         QVERIFY(t.contains("Add an audit log"));
         QVERIFY(!t.contains("Spike: search")); // another top-level chat's helper
-        QVERIFY(t.contains("2 open  ·  1 merged  ·  1 closed"));
+        QCOMPARE(pp->property("summary").toString(), QString("2 open  ·  1 merged  ·  1 closed")); // (the dialog's header shows it)
         QVERIFY(t.contains("Conflicts")); // one chip a row: what most needs a look, else the state
         QVERIFY(t.contains("Changes requested"));
         QVERIFY(t.contains("Merged"));
@@ -9589,7 +9600,7 @@ private slots:
         emit h.backend.threadSelected();
         QTRY_COMPARE(itemsNamed(h.view.contentItem(), "pullRow").size(), 2);
         QVERIFY(!h.texts().contains("Add an audit log"));
-        QVERIFY(h.texts().contains("1 open  ·  1 closed"));
+        QCOMPARE(pp->property("summary").toString(), QString("1 open  ·  1 closed"));
         QCOMPARE(itemsNamed(h.view.contentItem(), "pullsHelper").value(0)->property("text").toString(), QString("Fix login"));
         h.shot("pulls-this-chat");
         pp->setProperty("scope", "project");
@@ -10165,7 +10176,8 @@ private slots:
         QVERIFY(viewer);
         QTRY_VERIFY(viewer->property("opened").toBool());
         QTRY_COMPARE(viewer->property("text").toString(), QString("# Typography\nUse a modular scale."));
-        QCOMPARE(viewer->property("title").toString(), QString("impeccable/reference/typography.md"));
+        QCOMPARE(viewer->property("title").toString(), QString("typography.md"));
+        QCOMPARE(viewer->property("note").toString(), QString("impeccable/reference"));
         h.shot("skill-file-viewer");
         // a long file in a narrower window wraps to more lines: its end can still be reached
         viewer->setProperty("text", QString("A line long enough to wrap in a narrow window, and once more in a narrower one, as prose in a skill's reference files does.\n").repeated(100));
@@ -17673,6 +17685,7 @@ private slots:
                  qPrintable(h.warnings.join("\n")));
         QObject *settings = h.find("settings");
         QVERIFY(settings);
+        settings->setProperty("fixedHeight", 840); // (tall enough to click what unfolds without scrolling)
         QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, 0)); // Settings → Models
         QTest::qWait(300);
         QObject *mp = nullptr;
@@ -21039,6 +21052,182 @@ private slots:
             }
     }
 
+    // Every modal at two window sizes: its width goes by what it holds, its height by its content
+    // (never past 720 px or the window's margins), Tab goes round every control and never leaves,
+    // and Esc closes it; Esc on Approve answers nothing.
+    void modalsShareOneFrame_data() {
+        QTest::addColumn<QString>("key");
+        QTest::addColumn<int>("width");  // (at 1440; a smaller window leaves 24 px a side)
+        QTest::addColumn<int>("height"); // (0: by its content)
+        const std::initializer_list<std::tuple<const char *, int, int>> all{
+            {"confirm", 440, 0}, {"approve", 440, 0}, {"archive-delete", 440, 0}, {"inbox", 640, 0}, {"pulls", 640, 0}, {"memory", 640, 0}, {"skills", 640, 240},
+            {"mcp-connect", 640, 0}, {"mcp-tools", 640, 0}, {"or-models", 640, 0}, {"skill-file", 640, 240}, {"settings-5", 960, 600}, {"project-danger", 960, 600},
+            {"new-project", 960, 600}, {"automations", 960, 600}, {"artifacts", 960, 0}, {"machine-usage", 960, 0}, {"help", 960, 0}, {"memory-note", 960, 0}, {"artifact", 1392, 852}};
+        for (auto [key, width, height] : all)
+            QTest::newRow(key) << QString(key) << width << height;
+    }
+    void modalsShareOneFrame() {
+        QFETCH(QString, key);
+        QFETCH(int, width);
+        QFETCH(int, height);
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedModals(mw);
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        w->resize(1440, 900);
+        QObject *m = openModal(mw, w, key);
+        QVERIFY(m && m->property("opened").toBool());
+        auto size = [&] { return QSize(m->property("width").toInt(), m->property("height").toInt()); };
+        const bool small = width == 440, viewer = key == "artifact";
+        QTRY_COMPARE(size().width(), width);
+        if (height > 0)
+            QTRY_COMPARE(size().height(), height);
+        QTRY_VERIFY2(size().height() <= (viewer ? 852 : 720), qPrintable(QString::number(size().height())));
+        w->resize(900, 560);
+        QTRY_COMPARE(size().width(), qMin(width, 900 - 48));
+        QTRY_VERIFY2(size().height() <= 560 - 48, qPrintable(QString::number(size().height())));
+        QTRY_VERIFY(m->property("y").toReal() >= 24 && m->property("y").toReal() + m->property("height").toReal() <= 560 - 24);
+
+        // what can be pressed in it, by its look
+        auto *body = m->property("contentItem").value<QQuickItem *>();
+        QVERIFY(body);
+        auto inside = [&](QQuickItem *i) { while (i && i != body) i = i->parentItem(); return i == body; };
+        auto buttons = [&] {
+            QList<QQuickItem *> out;
+            std::function<void(QQuickItem *)> go = [&](QQuickItem *i) {
+                for (QQuickItem *c : i->childItems()) {
+                    const QString type = QString(c->metaObject()->className()).section("_QMLTYPE_", 0, 0);
+                    if (!c->isVisible() || !c->isEnabled() || c->width() <= 0 || c->height() <= 0)
+                        continue;
+                    if (QStringList{"PrimaryButton", "ConfirmButton", "IconButton", "CloseButton", "MiniSwitch", "Segmented", "PanelNav", "Select", "ModelSelect", "KeyPress"}.contains(type))
+                        out << c;
+                    go(c);
+                }
+            };
+            go(body);
+            return out;
+        };
+        if (key == "approve") // (its answers wait a moment, against a key meant for something else)
+            QTRY_VERIFY(m->property("armed").toBool());
+        QTest::qWait(300);
+        QVERIFY2(inside(w->activeFocusItem()), "the modal didn't take the keyboard");
+        QSet<QQuickItem *> reached;
+        QStringList order;
+        for (int i = 0; i < 90; ++i) {
+            QTest::keyClick(w, Qt::Key_Tab);
+            QQuickItem *at = w->activeFocusItem();
+            QVERIFY2(at && inside(at), qPrintable("Tab left it after " + order.join(" > ")));
+            if (reached.contains(at) && i > 40)
+                break;
+            reached << at;
+            order << QString(at->metaObject()->className()).section("_QMLTYPE_", 0, 0) + ":" + at->property("text").toString();
+        }
+        QVERIFY(!buttons().isEmpty());
+        for (QQuickItem *b : buttons()) {
+            bool hit = false;
+            for (QQuickItem *f = nullptr; QQuickItem *r : std::as_const(reached))
+                for (f = r; f && f != body; f = f->parentItem())
+                    hit |= f == b;
+            QVERIFY2(hit, qPrintable(QString("Tab doesn't reach %1 \"%2\" %3 (went %4)").arg(b->metaObject()->className(), b->property("text").toString(), b->objectName(), order.join(" > "))));
+        }
+
+        // a click outside: nothing on a small one; the others hold nothing here, so they close
+        const bool nested = QStringList{"mcp-connect", "mcp-tools", "or-models", "skill-file", "machine-usage"}.contains(key);
+        QTest::mouseClick(w, Qt::LeftButton, {}, QPoint(8, 8));
+        if (small) {
+            QTest::qWait(250);
+            QVERIFY(m->property("opened").toBool());
+            QTest::keyClick(w, Qt::Key_Escape);
+        }
+        QTRY_VERIFY(!m->property("visible").toBool());
+        if (key == "approve") {
+            QCOMPARE(mw.host.count("POST", "/auth/confirmations/cf_1/answer"), 0);
+        }
+        if (!small && !nested) { // Esc
+            m = openModal(mw, w, key);
+            QVERIFY(m && m->property("opened").toBool());
+            QTest::keyClick(w, Qt::Key_Escape);
+            QTRY_VERIFY(!m->property("visible").toBool());
+        }
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+    }
+
+    // What's typed holds a form open against a click outside; Esc still closes it. Project settings
+    // show Save only once something changed. The help takes the keys, and gives them back.
+    void modalsKeepWhatsTyped() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedModals(mw);
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        w->resize(1440, 900);
+        auto item = [&](const char *name) { return itemsNamed(w->contentItem(), name).value(0); };
+        auto shows = [&](const char *name) { QQuickItem *i = item(name); return i && i->isVisible(); };
+
+        QObject *pd = openModal(mw, w, "project-general");
+        QVERIFY(pd && pd->property("opened").toBool());
+        QVERIFY(!pd->property("dirty").toBool() && !shows("projectSave"));
+        winDo(w, "projectDlg.section = 'environment'");
+        QTest::qWait(200);
+        QVERIFY(!shows("projectSave"));
+        winDo(w, "projectDlg.section = 'permissions'; projectDlg.permission = 'ask'");
+        QTRY_VERIFY(shows("projectSave") && shows("projectCancel"));
+        QCOMPARE(pd->property("height").toInt(), 600); // (the footer takes its room from the page)
+        mw.shot(w, "project-unsaved");
+        QTest::mouseClick(w, Qt::LeftButton, {}, QPoint(8, 8));
+        QTest::qWait(250);
+        QVERIFY(pd->property("opened").toBool());
+        winDo(w, "projectDlg.permission = 'auto'");
+        QTRY_VERIFY(!shows("projectSave"));
+        // Delete asks in a small one, which starts on Cancel
+        winDo(w, "projectDlg.section = 'danger'");
+        QTRY_VERIFY(shows("projectDelete"));
+        QTest::qWait(250);
+        QTest::mouseClick(w, Qt::LeftButton, {}, item("projectDelete")->mapToScene(QPointF(20, 10)).toPoint());
+        QObject *ask = w->findChild<QObject *>("projectDeleteAsk");
+        QVERIFY(ask);
+        QTRY_VERIFY(ask->property("opened").toBool());
+        QVERIFY(item("projectKeep")->hasActiveFocus());
+        mw.shot(w, "project-delete");
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!ask->property("visible").toBool());
+        QVERIFY(pd->property("opened").toBool());
+        QCOMPARE(mw.host.count("DELETE", "/projects/" + mw.pid), 0);
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!pd->property("visible").toBool());
+
+        QObject *add = openModal(mw, w, "mcp-connect");
+        QVERIFY(add && add->property("opened").toBool());
+        for (const char c : {'J', 'i', 'r', 'a'})
+            QTest::keyClick(w, c);
+        QTRY_VERIFY(add->property("touched").toBool());
+        QTest::mouseClick(w, Qt::LeftButton, {}, QPoint(8, 8));
+        QTest::qWait(250);
+        QVERIFY(add->property("opened").toBool());
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!add->property("visible").toBool());
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!w->property("popupShown").toBool());
+
+        QTRY_VERIFY(w->findChild<QObject *>("chatPane"));
+        auto *composer = qobject_cast<QQuickItem *>(qvariant_cast<QObject *>(w->findChild<QObject *>("chatPane")->property("composer")));
+        QVERIFY(composer);
+        composer->forceActiveFocus();
+        QTest::keyClick(w, 'a');
+        QObject *help = openModal(mw, w, "help");
+        QVERIFY(help && help->property("opened").toBool());
+        QTest::keyClick(w, 'b');
+        QCOMPARE(composer->property("text").toString(), QString("a"));
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!help->property("visible").toBool());
+        QTest::keyClick(w, 'c');
+        QTRY_COMPARE(composer->property("text").toString(), QString("ac"));
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+    }
+
     // The coordinator's chat has the Overview panel at its right: what needs you (the project's),
     // its agents and their open pull requests (its tree's), the project's latest artifacts, in
     // that order, with the counts, caps and sort rules of the spec; rows open what they show,
@@ -21915,8 +22104,7 @@ private slots:
             QCOMPARE(pullsDlg->property("title").toString(), QString("Open pull requests"));
             QObject *pp = pullsDlg->findChild<QObject *>("pullsPanel");
             QVERIFY(pp && pp->property("openOnly").toBool());
-            QTRY_VERIFY(itemsNamed(w->contentItem(), "pullsSummary").value(0));
-            const QString summary = itemsNamed(w->contentItem(), "pullsSummary").value(0)->property("text").toString();
+            const QString summary = pullsDlg->property("note").toString();
             QVERIFY2(summary == "1 open", qPrintable(summary)); // (this chat's tree, open only: no merged or closed)
             shot("coordinator-panel");
             // Esc steps out of a request's confirm step, then back to the list, then closes the view
@@ -24045,7 +24233,7 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
                 QQuickItem *keyRow = named("artifactBrowserKeyRow").value(0);
                 QStringList out;
                 for (QQuickItem *f : named("artifactBrowserRowFill"))
-                    if (f->isVisible() && f->property("color").value<QColor>().alphaF() > 0.3)
+                    if (f->isVisible() && f->property("color").value<QColor>().alphaF() > 0.05)
                         out << f->parentItem()->property("aid").toString();
                 if (keyRow && keyRow->isVisible()) out << "keys";
                 return out;
@@ -26999,7 +27187,7 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         QMetaObject::invokeMethod(sheet, "open");
         QTest::qWait(400);
         const QString t = h.texts();
-        for (const char *want : {"Choose tools · Jira", "Reading", "Changing things", "getJiraIssue", "Search with JQL", "destructive", "new", "changed", "Allow all", "Ask all"})
+        for (const char *want : {"Choose tools", "Jira", "Reading", "Changing things", "getJiraIssue", "Search with JQL", "destructive", "new", "changed", "Allow all", "Ask all"})
             QVERIFY2(t.contains(want), want);
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
         h.shot("connected-tools-choose");
@@ -27058,7 +27246,7 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         QMetaObject::invokeMethod(dlg, "pick", Q_ARG(QVariant, "atlassian"));
         QTest::qWait(400);
         QString t = h.texts();
-        for (const char *want : {"Add a tool server", "Jira and Confluence", "Linear", "GitHub", "Other…", "In the browser", "Register this address there:",
+        for (const char *want : {"Add a tool server", "Jira and Confluence", "Linear", "GitHub", "Other", "In the browser", "Callback",
                                  "http://127.0.0.1:33418/callback", "About 40 scopes, including delete and manage"})
             QVERIFY2(t.contains(want), qPrintable(QString(want) + " in:\n" + t));
         QVERIFY(!t.contains("With a key or token")); // Atlassian: the browser only
@@ -29968,7 +30156,7 @@ Rectangle {
             QVERIFY2(t.contains(want), qPrintable(QString(want) + " in:\n" + t));
         QVERIFY(!t.contains("Low on disk"));
         // the hostname isn't repeated under a name that says the same
-        QVERIFY2(!sheet->property("subtitle").toString().contains("worker"), qPrintable(sheet->property("subtitle").toString()));
+        QVERIFY2(!sheet->property("note").toString().contains("worker"), qPrintable(sheet->property("note").toString()));
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
         h.shot("machine-storage");
 
@@ -30055,7 +30243,7 @@ Rectangle {
         QVERIFY(host.count("GET", "/machines/m_2/usage") >= usageReads + 1); // (one tick at least: a loaded machine answers slowly)
         QCOMPARE(reads, 3);
         QTRY_VERIFY(h.texts().contains("Memory"));
-        QTRY_COMPARE(sheet->property("subtitle").toString(), QString("Arch Linux  ·  up 1 day"));
+        QTRY_COMPARE(sheet->property("note").toString(), QString("Arch Linux  ·  up 1 day"));
         h.shot("machine-usage-tab");
         QMetaObject::invokeMethod(sheet, "pick", Q_ARG(QVariant, "storage"));
         QTRY_COMPARE(reads, 4);
@@ -31113,7 +31301,7 @@ Rectangle {
 
         auto *popupBody = popup->property("contentItem").value<QQuickItem *>();
         QVERIFY(popupBody);
-        auto *read = popupBody->findChild<QQuickItem *>("memoryRead");
+        auto *read = popup->findChild<QQuickItem *>("memoryRead");
         QVERIFY(read);
         QObject *flick = read->property("contentItem").value<QObject *>();
         QVERIFY(flick);
@@ -34617,7 +34805,7 @@ Rectangle {
 
     // The smallest windows: a model and its effort stay inside their card.
     void projectModelsFitNarrowWindows() {
-        for (const int width : {900, 980, 991, 992, 1100}) { // (991 | 992: where the section list opens up)
+        for (const int width : {900, 935, 936, 1100}) { // (935 | 936: where the model columns widen)
             AppHarness h("http://127.0.0.1:1", "dark", width, 640);
             stubMentionModels(h.backend);
             h.backend.m_server = {{"api", 4}, {"api_min", 1}};
@@ -34631,7 +34819,6 @@ Rectangle {
             QTRY_VERIFY(pd->property("opened").toBool()); // (it scales in, and the section list's width animates)
             QQuickItem *list = h.showing("projectSections");
             QVERIFY(list);
-            QCOMPARE(list->property("compact").toBool(), width < 992);
             QTRY_COMPARE(list->width(), list->implicitWidth());
             QVERIFY(settledOn(h.view, h.showing("agentEffort")));
             for (const char *name : {"defaultEffort", "agentEffort", "fallbackSelect", "plannerStageEffort", "reviewerStageEffort"}) {

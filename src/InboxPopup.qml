@@ -7,7 +7,7 @@ import QtQuick.Layouts
 ModalFrame {
     id: dlg
     title: qsTr("Needs you")
-    list: true
+    flush: true
     gap: 0
     above: 0
     below: 0

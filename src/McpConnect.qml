@@ -213,8 +213,9 @@ ModalFrame {
         RowName { visible: !dlg.signingOnly; text: qsTr("Address") }
         Field { id: address; visible: !dlg.signingOnly; Layout.fillWidth: true; placeholderText: "https://mcp.example.com/mcp"; enabled: dlg.serverId === "" }
         // the endpoints of a service whose own documents disagree
+        Item { visible: alternatives.visible }
         ColumnLayout {
-            Layout.column: 1
+            id: alternatives
             visible: !dlg.signingOnly && !!dlg.presetInfo && !!dlg.presetInfo.alternatives && dlg.serverId === ""
             Layout.fillWidth: true
             spacing: 4
@@ -311,8 +312,9 @@ ModalFrame {
             placeholderText: dlg.scheme === "basic" ? qsTr("user:token") : qsTr("Paste the key or token")
             onAccepted: if (addBtn.enabled) dlg.submit()
         }
+        Item { visible: keyHelp.visible }
         Text {
-            Layout.column: 1
+            id: keyHelp
             Layout.fillWidth: true
             visible: grid.key && !!dlg.presetInfo && !!dlg.presetInfo.key_help
             textFormat: Text.PlainText

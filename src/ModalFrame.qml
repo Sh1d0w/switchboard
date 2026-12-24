@@ -25,10 +25,10 @@ Popup {
     property bool full: false    // the whole window (a design canvas)
     property int fixedHeight: 0  // one height, whatever section shows
     property bool holdHeight: false // never shrinks while open (a search, tabs)
-    property bool list: false    // rows from edge to edge, not a form
+    property bool flush: false   // rows from edge to edge, not a form
     property real gap: 12        // between the body's items
-    property real above: small ? 12 : list ? 8 : 20
-    property real below: small ? 0 : list ? 8 : 20
+    property real above: small ? 12 : flush ? 8 : 20
+    property real below: small ? 0 : flush ? 8 : 20
     default property alias bodyItems: body.data
     property alias fill: fillBox.data
     property real fillHeight: 0
@@ -74,8 +74,8 @@ Popup {
     property real topY: 0
     x: Math.round((winWidth - width) / 2)
     y: full ? 0 : placed ? Math.max(Ui.modalMargin, Math.min(topY, winHeight - Ui.modalMargin - height)) : Math.round((winHeight - height) / 2)
-    function place() { if (opened) { topY = y; placed = true } }
-    function recentre() { placed = false; Qt.callLater(place) }
+    function settle() { if (opened) { topY = y; placed = true } }
+    function recentre() { placed = false; Qt.callLater(settle) }
     onSizeChanged: recentre()
     onFullChanged: recentre()
     onWinHeightChanged: recentre()
@@ -103,7 +103,7 @@ Popup {
         const first = initialFocus && initialFocus.enabled ? initialFocus : start
         first.forceActiveFocus()
     }
-    onOpened: place()
+    onOpened: settle()
     onClosed: { tally(false); placed = false }
     Component.onDestruction: tally(false)
 
@@ -131,7 +131,7 @@ Popup {
             clip: true
             ColumnLayout {
                 id: body
-                x: frame.list ? 0 : 20
+                x: frame.flush ? 0 : 20
                 y: frame.above
                 width: scroll.availableWidth - 2 * x
                 spacing: frame.gap
@@ -212,9 +212,9 @@ Popup {
 
     // the control Tab came to, in view
     readonly property Item focused: visible ? scope.Window.activeFocusItem : null
-    function holds(item) { for (let p = item; p; p = p.parent) if (p === scope) return true; return false }
-    onFocusedChanged: if (focused && Ui.keyFocus && holds(focused)) Qt.callLater(show, focused)
-    function show(item) {
+    function containsItem(item) { for (let p = item; p; p = p.parent) if (p === scope) return true; return false }
+    onFocusedChanged: if (focused && Ui.keyFocus && containsItem(focused)) Qt.callLater(bringIn, focused)
+    function bringIn(item) {
         for (let p = item ? item.parent : null; p && p !== scope; p = p.parent) {
             if (p.contentY === undefined || p.flickableDirection === undefined || p.height <= 0) continue
             const y = item.mapToItem(p.contentItem, 0, 0).y, low = p.originY || 0
@@ -225,7 +225,7 @@ Popup {
     Connections { // a field of its own, typed in
         id: watch
         property bool touched: false
-        target: frame.form && frame.focused && frame.focused.readOnly === false && frame.focused.cursorPosition !== undefined && frame.holds(frame.focused) ? frame.focused : null
+        target: frame.form && frame.focused && frame.focused.readOnly === false && frame.focused.cursorPosition !== undefined && frame.containsItem(frame.focused) ? frame.focused : null
         function onTextChanged() { watch.touched = true }
     }
 }
