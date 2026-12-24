@@ -21110,8 +21110,15 @@ private slots:
             go(body);
             return out;
         };
-        if (key == "approve") // (its answers wait a moment, against a key meant for something else)
+        if (key == "approve") { // (its answers wait a moment, against a key meant for something else)
             QTRY_VERIFY(m->property("armed").toBool());
+            m->setProperty("armed", false); // that moment again, for as long as this takes
+            QTest::keyClick(w, Qt::Key_Return);
+            QTest::keyClick(w, Qt::Key_Space);
+            QTest::qWait(200);
+            QVERIFY(m->property("opened").toBool());
+            m->setProperty("armed", true);
+        }
         QTest::qWait(300);
         QVERIFY2(inside(w->activeFocusItem()), "the modal didn't take the keyboard");
         QSet<QQuickItem *> reached;

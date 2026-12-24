@@ -175,7 +175,7 @@ ModalFrame {
             text: qsTr("Deny")
             enabled: !dlg.busy
             onClicked: dlg.answer(false)
-            function press(e) { if (dlg.armed && !e.isAutoRepeat) clicked() }
+            function pressKey(e) { if (dlg.armed && !e.isAutoRepeat) clicked() }
         },
         PrimaryButton {
             objectName: "approvalApprove"
@@ -193,7 +193,7 @@ ModalFrame {
             text: qsTr("Later")
             enabled: !dlg.busy
             onClicked: dlg.later()
-            function press(e) { if (dlg.armed && !e.isAutoRepeat && !busy) clicked() } // (typed as it popped up: not an answer)
+            function pressKey(e) { if (dlg.armed && !e.isAutoRepeat && !busy) clicked() } // (typed as it popped up: not an answer)
         },
         RowLayout { // "1 of 3", soonest-expiring first
             visible: dlg.queue.length > 1

@@ -9,7 +9,7 @@ Item {
     property real corner: Ui.smallRadius
     signal pressed()
     anchors.fill: parent
-    activeFocusOnTab: (Ui.modals > 0 || activeFocus)
+    activeFocusOnTab: Ui.modals > 0 || activeFocus
     function press(e) { if (!e.isAutoRepeat) kp.pressed() }
     // (only between rows: past the last one the focus stays)
     function step(forward) {

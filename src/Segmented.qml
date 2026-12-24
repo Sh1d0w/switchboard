@@ -29,7 +29,7 @@ Rectangle {
         const at = options.findIndex(o => o.key === current), to = Math.max(0, Math.min(options.length - 1, at + d))
         if (to !== at && options.length) picked(options[to].key)
     }
-    activeFocusOnTab: (Ui.modals > 0 || activeFocus)
+    activeFocusOnTab: Ui.modals > 0 || activeFocus
     Keys.onLeftPressed: step(-1)
     Keys.onRightPressed: step(1)
     Keys.onSpacePressed: (e) => { if (repick && !e.isAutoRepeat) picked(current); else e.accepted = false }

@@ -36,7 +36,7 @@ Item {
     }
     HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
     function press(e) { if (!e.isAutoRepeat) btn.clicked() }
-    activeFocusOnTab: (Ui.modals > 0 || activeFocus)
+    activeFocusOnTab: Ui.modals > 0 || activeFocus
     Keys.onReturnPressed: (e) => press(e)
     Keys.onEnterPressed: (e) => press(e)
     Keys.onSpacePressed: (e) => press(e)
