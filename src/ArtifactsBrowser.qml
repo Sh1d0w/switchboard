@@ -356,6 +356,7 @@ ModalFrame {
                     radius: Math.max(Ui.smallRadius, 6)
                     color: Ui.accentSoft
                     opacity: br.selectedCount > 0 ? 1 : 0
+                    visible: opacity > 0
                     Behavior on opacity { NumberAnimation { duration: Ui.normal } }
                     RowLayout {
                         anchors.fill: parent
@@ -475,7 +476,7 @@ ModalFrame {
                     width: list.width
                     height: 62
                     // (one Tab stop: the current row, else the first; the arrows go on from it)
-                    activeFocusOnTab: list.currentIndex < 0 ? index === 0 : ListView.isCurrentItem
+                    activeFocusOnTab: activeFocus || (list.currentIndex < 0 ? index === 0 : ListView.isCurrentItem)
                     onActiveFocusChanged: if (activeFocus && list.currentIndex < 0) list.currentIndex = index
                     FocusRing { inset: true }
 

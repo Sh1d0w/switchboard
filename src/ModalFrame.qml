@@ -109,9 +109,13 @@ Popup {
     exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Ui.modalOut } }
 
     property bool counted: false
+    property int level: 0           // how many were open with it
+    property bool keyBefore: false  // the keyboard led where it was opened from
     function tally(on) { if (on !== counted) { counted = on; Ui.modals += on ? 1 : -1 } }
     onAboutToShow: {
         tally(true)
+        level = Ui.modals
+        keyBefore = Ui.keyFocus
         Ui.keyFocus = false
         watch.touched = false
         held = 0
@@ -121,13 +125,18 @@ Popup {
     function takeFocus() { (initialFocus && initialFocus.enabled ? initialFocus : start).forceActiveFocus() }
     // Another modal or menu that closes hands the focus to the window: it comes back here
     function keepFocus() {
-        for (let p = focused; p; p = p.parent) if (p === parent) return // (in this or another popup)
         if (!opened || !focused) return
+        if (containsItem(focused) && !focused.visible) { start.forceActiveFocus(); return } // (its page went)
+        for (let p = focused; p; p = p.parent) if (p === parent) return // (in this or another popup)
         scope.forceActiveFocus() // (to the control that had it, when that's still there)
         if (focused === scope || !focused.visible) takeFocus()
     }
     onOpened: { settle(); keepFocus() }
-    onClosed: { tally(false); placed = false }
+    onClosed: {
+        if (level > 1 && Ui.modals === level && keyBefore) Ui.keyFocus = true // (back on what opened it, its ring too)
+        tally(false)
+        placed = false
+    }
     Component.onDestruction: tally(false)
 
     contentItem: FocusScope {
@@ -153,9 +162,10 @@ Popup {
             id: start
             Keys.onDownPressed: (e) => {
                 const next = nextItemInFocusChain()
+                e.accepted = false
+                if (next.beside === undefined && frame.scroller()) return // (a text to read, not rows)
                 for (let p = next; p; p = p.parent)
-                    if (p === body || p === fillBox) { next.forceActiveFocus(Qt.TabFocusReason); return }
-                e.accepted = false // (nothing in the body to go to: it scrolls)
+                    if (p === body || p === fillBox) { e.accepted = true; next.forceActiveFocus(Qt.TabFocusReason); return }
             }
         }
         ScrollView {
@@ -249,6 +259,8 @@ Popup {
 
     // the control Tab came to, in view
     readonly property Item focused: visible ? scope.Window.activeFocusItem : null
+    readonly property bool focusSeen: !focused || focused.visible
+    onFocusSeenChanged: if (!focusSeen) Qt.callLater(keepFocus)
     function containsItem(item) { for (let p = item; p; p = p.parent) if (p === scope) return true; return false }
     onFocusedChanged: {
         if (focused && Ui.keyFocus && containsItem(focused)) Qt.callLater(bringIn, focused)

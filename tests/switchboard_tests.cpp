@@ -21063,7 +21063,10 @@ private slots:
             QQuickItem *at = w->activeFocusItem();
             if (!at || !body->isAncestorOf(at))
                 return "Tab left it (to " + QString(at ? at->metaObject()->className() : "nothing") + ") after " + order.join(" > ");
-            if (at->width() <= 0 || at->height() <= 0 || !at->isVisible() || at->opacity() == 0)
+            bool hidden = at->width() <= 0 || at->height() <= 0 || !at->isVisible();
+            for (QQuickItem *p = at; p && p != body; p = p->parentItem()) // (faded out, or in something folded)
+                hidden |= p->opacity() < 0.05 || (p->clip() && (p->width() < 1 || p->height() < 1));
+            if (hidden)
                 return "Tab stops on something unseen after " + order.join(" > ");
             if (reached.contains(at) && i > 2 * reached.size())
                 break;
@@ -21301,6 +21304,8 @@ private slots:
         QTest::keyClick(w, Qt::Key_Escape);
         QTRY_VERIFY(shut("projectDeleteAsk"));
         QTRY_COMPARE(w->activeFocusItem(), opener);
+        const auto rings = opener->findChildren<QQuickItem *>();
+        QVERIFY(std::any_of(rings.begin(), rings.end(), [](QQuickItem *i) { return i->isVisible() && QString(i->metaObject()->className()).startsWith("FocusRing"); }));
         winDo(w, "projectDlg.close()");
         QTRY_VERIFY(shut("projectDlg"));
 
@@ -21316,6 +21321,22 @@ private slots:
         QTRY_COMPARE(w->activeFocusItem(), opener);
         winDo(w, "memoryDialog.close()");
         QTRY_VERIFY(shut("memoryDialog"));
+
+        // a skill, opened from its row: the row's page went, and the arrows scroll the skill's
+        winDo(w, "skillsDialog.open()");
+        QTRY_VERIFY(isOpen("skillsDialog"));
+        QObject *skills = w->findChild<QObject *>("skillsDialog");
+        QVERIFY(tabTo([](QQuickItem *i) { return QString(i->metaObject()->className()).startsWith("KeyPress") && textsIn(i->parentItem()).contains("/"); }));
+        winDo(w, "skillsEditor.open = { name: 'release-notes', description: '', source: 'project', body: 'A line of the skill.\\n\\n'.repeat(80) }; skillsEditor.mode = 'view'");
+        QVariant view;
+        QTRY_VERIFY(QMetaObject::invokeMethod(skills, "scroller", Q_RETURN_ARG(QVariant, view)) && view.value<QQuickItem *>());
+        auto *page = view.value<QQuickItem *>();
+        QTRY_VERIFY(!QString(w->activeFocusItem()->metaObject()->className()).startsWith("KeyPress")); // (the list faded out)
+        const qreal at = page->property("contentY").toReal();
+        QTest::keyClick(w, Qt::Key_Down);
+        QTRY_COMPARE(page->property("contentY").toReal(), at + 60);
+        winDo(w, "skillsDialog.close()");
+        QTRY_VERIFY(shut("skillsDialog"));
 
         // the menu of an automation; Delete on its row arms the deletion, Delete again does it
         winDo(w, "automations.open()");

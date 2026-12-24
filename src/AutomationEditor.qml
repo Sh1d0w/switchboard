@@ -529,9 +529,10 @@ Item {
                                         Layout.fillWidth: true
                                         spacing: 3
                                         RowLayout {
+                                            Layout.fillWidth: true
                                             spacing: 6
-                                            Icon { name: modelData.icon; size: 14; color: Ui.text }
-                                            Text { textFormat: Text.PlainText; text: modelData.title; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
+                                            Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 1; name: modelData.icon; size: 14; color: Ui.text }
+                                            Text { Layout.fillWidth: true; textFormat: Text.PlainText; wrapMode: Text.Wrap; text: modelData.title; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
                                         }
                                         Text { Layout.fillWidth: true; textFormat: Text.PlainText; wrapMode: Text.Wrap; text: modelData.text; color: Ui.secondary; font.pixelSize: Ui.fontSmall }
                                     }

@@ -547,7 +547,7 @@ ModalFrame {
                             required property int index
                             readonly property bool header: kind === "h"
                             // (one Tab stop: the current row, else the first; the arrows go on from it)
-                            activeFocusOnTab: !header && (list.currentIndex < 0 ? index < 2 : ListView.isCurrentItem)
+                            activeFocusOnTab: activeFocus || !header && (list.currentIndex < 0 ? index < 2 : ListView.isCurrentItem)
                             onActiveFocusChanged: if (activeFocus && list.currentIndex < 0) list.currentIndex = index
                             width: list.width
                             implicitHeight: header ? groupText.implicitHeight : 52
