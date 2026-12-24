@@ -279,7 +279,7 @@ Item {
                 Layout.alignment: Qt.AlignVCenter
                 Layout.fillWidth: true
                 Layout.minimumWidth: leastWidth
-                Layout.maximumWidth: implicitWidth
+                Layout.maximumWidth: Math.ceil(implicitWidth)
                 onClicked: box.pickModel()
             }
             Chip { // where the message goes (Operator's scope)

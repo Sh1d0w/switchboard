@@ -443,17 +443,30 @@ Item {
                 contentWidth: width
                 contentHeight: body.implicitHeight + 24
                 boundsBehavior: Flickable.StopAtBounds
-                ScrollBar.vertical: ScrollBar {}
-                // the wheel over the description, which would keep it: as over the rest of the page
-                function wheelBy(e) {
-                    if (e.pixelDelta.y !== 0) {
-                        cancelFlick()
-                        contentY = Math.max(0, Math.min(contentY - e.pixelDelta.y, contentHeight - height))
+                ScrollBar.vertical: ScrollBar { active: swiping.running || hovered || pressed || flick.moving }
+                Timer { id: swiping; interval: 400 } // (a swipe isn't "moving", which shows the bar)
+                // The wheel anywhere on the page. Never Flickable's own: it drags a swipe it didn't
+                // see begin (one the description or a log had) from where its last one was.
+                WheelHandler {
+                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                    onWheel: (e) => flick.wheelBy(e, flick)
+                }
+                // (a swipe by its pixels; a notch by its angle: on Wayland it has a few pixels too)
+                function swiped(e) { return e.phase !== Qt.NoScrollPhase && e.pixelDelta.y !== 0 }
+                function wheelBy(e, view) {
+                    const end = Math.max(0, view.contentHeight - view.height)
+                    if (swiped(e)) {
+                        view.cancelFlick()
+                        if (view === flick)
+                            swiping.restart()
+                        view.contentY = Math.max(0, Math.min(view.contentY - e.pixelDelta.y, end))
                         return
                     }
-                    const dir = e.angleDelta.y < 0 ? 1 : -1, v = verticalVelocity * dir
+                    if (e.angleDelta.y === 0) // (a swipe's end, a sideways step)
+                        return
+                    const dir = e.angleDelta.y < 0 ? 1 : -1, v = view.verticalVelocity * dir
                     const step = Math.abs(e.angleDelta.y) / 120 * Application.styleHints.wheelScrollLines * 24
-                    flick.flick(0, -dir * Math.sqrt((v > 0 ? v * v : 0) + 2 * flickDeceleration * step))
+                    view.flick(0, -dir * Math.sqrt((v > 0 ? v * v : 0) + 2 * view.flickDeceleration * step))
                 }
 
                 ColumnLayout {
@@ -480,6 +493,7 @@ Item {
                                 tint: stage ? stage.tint : modelData.ok ? Ui.ok : modelData.key === "advisor" || modelData.key === "draft" ? Ui.warn : Ui.bad
                                 tip: modelData.detail || ""
                                 maximumWidth: gates.width // (a single very long run name elides; the tip has it)
+                                width: Math.min(Math.ceil(implicitWidth), maximumWidth) // (whole pixels: its clip cuts a fraction's border off)
                             }
                         }
                     }
@@ -512,13 +526,13 @@ Item {
                                     id: wheel
                                     acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
                                     onWheel: (e) => {
-                                        const dy = -(e.pixelDelta.y || e.angleDelta.y * 0.8)
+                                        const dy = -(flick.swiped(e) ? e.pixelDelta.y : e.angleDelta.y * 0.8)
                                         const y = desc.scrollPosition.y, over = descBox.overflow
                                         if (over > 0 && ((dy > 0 && y < over - 0.5) || (dy < 0 && y > 0.5))) {
                                             flick.cancelFlick()
                                             desc.runJavaScript("window.scrollBy(0," + Math.round(dy) + ")")
                                         } else
-                                            flick.wheelBy(e)
+                                            flick.wheelBy(e, flick)
                                     }
                                 }
                             }
@@ -590,11 +604,18 @@ Item {
                                     color: Ui.bg
                                     clip: true
                                     Flickable {
+                                        id: logView
+                                        objectName: "pullCheckLog"
                                         anchors.fill: parent
                                         anchors.margins: 8
                                         contentHeight: logText.implicitHeight
                                         contentY: Math.max(0, contentHeight - height) // (the end of the log is where it failed)
                                         clip: true
+                                        boundsBehavior: Flickable.StopAtBounds
+                                        WheelHandler { // the log while it can, then the page
+                                            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                                            onWheel: (e) => flick.wheelBy(e, ((e.pixelDelta.y || e.angleDelta.y) < 0 ? logView.atYEnd : logView.atYBeginning) ? flick : logView)
+                                        }
                                         Text { id: logText; width: parent.width; text: fc.modelData.log_tail || ""; wrapMode: Text.WrapAnywhere; color: Ui.text; font.family: Ui.mono; font.pixelSize: Ui.fontSmall; textFormat: Text.PlainText }
                                     }
                                 }

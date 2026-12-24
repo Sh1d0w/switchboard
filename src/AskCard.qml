@@ -148,8 +148,9 @@ ColumnLayout {
                     RowLayout {
                         spacing: 8
                         Text {
+                            objectName: "askOptionLabel"
                             Layout.fillWidth: true
-                            Layout.maximumWidth: implicitWidth
+                            Layout.maximumWidth: Math.ceil(implicitWidth) // (a layout may round it down: the last letter would wrap)
                             textFormat: Text.PlainText
                             text: opt.modelData.label
                             color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold
