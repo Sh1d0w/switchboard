@@ -7385,6 +7385,7 @@ private slots:
             auto *content = qobject_cast<QQuickItem *>(viewer->property("contentItem").value<QObject *>());
             QQuickItem *list = itemsNamed(content, "artifactList").value(0);
             QTRY_VERIFY(list->width() > viewer->property("width").toReal() - 2);
+            QCOMPARE(viewer->property("width").toReal(), 960.0); // (as the other lists; an open artifact takes the window)
             QVERIFY(itemsNamed(content, "artifactViewerClose").value(0)->isVisible());
         }
         // another row while an edit is unsaved: not switched, and the user is told

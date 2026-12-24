@@ -13,7 +13,7 @@ import QtQuick.Layouts
 // takes the open artifact with it. Search across contents and delete: the browser (its search button).
 ModalFrame {
     id: viewer
-    size: "viewer"
+    size: reading ? "viewer" : "large" // (the list alone needs no more)
     bare: true // (the list and the artifact each have a header)
     readonly property bool artifactOpen: backend.artifact.id !== undefined
     readonly property alias panel: big
@@ -91,6 +91,8 @@ ModalFrame {
     readonly property var rows: pool.slice().sort((a, b) => (b.updated || 0) - (a.updated || 0))
                                    .filter(a => query === "" || (a.title || "").toLowerCase().indexOf(query) >= 0)
 
+    fillHeight: listCol.implicitHeight + (rows.length > 0 ? rows.length * 52 + 12 : 200)
+    holdHeight: !reading
     fill: RowLayout {
         anchors.fill: parent
         spacing: 0
@@ -102,16 +104,17 @@ ModalFrame {
             Layout.preferredWidth: viewer.reading ? Math.min(320, viewer.width * 0.28) : -1
             Layout.fillWidth: !viewer.reading
             Layout.fillHeight: true
-            color: Qt.tint(Ui.raised, Qt.rgba(Ui.bg.r, Ui.bg.g, Ui.bg.b, 0.4)) // (as PanelNav's)
+            color: viewer.reading ? Qt.tint(Ui.raised, Qt.rgba(Ui.bg.r, Ui.bg.g, Ui.bg.b, 0.4)) : Ui.raised // (as PanelNav's)
             radius: Ui.modalRadius
             topRightRadius: viewer.reading ? 0 : radius
             bottomRightRadius: topRightRadius
             ColumnLayout {
+                id: listCol
                 anchors.fill: parent
                 spacing: 0
                 RowLayout {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 52 // (the artifact's own header beside it)
+                    Layout.preferredHeight: viewer.reading ? 52 : 56 // (the artifact's own header beside it)
                     Layout.leftMargin: 20
                     Layout.rightMargin: 12
                     spacing: 8
@@ -183,9 +186,9 @@ ModalFrame {
                     objectName: "artifactFilter"
                     visible: viewer.pool.length > 6
                     Layout.fillWidth: true
-                    Layout.leftMargin: 12
-                    Layout.rightMargin: 12
-                    Layout.bottomMargin: 6
+                    Layout.leftMargin: 20
+                    Layout.rightMargin: 20
+                    Layout.bottomMargin: 12
                     placeholderText: qsTr("Filter by title")
                 }
                 Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Ui.line }
@@ -212,7 +215,7 @@ ModalFrame {
                         Behavior on color { ColorAnimation { duration: Ui.fast } }
                         RowLayout {
                             anchors.fill: parent
-                            anchors.leftMargin: 10
+                            anchors.leftMargin: 14
                             anchors.rightMargin: 10
                             spacing: 10
                             Rectangle {
