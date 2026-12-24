@@ -457,7 +457,8 @@ Item {
                     const end = Math.max(0, view.contentHeight - view.height)
                     if (swiped(e)) {
                         view.cancelFlick()
-                        swiping.restart()
+                        if (view === flick)
+                            swiping.restart()
                         view.contentY = Math.max(0, Math.min(view.contentY - e.pixelDelta.y, end))
                         return
                     }
