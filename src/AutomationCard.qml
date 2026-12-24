@@ -297,7 +297,7 @@ Rectangle {
             }
             Text {
                 Layout.fillWidth: true
-                Layout.maximumWidth: implicitWidth
+                Layout.maximumWidth: Math.ceil(implicitWidth)
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText
                 text: card.outcome === "replaced" ? qsTr("You saved your own version")

@@ -30400,6 +30400,37 @@ Rectangle {
         }
     }
 
+    // An option's label breaks only when the card has no room for it: its width has a fraction, and
+    // the layout's whole pixels must not cut the last letter off to a line of its own.
+    void askOptionLabelsStayWhole() {
+        AppHarness h("http://127.0.0.1:1", "dark", 820, 900);
+        QVERIFY2(h.load(R"(Rectangle { color: Ui.bg
+            AskCard { objectName: "ask"; x: 16; y: 16; width: parent.width - 32; itemId: "ib_1"
+                question: "Is desktop 1.12.0 installed on your computer?"
+                ask: ({ kind: "choice", options: [
+                    { label: "Installed", description: "I set the released level to 3 in the docs request" },
+                    { label: "Not yet", description: "It stays at 2 for now; nothing depends on it today" },
+                    { label: "Merge", recommended: true }, { label: "Squash and merge" }, { label: "PostgreSQL" }, { label: "Keep both" },
+                    { label: "Release now" }, { label: "Wait for the review" }, { label: "Only the desktop app" }, { label: "Ask me later" },
+                    { label: "Every machine, the busiest first, and only when no chat runs on it and its last backup is less than a day old and was checked", recommended: true }] }) } })"),
+                 qPrintable(h.warnings.join("\n")));
+        auto *ask = qobject_cast<QQuickItem *>(h.find("ask"));
+        for (int width = 788; width > 770; --width) {
+            ask->setWidth(width);
+            QVERIFY(settledOn(h.view, ask));
+            QStringList broken;
+            const auto labels = itemsNamed(ask, "askOptionLabel");
+            QCOMPARE(labels.size(), 11);
+            for (int i = 0; i < 10; ++i)
+                if (labels[i]->property("lineCount").toInt() != 1)
+                    broken << labels[i]->property("text").toString();
+            QVERIFY2(broken.isEmpty(), qPrintable("broken over two lines: " + broken.join(", ")));
+            QVERIFY(labels[10]->property("lineCount").toInt() > 1); // (it wraps, its chip beside it)
+            QVERIFY(labels[10]->mapToItem(ask, QPointF(labels[10]->width(), 0)).x() < width - 80);
+        }
+        h.shot("ask-option-labels");
+    }
+
     // A description taller than the view's cap: the wheel over it scrolls the page to its end,
     // then the request; a line under it says there's more.
     void pullDetailTallDescriptionScrolls() {
@@ -30474,6 +30505,143 @@ Rectangle {
         wheel(120);
         QTRY_VERIFY(pageY() < over - 1);
         QCOMPARE(flick->property("contentY").toDouble(), flickY);
+    }
+
+    // The Overview to its very end, with the pointer still: a swipe that starts over the description
+    // goes on over what comes up under it (a check's log, the cards), and never back.
+    void pullOverviewScrollsToItsEnd_data() {
+        QTest::addColumn<bool>("touchpad");
+        QTest::newRow("touchpad") << true;
+        QTest::newRow("wayland wheel") << false; // (a notch: 15 px beside its angle, and no phase)
+    }
+    void pullOverviewScrollsToItsEnd() {
+        QFETCH(bool, touchpad);
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedDock(mw);
+        mw.backend.m_server.insert("pull_preview", true);
+        mw.backend.m_server.insert("pull_review", true);
+        QString html = "<h2>Summary</h2><p>Signing in from a deep link returns to that link, and an expired session renews once instead of looping.</p><h2>Changes</h2><ul>";
+        for (const char *file : {"src/auth/session.ts", "src/auth/LoginForm.tsx", "src/auth/redirect.ts", "src/api/client.ts", "src/routes/guard.ts"})
+            for (const char *what : {"keeps the target through the provider's redirect", "renews an expired token once, then asks to sign in", "drops the retry that caused the loop", "has tests for a slow and a refused renewal"})
+                html += QString("<li><code>%1</code> %2</li>").arg(file, what);
+        html += "</ul><h2>Testing</h2><ul>";
+        for (const char *t : {"Sign in from a shared link", "Sign in with an expired session", "Sign out in one tab, act in another", "Refresh during the provider's redirect", "Sign in on a slow connection"})
+            html += QString("<li>%1: passed in Firefox and Chromium</li>").arg(t);
+        html += "</ul>";
+        const QString head = "7be0d13f42";
+        QJsonArray runs, commits;
+        QString log;
+        for (int i = 1; i <= 40; ++i)
+            log += QString("  ok %1 - session renewal, case %1\n").arg(i);
+        runs.append(QJsonObject{{"name", "ui-tests"}, {"status", "failing"}, {"seconds", 372}, {"log_tail", log + "  not ok 41 - renews once on a slow connection"}});
+        for (const char *n : {"build", "lint", "unit-tests", "api-tests", "types", "licences", "docs"})
+            runs.append(QJsonObject{{"name", n}, {"status", "passing"}, {"seconds", 61}});
+        for (const char *t : {"Renew an expired session once", "Keep the target through the redirect", "Drop the login retry", "Guard the routes by session", "Test the slow renewal", "Move the session into its own file",
+                              "Name the redirect's errors", "Read the token's expiry"})
+            commits.append(QJsonObject{{"sha", commits.size() == 7 ? head : QString("%1c41e88").arg(commits.size() + 1)}, {"title", t}, {"author", "sb-agent"}});
+        const auto seeded = mw.custom;
+        mw.custom = [&, seeded](const MockGitHost::Req &r, int &status, QByteArray &out) {
+            if (r.method == "GET" && r.path == "/projects/" + mw.pid + "/pulls/portal/42/diff") {
+                out = QJsonDocument(QJsonObject{{"head_sha", head}, {"files_truncated", false}, {"files", QJsonArray{}}}).toJson();
+                return true;
+            }
+            if (r.method != "GET" || r.path != "/projects/" + mw.pid + "/pulls/portal/42/preview")
+                return seeded(r, status, out);
+            out = QJsonDocument(QJsonObject{{"repo", "portal"}, {"number", 42}, {"kind", "pull_request"}, {"title", "Fix the login form"}, {"state", "open"},
+                      {"draft", false}, {"branch", "sb/fix-login"}, {"base", "main"}, {"head_sha", head}, {"description_html", html}, {"additions", 96}, {"deletions", 41},
+                      {"changed_files", 5}, {"url", "https://example.invalid/portal/pull/42"}, {"commits", commits}, {"files", QJsonArray{}},
+                      {"checks", QJsonObject{{"state", "failing"}, {"runs", runs}}}, {"reviews", QJsonArray{}}, {"threads", QJsonArray{}}, {"unresolved", 0},
+                      {"related", QJsonArray{}}, {"agent", QJsonObject{{"thread_id", "h1"}, {"title", "Fix the login form"}, {"status", "idle"}, {"advisor", "none"}}},
+                      {"gates", QJsonArray{QJsonObject{{"key", "checks"}, {"ok", false}, {"label", "Checks passing"}}, QJsonObject{{"key", "conflict"}, {"ok", true}, {"label", "No conflicts"}},
+                                           QJsonObject{{"key", "changes"}, {"ok", true}, {"label", "No changes requested"}}}},
+                      {"mergeable", false}, {"blocked", "Checks passing"}}).toJson();
+            return true;
+        };
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        mw.backend.selectThread("h1");
+        QTRY_COMPARE(mw.backend.threadId(), QString("h1"));
+        auto named = [&](const char *name) { return itemsNamed(w->contentItem(), name).value(0); };
+        winDo(w, "win.inspect('pulls')");
+        QTRY_VERIFY(named("pullRow") && named("pullRow")->isVisible());
+        QVERIFY(settledOn(*w, named("pullRow")));
+        QTest::mouseClick(w, Qt::LeftButton, {}, named("pullRow")->mapToScene(QPointF(60, 20)).toPoint());
+        QTRY_VERIFY(named("pullDescription") && named("pullDescription")->isVisible());
+        QQuickItem *desc = named("pullDescription"), *flick = named("pullOverview");
+        QTRY_VERIFY_WITH_TIMEOUT(desc->height() > 500 && !desc->property("covered").toBool(), 20000);
+        QVERIFY(settledOn(*w, desc));
+        mw.shot(w, "pull-overview-top");
+        stepPause();
+        const QPointF at = desc->mapToScene(QPointF(desc->width() / 2, 0)) + QPointF(0, 200);
+        const double end = flick->property("contentHeight").toDouble() - flick->height();
+        QVERIFY(end > desc->height());
+        auto y = [&] { return flick->property("contentY").toDouble(); };
+        QPointingDevice pad("touchpad", 8589934596, QInputDevice::DeviceType::TouchPad, QPointingDevice::PointerType::Finger,
+                            QInputDevice::Capability::Position | QInputDevice::Capability::Scroll | QInputDevice::Capability::PixelScroll,
+                            10, 0, "Hyprland");
+        qint64 stamp = 1000;
+        double last = 0;
+        QString back; // the first step that went up
+        auto send = [&](Qt::ScrollPhase phase, QPoint px, QPoint angle) {
+            QWheelEvent e(at, w->mapToGlobal(at), px, angle, Qt::NoButton, Qt::NoModifier, phase, false, phase == Qt::NoScrollPhase ? Qt::MouseEventNotSynthesized : Qt::MouseEventSynthesizedBySystem, &pad);
+            e.setTimestamp(stamp += 8);
+            QCoreApplication::sendEvent(w, &e);
+            QTest::qWait(8);
+            if (y() < last - 0.5 && back.isEmpty())
+                back = QString("%1 → %2").arg(last).arg(y());
+            last = y();
+        };
+        Scrolling::TouchpadMomentum momentum;
+        qApp->installEventFilter(&momentum);
+        const auto unfilter = qScopeGuard([&] { qApp->removeEventFilter(&momentum); });
+        if (touchpad) {
+            for (int swipe = 0, more = 1; swipe < 12 && more >= 0; ++swipe) { // (one more at the end: it stays)
+                more -= y() >= end;
+                send(Qt::ScrollBegin, {}, {});
+                for (int i = 0; i < 40; ++i)
+                    send(Qt::ScrollUpdate, {0, -14}, {0, -168});
+                QVERIFY(QQmlExpression(qmlContext(flick), flick, "ScrollBar.vertical.active").evaluate().toBool());
+                send(Qt::ScrollEnd, {}, {});
+                while (momentum.gliding() && back.isEmpty()) {
+                    QTest::qWait(8);
+                    if (y() < last - 0.5)
+                        back = QString("%1 → %2, gliding").arg(last).arg(y());
+                    last = y();
+                }
+            }
+        } else {
+            send(Qt::NoScrollPhase, {0, -15}, {0, -120});
+            QTRY_VERIFY(!flick->property("moving").toBool());
+            QVERIFY2(y() > 60, qPrintable(QString("a notch over the description moved %1 px").arg(y())));
+            for (int i = 0; i < 80 && y() < end; ++i) {
+                send(Qt::NoScrollPhase, {0, -15}, {0, -120});
+                QTRY_VERIFY(!flick->property("moving").toBool());
+            }
+        }
+        QVERIFY2(back.isEmpty(), qPrintable("the page went back up: " + back));
+        QVERIFY(named("pullCheckLog")->property("atYEnd").toBool()); // (it came by under the pointer, at its end: it stays there)
+        QTRY_VERIFY(!flick->property("moving").toBool());
+        QCOMPARE(y(), end);
+        QMetaObject::invokeMethod(w->findChild<QObject *>("pullDetail"), "load", Q_ARG(QVariant, true)); // (a poll leaves it there)
+        QTRY_VERIFY(!w->findChild<QObject *>("pullDetail")->property("loading").toBool());
+        QVERIFY(settledOn(*w, desc));
+        QCOMPARE(y(), end);
+        mw.shot(w, "pull-overview-end");
+        stepPause();
+        if (touchpad) { // and back to the top: the log by the way, then the page again
+            for (int swipe = 0; swipe < 16 && y() > 0; ++swipe) {
+                send(Qt::ScrollBegin, {}, {});
+                for (int i = 0; i < 40; ++i)
+                    send(Qt::ScrollUpdate, {0, 14}, {0, 168});
+                send(Qt::ScrollEnd, {}, {});
+                QTRY_VERIFY(!momentum.gliding());
+            }
+            QCOMPARE(y(), 0.0);
+            QVERIFY(named("pullCheckLog")->property("atYBeginning").toBool());
+        }
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     }
 
     // The same swipe in an HTML artifact (WebEngine scrolls by the angle, never the pixels):
