@@ -491,6 +491,7 @@ Item {
                                 tint: stage ? stage.tint : modelData.ok ? Ui.ok : modelData.key === "advisor" || modelData.key === "draft" ? Ui.warn : Ui.bad
                                 tip: modelData.detail || ""
                                 maximumWidth: gates.width // (a single very long run name elides; the tip has it)
+                                width: Math.min(Math.ceil(implicitWidth), maximumWidth) // (whole pixels: its clip cuts a fraction's border off)
                             }
                         }
                     }
