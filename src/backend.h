@@ -162,6 +162,8 @@ class Backend : public QObject {
     Q_PROPERTY(bool resourcesSupported READ resourcesSupported NOTIFY machinesChanged)
     // Whether the server has the project's feed: /whoami's "feed" (additive: no level for it).
     Q_PROPERTY(bool feedSupported READ feedSupported NOTIFY serverChanged)
+    // Whether projects have stage agents: client API level 3
+    Q_PROPERTY(bool stagesSupported READ stagesSupported NOTIFY serverChanged)
     // Whether the server has usage over time and plan limits: /whoami's "usage_report" (additive).
     Q_PROPERTY(bool usageReportSupported READ usageReportSupported NOTIFY serverChanged)
     // Whether the server previews and merges requests: /whoami's "pull_preview" (additive).
@@ -216,6 +218,7 @@ public:
     int openPulls() const;
     Q_INVOKABLE void loadPulls(bool refresh = false);
     QVariantList timers() const { return m_timers; }
+    bool stagesSupported() const { return m_server.value("api").toInt() >= 3; }
     bool resourcesSupported() const;
     bool feedSupported() const;
     bool usageReportSupported() const;

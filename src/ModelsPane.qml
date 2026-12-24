@@ -253,7 +253,7 @@ ColumnLayout {
     // the server's default advisor model ("": none); loaded with the page
     property string advisor: ""
     property bool advisorBusy: false
-    function loadAdvisor() { backend.request("GET", "/settings/advisor", null, (e, r) => { if (!e && r) pane.advisor = r.model || "" }) }
+    function loadAdvisor() { if (!backend.stagesSupported) backend.request("GET", "/settings/advisor", null, (e, r) => { if (!e && r) pane.advisor = r.model || "" }) }
     Connections { target: backend; function onAdvisorChanged(model) { pane.advisor = model } }
     Timer { // follow the background embedding while it runs
         interval: 3000
@@ -565,7 +565,7 @@ ColumnLayout {
                         }
                         badges: [
                             Chip { visible: mrow.modelData.id === pane.defaultModel; text: qsTr("default"); tint: Ui.warn; filled: true; tip: qsTr("This project's model") },
-                            Chip { visible: mrow.modelData.id === pane.advisor; text: qsTr("advisor"); tint: Ui.accent; tip: qsTr("The advisor chats consult") },
+                            Chip { visible: !backend.stagesSupported && mrow.modelData.id === pane.advisor; text: qsTr("advisor"); tint: Ui.accent; tip: qsTr("The advisor chats consult") },
                             Chip { visible: !card.base.tools && mrow.modelData.caps.tools === true; text: qsTr("tools"); tint: Ui.muted },
                             Chip { visible: !card.base.vision && mrow.modelData.caps.vision === true; text: qsTr("vision"); tint: Ui.muted },
                             Chip { visible: !card.base.reasoning && mrow.modelData.caps.reasoning === true; text: qsTr("reasoning"); tint: Ui.muted },
@@ -732,8 +732,9 @@ ColumnLayout {
         }
     }
 
-    // ===== the advisor =====
+    // ===== the advisor (a server with stage agents has no default one) =====
     SettingsSection {
+        visible: !backend.stagesSupported
         title: qsTr("Advisor")
         SettingsCard {
             padding: 0
