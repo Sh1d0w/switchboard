@@ -1112,7 +1112,7 @@ Popup {
                             Choice {
                                 icon: "zap"
                                 title: qsTr("Run freely")
-                                text: qsTr("Agents run commands and edit files without asking: each chat's container is its sandbox, and pushes still need your permission.")
+                                text: qsTr("Agents run commands and edit files without asking: each chat's container is its sandbox. They push their own work as draft pull requests; any other push needs your permission.")
                                 on: dlg.permission === "auto"
                                 onPicked: dlg.permission = "auto"
                             }

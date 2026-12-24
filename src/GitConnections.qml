@@ -540,14 +540,14 @@ ColumnLayout {
                     [qsTr("Contents · read & write"), qsTr("clone and push the agents' branches")],
                     [qsTr("Pull requests · read & write"), qsTr("open pull requests for finished work")],
                     [qsTr("Issues · read & write"), qsTr("read and comment on issues")],
-                    [qsTr("Workflows · read & write"), qsTr("optional: push changes to GitHub Actions workflows, which GitHub may run with the repository's secrets")],
+                    [qsTr("Workflows · read & write"), qsTr("optional: push changes to GitHub Actions workflows, which GitHub may run with the secrets the repository can use")],
                     [qsTr("Commit statuses · read"), qsTr("see results that CI reports as statuses")],
                     [qsTr("Metadata · read"), qsTr("list those repositories (GitHub adds it by itself)")]
                 ] : [
-                    [qsTr("Contents · read & write"), qsTr("clone the repositories you allow and push the agents' branches when you say so")],
+                    [qsTr("Contents · read & write"), qsTr("clone the repositories you allow and push the agents' branches")],
                     [qsTr("Pull requests · read & write"), qsTr("open pull requests for finished work")],
                     [qsTr("Issues · read & write"), qsTr("read and comment on issues")],
-                    [qsTr("Workflows · read & write"), qsTr("push changes to GitHub Actions workflows, which GitHub may run with the repository's secrets")],
+                    [qsTr("Workflows · read & write"), qsTr("push changes to GitHub Actions workflows, which GitHub may run with the secrets the repository can use")],
                     [qsTr("Checks, Commit statuses · read"), qsTr("show whether a pull request's checks pass")],
                     [qsTr("Metadata · read"), qsTr("list those repositories")]
                 ]
@@ -557,6 +557,7 @@ ColumnLayout {
                     spacing: 8
                     Rectangle { width: 5; height: 5; radius: 2.5; color: Ui.accent; Layout.alignment: Qt.AlignTop; Layout.topMargin: 6 }
                     Text {
+                        objectName: "ghPermission"
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap
                         font.pixelSize: Ui.fontSmall + 1
@@ -718,7 +719,7 @@ ColumnLayout {
                     [qsTr("Expiration"), qsTr("up to a year; Switchboard tells you when it stops working")],
                     ["api", qsTr("list your projects and open merge requests")],
                     ["read_repository", qsTr("clone repositories")],
-                    ["write_repository", qsTr("push the agents' branches when you say so")]
+                    ["write_repository", qsTr("push the agents' branches")]
                 ]
                 delegate: RowLayout {
                     required property var modelData
