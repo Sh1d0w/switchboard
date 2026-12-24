@@ -17,6 +17,7 @@ ModalFrame {
     bare: true // (the list and the artifact each have a header)
     readonly property bool artifactOpen: backend.artifact.id !== undefined
     readonly property alias panel: big
+    scroller: big.reader
     property bool fullWindow: false
     signal browseRequested() // the search-and-delete browser
     full: fullWindow

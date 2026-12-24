@@ -144,6 +144,8 @@ Item {
                     width: 260
                     padding: 5
                     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+                    focus: true
+                    onOpened: contentItem.nextItemInFocusChain().forceActiveFocus(Qt.TabFocusReason)
                     onClosed: ed.delArmed = false
                     enter: Transition {
                         NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast }
@@ -188,18 +190,17 @@ Item {
                                     KeyCap { visible: modelData.keys !== "" && !parent.parent.armed; text: modelData.keys }
                                 }
                                 HoverHandler { id: mh; cursorShape: Qt.PointingHandCursor }
-                                TapHandler {
-                                    gesturePolicy: TapHandler.ReleaseWithinBounds
-                                    onTapped: {
-                                        const k = modelData.key
-                                        if (k === "del") { ed.confirmDelete(); return }
-                                        menu.close()
-                                        if (k === "dup") br.duplicate()
-                                        else if (k === "runs") ed.tab = "runs"
-                                        else if (br.isNew) br.setField("enabled", !ed.d.enabled)
-                                        else br.setEnabled(br.selectedId, !ed.live.enabled)
-                                    }
+                                function act() {
+                                    const k = modelData.key
+                                    if (k === "del") { ed.confirmDelete(); return }
+                                    menu.close()
+                                    if (k === "dup") br.duplicate()
+                                    else if (k === "runs") ed.tab = "runs"
+                                    else if (br.isNew) br.setField("enabled", !ed.d.enabled)
+                                    else br.setEnabled(br.selectedId, !ed.live.enabled)
                                 }
+                                TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: parent.act() }
+                                KeyPress { onPressed: parent.act() }
                             }
                         }
                     }
@@ -251,6 +252,7 @@ Item {
                     }
                     HoverHandler { id: tabHover; cursorShape: Qt.PointingHandCursor }
                     TapHandler { onTapped: ed.tab = modelData.key }
+                    KeyPress { onPressed: ed.tab = modelData.key }
                 }
             }
         }
@@ -360,8 +362,9 @@ Item {
                                     if (taskFlick.contentY >= r.y) taskFlick.contentY = r.y
                                     else if (taskFlick.contentY + taskFlick.height <= r.y + r.height) taskFlick.contentY = r.y + r.height - taskFlick.height
                                 }
-                                KeyNavigation.priority: KeyNavigation.BeforeItem
-                                Keys.onTabPressed: (e) => { e.accepted = true; nextItemInFocusChain(true).forceActiveFocus() }
+                                activeFocusOnTab: true
+                                Keys.onTabPressed: nextItemInFocusChain(true).forceActiveFocus(Qt.TabFocusReason)
+                                Keys.onBacktabPressed: nextItemInFocusChain(false).forceActiveFocus(Qt.BacktabFocusReason)
                             }
                             Text {
                                 visible: taskEdit.text === "" && !taskEdit.activeFocus
@@ -534,6 +537,7 @@ Item {
                                 }
                                 HoverHandler { id: rh; cursorShape: Qt.PointingHandCursor }
                                 TapHandler { onTapped: br.setField("mode", modelData.key) }
+                                KeyPress { inset: false; corner: parent.radius; onPressed: br.setField("mode", modelData.key) }
                             }
                         }
                     }

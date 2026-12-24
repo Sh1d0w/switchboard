@@ -247,6 +247,7 @@ ColumnLayout {
                 Behavior on border.color { ColorAnimation { duration: Ui.fast } }
                 HoverHandler { id: bh; cursorShape: brow.newer ? Qt.ArrowCursor : Qt.PointingHandCursor }
                 TapHandler { enabled: !brow.newer; onTapped: flow.picked = brow.modelData.name }
+                KeyPress { corner: brow.radius; enabled: !brow.newer; onPressed: flow.picked = brow.modelData.name }
                 RowLayout {
                     anchors.fill: parent
                     anchors.leftMargin: 14; anchors.rightMargin: 14

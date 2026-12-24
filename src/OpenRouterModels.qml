@@ -205,7 +205,7 @@ ModalFrame {
                     Behavior on color { ColorAnimation { duration: Ui.fast } }
                     opacity: usable || on ? 1 : 0.55
                     HoverHandler { id: rh; cursorShape: row.usable || row.on ? Qt.PointingHandCursor : Qt.ArrowCursor }
-                    TapHandler { onTapped: om.toggle(row.modelData) }
+                    TapHandler { id: tp; onTapped: om.toggle(row.modelData) }
                     KeyPress { enabled: row.usable || row.on; onPressed: om.toggle(row.modelData) }
                     RowLayout {
                         anchors.fill: parent
@@ -223,8 +223,6 @@ ModalFrame {
                             Behavior on scale { NumberAnimation { duration: Ui.fast; easing.type: Easing.OutBack } }
                             CheckMark { anchors.centerIn: parent; tint: Ui.accentText; shown: row.on }
                             Icon { anchors.centerIn: parent; visible: !row.usable && !row.on; name: "ban"; size: 11; color: Ui.muted }
-                            // takes the tap, so the row's own handler doesn't toggle it back
-                            TapHandler { id: tp; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: om.toggle(row.modelData) }
                         }
                         ColumnLayout {
                             id: col

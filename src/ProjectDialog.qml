@@ -361,6 +361,7 @@ ModalFrame {
         }
         HoverHandler { id: chHover; cursorShape: Qt.PointingHandCursor }
         TapHandler { onTapped: if (!ch.on) ch.picked() }
+        KeyPress { inset: false; corner: ch.radius; onPressed: if (!ch.on) ch.picked() }
     }
 
     // A model and its effort: the picked model's own levels, off when it has none.

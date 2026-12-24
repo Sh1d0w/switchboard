@@ -124,6 +124,7 @@ ModalFrame {
     }
 
     fillHeight: editing ? Ui.modalHeight : readText.implicitHeight + (error !== "" ? 40 : 0)
+    scroller: readView.contentItem
     fill: Item {
         objectName: "memoryViewer"
         anchors.fill: parent
@@ -209,6 +210,7 @@ ModalFrame {
                     id: editor
                     objectName: "memoryEditor"
                     padding: 20
+                    topPadding: 20 // (the style sets its own)
                     font.family: Ui.mono
                     font.pixelSize: Ui.fontBody
                     color: Ui.strong

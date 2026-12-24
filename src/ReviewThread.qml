@@ -260,6 +260,7 @@ Item {
                 }
                 HoverHandler { id: rh; cursorShape: Qt.IBeamCursor }
                 TapHandler { onTapped: { Review.openNote("reply:" + th.comment.id, ""); replyArea.forceActiveFocus() } }
+                KeyPress { onPressed: { Review.openNote("reply:" + th.comment.id, ""); replyArea.forceActiveFocus() } }
             }
             ColumnLayout {
                 Layout.fillWidth: true

@@ -43,6 +43,7 @@ Rectangle {
         }
         TextInput {
             id: hh
+            activeFocusOnTab: true
             visible: !tf.minutesOnly
             width: 22
             anchors.verticalCenter: parent.verticalCenter
@@ -82,6 +83,7 @@ Rectangle {
         }
         TextInput {
             id: mm
+            activeFocusOnTab: true
             width: 22
             anchors.verticalCenter: parent.verticalCenter
             horizontalAlignment: TextInput.AlignHCenter
@@ -119,6 +121,7 @@ Rectangle {
             }
             HoverHandler { id: apHover; cursorShape: Qt.PointingHandCursor }
             TapHandler { onTapped: tf.setHour(tf.hour + 12) }
+            KeyPress { onPressed: tf.setHour(tf.hour + 12) }
         }
     }
 }

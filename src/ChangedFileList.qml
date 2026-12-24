@@ -51,5 +51,6 @@ ListView {
         }
         HoverHandler { id: fh; cursorShape: Qt.PointingHandCursor }
         TapHandler { onTapped: fl.picked(index) }
+        KeyPress { onPressed: fl.picked(index) }
     }
 }

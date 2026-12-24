@@ -32,6 +32,7 @@ ModalFrame {
     function showText(name, body) { ++req; file = name; text = body; err = ""; loading = false; open() }
 
     fillHeight: fileText.implicitHeight
+    scroller: readView.contentItem
     fill: ScrollView {
         id: readView
         anchors.fill: parent

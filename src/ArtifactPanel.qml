@@ -11,6 +11,7 @@ import QtQuick.Layouts
 // their source a click away; code shows as source.
 Rectangle {
     id: panel
+    readonly property Flickable reader: readView.contentItem
     property bool fullWindow: false // the large view fills the window (ArtifactViewer binds it)
     signal dismissRequested()      // the large view's close button
     signal fullWindowRequested()   // the large view's "fill the window" (the design canvas)
@@ -264,6 +265,7 @@ Rectangle {
                                     }
                                     HoverHandler { id: iih; cursorShape: Qt.PointingHandCursor }
                                     TapHandler { onTapped: imageItem.choose() }
+                                    KeyPress { onPressed: imageItem.choose() }
                                     Row {
                                         anchors.verticalCenter: parent.verticalCenter
                                         x: 10
@@ -337,6 +339,7 @@ Rectangle {
                                     }
                                     HoverHandler { id: ih; cursorShape: Qt.PointingHandCursor }
                                     TapHandler { onTapped: item.choose() }
+                                    KeyPress { onPressed: item.choose() }
                                     Rectangle { // (Save as… is set apart)
                                         visible: item.saveAs
                                         width: parent.width; height: 1; y: -1
@@ -564,6 +567,9 @@ Rectangle {
                 id: editor
                 objectName: "artifactEditor"
                 padding: 18
+                topPadding: 18 // (the style sets its own)
+                Keys.onTabPressed: nextItemInFocusChain(true).forceActiveFocus(Qt.TabFocusReason) // (on to the buttons, not a tab in the text)
+                Keys.onBacktabPressed: nextItemInFocusChain(false).forceActiveFocus(Qt.BacktabFocusReason)
                 font.family: Ui.mono
                 font.pixelSize: Ui.fontBody
                 color: Ui.strong
@@ -613,6 +619,7 @@ Rectangle {
             color: Ui.accentSoft
             Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: qsTr("Viewing an older version — newest is v%1").arg(panel.a.latest); color: Ui.accent; font.pixelSize: Ui.fontSmall }
             TapHandler { onTapped: backend.openArtifact(panel.a.id) }
+            KeyPress { onPressed: backend.openArtifact(panel.a.id) }
         }
     }
 

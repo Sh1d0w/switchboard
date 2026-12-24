@@ -141,6 +141,7 @@ ColumnLayout {
                             elide: Text.ElideRight
                             HoverHandler { id: resHover; cursorShape: Qt.PointingHandCursor }
                             TapHandler { onTapped: usageSheet.show(row.m, "resources") }
+                            KeyPress { inset: false; onPressed: usageSheet.show(row.m, "resources") }
                         }
                     }
                     ColumnLayout { // (a bare Repeater would count as a visible child and pad the row)
@@ -497,6 +498,7 @@ ColumnLayout {
                     font.pixelSize: Ui.fontSmall + 1
                     HoverHandler { id: byHand; cursorShape: Qt.PointingHandCursor }
                     TapHandler { enabled: mname.text.trim() !== ""; onTapped: pane.create((r) => { pane.added = r }) }
+                    KeyPress { inset: false; enabled: mname.text.trim() !== ""; onPressed: pane.create((r) => { pane.added = r }) }
                     ToolTip.visible: byHand.hovered && mname.text.trim() === ""
                     ToolTip.text: qsTr("Name the machine first")
                 }

@@ -143,6 +143,7 @@ Rectangle {
                                 color: Ui.link; font.pixelSize: Ui.fontSmall
                                 HoverHandler { cursorShape: Qt.PointingHandCursor }
                                 TapHandler { onTapped: argRow.open = !argRow.open }
+                                KeyPress { inset: false; onPressed: argRow.open = !argRow.open }
                             }
                         }
                     }

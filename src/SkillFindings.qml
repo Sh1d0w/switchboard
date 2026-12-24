@@ -81,6 +81,7 @@ ColumnLayout {
             }
             HoverHandler { id: fh; cursorShape: fr.openable ? Qt.PointingHandCursor : Qt.ArrowCursor }
             TapHandler { enabled: fr.openable; onTapped: sf.opened(fr.modelData.file) }
+            KeyPress { enabled: fr.openable; onPressed: sf.opened(fr.modelData.file) }
             Accessible.role: Accessible.Button
             Accessible.name: fr.modelData.file + ": " + fr.modelData.why
         }

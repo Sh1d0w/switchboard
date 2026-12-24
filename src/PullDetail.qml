@@ -804,6 +804,7 @@ Item {
                                     }
                                     HoverHandler { id: rh; cursorShape: rr.modelData.current ? Qt.ArrowCursor : Qt.PointingHandCursor }
                                     TapHandler { enabled: !rr.modelData.current; onTapped: pd.openOther(rr.modelData.repo, rr.modelData.number) }
+                                    KeyPress { enabled: !rr.modelData.current; onPressed: pd.openOther(rr.modelData.repo, rr.modelData.number) }
                                 }
                             }
                         }

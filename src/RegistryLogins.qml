@@ -165,7 +165,6 @@ SettingsSection {
                 rows: 3
                 maxHeight: 180
                 wrapMode: TextEdit.WrapAnywhere // (a key is one long line or a JSON file: shown whole)
-                tabMoves: true // (a tab is no part of a password: Tab goes on to the next field)
                 placeholder: qsTr("Password or token (paste a service account's JSON key whole)")
             }
             PrimaryButton {

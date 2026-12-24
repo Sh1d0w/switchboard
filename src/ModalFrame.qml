@@ -39,6 +39,7 @@ Popup {
     property string closeName: "modalClose"
     property bool closable: true // (false: an edit is open, its own buttons end it)
     property Item initialFocus: null
+    property Flickable scroller: scroll.contentItem // what the arrows, Page Up and Page Down, Home and End scroll
     // Something typed or running would be lost: a click outside does nothing
     property bool holdOpen: false
     property bool form: false    // has fields to type in (one that changed holds it open)
@@ -100,10 +101,15 @@ Popup {
         watch.touched = false
         held = 0
         scrollToTop()
-        const first = initialFocus && initialFocus.enabled ? initialFocus : start
-        first.forceActiveFocus()
+        takeFocus()
     }
-    onOpened: settle()
+    function takeFocus() { (initialFocus && initialFocus.enabled ? initialFocus : start).forceActiveFocus() }
+    // Another modal that closes as this one opens hands the focus to the window: it comes back here
+    function keepFocus() {
+        for (let p = focused; p; p = p.parent) if (p === parent) return // (in this or another popup)
+        if (opened && focused) takeFocus()
+    }
+    onOpened: { settle(); keepFocus() }
     onClosed: { tally(false); placed = false }
     Component.onDestruction: tally(false)
 
@@ -117,10 +123,24 @@ Popup {
         }
         Keys.onEscapePressed: (e) => { if (!frame.escapes) e.accepted = false; else if (!e.isAutoRepeat) frame.pressEscape() }
         PointHandler { onActiveChanged: if (active) Ui.keyFocus = false }
+        Keys.onPressed: (e) => { // (what the focused control didn't take)
+            const f = frame.scroller, page = f ? f.height - 40 : 0
+            const by = { [Qt.Key_Down]: 60, [Qt.Key_Up]: -60, [Qt.Key_PageDown]: page, [Qt.Key_PageUp]: -page, [Qt.Key_Home]: -Infinity, [Qt.Key_End]: Infinity }[e.key]
+            if (!f || !f.visible || by === undefined || e.modifiers & ~Qt.KeypadModifier) { e.accepted = false; return }
+            f.contentY = Math.max(0, Math.min(f.contentY + by, f.contentHeight - f.height))
+        }
 
         // Tab goes on from here to the body's first control, then the footer (Cancel, the main
         // button, the side ones), then the header: the order of the items below
-        Item { id: start; Keys.onDownPressed: nextItemInFocusChain().forceActiveFocus(Qt.TabFocusReason) }
+        Item {
+            id: start
+            Keys.onDownPressed: (e) => {
+                const next = nextItemInFocusChain()
+                for (let p = next; p; p = p.parent)
+                    if (p === body || p === fillBox) { next.forceActiveFocus(Qt.TabFocusReason); return }
+                e.accepted = false // (nothing in the body to go to: it scrolls)
+            }
+        }
         ScrollView {
             id: scroll
             anchors { left: parent.left; right: parent.right; top: parent.top; bottom: parent.bottom; topMargin: head.height; bottomMargin: foot.height }
@@ -213,7 +233,10 @@ Popup {
     // the control Tab came to, in view
     readonly property Item focused: visible ? scope.Window.activeFocusItem : null
     function containsItem(item) { for (let p = item; p; p = p.parent) if (p === scope) return true; return false }
-    onFocusedChanged: if (focused && Ui.keyFocus && containsItem(focused)) Qt.callLater(bringIn, focused)
+    onFocusedChanged: {
+        if (focused && Ui.keyFocus && containsItem(focused)) Qt.callLater(bringIn, focused)
+        Qt.callLater(keepFocus)
+    }
     function bringIn(item) {
         for (let p = item ? item.parent : null; p && p !== scope; p = p.parent) {
             if (p.contentY === undefined || p.flickableDirection === undefined || p.height <= 0) continue

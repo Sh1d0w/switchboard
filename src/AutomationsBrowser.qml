@@ -430,6 +430,7 @@ ModalFrame {
             radius: Math.max(Ui.smallRadius, 6)
             color: Ui.accentSoft
             opacity: br.showHint ? 1 : 0
+            visible: opacity > 0
             Behavior on Layout.preferredHeight { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
             Behavior on opacity { NumberAnimation { duration: Ui.normal } }
             RowLayout {

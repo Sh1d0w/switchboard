@@ -80,7 +80,8 @@ Rectangle {
                     font.underline: card.running && runHover.hovered
                     elide: Text.ElideRight
                     HoverHandler { id: runHover; cursorShape: card.running ? Qt.PointingHandCursor : Qt.ArrowCursor }
-                    TapHandler { onTapped: if (card.running) backend.selectThread(card.s.running) }
+                    TapHandler { enabled: !!card.running; onTapped: backend.selectThread(card.s.running) }
+                    KeyPress { inset: false; enabled: !!card.running; onPressed: backend.selectThread(card.s.running) }
                 }
             }
             IconButton {

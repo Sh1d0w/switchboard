@@ -63,6 +63,7 @@ ColumnLayout {
             }
             HoverHandler { cursorShape: Qt.PointingHandCursor }
             TapHandler { onTapped: sd.toggle() }
+            KeyPress { inset: false; onPressed: sd.toggle() }
         }
         Spinner { running: sd.loading; size: 12; visible: sd.loading }
         IconButton { visible: sd.open && !sd.loading; icon: "refresh-cw"; tip: qsTr("Reload the changes"); onClicked: sd.load() }

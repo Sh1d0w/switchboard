@@ -246,6 +246,7 @@ ColumnLayout {
                 }
                 HoverHandler { id: pHover; cursorShape: Qt.PointingHandCursor }
                 TapHandler { onTapped: { git.provider = modelData.key; git.err = "" } }
+                KeyPress { inset: false; corner: parent.radius; onPressed: { git.provider = modelData.key; git.err = "" } }
             }
         }
     }

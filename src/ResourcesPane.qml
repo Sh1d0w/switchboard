@@ -772,6 +772,7 @@ ColumnLayout {
                             Rectangle { // the tick (the app's own, as in OpenRouterModels)
                                 objectName: "androidKeep"
                                 readonly property bool checked: vrow.on
+                                KeyPress { inset: false; enabled: !pane.keepingAndroid; onPressed: pane.setTicked(vrow.modelData.api, !vrow.on) }
                                 Layout.alignment: Qt.AlignVCenter
                                 implicitWidth: 18; implicitHeight: 18; radius: 5
                                 color: vrow.on ? Ui.accent : "transparent"

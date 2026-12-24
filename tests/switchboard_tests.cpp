@@ -21053,6 +21053,44 @@ private slots:
             }
     }
 
+    // Goes round a modal with Tab: what can be clicked or typed in (whatever its type) and
+    // wasn't reached, or how Tab left it. Empty when all is well.
+    static QString tabMisses(QQuickWindow *w, QQuickItem *body) {
+        QSet<QQuickItem *> reached;
+        QStringList order, missed;
+        for (int i = 0; i < 150; ++i) {
+            QTest::keyClick(w, Qt::Key_Tab);
+            QQuickItem *at = w->activeFocusItem();
+            if (!at || !body->isAncestorOf(at))
+                return "Tab left it (to " + QString(at ? at->metaObject()->className() : "nothing") + ") after " + order.join(" > ");
+            if (at->width() <= 0 || at->height() <= 0 || !at->isVisible() || at->opacity() == 0)
+                return "Tab stops on something unseen after " + order.join(" > ");
+            if (reached.contains(at) && i > 2 * reached.size())
+                break;
+            reached << at;
+            order << QString(at->metaObject()->className()).section("_QMLTYPE_", 0, 0) + ":" + at->property("text").toString().left(20);
+        }
+        int found = 0;
+        std::function<void(QQuickItem *)> go = [&](QQuickItem *parent) {
+            for (QQuickItem *c : parent->childItems()) {
+                if (!c->isVisible() || !c->isEnabled() || c->width() <= 0 || c->height() <= 0)
+                    continue;
+                bool uses = c->property("cursorPosition").isValid() && c->property("readOnly").isValid() && !c->property("readOnly").toBool();
+                for (QObject *o : c->findChildren<QObject *>(Qt::FindDirectChildrenOnly))
+                    uses |= o->inherits("QQuickTapHandler") && o->property("enabled").toBool();
+                if (uses) {
+                    ++found;
+                    // (itself, a part of it, or the control it's a part of)
+                    if (std::none_of(reached.begin(), reached.end(), [&](QQuickItem *r) { return r == c || c->isAncestorOf(r) || r->isAncestorOf(c); }))
+                        missed << QString("%1 \"%2\" %3 [%4]").arg(c->metaObject()->className(), textsIn(c).simplified().left(40), c->objectName(), qmlContext(c) ? qmlContext(c)->baseUrl().fileName() : QString());
+                }
+                go(c);
+            }
+        };
+        go(body);
+        return !found ? QString("nothing to press in it") : missed.isEmpty() ? QString() : "Tab misses " + missed.join(", ") + " (went " + order.join(" > ") + ")";
+    }
+
     // Every modal at two window sizes: its width goes by what it holds, its height by its content
     // (never past 720 px or the window's margins), Tab goes round every control and never leaves,
     // and Esc closes it; Esc on Approve answers nothing.
@@ -21091,25 +21129,8 @@ private slots:
         QTRY_VERIFY2(size().height() <= 560 - 48, qPrintable(QString::number(size().height())));
         QTRY_VERIFY(m->property("y").toReal() >= 24 && m->property("y").toReal() + m->property("height").toReal() <= 560 - 24);
 
-        // what can be pressed in it, by its look
         auto *body = m->property("contentItem").value<QQuickItem *>();
         QVERIFY(body);
-        auto inside = [&](QQuickItem *i) { while (i && i != body) i = i->parentItem(); return i == body; };
-        auto buttons = [&] {
-            QList<QQuickItem *> out;
-            std::function<void(QQuickItem *)> go = [&](QQuickItem *i) {
-                for (QQuickItem *c : i->childItems()) {
-                    const QString type = QString(c->metaObject()->className()).section("_QMLTYPE_", 0, 0);
-                    if (!c->isVisible() || !c->isEnabled() || c->width() <= 0 || c->height() <= 0)
-                        continue;
-                    if (QStringList{"PrimaryButton", "ConfirmButton", "IconButton", "CloseButton", "MiniSwitch", "Segmented", "PanelNav", "Select", "ModelSelect", "KeyPress"}.contains(type))
-                        out << c;
-                    go(c);
-                }
-            };
-            go(body);
-            return out;
-        };
         if (key == "approve") { // (its answers wait a moment, against a key meant for something else)
             QTRY_VERIFY(m->property("armed").toBool());
             m->setProperty("armed", false); // that moment again, for as long as this takes
@@ -21120,26 +21141,8 @@ private slots:
             m->setProperty("armed", true);
         }
         QTest::qWait(300);
-        QVERIFY2(inside(w->activeFocusItem()), "the modal didn't take the keyboard");
-        QSet<QQuickItem *> reached;
-        QStringList order;
-        for (int i = 0; i < 90; ++i) {
-            QTest::keyClick(w, Qt::Key_Tab);
-            QQuickItem *at = w->activeFocusItem();
-            QVERIFY2(at && inside(at), qPrintable("Tab left it after " + order.join(" > ")));
-            if (reached.contains(at) && i > 40)
-                break;
-            reached << at;
-            order << QString(at->metaObject()->className()).section("_QMLTYPE_", 0, 0) + ":" + at->property("text").toString();
-        }
-        QVERIFY(!buttons().isEmpty());
-        for (QQuickItem *b : buttons()) {
-            bool hit = false;
-            for (QQuickItem *f = nullptr; QQuickItem *r : std::as_const(reached))
-                for (f = r; f && f != body; f = f->parentItem())
-                    hit |= f == b;
-            QVERIFY2(hit, qPrintable(QString("Tab doesn't reach %1 \"%2\" %3 (went %4)").arg(b->metaObject()->className(), b->property("text").toString(), b->objectName(), order.join(" > "))));
-        }
+        QVERIFY2(body->isAncestorOf(w->activeFocusItem()), "the modal didn't take the keyboard");
+        QCOMPARE(tabMisses(w, body), QString());
 
         // a click outside: nothing on a small one; the others hold nothing here, so they close
         const bool nested = QStringList{"mcp-connect", "mcp-tools", "or-models", "skill-file", "machine-usage"}.contains(key);
@@ -21159,6 +21162,72 @@ private slots:
             QTest::keyClick(w, Qt::Key_Escape);
             QTRY_VERIFY(!m->property("visible").toBool());
         }
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+    }
+
+    // Tab also reaches everything on every page of the ones with pages, and in the forms.
+    void modalPagesReachedByTab() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedModals(mw);
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        w->resize(1440, 900);
+        QStringList wrong;
+        auto check = [&](const char *dialog, const QString &open, const QString &what) {
+            winDo(w, open.toUtf8().constData());
+            QTest::qWait(400);
+            QObject *m = w->findChild<QObject *>(dialog);
+            if (!m || !m->property("opened").toBool()) { wrong << what + ": didn't open"; return; }
+            if (const QString miss = tabMisses(w, m->property("contentItem").value<QQuickItem *>()); miss != "")
+                wrong << what + ": " + miss;
+        };
+        for (int tab = 0; tab <= 11; ++tab)
+            check("settings", QString("settings.openTab(%1)").arg(tab), QString("Settings %1").arg(tab));
+        winDo(w, "settings.close(); projectDlg.openFor(true)"); // (one closes as the next opens: it keeps the keyboard)
+        for (const char *section : {"general", "image", "environment", "models", "permissions", "network", "machines", "automations", "resources"})
+            check("projectDlg", QString("projectDlg.section = '%1'").arg(section), QString("Project ") + section);
+        winDo(w, "projectDlg.close()");
+        check("automations", "automations.open()", "Automations");
+        winDo(w, "automations.close()");
+        check("skillsDialog", "skillsDialog.open(); skillsEditor.create()", "New skill");
+        // (typed straight through with Tab: a space in the instructions presses nothing)
+        winDo(w, "skillsEditor.create()");
+        QTest::qWait(200);
+        for (const char *text : {"notes", "Writes notes", "version", "First run"}) {
+            for (const char *c = text; *c; ++c)
+                QTest::keyClick(w, *c);
+            QTest::keyClick(w, Qt::Key_Tab);
+        }
+        QStringList typed;
+        for (QQuickItem *i : w->findChild<QObject *>("skillsDialog")->findChildren<QQuickItem *>())
+            if (i->isVisible() && i->property("cursorPosition").isValid() && !i->property("readOnly").toBool())
+                typed << i->property("text").toString();
+        QCOMPARE(typed, (QStringList{"notes", "Writes notes", "version", "First run# What to do\n\n"})); // (before the template it starts with)
+        winDo(w, "skillsEditor.mode = 'list'; skillsDialog.close()");
+        QObject *memory = openModal(mw, w, "memory-note");
+        QVERIFY(memory);
+        winDo(w, "memoryViewer.startEdit()");
+        check("memoryViewerPopup", "", "Memory note, edited");
+        winDo(w, "memoryViewer.cancelEdit(); memoryViewer.close()");
+        QObject *artifact = openModal(mw, w, "artifact");
+        QVERIFY(artifact);
+        artifact->property("panel").value<QObject *>()->setProperty("editing", true);
+        check("artifactViewer", "", "Artifact, edited");
+        artifact->property("panel").value<QObject *>()->setProperty("editing", false);
+        winDo(w, "artifactViewer.close()");
+        // the help holds nothing to press but its X: the arrows and Page Down scroll it
+        w->resize(900, 560);
+        QObject *help = openModal(mw, w, "help");
+        QVERIFY(help);
+        auto *scroller = help->property("scroller").value<QQuickItem *>();
+        QVERIFY(scroller);
+        QTest::keyClick(w, Qt::Key_Down);
+        QTRY_COMPARE(scroller->property("contentY").toReal(), 60.0);
+        QTest::keyClick(w, Qt::Key_End);
+        QTRY_COMPARE(scroller->property("contentY").toReal(), scroller->property("contentHeight").toReal() - scroller->height());
+        QVERIFY2(wrong.isEmpty(), qPrintable(wrong.join("\n")));
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     }
 
@@ -39259,6 +39328,15 @@ private slots:
         QVERIFY(textsIn(w->findChild<QQuickItem *>("operatorProposable")).contains("Stopping an agent"));
         {
             const QString yours = textsIn(w->findChild<QQuickItem *>("operatorYours"));
+            w->resize(900, 560); // (its lines wrap: none runs past its card)
+            QTest::qWait(300);
+            for (const char *column : {"operatorProposable", "operatorYours"}) {
+                auto *c = w->findChild<QQuickItem *>(column);
+                for (QQuickItem *t : c->findChildren<QQuickItem *>())
+                    if (t->inherits("QQuickText"))
+                        QVERIFY2(t->mapToItem(c, QPointF(t->property("contentWidth").toReal(), 0)).x() <= c->width() + 1, qPrintable(t->property("text").toString()));
+                QVERIFY(c->mapToItem(c->parentItem(), QPointF(c->width(), 0)).x() <= c->parentItem()->width() + 1);
+            }
             QVERIFY2(yours.contains("Starting agents") && !yours.contains("Messaging"), qPrintable(yours));
         }
         mw.shot(w, "operator-settings-messages");

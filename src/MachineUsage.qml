@@ -252,6 +252,7 @@ ModalFrame {
                 HoverHandler { enabled: tile.link; cursorShape: Qt.PointingHandCursor; onHoveredChanged: tile.hot = hovered }
                 property bool hot: false
                 TapHandler { enabled: tile.link; onTapped: dlg.pick("resources") }
+                KeyPress { corner: tile.radius; enabled: tile.link; onPressed: dlg.pick("resources") }
                 Accessible.role: tile.link ? Accessible.Button : Accessible.StaticText
                 Accessible.name: modelData[0] + " " + modelData[1]
                 Layout.fillWidth: true

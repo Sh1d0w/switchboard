@@ -150,6 +150,7 @@ ColumnLayout {
                 ColumnLayout { // it proposes, you approve
                     objectName: "operatorProposable"
                     Layout.fillWidth: true
+                    Layout.preferredWidth: 1
                     Layout.alignment: Qt.AlignTop
                     spacing: 6
                     Text { textFormat: Text.PlainText; text: qsTr("It may propose"); color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
@@ -158,8 +159,8 @@ ColumnLayout {
                         delegate: RowLayout {
                             required property string modelData
                             spacing: 6
-                            Icon { name: "check"; size: 13; color: Ui.ok }
-                            Text { textFormat: Text.PlainText; text: pane.kindName(modelData); color: Ui.text; font.pixelSize: Ui.fontSmall + 1 }
+                            Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 1; name: "check"; size: 13; color: Ui.ok }
+                            Text { Layout.fillWidth: true; textFormat: Text.PlainText; wrapMode: Text.Wrap; text: pane.kindName(modelData); color: Ui.text; font.pixelSize: Ui.fontSmall + 1 }
                         }
                     }
                     Text {
@@ -173,6 +174,7 @@ ColumnLayout {
                 ColumnLayout { // never through Operator: it links to the place instead
                     objectName: "operatorYours"
                     Layout.fillWidth: true
+                    Layout.preferredWidth: 1
                     Layout.alignment: Qt.AlignTop
                     spacing: 6
                     Text { textFormat: Text.PlainText; text: qsTr("Yours only"); color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
@@ -187,8 +189,8 @@ ColumnLayout {
                         delegate: RowLayout {
                             required property string modelData
                             spacing: 6
-                            Icon { name: "shield"; size: 13; color: Ui.muted }
-                            Text { textFormat: Text.PlainText; text: modelData; color: Ui.text; font.pixelSize: Ui.fontSmall + 1 }
+                            Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 1; name: "shield"; size: 13; color: Ui.muted }
+                            Text { Layout.fillWidth: true; textFormat: Text.PlainText; wrapMode: Text.Wrap; text: modelData; color: Ui.text; font.pixelSize: Ui.fontSmall + 1 }
                         }
                     }
                 }

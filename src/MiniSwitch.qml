@@ -31,8 +31,6 @@ Item {
         anchors.fill: parent
         radius: height / 2
         color: sw.checked ? Ui.accent : Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, hover.hovered ? 0.42 : 0.3)
-        border.color: sw.activeFocus ? Ui.strong : "transparent"
-        border.width: sw.activeFocus ? 1 : 0
         Behavior on color { ColorAnimation { duration: Ui.normal } }
         Rectangle {
             id: knob
@@ -46,6 +44,7 @@ Item {
             Behavior on color { ColorAnimation { duration: Ui.normal } }
         }
     }
+    FocusRing { corner: sw.height / 2 }
     HoverHandler { id: hover; cursorShape: sw.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor }
     TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: sw.flip() }
     ToolTip {

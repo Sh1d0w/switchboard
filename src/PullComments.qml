@@ -151,6 +151,7 @@ ColumnLayout {
                                     textFormat: Text.PlainText
                                     HoverHandler { id: lh; cursorShape: parent.links ? Qt.PointingHandCursor : Qt.ArrowCursor }
                                     TapHandler { enabled: parent.links; onTapped: pc.openLine(slot.modelData.path, slot.modelData.line) }
+                                    KeyPress { inset: false; enabled: parent.links; onPressed: pc.openLine(slot.modelData.path, slot.modelData.line) }
                                 }
                                 Chip { text: slot.modelData.resolved ? qsTr("resolved") : qsTr("open"); tint: slot.modelData.resolved ? Ui.ok : Ui.warn }
                             }

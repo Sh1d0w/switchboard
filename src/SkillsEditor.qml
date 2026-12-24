@@ -535,7 +535,6 @@ Item {
             FieldLabel { text: qsTr("Instructions") }
             CodeArea {
                 id: bodyArea
-                tabMoves: true
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 maxHeight: 100000

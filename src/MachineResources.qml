@@ -281,7 +281,7 @@ ColumnLayout {
         Row {
             objectName: "machineResourcesStorage"
             spacing: 4
-            Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: qsTr("Storage"); color: stHover.hovered ? Ui.accent : Ui.link; font.pixelSize: Ui.fontSmall + 1 }
+            Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: qsTr("Storage"); color: stHover.hovered ? Ui.accent : Ui.link; font.pixelSize: Ui.fontSmall + 1; KeyPress { inset: false; onPressed: view.openStorage() } }
             Icon { anchors.verticalCenter: parent.verticalCenter; name: "arrow-right"; size: 12; color: stHover.hovered ? Ui.accent : Ui.link }
             HoverHandler { id: stHover; cursorShape: Qt.PointingHandCursor }
             TapHandler { onTapped: view.openStorage() }

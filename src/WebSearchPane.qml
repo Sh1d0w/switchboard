@@ -199,6 +199,7 @@ ColumnLayout {
                     }
                     HoverHandler { id: cardHover; cursorShape: Qt.PointingHandCursor }
                     TapHandler { id: cardTap; enabled: !pane.saving; onTapped: if (!card.on || card.modelData.id === "custom") pane.pick(card.modelData.id) }
+                    KeyPress { inset: false; corner: card.radius; enabled: !pane.saving; onPressed: if (!card.on || card.modelData.id === "custom") pane.pick(card.modelData.id) }
                 }
             }
         }
@@ -497,6 +498,7 @@ ColumnLayout {
                     }
                     HoverHandler { id: hitHover; cursorShape: Qt.PointingHandCursor }
                     TapHandler { onTapped: backend.openLink(hit.modelData.url) }
+                    KeyPress { inset: false; onPressed: backend.openLink(hit.modelData.url) }
                 }
             }
         }
