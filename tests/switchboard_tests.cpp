@@ -34362,7 +34362,7 @@ Rectangle {
 
     // The smallest windows: a model and its effort stay inside their card.
     void projectModelsFitNarrowWindows() {
-        for (const int width : {900, 960, 990, 1100}) {
+        for (const int width : {900, 980, 991, 992, 1100}) { // (991 | 992: where the section list opens up)
             AppHarness h("http://127.0.0.1:1", "dark", width, 640);
             stubMentionModels(h.backend);
             h.backend.m_server = {{"api", 4}, {"api_min", 1}};
@@ -34373,7 +34373,12 @@ Rectangle {
             QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
             pd->setProperty("section", "models");
             QTRY_VERIFY(h.showing("agentEffort"));
-            QTest::qWait(300); // (the list's width animates)
+            QTRY_VERIFY(pd->property("opened").toBool()); // (it scales in, and the section list's width animates)
+            QQuickItem *list = h.showing("projectSections");
+            QVERIFY(list);
+            QCOMPARE(list->property("compact").toBool(), width < 992);
+            QTRY_COMPARE(list->width(), list->implicitWidth());
+            QVERIFY(settledOn(h.view, h.showing("agentEffort")));
             for (const char *name : {"defaultEffort", "agentEffort", "fallbackSelect", "plannerStageEffort", "reviewerStageEffort"}) {
                 QQuickItem *item = h.showing(name);
                 QVERIFY2(item, name);
@@ -34382,8 +34387,8 @@ Rectangle {
                 QVERIFY2(row, name);
                 const qreal right = item->mapToItem(row, QPointF(item->width(), 0)).x();
                 const qreal inset = row->property("inset").toReal();
-                QVERIFY2(right <= row->width() - inset + 1, qPrintable(QString("%1 at %2: %3 of %4").arg(name).arg(width).arg(right).arg(row->width())));
-                QVERIFY2(row->width() <= row->parentItem()->width() + 1, qPrintable(QString("%1's row at %2: %3 of %4").arg(name).arg(width).arg(row->width()).arg(row->parentItem()->width())));
+                QVERIFY2(right <= row->width() - inset, qPrintable(QString("%1 at %2: %3 of %4").arg(name).arg(width).arg(right).arg(row->width())));
+                QVERIFY2(row->width() <= row->parentItem()->width(), qPrintable(QString("%1's row at %2: %3 of %4").arg(name).arg(width).arg(row->width()).arg(row->parentItem()->width())));
             }
             h.shot(qPrintable(QString("project-models-%1").arg(width)));
             QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));

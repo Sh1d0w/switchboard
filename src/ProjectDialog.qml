@@ -302,7 +302,7 @@ Popup {
     anchors.centerIn: Overlay.overlay
     width: Math.min(980, (parent ? parent.width : 1000) - 80)
     height: Math.min(740, (parent ? parent.height : 800) - 80)
-    readonly property bool compact: width < 900 // narrow: the list shows only its icons (a model and its effort need the room)
+    readonly property bool compact: width < 912 // narrow: the list shows only its icons (a model and its effort need the room)
     modal: true
     focus: true // (Esc reaches it at once)
     padding: 0
@@ -387,7 +387,7 @@ Popup {
             Layout.fillWidth: true
             readonly property int alone: me.effortShown ? 0 : 144 // (the effort's place too)
             Layout.preferredWidth: 268 + alone
-            Layout.minimumWidth: (dlg.width < 700 ? 220 : 268) + alone // (its longest choice in full)
+            Layout.minimumWidth: 268 + alone // (its longest choice in full)
             value: me.model
             onPicked: (id) => me.modelPicked(id)
         }
@@ -412,6 +412,7 @@ Popup {
 
         // ===== the sections =====
         PanelNav {
+            objectName: "projectSections"
             Layout.fillHeight: true
             Layout.preferredWidth: implicitWidth
             Behavior on Layout.preferredWidth { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
@@ -1030,7 +1031,7 @@ Popup {
                                 objectName: "fallbackSelect"
                                 Layout.fillWidth: true
                                 Layout.preferredWidth: 412
-                                Layout.minimumWidth: dlg.width < 700 ? 364 : 412 // (the column, less the slot's spacing)
+                                Layout.minimumWidth: 412 // (the column, less the slot's spacing)
                                 models: backend.models
                                 choices: [{ id: "", name: qsTr("Wait and retry") }]
                                 phrase: qsTr("Switch to %1")
@@ -1049,7 +1050,7 @@ Popup {
                                 objectName: "advisorSelect"
                                 Layout.fillWidth: true
                                 Layout.preferredWidth: 412
-                                Layout.minimumWidth: dlg.width < 700 ? 364 : 412 // (the column, less the slot's spacing)
+                                Layout.minimumWidth: 412 // (the column, less the slot's spacing)
                                 models: backend.advisorModels
                                 choices: [{ id: "", name: qsTr("Server default"),
                                             note: (backend.models, backend.providers, dlg.serverAdvisor ? backend.modelText(dlg.serverAdvisor) : qsTr("none set")) },
