@@ -22,8 +22,8 @@ Rectangle {
     // the full name
     property int maximumWidth: -1
     onTurningChanged: if (!turning) firstIcon.rotation = 0
-    width: maximumWidth > 0 ? Math.min(content.implicitWidth + 14, maximumWidth) : implicitWidth
-    implicitWidth: content.implicitWidth + 14
+    width: maximumWidth > 0 ? Math.min(implicitWidth, maximumWidth) : implicitWidth
+    implicitWidth: Math.ceil(content.implicitWidth) + 14 // (whole pixels: the clip cuts a fraction's border off)
     implicitHeight: 20
     clip: true
     radius: Math.min(10, Math.max(Ui.smallRadius, 4))

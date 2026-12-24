@@ -38,7 +38,7 @@ ColumnLayout {
                     Text {
                         textFormat: Text.PlainText
                         Layout.fillWidth: true
-                        Layout.maximumWidth: implicitWidth
+                        Layout.maximumWidth: Math.ceil(implicitWidth)
                         text: backend.serverUrl
                         color: Ui.text
                         font.pixelSize: Ui.fontSmall + 1
@@ -220,7 +220,7 @@ ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 2
                             Icon { name: "globe"; size: 13; color: Ui.muted; Layout.rightMargin: 6 }
-                            Text { textFormat: Text.PlainText; Layout.fillWidth: true; Layout.maximumWidth: implicitWidth; text: modelData; color: Ui.text; font.family: Ui.mono; font.pixelSize: Ui.fontSmall + 1; elide: Text.ElideMiddle }
+                            Text { textFormat: Text.PlainText; Layout.fillWidth: true; Layout.maximumWidth: Math.ceil(implicitWidth); text: modelData; color: Ui.text; font.family: Ui.mono; font.pixelSize: Ui.fontSmall + 1; elide: Text.ElideMiddle }
                             CopyButton { text: modelData; tip: qsTr("Copy the address") }
                             Item { Layout.fillWidth: true }
                         }
