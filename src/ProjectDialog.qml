@@ -302,7 +302,7 @@ Popup {
     anchors.centerIn: Overlay.overlay
     width: Math.min(980, (parent ? parent.width : 1000) - 80)
     height: Math.min(740, (parent ? parent.height : 800) - 80)
-    readonly property bool compact: width < 780 // narrow: the list shows only its icons
+    readonly property bool compact: width < 900 // narrow: the list shows only its icons (a model and its effort need the room)
     modal: true
     focus: true // (Esc reaches it at once)
     padding: 0
@@ -387,7 +387,7 @@ Popup {
             Layout.fillWidth: true
             readonly property int alone: me.effortShown ? 0 : 144 // (the effort's place too)
             Layout.preferredWidth: 268 + alone
-            Layout.minimumWidth: (dlg.compact ? 220 : 268) + alone // (its longest choice in full)
+            Layout.minimumWidth: (dlg.width < 700 ? 220 : 268) + alone // (its longest choice in full)
             value: me.model
             onPicked: (id) => me.modelPicked(id)
         }
@@ -999,7 +999,7 @@ Popup {
                             key: "default"
                             title: qsTr("Default model")
                             description: qsTr("New chats use it, at this effort, unless you pick another.")
-                            hint: qsTr("A chat can set its own model and effort: click its model chip, or Switch model in Ctrl+P. Chats and agents without an effort of their own use this one when their model has that level, else their model's default. More effort is slower and costs more.")
+                            hint: qsTr("A chat can set its own model and effort: click its model chip, or Switch model in Ctrl+P. The levels are the default model's: picking a model without the level clears it. Chats and agents without an effort of their own use this one when their model has that level, else their model's default. More effort is slower and costs more.")
                             models: backend.models
                             model: (backend.models, dlg.defaultModel()) // (none set: the first that can use tools)
                             effort: dlg.effortChoice
@@ -1030,7 +1030,7 @@ Popup {
                                 objectName: "fallbackSelect"
                                 Layout.fillWidth: true
                                 Layout.preferredWidth: 412
-                                Layout.minimumWidth: dlg.compact ? 364 : 412 // (the column, less the slot's spacing)
+                                Layout.minimumWidth: dlg.width < 700 ? 364 : 412 // (the column, less the slot's spacing)
                                 models: backend.models
                                 choices: [{ id: "", name: qsTr("Wait and retry") }]
                                 phrase: qsTr("Switch to %1")
@@ -1049,7 +1049,7 @@ Popup {
                                 objectName: "advisorSelect"
                                 Layout.fillWidth: true
                                 Layout.preferredWidth: 412
-                                Layout.minimumWidth: dlg.compact ? 364 : 412 // (the column, less the slot's spacing)
+                                Layout.minimumWidth: dlg.width < 700 ? 364 : 412 // (the column, less the slot's spacing)
                                 models: backend.advisorModels
                                 choices: [{ id: "", name: qsTr("Server default"),
                                             note: (backend.models, backend.providers, dlg.serverAdvisor ? backend.modelText(dlg.serverAdvisor) : qsTr("none set")) },

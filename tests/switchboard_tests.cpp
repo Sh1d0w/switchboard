@@ -34360,6 +34360,36 @@ Rectangle {
         QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
     }
 
+    // The smallest windows: a model and its effort stay inside their card.
+    void projectModelsFitNarrowWindows() {
+        for (const int width : {900, 960, 990, 1100}) {
+            AppHarness h("http://127.0.0.1:1", "dark", width, 640);
+            stubMentionModels(h.backend);
+            h.backend.m_server = {{"api", 4}, {"api_min", 1}};
+            h.backend.m_project = {{"id", "pj"}, {"name", "Demo"}, {"default_model", "pv_w/claude-opus-5-5"}};
+            h.backend.m_projectId = "pj";
+            QVERIFY2(h.load("Rectangle { color: Ui.bg; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
+            QObject *pd = h.find("pd");
+            QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
+            pd->setProperty("section", "models");
+            QTRY_VERIFY(h.showing("agentEffort"));
+            QTest::qWait(300); // (the list's width animates)
+            for (const char *name : {"defaultEffort", "agentEffort", "fallbackSelect", "plannerStageEffort", "reviewerStageEffort"}) {
+                QQuickItem *item = h.showing(name);
+                QVERIFY2(item, name);
+                QQuickItem *row = item->parentItem();
+                while (row && !row->property("controlWidth").isValid()) row = row->parentItem();
+                QVERIFY2(row, name);
+                const qreal right = item->mapToItem(row, QPointF(item->width(), 0)).x();
+                const qreal inset = row->property("inset").toReal();
+                QVERIFY2(right <= row->width() - inset + 1, qPrintable(QString("%1 at %2: %3 of %4").arg(name).arg(width).arg(right).arg(row->width())));
+                QVERIFY2(row->width() <= row->parentItem()->width() + 1, qPrintable(QString("%1's row at %2: %3 of %4").arg(name).arg(width).arg(row->width()).arg(row->parentItem()->width())));
+            }
+            h.shot(qPrintable(QString("project-models-%1").arg(width)));
+            QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
+        }
+    }
+
     // Project settings → Models → Stage agents: a row per stage, its effort the picked model's own levels;
     // Save sends only the stages that changed. A server before them keeps the advisor in Models.
     void projectStageAgents() {
