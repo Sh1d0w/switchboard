@@ -18,7 +18,7 @@ Rectangle {
     property alias footer: foot.data
     signal picked(var key)
     implicitWidth: 214
-    readonly property int rowHeight: height < 480 ? 30 : 34
+    readonly property int rowHeight: 30 // (all of them fit with the Save bar under them)
     // one Tab stop: Up and Down open the section beside it
     function step(d) {
         const list = sections.filter(s => s.group === undefined && s.visible !== false)
