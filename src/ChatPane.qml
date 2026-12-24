@@ -328,12 +328,14 @@ Rectangle {
                     Layout.alignment: Qt.AlignVCenter
                     visible: pane.isConsult
                     objectName: "consultChip"
-                    readonly property string fullText: pane.consultEnded ? qsTr("Consult agent · ended") : qsTr("Consult agent")
+                    readonly property string what: Ui.stageName(pane.t.role) || qsTr("Consult agent")
+                    readonly property string fullText: pane.consultEnded ? qsTr("%1 · ended").arg(what) : what
                     ariaName: fullText // (icon-only at the tight form: the reader keeps the name)
                     text: header.level === 0 ? fullText : ""
                     icon: pane.consultEnded ? "lock" : "messages-square"
                     tint: pane.consultEnded ? Ui.muted : Ui.agent
                     tip: pane.consultEnded ? qsTr("It reported (or was ended) and was freed: this chat is a read-only record")
+                       : Ui.stageName(pane.t.role) ? qsTr("One of this project's stage agents: it works in the workspace of the chat that started it and reports back to it")
                                            : qsTr("Asked with @ in another chat: it works in that chat's container and workspace and reports back to it")
                 }
                 ResourceChip { // what runs beside the chat (its Docker…; a coordinator: its agents'), the list with Stop

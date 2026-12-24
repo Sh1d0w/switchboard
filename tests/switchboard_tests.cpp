@@ -9256,6 +9256,11 @@ private slots:
         QCOMPARE(card.meta.value("edited").toStringList(), QStringList{"repo/cache.go"});
         QCOMPARE(card.meta.value("ack").toString(), QString("adopted"));
         QVERIFY(!asker.apply(ev(7, "consult_ack", {{"child", "other"}, {"outcome", "declined"}})));
+        asker.apply(ev(8, "consult", {{"child", "tc2"}, {"title", "Test the parser"}, {"state", "working"}, {"stage", "tester"}}));
+        asker.apply(ev(9, "consult", {{"child", "tc2"}, {"state", "reported"}, {"stage", "tester"}, {"verdict", "fail"}}));
+        asker.apply(ev(10, "consult", {{"child", "tc2"}, {"state", "ended"}, {"outcome", "finished"}}));
+        QCOMPARE(asker.items()[1].meta.value("stage").toString(), QString("tester")); // (kept)
+        QCOMPARE(asker.items()[1].meta.value("verdict").toString(), QString("fail"));
         ChatModel own;
         own.apply(ev(1, "consult_freed", {{"outcome", "cancelled"}, {"why", "the user ended it"}}));
         QCOMPARE(own.rowCount(), 1);
@@ -9280,6 +9285,8 @@ private slots:
             ev(8, "consult", {{"child", "tc2"}, {"model", "pv/gpt"}, {"label", "GPT-6"}, {"title", "Review the parser change"}, {"state", "working"}, {"handover", "agent"}}),
             // one whose end its host's runner didn't confirm (left -1): the card says so
             ev(9, "consult", {{"child", "tc3"}, {"model", "pv/gpt"}, {"label", "GPT-6"}, {"title", "Check the docs"}, {"state", "ended"}, {"outcome", "failed"}, {"why", "its runner stopped calling in"}, {"left", -1}}),
+            // the project's tester: named so, with its verdict
+            ev(10, "consult", {{"child", "tc4"}, {"model", "pv/gpt"}, {"label", "GPT-6"}, {"title", "Test the cache fix"}, {"state", "ended"}, {"outcome", "finished"}, {"stage", "tester"}, {"verdict", "fail"}, {"edited", QVariantList{}}, {"ran", QVariantList{}}}),
         };
         const QVariantList consultEvents{
             ev(1, "agent_message", {{"from", "ta"}, {"to", "tc2"}, {"kind", "task"}, {"text", "The user asked you this in the chat of agent ta: review the parser change."}}),
@@ -9319,6 +9326,7 @@ private slots:
         QVERIFY2(asker.contains("Find why TestCache is flaky") && asker.contains("Changed: api/cache.go, api/cache_test.go") && asker.contains("Adopted: kept its fix, tests pass"), qPrintable(asker));
         QVERIFY(asker.contains("Review the parser change"));
         QVERIFY2(asker.contains("Ended: its runner stopped calling in · not confirmed it all stopped yet"), qPrintable(asker));
+        QVERIFY2(asker.contains("Tester  ·  ") && asker.contains("Failed · ended, everything of it freed"), qPrintable(asker));
         QVERIFY(!pane->property("isConsult").toBool());
         h.shot("consult-cards");
         // End and Open are always there on the working card (not only on hover), never on the ended one
@@ -9668,7 +9676,7 @@ private slots:
         auto bar = [&] { return h.find("mergeBarText")->property("text").toString(); };
         auto button = [&] { return qobject_cast<QQuickItem *>(h.find("mergeButton")); };
         QVERIFY(h.texts().contains("Checks 1/2 · ui-tests"));
-        QVERIFY(h.texts().contains("No advisor set"));
+        QVERIFY(!h.texts().contains("No advisor set")); // (it holds nothing: no chip)
         QVERIFY(h.texts().contains("tests/ui/tst_wrap.qml:88"));
         QVERIFY2(bar().contains("Can't merge yet: ui-tests failing"), qPrintable(bar()));
         QVERIFY(!button()->isEnabled());
@@ -9678,7 +9686,7 @@ private slots:
         checks = "passing";
         QMetaObject::invokeMethod(pd, "load", Q_ARG(QVariant, true));
         QTRY_VERIFY(button()->isEnabled());
-        QVERIFY2(bar().contains("All 3 gates green. Merges exactly") && bar().contains("7be0d13"), qPrintable(bar()));
+        QVERIFY2(bar().contains("All 2 gates green. Merges exactly") && bar().contains("7be0d13"), qPrintable(bar()));
 
         // a failed poll keeps the preview on screen and says why; the next one clears it
         auto pollError = [&] { return qobject_cast<QQuickItem *>(h.find("pullPollError")); };
@@ -30328,10 +30336,66 @@ Rectangle {
             }
             QVERIFY2(c->width() >= c->implicitWidth(), qPrintable(text));
         }
-        QCOMPARE(chips, 5);
+        QCOMPARE(chips, 4); // (no advisor: no chip for it)
         QCOMPARE(checks, QString("Checks 1/4 · 3 failing"));
         QCOMPARE(tip, QString("failing: The app's tests (Qt 6, offscreen), Shell scripts, Android instrumentation (API 34)"));
         h.shot("pull-detail-gates-narrow");
+    }
+
+    // The project's stage agents as gates: each state's chip, the merge bar's words, and the
+    // planner's with the agent.
+    void pullDetailStageGates() {
+        const auto gate = [](const char *key, bool ok, const char *label, const char *state = "", const char *detail = "") {
+            return QJsonObject{{"key", key}, {"ok", ok}, {"label", label}, {"state", state}, {"detail", detail}};
+        };
+        QJsonArray stages;
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &body) {
+            if (r.path != "/projects/pj/pulls/portal/42/preview" || r.method != "GET")
+                return false;
+            QJsonArray gates{gate("open", true, "Open"), gate("checks", true, "Checks passing"), gate("conflict", true, "No conflicts"),
+                             gate("draft", true, "Ready for review"), gate("advisor", true, "No advisor review needed")};
+            for (const auto &s : std::as_const(stages))
+                gates.append(s);
+            gates.append(gate("changes", true, "No changes requested"));
+            gates.append(gate("threads", true, "Threads resolved"));
+            body = QJsonDocument(QJsonObject{{"repo", "portal"}, {"number", 42}, {"kind", "pull_request"}, {"title", "Fix the login redirect loop"}, {"state", "open"},
+                                             {"draft", false}, {"branch", "sb/fix-login"}, {"base", "main"}, {"head_sha", "7be0d13f42"},
+                                             {"description_html", "<p>Signing in from a deep link no longer loops back to the login page.</p>"},
+                                             {"additions", 12}, {"deletions", 3}, {"changed_files", 1}, {"url", "https://example.invalid/portal/pull/42"},
+                                             {"commits", QJsonArray{QJsonObject{{"sha", "7be0d13f42"}, {"title", "Stop the redirect loop"}, {"author", "sb-agent"}}}},
+                                             {"files", QJsonArray{QJsonObject{{"path", "src/auth.ts"}, {"additions", 12}, {"deletions", 3}}}},
+                                             {"checks", QJsonObject{{"state", "passing"}, {"runs", QJsonArray{QJsonObject{{"name", "build"}, {"status", "passing"}, {"seconds", 61}}}}}},
+                                             {"reviews", QJsonArray{}}, {"threads", QJsonArray{}}, {"unresolved", 0}, {"related", QJsonArray{}},
+                                             {"agent", QJsonObject{{"thread_id", "th_a"}, {"title", "Fix login"}, {"role", "frontend"}, {"status", "idle"}, {"advisor", "none"},
+                                                                   {"stages", QJsonArray{QJsonObject{{"stage", "planner"}, {"state", "skipped"}}}}}},
+                                             {"gates", gates}, {"mergeable", false}, {"blocked", "Tester"}}).toJson();
+            return true;
+        };
+        AppHarness h(host.url(), "dark", 900, 640);
+        h.backend.m_projectId = "pj";
+        QVERIFY2(h.load(R"(Rectangle { color: Ui.sidebar
+            PullDetail { objectName: "pd"; anchors.fill: parent; repo: "portal"; number: 42 } })"), qPrintable(h.warnings.join("\n")));
+        struct Case { const char *shot; QJsonArray stages; QStringList icons; const char *bar; };
+        const Case cases[] = {
+            {"blocked", {gate("tester", false, "Tester can't run", "blocked", "Tester: it failed to run 2 times: its model is rate-limited"), gate("reviewer", false, "Reviewer waits for the tester", "waiting", "Reviewer: the tester hasn't passed")},
+             {"ban", "circle-dashed"}, "Can't merge yet: tester can't run, reviewer waits for the tester."},
+            {"running", {gate("tester", true, "Tester passed", "passed"), gate("reviewer", false, "Reviewer running", "running", "Reviewer: still working")}, {"circle-check", "loader"}, "Can't merge yet: reviewer running."},
+            {"failed", {gate("tester", false, "Tester failed", "failed", "Tester: it found something to fix")}, {"circle-x"}, "Can't merge yet: tester failed."},
+            {"not-needed", {gate("tester", true, "Tester not needed", "not_needed", "Tester: no code changed"), gate("reviewer", false, "Reviewer hasn't passed", "missing", "Reviewer: it hasn't run")}, {"minus", "circle-x"}, "Can't merge yet: reviewer hasn't passed."},
+        };
+        for (const Case &c : cases) {
+            stages = c.stages;
+            QMetaObject::invokeMethod(h.find("pd"), "load", Q_ARG(QVariant, true));
+            QTRY_VERIFY2(h.texts().contains(c.bar), qPrintable(QString("%1: %2").arg(c.shot, h.texts())));
+            QStringList icons;
+            for (QQuickItem *g : itemsNamed(qobject_cast<QQuickItem *>(h.find("pullGates")), "pullGate"))
+                if (g->property("text").toString().contains(QRegularExpression("^(Tester|Reviewer)")))
+                    icons << g->property("icon").toString();
+            QCOMPARE(icons, c.icons);
+            QVERIFY(h.texts().contains("planner skipped"));
+            h.shot(QByteArray("pull-detail-stages-") + c.shot);
+        }
     }
 
     // A description taller than the view's cap: the wheel over it scrolls the page to its end,

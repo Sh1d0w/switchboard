@@ -1149,6 +1149,8 @@ Item {
             readonly property bool busy: !ended && info.state === "working"
             readonly property bool needsYou: !ended && info.state === "needs"
             readonly property string outcome: msg.meta.outcome || ""
+            readonly property string what: Ui.stageName(msg.meta.stage) || qsTr("Consult agent")
+            readonly property string said: msg.meta.verdict === "pass" ? qsTr("Passed") : msg.meta.verdict === "fail" ? qsTr("Failed") : qsTr("Reported back")
             readonly property var files: (msg.meta.edited || []).concat(msg.meta.ran || [])
             // its end not confirmed yet (left < 0): Switchboard keeps trying, and a later event says so
             readonly property string freed: msg.meta.left !== undefined && msg.meta.left < 0 ? qsTr("not confirmed it all stopped yet") : qsTr("everything of it freed")
@@ -1179,7 +1181,7 @@ Item {
                         Text {
                             width: parent.width
                             textFormat: Text.PlainText
-                            text: cc.info.title || msg.title || qsTr("Consult agent")
+                            text: cc.info.title || msg.title || cc.what
                             color: Ui.strong
                             font.pixelSize: Ui.fontBody
                             font.weight: Font.DemiBold
@@ -1188,7 +1190,7 @@ Item {
                         Text {
                             width: parent.width
                             textFormat: Text.PlainText
-                            text: qsTr("Consult agent") + (msg.meta.model ? "  ·  " + backend.modelLabel(msg.meta.model) : msg.meta.label ? "  ·  " + msg.meta.label : "")
+                            text: cc.what + (msg.meta.model ? "  ·  " + backend.modelLabel(msg.meta.model) : msg.meta.label ? "  ·  " + msg.meta.label : "")
                             color: Ui.muted
                             font.pixelSize: Ui.fontSmall
                             elide: Text.ElideRight
@@ -1248,13 +1250,13 @@ Item {
                 Row {
                     visible: cc.phase === "reported" || cc.ended
                     spacing: 5
-                    readonly property bool good: cc.phase === "reported" || cc.outcome === "finished"
+                    readonly property bool good: msg.meta.verdict !== "fail" && (cc.phase === "reported" || cc.outcome === "finished")
                     Icon { anchors.verticalCenter: parent.verticalCenter; name: parent.good ? "circle-check" : "circle-x"; size: 14; color: parent.good ? Ui.ok : Ui.warn }
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
                         textFormat: Text.PlainText
-                        text: !cc.ended ? qsTr("Reported back")
-                            : cc.outcome === "finished" ? qsTr("Reported back · ended, %1").arg(cc.freed)
+                        text: !cc.ended ? cc.said
+                            : cc.outcome === "finished" ? qsTr("%1 · ended, %2").arg(cc.said).arg(cc.freed)
                             : qsTr("Ended%1 · %2").arg(msg.meta.why ? ": " + msg.meta.why : "").arg(cc.freed)
                         color: parent.good ? Ui.ok : Ui.warn
                         font.pixelSize: Ui.fontSmall
