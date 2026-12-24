@@ -3546,7 +3546,7 @@ private slots:
             b.m_server = server;
             return b.serverUpdate();
         };
-        const QVariantMap fits{{"api", 2}, {"api_min", 1}, {"updatable", true}};
+        const QVariantMap fits{{"api", Backend::clientApi}, {"api_min", 1}, {"updatable", true}};
         auto with = [&](const QVariantMap &extra) {
             QVariantMap m = fits;
             for (auto it = extra.cbegin(); it != extra.cend(); ++it)
@@ -3562,6 +3562,8 @@ private slots:
         QCOMPARE(offer(with({{"version", "0.8.1-dev.3+gabcdef0"}})), QString()); // (a development server: nothing to offer)
         QCOMPARE(offer(with({{"version", "dev"}})), QString());
         QCOMPARE(offer({{"version", "0.1.0.r900.g1e276b0"}, {"updatable", true}}), QString("by-hand")); // (from before the levels and the releases)
+        QCOMPARE(offer(with({{"version", "0.8.0"}, {"api", Backend::clientApi - 1}})), QString("update"));
+        QCOMPARE(offer(with({{"version", "1.0.0"}, {"api", Backend::clientApi - 1}})), QString()); // (an older level above the pin)
         QCOMPARE(offer(with({{"version", "1.0.0"}, {"api", Backend::clientApi + 1}})), QString("app-older"));
         QCOMPARE(offer(with({{"version", "1.0.0"}, {"api", Backend::clientApi + 1}, {"api_min", Backend::clientApi + 1}})), QString("app-too-old"));
         QCOMPARE(offer(with({{"version", "0.8.0"}, {"api", Backend::clientApi + 1}, {"api_min", Backend::clientApi + 1}})), QString("app-too-old"));
