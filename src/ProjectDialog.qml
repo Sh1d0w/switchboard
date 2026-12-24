@@ -50,9 +50,10 @@ Popup {
     property string advisorChoice: ""
     // the project's models and effort as they were when the form opened
     property var stored: ({})
-    readonly property var modelKeys: ["default_model", "default_agent_model", "fallback_model", "default_effort"].concat(staged ? [] : ["advisor"])
-    // the stage agents (a server before them has only the advisor, in Models)
+    readonly property var modelKeys: ["default_model", "default_agent_model", "fallback_model", "default_effort"].concat(agentEffort ? ["default_agent_effort"] : [], staged ? [] : ["advisor"])
+    // the stage agents (a server before them has only the advisor)
     property bool staged: false
+    property bool agentEffort: false // the agent model has an effort (a server before it ignores one)
     readonly property var stageRows: [
         { key: "planner", agent: true, name: qsTr("Planner"), text: qsTr("Plans a feature or fix once the agent has researched it, before it implements.") },
         { key: "advisor", agent: false, name: qsTr("Advisor"), text: qsTr("Gives a second opinion when an agent is stuck or unsure.") },
@@ -62,9 +63,19 @@ Popup {
     property var stages: ({}) // as chosen: planner… → { model, effort }
     function setStage(key, model, effort) { stages = Object.assign({}, stages, { [key]: { model: model, effort: model ? effort : "" } }) }
     function effortsOf(model) { return ((model && backend.modelInfo(model).caps) || {}).efforts || [] }
+    // the effort after picking a model: it stays when that model has it
+    function keptEffort(id, effort) { return effortsOf(id).indexOf(effort) >= 0 ? effort : "" }
     function pickStageModel(key, id) {
         const was = stages[key]
-        if (id !== was.model) setStage(key, id, effortsOf(id).indexOf(was.effort) >= 0 ? was.effort : "")
+        if (id !== was.model) setStage(key, id, keptEffort(id, was.effort))
+    }
+    function pickDefaultModel(id) {
+        if (id !== defaultModel()) effortChoice = keptEffort(id, effortChoice)
+        modelChoice = id
+    }
+    function pickAgentModel(id) {
+        if (id !== agentChoice) agentEffortChoice = keptEffort(id, agentEffortChoice)
+        agentChoice = id
     }
     // the stages that differ from the project's (a new project: those set)
     function changedStages(all) {
@@ -80,6 +91,7 @@ Popup {
     // the model agents start on ("": the model of the chat that starts them); only models that
     // can use tools run agents (not embedding models either, as the server's list for agents)
     property string agentChoice: ""
+    property string agentEffortChoice: ""
     readonly property var agentModels: backend.models.filter(m => m.caps.tools !== false && !/embed/i.test(m.name))
     // the reasoning effort its chats start at ("": each model's own default)
     property string effortChoice: ""
@@ -97,7 +109,6 @@ Popup {
         { key: "environment", icon: "terminal", name: qsTr("Environment"), blurb: qsTr("What each chat's container starts with: a start hook, variables and secrets.") },
         { group: qsTr("Agents") },
         { key: "models", icon: "bot", name: qsTr("Models"), blurb: qsTr("The model its chats and agents use, and what happens when its provider is busy.") },
-        { key: "stages", icon: "workflow", name: qsTr("Stage agents"), visible: staged, blurb: qsTr("Models that plan, advise on, test and review its agents' work. Each is off until you pick one, and adds its own time and cost.") },
         { key: "permissions", icon: "shield-check", name: qsTr("Permissions"), blurb: qsTr("What agents may do without asking you first.") },
         { key: "network", icon: "globe", name: qsTr("Network & tools"), blurb: qsTr("What chat containers can reach, and the outside tools its agents may use.") },
         { group: qsTr("Running") },
@@ -141,12 +152,13 @@ Popup {
         labelsField.text = (src.machine_labels || []).join(", ")
         backend.reloadModels(true)
         staged = backend.stagesSupported
+        agentEffort = backend.agentEffortSupported
         stored = modelKeys.reduce((o, k) => { o[k] = src[k] || ""; return o }, {})
         modelChoice = src.default_model || ""
         fallbackChoice = src.fallback_model || ""
         agentChoice = src.default_agent_model || ""
+        agentEffortChoice = src.default_agent_effort || ""
         effortChoice = src.default_effort || ""
-        effortSel.currentIndex = Math.max(0, [""].concat(Ui.effortLevels).indexOf(effortChoice))
         const st = src.stages || {}
         stored.stages = stageRows.reduce((o, s) => { const v = st[s.key] || {}; o[s.key] = { model: v.model || "", effort: v.effort || "" }; return o }, {})
         stages = stored.stages
@@ -167,7 +179,8 @@ Popup {
     Connections {
         target: backend
         function onServerChanged() {
-            if (!dlg.visible || dlg.staged || !backend.stagesSupported || secName.text !== "" || secValue.text !== "") return
+            const more = (backend.stagesSupported && !dlg.staged) || (backend.agentEffortSupported && !dlg.agentEffort)
+            if (!dlg.visible || !more || secName.text !== "" || secValue.text !== "") return
             if (JSON.stringify(dlg.draft()) !== JSON.stringify(dlg.base)) return
             const at = dlg.section
             dlg.openFor(dlg.editing)
@@ -214,6 +227,7 @@ Popup {
             default_effort: effortChoice,
             default_model: editing ? modelChoice : defaultModel() // (none set: the one shown is only what chats fall back to)
         }
+        if (agentEffort) out.default_agent_effort = agentEffortChoice
         if (staged) out.stages = stages
         else out.advisor = advisorChoice
         return out
@@ -255,8 +269,7 @@ Popup {
         general: differs(["name", "repos"]),
         image: differs(["bootstrap"]),
         environment: differs(["start_hook", "env"]),
-        models: differs(["default_model", "default_agent_model", "default_effort", "fallback_model", "advisor"]),
-        stages: differs(["stages"]),
+        models: differs(["default_model", "default_agent_model", "default_effort", "default_agent_effort", "fallback_model", "advisor", "stages"]),
         permissions: differs(["permission"]),
         network: differs(["network", "allow"]),
         machines: differs(["machine_labels"])
@@ -354,6 +367,44 @@ Popup {
         }
         HoverHandler { id: chHover; cursorShape: Qt.PointingHandCursor }
         TapHandler { onTapped: if (!ch.on) ch.picked() }
+    }
+
+    // A model and its effort: the picked model's own levels, off when it has none.
+    component ModelEffortRow: SettingRow {
+        id: me
+        property string key: "" // names its controls
+        property alias models: meModel.models
+        property alias choices: meModel.choices
+        property string model: ""
+        property string effort: ""
+        property bool effortShown: true
+        signal modelPicked(string id)
+        signal effortPicked(string level)
+        controlWidth: 420
+        ModelSelect {
+            id: meModel
+            objectName: me.key + "Model"
+            Layout.fillWidth: true
+            readonly property int alone: me.effortShown ? 0 : 144 // (the effort's place too)
+            Layout.preferredWidth: 268 + alone
+            Layout.minimumWidth: (dlg.compact ? 220 : 268) + alone // (its longest choice in full)
+            value: me.model
+            onPicked: (id) => me.modelPicked(id)
+        }
+        Select {
+            objectName: me.key + "Effort"
+            visible: me.effortShown
+            implicitWidth: 136 // (hidden, no layout sizes it: its text would size it in a loop)
+            readonly property var levels: (backend.models, dlg.effortsOf(me.model))
+            // (a stored level the model doesn't list still shows, and can be cleared)
+            readonly property var keys: [""].concat(levels, me.effort && levels.indexOf(me.effort) < 0 ? [me.effort] : [])
+            enabled: keys.length > 1
+            Accessible.name: qsTr("%1 effort").arg(me.title)
+            meterKeys: keys
+            model: keys.map(l => l ? Ui.effortName(l) : qsTr("Default"))
+            currentIndex: keys.indexOf(me.effort)
+            onActivated: (i) => me.effortPicked(keys[i])
+        }
     }
 
     contentItem: RowLayout {
@@ -944,66 +995,42 @@ Popup {
                     SettingsCard {
                         padding: 0
                         spacing: 0
-                        SettingRow {
+                        ModelEffortRow {
+                            key: "default"
                             title: qsTr("Default model")
-                            description: qsTr("New chats use it unless you pick another.")
-                            controlWidth: 300
-                            ModelSelect {
-                                objectName: "defaultModelSelect"
-                                Layout.fillWidth: true
-                                Layout.preferredWidth: 300
-                                Layout.minimumWidth: 292 // (the column, less the slot's spacing)
-                                models: backend.models
-                                value: (backend.models, dlg.defaultModel()) // (none set: the first that can use tools)
-                                onPicked: (id) => dlg.modelChoice = id
-                            }
+                            description: qsTr("New chats use it, at this effort, unless you pick another.")
+                            hint: qsTr("A chat can set its own model and effort: click its model chip, or Switch model in Ctrl+P. Chats and agents without an effort of their own use this one when their model has that level, else their model's default. More effort is slower and costs more.")
+                            models: backend.models
+                            model: (backend.models, dlg.defaultModel()) // (none set: the first that can use tools)
+                            effort: dlg.effortChoice
+                            onModelPicked: (id) => dlg.pickDefaultModel(id)
+                            onEffortPicked: (level) => dlg.effortChoice = level
                         }
-                        SettingRow {
+                        ModelEffortRow {
+                            key: "agent"
                             divider: true
                             title: qsTr("Agent model")
                             description: qsTr("Agents run on it, unless you name a model in your message.")
-                            hint: qsTr("The model every agent starts on, whoever starts it. A model you name in your message (in words or with @) wins; memory rules don't. Same as the chat that starts them: agents run on the coordinator's model (or their parent agent's).")
-                            controlWidth: 300
-                            ModelSelect {
-                                objectName: "agentModelSelect"
-                                Layout.fillWidth: true
-                                Layout.preferredWidth: 300
-                                Layout.minimumWidth: 292 // (the column, less the slot's spacing)
-                                models: dlg.agentModels
-                                choices: [{ id: "", name: qsTr("Same as the chat that starts them") }]
-                                value: dlg.agentChoice
-                                onPicked: (id) => dlg.agentChoice = id
-                            }
-                        }
-                        SettingRow {
-                            divider: true
-                            title: qsTr("Default effort")
-                            description: qsTr("How hard its chats' models reason, for models with effort levels.")
-                            hint: qsTr("A chat can set its own in the model picker: click its model chip, or Switch model in Ctrl+P. A model without this level uses its own default; more effort is slower and costs more.")
-                            controlWidth: 300
-                            Select {
-                                id: effortSel
-                                objectName: "defaultEffort"
-                                Layout.fillWidth: true
-                                Layout.preferredWidth: 300
-                                Layout.minimumWidth: 292 // (the column, less the slot's spacing)
-                                readonly property var keys: [""].concat(Ui.effortLevels)
-                                meterKeys: keys
-                                model: [qsTr("Default (the model's own)")].concat(Ui.effortLevels.map(l => Ui.effortName(l)))
-                                onActivated: (i) => dlg.effortChoice = keys[i]
-                            }
+                            hint: qsTr("The model every agent starts on, whoever starts it. A model you name in your message (in words or with @) wins; memory rules don't. Same as the chat that starts them: agents run on the coordinator's model (or their parent agent's).") + (dlg.agentEffort ? " " + qsTr("Default effort: the starting chat's when it runs the same model, else the default model's above.") : "")
+                            models: dlg.agentModels
+                            choices: [{ id: "", name: qsTr("Same as the chat that starts them") }]
+                            model: dlg.agentChoice
+                            effort: dlg.agentEffortChoice
+                            effortShown: dlg.agentEffort
+                            onModelPicked: (id) => dlg.pickAgentModel(id)
+                            onEffortPicked: (level) => dlg.agentEffortChoice = level
                         }
                         SettingRow {
                             divider: true
                             title: qsTr("When rate-limited")
                             description: qsTr("When its provider keeps limiting requests.")
                             hint: qsTr("A wait of a minute or more, or rate limits in three separate 20-second spells within two minutes. The chat then switches to this model and carries on, or waits and retries.")
-                            controlWidth: 300
+                            controlWidth: 420
                             ModelSelect {
                                 objectName: "fallbackSelect"
                                 Layout.fillWidth: true
-                                Layout.preferredWidth: 300
-                                Layout.minimumWidth: 292 // (the column, less the slot's spacing)
+                                Layout.preferredWidth: 412
+                                Layout.minimumWidth: dlg.compact ? 364 : 412 // (the column, less the slot's spacing)
                                 models: backend.models
                                 choices: [{ id: "", name: qsTr("Wait and retry") }]
                                 phrase: qsTr("Switch to %1")
@@ -1017,12 +1044,12 @@ Popup {
                             title: qsTr("Advisor")
                             description: qsTr("A model its agents and plain chats consult for a second opinion — and that reviews their finished work before they hand it over.")
                             hint: qsTr("A model its agents and plain chats consult for a second opinion: on their plan, when stuck, or when you ask — and that reviews their finished work before they hand it over. The coordinator only delegates and has none. Each consultation shows in the chat and counts in Usage.")
-                            controlWidth: 300
+                            controlWidth: 420
                             ModelSelect {
                                 objectName: "advisorSelect"
                                 Layout.fillWidth: true
-                                Layout.preferredWidth: 300
-                                Layout.minimumWidth: 292 // (the column, less the slot's spacing)
+                                Layout.preferredWidth: 412
+                                Layout.minimumWidth: dlg.compact ? 364 : 412 // (the column, less the slot's spacing)
                                 models: backend.advisorModels
                                 choices: [{ id: "", name: qsTr("Server default"),
                                             note: (backend.models, backend.providers, dlg.serverAdvisor ? backend.modelText(dlg.serverAdvisor) : qsTr("none set")) },
@@ -1032,59 +1059,42 @@ Popup {
                             }
                         }
                     }
-                }
 
-                // ---------- Stage agents ----------
-                PanelPage {
-                    current: dlg.section === "stages"
-
-                    SettingsCard {
-                        padding: 0
-                        spacing: 0
-                        Repeater {
-                            model: dlg.stageRows
-                            SettingRow {
-                                id: srow
-                                required property var modelData
-                                required property int index
-                                readonly property var chosen: dlg.stages[modelData.key] || { model: "", effort: "" }
-                                divider: index > 0
-                                title: modelData.name
-                                description: modelData.text
-                                controlWidth: 388
-                                ModelSelect {
-                                    objectName: srow.modelData.key + "StageModel"
-                                    Layout.fillWidth: true
-                                    Layout.preferredWidth: 236
-                                    Layout.minimumWidth: 220
-                                    models: srow.modelData.agent ? dlg.agentModels : backend.advisorModels
+                    SettingsSection {
+                        objectName: "stageAgents"
+                        visible: dlg.staged
+                        title: qsTr("Stage agents")
+                        description: qsTr("Models that plan, advise on, test and review its agents' work. Each is off until you pick one, and adds its own time and cost.")
+                        SettingsCard {
+                            padding: 0
+                            spacing: 0
+                            Repeater {
+                                model: dlg.stageRows
+                                ModelEffortRow {
+                                    required property var modelData
+                                    required property int index
+                                    readonly property var chosen: dlg.stages[modelData.key] || { model: "", effort: "" }
+                                    key: modelData.key + "Stage"
+                                    divider: index > 0
+                                    title: modelData.name
+                                    description: modelData.text
+                                    models: modelData.agent ? dlg.agentModels : backend.advisorModels
                                     choices: [{ id: "", name: qsTr("None") }]
-                                    value: srow.chosen.model
-                                    onPicked: (id) => dlg.pickStageModel(srow.modelData.key, id)
-                                }
-                                Select {
-                                    objectName: srow.modelData.key + "StageEffort"
-                                    Layout.preferredWidth: 136
-                                    readonly property var levels: (backend.models, dlg.effortsOf(srow.chosen.model))
-                                    // (a stored level the model doesn't list still shows)
-                                    readonly property var keys: [""].concat(levels, srow.chosen.effort && levels.indexOf(srow.chosen.effort) < 0 ? [srow.chosen.effort] : [])
-                                    enabled: levels.length > 0
-                                    Accessible.name: qsTr("%1 effort").arg(srow.modelData.name)
-                                    meterKeys: keys
-                                    model: keys.map(l => l ? Ui.effortName(l) : qsTr("Default"))
-                                    currentIndex: keys.indexOf(srow.chosen.effort)
-                                    onActivated: (i) => dlg.setStage(srow.modelData.key, srow.chosen.model, keys[i])
+                                    model: chosen.model
+                                    effort: chosen.effort
+                                    onModelPicked: (id) => dlg.pickStageModel(modelData.key, id)
+                                    onEffortPicked: (level) => dlg.setStage(modelData.key, chosen.model, level)
                                 }
                             }
                         }
-                    }
-                    Text {
-                        textFormat: Text.PlainText
-                        Layout.fillWidth: true
-                        text: qsTr("Default effort is the project's own when the model has that level, else the model's.")
-                        color: Ui.muted
-                        font.pixelSize: Ui.fontSmall + 1
-                        wrapMode: Text.Wrap
+                        Text {
+                            textFormat: Text.PlainText
+                            Layout.fillWidth: true
+                            text: qsTr("Default effort is the default model's, set above, when the stage's model has that level, else its model's own.")
+                            color: Ui.muted
+                            font.pixelSize: Ui.fontSmall + 1
+                            wrapMode: Text.Wrap
+                        }
                     }
                 }
 
