@@ -164,7 +164,7 @@ class Backend : public QObject {
     Q_PROPERTY(bool feedSupported READ feedSupported NOTIFY serverChanged)
     // Whether projects have stage agents: client API level 3
     Q_PROPERTY(bool stagesSupported READ stagesSupported NOTIFY serverChanged)
-    Q_PROPERTY(bool agentEffortSupported READ agentEffortSupported NOTIFY serverChanged) // (default_agent_effort)
+    Q_PROPERTY(bool agentEffortSupported READ agentEffortSupported NOTIFY serverChanged) // (default_agent_effort: client API level 4)
     // Whether the server has usage over time and plan limits: /whoami's "usage_report" (additive).
     Q_PROPERTY(bool usageReportSupported READ usageReportSupported NOTIFY serverChanged)
     // Whether the server previews and merges requests: /whoami's "pull_preview" (additive).

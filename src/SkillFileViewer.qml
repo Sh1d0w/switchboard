@@ -57,12 +57,13 @@ Popup {
         }
         Rectangle { Layout.fillWidth: true; height: 1; color: Ui.line }
         ScrollView {
+            id: readView
             Layout.fillWidth: true
             Layout.fillHeight: true
             contentWidth: availableWidth
             TextEdit {
                 objectName: "skillFileText"
-                width: parent.width
+                width: readView.availableWidth // (not the parent's: see MemoryViewer.qml's text)
                 padding: 16
                 textFormat: TextEdit.PlainText // (a skill's file: never markup)
                 text: fv.loading ? qsTr("Loading…") : fv.err !== "" ? fv.err : fv.text

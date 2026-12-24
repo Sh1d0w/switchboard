@@ -6052,6 +6052,16 @@ private slots:
         findBar(read);
         QVERIFY(bar);
         QCOMPARE(bar->property("policy").toInt(), 2); // ScrollBar.AlwaysOn
+        // narrower, the text wraps to more lines: its end can still be reached
+        QQuickItem *shown = named(big, "artifactReadText");
+        QVERIFY(shown);
+        const qreal wide = shown->height();
+        big->setWidth(500);
+        QTRY_VERIFY(shown->height() > wide);
+        QTRY_COMPARE(flick->property("contentHeight").toReal(), shown->height());
+        big->setWidth(820);
+        QTRY_COMPARE(shown->height(), wide);
+        QTRY_COMPARE(flick->property("contentHeight").toReal(), wide);
         const QPoint at = read->mapToScene(QPointF(read->width() / 2, read->height() / 2)).toPoint();
         QTest::mouseMove(&view, at);
         for (int i = 0; i < 4; ++i) {
@@ -10157,6 +10167,19 @@ private slots:
         QTRY_COMPARE(viewer->property("text").toString(), QString("# Typography\nUse a modular scale."));
         QCOMPARE(viewer->property("title").toString(), QString("impeccable/reference/typography.md"));
         h.shot("skill-file-viewer");
+        // a long file in a narrower window wraps to more lines: its end can still be reached
+        viewer->setProperty("text", QString("A line long enough to wrap in a narrow window, and once more in a narrower one, as prose in a skill's reference files does.\n").repeated(100));
+        QQuickItem *fileText = itemsNamed(h.view.contentItem(), "skillFileText").value(0);
+        QVERIFY(fileText);
+        QQuickItem *fileFlick = fileText->parentItem()->parentItem();
+        QTRY_COMPARE(fileFlick->property("contentHeight").toReal(), fileText->height());
+        const qreal tall = fileText->height();
+        const QSize size = h.view.size();
+        h.view.resize(500, size.height());
+        QTRY_VERIFY(fileText->height() > tall);
+        QTRY_COMPARE(fileFlick->property("contentHeight").toReal(), fileText->height());
+        h.view.resize(size);
+        QTRY_COMPARE(fileText->height(), tall);
         QMetaObject::invokeMethod(viewer, "close");
         QTRY_VERIFY(!viewer->property("visible").toBool());
         // import: fetched, looked at, cancelled
@@ -30867,12 +30890,14 @@ Rectangle {
         auto *popup = w->findChild<QObject *>("memoryViewerPopup");
         QVERIFY(popup);
 
-        QQuickItem *read = popup->property("contentItem").value<QQuickItem *>()->findChild<QQuickItem *>("memoryRead");
+        auto *popupBody = popup->property("contentItem").value<QQuickItem *>();
+        QVERIFY(popupBody);
+        auto *read = popupBody->findChild<QQuickItem *>("memoryRead");
         QVERIFY(read);
         QObject *flick = read->property("contentItem").value<QObject *>();
         QVERIFY(flick);
-        // a file that arrives before the viewer's first layout: the read view follows its text's
-        // height all the same (Qt's ScrollView kept the narrow first layout's, for every file after)
+        // a text that wraps again as the view gets its width (here at the first layout; a resize
+        // does it too): the read view follows its height (Qt's ScrollView kept the old one for good)
         QMetaObject::invokeMethod(popup, "openFile", Q_ARG(QVariant, "RULES.md"));
         popup->setProperty("content", "# Rules\n\n- Never use emoji as icons (2026-11-01)\n");
         QTRY_VERIFY(popup->property("opened").toBool());
