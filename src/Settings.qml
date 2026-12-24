@@ -15,7 +15,7 @@ Popup {
     // the sections in the order the list shows them, under their group's name
     readonly property var sections: [
         { group: qsTr("Agents") },
-        { key: 0, icon: "bot", name: qsTr("Models"), blurb: qsTr("Model providers, the models agents use, the advisor and memory search.") },
+        { key: 0, icon: "bot", name: qsTr("Models"), blurb: qsTr("Model providers, the models agents use, and memory search.") },
         { key: 1, icon: "plug", name: qsTr("Connections"), blurb: qsTr("Git hosts, outside tools, and which repositories projects may use.") },
         { key: 11, icon: "headset", name: qsTr("Operator"), visible: backend.operatorSupported, blurb: qsTr("The server's own assistant: its model, its daily cap, and what it may propose.") },
         { key: 7, icon: "globe", name: qsTr("Web search"), visible: backend.ownerSurface, blurb: qsTr("How agents search the web. Only the search words leave this server.") },

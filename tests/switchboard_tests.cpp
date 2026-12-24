@@ -34150,6 +34150,156 @@ Rectangle {
         QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
     }
 
+    // Project settings → Stage agents: a row per stage, its effort the picked model's own levels;
+    // Save sends only the stages that changed. A server before them keeps the advisor in Models.
+    void projectStageAgents() {
+        MockGitHost host;
+        auto model = [](const QString &name, bool tools, const QStringList &efforts) {
+            return QJsonObject{{"id", "pv/" + name}, {"name", name}, {"provider_id", "pv"},
+                               {"caps", QJsonObject{{"tools", tools}, {"efforts", QJsonArray::fromStringList(efforts)}}}};
+        };
+        const QJsonArray models{model("claude-opus-5-6", true, {"low", "medium", "high", "xhigh", "max"}), model("gpt-5", true, {"minimal", "low", "high"}),
+                                model("kimi-k3", true, {}), model("oracle", false, {"low", "high"}), model("text-embed", true, {})};
+        QList<QJsonObject> sent;
+        int api = 3;
+        host.custom = [&](const MockGitHost::Req &req, int &, QByteArray &body) {
+            if (req.method == "GET" && req.path == "/models")
+                body = QJsonDocument(models).toJson();
+            else if (req.method == "GET" && req.path == "/providers")
+                body = R"([{"id":"pv","name":"Work","kind":"openrouter"}])";
+            else if (req.path == "/whoami")
+                body = QJsonDocument(QJsonObject{{"api", api}, {"api_min", 1}}).toJson();
+            else if (req.method == "PATCH" || (req.method == "POST" && req.path == "/projects")) {
+                sent << req.body;
+                body = "{}";
+            } else
+                return false;
+            return true;
+        };
+        AppHarness h(host.url(), "dark", 1100, 760);
+        h.backend.m_server = {{"api", 3}, {"api_min", 1}};
+        h.backend.m_providers = {QVariantMap{{"id", "pv"}, {"name", "Work"}, {"kind", "openrouter"}}};
+        h.backend.m_models = models.toVariantList();
+        h.backend.m_modelsLoaded = true;
+        h.backend.m_projectId = "pj";
+        auto stage = [](const char *m, const char *e) { return QVariantMap{{"model", m}, {"effort", e}}; };
+        h.backend.m_project = {{"id", "pj"}, {"name", "Demo"}, {"default_model", "pv/kimi-k3"}, {"advisor", "pv/claude-opus-5-6"},
+                               {"stages", QVariantMap{{"planner", stage("", "")}, {"advisor", stage("pv/claude-opus-5-6", "high")},
+                                                      {"tester", stage("pv/gone", "max")}, {"reviewer", stage("", "")}}}};
+        QVERIFY2(h.load("Rectangle { color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent; Material.background: Ui.raised; Material.foreground: Ui.strong;"
+                        " ProjectDialog { objectName: \"pd\" } ModelsPane { objectName: \"mp\"; width: 860 } }"), qPrintable(h.warnings.join("\n")));
+        QObject *pd = h.find("pd");
+        auto item = [&](const QString &name) -> QObject * { // (the rows are a Repeater's: found by the scene, not by parent)
+            const QList<QQuickItem *> found = itemsNamed(h.view.contentItem(), name);
+            return found.isEmpty() ? nullptr : found.first();
+        };
+        auto open = [&](bool edit) { QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, edit)); pd->setProperty("section", "stages"); QTest::qWait(20); };
+        auto shown = [&](const QString &name) { return item(name)->property("displayText").toString(); };
+        auto pick = [&](const char *name, const char *id) { QMetaObject::invokeMethod(item(name), "picked", Q_ARG(QString, id)); };
+        auto effort = [&](const char *name, const QString &level) {
+            QObject *s = item(name);
+            QMetaObject::invokeMethod(s, "activated", Q_ARG(int, int(asVariant(s->property("keys")).toStringList().indexOf(level))));
+        };
+        auto sections = [&] {
+            QStringList keys;
+            for (const QVariant &s : asVariant(pd->property("sections")).toList())
+                if (s.toMap().value("visible", true).toBool() && s.toMap().contains("key"))
+                    keys << s.toMap().value("key").toString();
+            return keys;
+        };
+        open(true);
+        QCOMPARE(sections().indexOf("stages"), sections().indexOf("models") + 1);
+        QVERIFY(h.texts().contains("Memory search") && !h.texts().contains("Second opinions")); // (Settings → Models)
+        QVERIFY(!pd->property("dirty").toBool());
+        QCOMPARE(shown("plannerStageModel"), QString("None"));
+        QCOMPARE(shown("advisorStageModel"), QString("Opus 5.6"));
+        QCOMPARE(shown("advisorStageEffort"), QString("High"));
+        QCOMPARE(shown("testerStageModel"), QString("gone · not available"));
+        QVERIFY(!item("plannerStageEffort")->property("enabled").toBool());
+        for (const char *n : {"plannerStageModel", "testerStageModel", "reviewerStageModel"})
+            QCOMPARE(asVariant(item(n)->property("models")).toList().size(), 3); // (those that run agents)
+        QCOMPARE(asVariant(item("advisorStageModel")->property("models")).toList().size(), 5);
+
+        // the effort follows the model: kept when the new one has it, else the default
+        QCOMPARE(asVariant(item("advisorStageEffort")->property("keys")).toStringList(), QStringList({"", "low", "medium", "high", "xhigh", "max"}));
+        pick("advisorStageModel", "pv/gpt-5");
+        QCOMPARE(asVariant(item("advisorStageEffort")->property("keys")).toStringList(), QStringList({"", "minimal", "low", "high"}));
+        QCOMPARE(shown("advisorStageEffort"), QString("High"));
+        pick("plannerStageModel", "pv/claude-opus-5-6");
+        effort("plannerStageEffort", "max");
+        QCOMPARE(shown("plannerStageEffort"), QString("Max"));
+        pick("plannerStageModel", "pv/gpt-5");
+        QCOMPARE(shown("plannerStageEffort"), QString("Default"));
+        effort("plannerStageEffort", "minimal");
+        pick("reviewerStageModel", "pv/kimi-k3"); // (no levels)
+        QVERIFY(!item("reviewerStageEffort")->property("enabled").toBool());
+        QVERIFY(pd->property("marks").toMap().value("stages").toBool());
+        QVERIFY(!pd->property("marks").toMap().value("models").toBool());
+        h.shot("project-stage-agents");
+        QMetaObject::invokeMethod(pd, "save");
+        QTRY_COMPARE(sent.size(), 1);
+        QCOMPARE(sent[0]["stages"].toObject(), (QJsonObject{{"planner", QJsonObject{{"model", "pv/gpt-5"}, {"effort", "minimal"}}},
+                                                           {"advisor", QJsonObject{{"model", "pv/gpt-5"}, {"effort", "high"}}},
+                                                           {"reviewer", QJsonObject{{"model", "pv/kimi-k3"}, {"effort", ""}}}}));
+        QVERIFY(!sent[0].contains("advisor"));
+
+        // picked and picked back: nothing to send
+        QTRY_VERIFY(!pd->property("visible").toBool());
+        open(true);
+        pick("plannerStageModel", "pv/gpt-5");
+        pick("plannerStageModel", "");
+        QVERIFY(!pd->property("dirty").toBool());
+        QMetaObject::invokeMethod(pd, "save");
+        QTRY_COMPARE(sent.size(), 2);
+        QVERIFY(!sent[1].contains("stages") && !sent[1].contains("advisor"));
+
+        // a new project: only those set
+        QTRY_VERIFY(!pd->property("visible").toBool());
+        open(false);
+        pd->setProperty("section", "models");
+        QTRY_VERIFY(h.showing("agentModelSelect"));
+        QVERIFY(!h.showing("advisorSelect"));
+        QCOMPARE(shown("advisorStageModel"), QString("None"));
+        pick("testerStageModel", "pv/gpt-5");
+        QMetaObject::invokeMethod(pd, "save");
+        QTRY_COMPARE(sent.size(), 3);
+        QCOMPARE(sent[2]["stages"].toObject(), (QJsonObject{{"tester", QJsonObject{{"model", "pv/gpt-5"}, {"effort", ""}}}}));
+
+        // a server before stage agents
+        QTRY_VERIFY(!pd->property("visible").toBool());
+        api = 2;
+        h.backend.m_server = {{"api", 2}, {"api_min", 1}};
+        emit h.backend.serverChanged();
+        open(true);
+        QVERIFY(!sections().contains("stages"));
+        QVERIFY(h.texts().contains("Second opinions"));
+        pd->setProperty("section", "models");
+        QTRY_VERIFY(h.showing("advisorSelect"));
+        // the level comes in while the form is open: read again, but never over a change
+        auto level = [&](int n) {
+            api = n;
+            h.backend.m_server = {{"api", n}, {"api_min", 1}};
+            emit h.backend.serverChanged();
+        };
+        level(3);
+        QVERIFY(sections().contains("stages"));
+        QCOMPARE(pd->property("section").toString(), QString("models"));
+        level(2);
+        open(true);
+        pd->setProperty("section", "models");
+        QTRY_VERIFY(h.showing("advisorSelect"));
+        QMetaObject::invokeMethod(h.find("advisorSelect"), "picked", Q_ARG(QString, "off"));
+        level(3);
+        QVERIFY(!sections().contains("stages"));
+        level(2);
+        QVERIFY(pd->property("marks").toMap().value("models").toBool());
+        QMetaObject::invokeMethod(pd, "save");
+        QTRY_COMPARE(sent.size(), 4);
+        QCOMPARE(sent[3]["advisor"].toString(), QString("off"));
+        QVERIFY(!sent[3].contains("stages"));
+        QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
+    }
+
     // The models are the server's: this app's copy follows it. A project on a model the copy lacks
     // (assigned on another machine) shows it as the choice, saving its name leaves the models
     // alone, and the list is read again when the form opens and when the server says it changed.
