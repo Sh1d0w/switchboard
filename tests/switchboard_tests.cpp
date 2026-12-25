@@ -8952,24 +8952,29 @@ private slots:
             }
             return out;
         };
-        auto time = [](const QVariantList &events) { // (in microseconds of the time the load itself ran: cpuMicros)
-            ChatModel m;
+        auto time = [](const QList<QVariantList> &chats) { // (in microseconds of the time the loads themselves ran: cpuMicros)
+            std::vector<std::unique_ptr<ChatModel>> kept;
+            for (int i = 0; i < chats.size(); ++i)
+                kept.push_back(std::make_unique<ChatModel>());
             const qint64 t0 = cpuMicros();
-            m.load(events);
+            for (int i = 0; i < chats.size(); ++i)
+                kept[size_t(i)]->load(chats[i]);
             return cpuMicros() - t0;
         };
         // (many turns; one long run of 2,500 texts and steps: 5,000 events at the largest)
         for (const bool oneRun : {false, true}) {
             auto chat = [&](int scale) { return oneRun ? turns(1, 625 * scale) : turns(250 * scale, 4); };
-            const QVariantList small = chat(1), large = chat(4);
-            time(small); // (warm up)
-            qint64 a = time(small), b = time(large);
-            for (int i = 0; i < 2; ++i) // (the best of three: the machine may be busy)
-                a = qMin(a, time(small)), b = qMin(b, time(large));
-            qInfo("narration load: %lld events in %lld us, %lld events in %lld us", qint64(small.size()), a, qint64(large.size()), b);
-            QVERIFY2(large.size() >= 5000, qPrintable(QString::number(large.size())));
-            // 4x the events: about 4x the time (quadratic would be 16x; a log copied per fold was 10x)
-            QVERIFY2(b <= 6 * a + 3000, qPrintable(QString("%1 us for %2 events, %3 us for %4").arg(a).arg(small.size()).arg(b).arg(large.size())));
+            // One long chat against four a quarter its length, all kept: the same events in the same
+            // memory, so a busy machine's caches slow both alike and only the length differs.
+            const QList<QVariantList> four = {chat(1), chat(1), chat(1), chat(1)}, one = {chat(4)};
+            time(four); // (warm up)
+            qint64 a = time(four), b = time(one);
+            for (int i = 0; i < 4; ++i) // (the best of five: the machine may be busy)
+                a = qMin(a, time(four)), b = qMin(b, time(one));
+            qInfo("narration load: 4 x %lld events in %lld us, %lld events in %lld us", qint64(four[0].size()), a, qint64(one[0].size()), b);
+            QVERIFY2(one[0].size() >= 5000, qPrintable(QString::number(one[0].size())));
+            // about the same time (quadratic would be 4x; a log copied per fold was 2.5x)
+            QVERIFY2(b <= 2 * a, qPrintable(QString("%1 us for 4 x %2 events, %3 us for %4").arg(a).arg(four[0].size()).arg(b).arg(one[0].size())));
         }
     }
 
@@ -31514,6 +31519,12 @@ Rectangle {
         host.failError = "a connection named \"Team\" already exists";
         h.eval("git.ghAdding = true; ghName.text = 'Team'; git.ghAuth = 'app'; git.ghStep = 2");
         QTRY_VERIFY(h.showing("ghCreateApp"));
+        QStringList permissions;
+        for (QQuickItem *i : itemsNamed(h.view.contentItem(), "ghPermission"))
+            if (i->isVisible())
+                permissions << i->property("text").toString();
+        QCOMPARE(permissions.filter("Workflows · read & write").size(), 1);
+        h.shot("git-github-app-permissions");
         h.click(h.showing("ghCreateApp"), false);
         h.click(h.showing("ghCreateApp"));
         QCOMPARE(h.eval("ghName.text").toString(), QString("Team")); // (not emptied before the answer)
