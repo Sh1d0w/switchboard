@@ -137,6 +137,7 @@ FocusScope {
         return from
     }
     function moveCursor(dir, extend) {
+        jumped = false
         const start = cursor < 0 ? (dir > 0 ? step(-1, 1) : step(rows.length, -1)) : step(cursor, dir)
         if (extend) {
             if (selFrom < 0) selFrom = cursor < 0 ? start : cursor
@@ -153,7 +154,35 @@ FocusScope {
         let next = dir > 0 ? keys.find(k => k > cursor) : keys.slice().reverse().find(k => k < cursor)
         if (next === undefined) next = dir > 0 ? keys[0] : keys[keys.length - 1]
         cursor = next
+        jumped = true
         list.positionViewAtIndex(next, ListView.Center)
+    }
+    property bool jumped: false // N or P was the last move: Tab goes into that comment
+
+    // Tab between the rows with comments or a box, by line: the list makes its rows as it
+    // scrolls, so their order in the focus chain isn't the one on screen, and far ones aren't
+    // made. Gates at both ends of what's in a row lead on from it (the footer: after the last row).
+    function goBoxes(from, forward) {
+        const at = new Set(Object.keys(placed.byRow).map(Number))
+        if (composer && composerRow >= 0) at.add(composerRow)
+        if (placed.rest.length > 0 || composer && composerRow < 0) at.add(rows.length)
+        const order = [...at].sort((a, b) => forward ? a - b : b - a)
+        const to = order.find(r => forward ? r > from : r < from)
+        if (to === undefined) {
+            if (forward) end.nextItemInFocusChain(true).forceActiveFocus(Qt.TabFocusReason)
+            else keys.forceActiveFocus(Qt.BacktabFocusReason)
+            return
+        }
+        if (to === rows.length) list.positionViewAtEnd()
+        else list.positionViewAtIndex(to, ListView.Contain)
+        const row = to === rows.length ? list.footerItem : list.itemAtIndex(to)
+        if (row) (forward ? row.before : row.after).nextItemInFocusChain(forward).forceActiveFocus(forward ? Qt.TabFocusReason : Qt.BacktabFocusReason)
+    }
+    component Gate: Item {
+        property int row: 0
+        property bool forward: false
+        activeFocusOnTab: activeFocus || Ui.modals > 0
+        onActiveFocusChanged: if (activeFocus) dv.goBoxes(row, forward)
     }
 
     // Opened from a file:line chip in the chat: scroll there and flash it.
@@ -224,6 +253,11 @@ FocusScope {
         focus: true
         activeFocusOnTab: activeFocus || Ui.modals > 0 && dv.rows.length > 0
         Keys.forwardTo: [list]
+        Keys.onTabPressed: (e) => {
+            e.accepted = Ui.modals > 0 && !(e.modifiers & ~Qt.KeypadModifier)
+            if (e.accepted) dv.goBoxes(dv.jumped ? dv.cursor - 1 : -1, true)
+        }
+        onActiveFocusChanged: if (!activeFocus) dv.jumped = false
     }
     ListView {
         id: list
@@ -264,6 +298,9 @@ FocusScope {
             readonly property bool cursorHere: dv.cursor === index && dv.keysHere
             readonly property var threads: dv.placed.byRow[index] || []
             readonly property alias lineHeight: line.height
+            readonly property bool boxed: threads.length > 0 || dv.composerOpenHere(index)
+            readonly property alias before: rowBefore
+            readonly property alias after: rowAfter
             width: list.width
 
             Rectangle {
@@ -385,6 +422,7 @@ FocusScope {
                 }
             }
 
+            Gate { id: rowBefore; visible: rowItem.boxed; row: rowItem.index }
             Repeater { // this line's threads
                 model: rowItem.threads
                 ReviewThread {
@@ -404,10 +442,15 @@ FocusScope {
                     onCancelled: Review.closeComposer(dv.repo, dv.path)
                 }
             }
+            Gate { id: rowAfter; visible: rowItem.boxed; row: rowItem.index; forward: true }
         }
 
         footer: Column {
             width: list.width
+            readonly property bool boxed: dv.placed.rest.length > 0 || dv.composer !== null && dv.composerRow < 0
+            readonly property alias before: footBefore
+            readonly property alias after: footAfter
+            Gate { id: footBefore; visible: parent.boxed; row: dv.rows.length }
             Text {
                 textFormat: Text.PlainText
                 visible: dv.truncated
@@ -434,7 +477,13 @@ FocusScope {
                 comments: dv.placed.rest
                 fileKey: dv.fileKey
             }
+            Gate { id: footAfter; visible: parent.boxed; row: dv.rows.length; forward: true }
         }
+    }
+    Item { // (Shift+Tab into the diff from what follows it)
+        id: end
+        activeFocusOnTab: activeFocus || Ui.modals > 0 && dv.rows.length > 0
+        onActiveFocusChanged: if (activeFocus) dv.goBoxes(Infinity, false)
     }
     function composerOpenHere(i) { return composer !== null && composerRow === i }
 

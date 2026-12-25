@@ -18,11 +18,11 @@ Column {
         width: parent.width - 24
         height: 34
         radius: Math.max(Ui.smallRadius, 6)
-        color: hh.hovered ? Ui.selection : Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.08)
+        color: hh.hovered ? Ui.lit : Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.08)
         border.color: Ui.line
         activeFocusOnTab: true
         Behavior on color { ColorAnimation { duration: Ui.fast } }
-        Rectangle { anchors.fill: parent; anchors.margins: -2; radius: parent.radius + 2; color: "transparent"; border.width: 2; border.color: Ui.accent; visible: parent.activeFocus }
+        Rectangle { anchors.fill: parent; anchors.margins: -2; radius: parent.radius + 2; color: "transparent"; border.width: 2; border.color: Ui.accent; visible: parent.activeFocus && Ui.showsFocus }
         RowLayout {
             anchors.fill: parent
             anchors.leftMargin: 10

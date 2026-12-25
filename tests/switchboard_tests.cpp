@@ -21524,6 +21524,9 @@ private slots:
         mw.backend.m_server.insert("pull_preview", true);
         mw.backend.m_server.insert("pull_review", true);
         const QString head(40, 'a');
+        QString far = "@@ -1,120 +1,120 @@"; // (further than the list keeps rows made)
+        for (int i = 1; i <= 120; ++i)
+            far += QString("\n line %1").arg(i);
         const auto seeded = mw.custom;
         mw.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &out) {
             if (r.path.contains("/pulls/") && r.path.endsWith("/preview")) {
@@ -21541,13 +21544,14 @@ private slots:
                 QJsonArray files;
                 for (int i = 0; i < 24; ++i)
                     files << QJsonObject{{"path", QString("src/file-%1.ts").arg(i, 2, 10, QChar('0'))}, {"old_path", ""}, {"status", "modified"}, {"additions", 1}, {"deletions", 0},
-                                         {"patch", "@@ -1 +1,2 @@\n x\n+y"}, {"omitted", ""}};
+                                         {"patch", i == 1 ? far : QString("@@ -1 +1,2 @@\n x\n+y")}, {"omitted", ""}};
                 out = QJsonDocument(QJsonObject{{"head_sha", head}, {"files_truncated", false}, {"files", files}}).toJson();
                 return true;
             }
             if (r.path == "/threads/h1/changes") { // (at the request's commit: its lines take comments)
                 out = QJsonDocument(QJsonArray{QJsonObject{{"repo", "shop-web"}, {"branch", "sb/retry"}, {"base", "main"}, {"head", head}, {"commits", QJsonArray{"a b"}},
-                          {"files", QJsonArray{QJsonObject{{"path", "src/file-00.ts"}, {"added", 1}, {"removed", 0}, {"patch", "@@ -1 +1,2 @@\n x\n+y"}}}}}}).toJson();
+                          {"files", QJsonArray{QJsonObject{{"path", "src/file-00.ts"}, {"added", 1}, {"removed", 0}, {"patch", "@@ -1 +1,2 @@\n x\n+y"}},
+                                               QJsonObject{{"path", "src/file-01.ts"}, {"added", 0}, {"removed", 0}, {"patch", far}}}}}}).toJson();
                 return true;
             }
             if (r.method == "GET" && r.path.endsWith("/review")) {
@@ -21555,6 +21559,9 @@ private slots:
                 for (auto [id, line, state] : std::initializer_list<std::tuple<const char *, int, const char *>>{{"rc_1", 1, "open"}, {"rc_2", 2, "draft"}})
                     said << QJsonObject{{"id", id}, {"repo", "shop-web"}, {"path", "src/file-00.ts"}, {"side", "new"}, {"line_start", line}, {"line_end", line},
                                         {"commit", head}, {"state", state}, {"body", "Why twice?"}, {"replies", QJsonArray{}}, {"created", QDateTime::currentMSecsSinceEpoch()}};
+                for (int line : {60, 3, 118, 900}) // (the last one is on no line here: it sits at the end)
+                    said << QJsonObject{{"id", QString("rc_l%1").arg(line)}, {"repo", "shop-web"}, {"path", "src/file-01.ts"}, {"side", "new"}, {"line_start", line}, {"line_end", line},
+                                        {"commit", head}, {"state", "open"}, {"outdated", line == 900}, {"body", QString("On %1").arg(line)}, {"replies", QJsonArray{}}, {"created", QDateTime::currentMSecsSinceEpoch()}};
                 out = QJsonDocument(QJsonObject{{"comments", said}}).toJson();
                 return true;
             }
@@ -21638,14 +21645,48 @@ private slots:
                 wrong << QString(box) + ": " + miss;
         }
         QVERIFY2(wrong.isEmpty(), qPrintable(wrong.join("\n")));
+        // a long diff's comments go by line, also once it has scrolled and made its rows anew
+        w->findChild<QObject *>("pullChanges")->setProperty("path", "src/file-01.ts");
+        QTRY_COMPARE(diff->property("rows").toList().size(), 121);
+        QTest::qWait(200);
+        QQuickItem *lines = nullptr;
+        for (QQuickItem *i : diff->childItems())
+            lines = i->inherits("QQuickListView") ? i : lines;
+        QVERIFY(lines);
+        auto walk = [&](Qt::Key key, Qt::KeyboardModifiers with) {
+            QStringList went;
+            for (int i = 0; i < 80; ++i) {
+                QTest::keyClick(w, key, with);
+                QTest::qWait(5);
+                QQuickItem *at = w->activeFocusItem();
+                QString where = at->objectName() == "diffKeys" ? "diff" : "";
+                for (QQuickItem *p = at; p && where.isEmpty() && diff->isAncestorOf(p); p = p->parentItem())
+                    if (p->property("commentId").isValid())
+                        where = p->property("commentId").toString();
+                if (went.size() > 1 && !diff->isAncestorOf(at))
+                    break;
+                if (!where.isEmpty() && (went.isEmpty() || went.last() != where))
+                    went << where;
+            }
+            return went.join(' ');
+        };
+        winDo(w, "Review.setOutdatedOpen('shop-web|src/file-01.ts', true)");
+        for (int round = 0; round < 2; ++round) {
+            for (qreal y : {1e6, 0.0}) {
+                const qreal most = lines->property("originY").toReal() + lines->property("contentHeight").toReal() - lines->height();
+                lines->setProperty("contentY", std::min(most, y));
+                QTest::qWait(100);
+            }
+            QCOMPARE(walk(Qt::Key_Tab, {}), QString("diff rc_l3 rc_l60 rc_l118 rc_l900"));
+            QCOMPARE(walk(Qt::Key_Backtab, Qt::ShiftModifier), QString("rc_l900 rc_l118 rc_l60 rc_l3 diff"));
+        }
         // the third file, opened with the arrows
         pd->setProperty("tab", "changes");
         QTest::qWait(200);
         auto file = [&] { return textsIn(w->activeFocusItem()->parentItem()).section('\n', 0, 0); };
-        for (int i = 0; i < 40 && file() != "src/file-00.ts"; ++i)
+        for (int i = 0; i < 40 && file() != "src/file-01.ts"; ++i)
             QTest::keyClick(w, Qt::Key_Tab);
-        QCOMPARE(file(), QString("src/file-00.ts"));
-        QTest::keyClick(w, Qt::Key_Down);
+        QCOMPARE(file(), QString("src/file-01.ts"));
         QTest::keyClick(w, Qt::Key_Down);
         QTRY_COMPARE(file(), QString("src/file-02.ts"));
         QTest::keyClick(w, Qt::Key_Return);
