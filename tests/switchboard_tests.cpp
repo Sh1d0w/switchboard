@@ -30379,6 +30379,7 @@ Rectangle {
     void pullDetailWithoutChecks() {
         QString state = "none", note, head = "7be0d13f42";
         bool older = false; // (a server that holds a request without checks)
+        QJsonArray runs;
         MockGitHost host;
         host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &body) {
             if (r.path != "/projects/pj/pulls/portal/42/preview" || r.method != "GET")
@@ -30391,7 +30392,7 @@ Rectangle {
                                              {"additions", 12}, {"deletions", 3}, {"changed_files", 1}, {"url", "https://example.invalid/portal/pull/42"},
                                              {"commits", QJsonArray{QJsonObject{{"sha", head}, {"title", "Stop the redirect loop"}, {"author", "sb-agent"}}}},
                                              {"files", QJsonArray{QJsonObject{{"path", "src/auth.ts"}, {"additions", 12}, {"deletions", 3}}}},
-                                             {"checks", QJsonObject{{"state", state}, {"note", note}, {"runs", QJsonArray{}}}},
+                                             {"checks", QJsonObject{{"state", state}, {"note", note}, {"runs", runs}}},
                                              {"reviews", QJsonArray{}}, {"threads", QJsonArray{}}, {"unresolved", 0}, {"related", QJsonArray{}},
                                              {"agent", QJsonObject{{"thread_id", "th_a"}, {"title", "Fix login"}, {"status", "idle"}, {"advisor", "none"}}},
                                              {"gates", QJsonArray{gate("open", true, "Open"), gate("checks", ok, ok ? "No checks ran" : "Checks passing"),
@@ -30445,6 +30446,14 @@ Rectangle {
             QCOMPARE(itemsNamed(qobject_cast<QQuickItem *>(h.find("pullGates")), "pullGate").value(0)->property("icon").toString(), QString(c.icon));
             h.shot(QString("pull-detail-checks-%1%2").arg(c.state, *c.note ? "-note" : ""));
         }
+
+        // a job failed while its pipeline still runs: red already
+        state = "pending";
+        older = false;
+        runs = {QJsonObject{{"name", "build"}, {"status", "failing"}}, QJsonObject{{"name", "ui-tests"}, {"status", "pending"}}};
+        load();
+        QTRY_VERIFY2(h.texts().contains("Can't merge yet: build failing."), qPrintable(h.texts()));
+        QCOMPARE(itemsNamed(qobject_cast<QQuickItem *>(h.find("pullGates")), "pullGate").value(0)->property("icon").toString(), QString("circle-x"));
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 

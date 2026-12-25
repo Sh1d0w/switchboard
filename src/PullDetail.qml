@@ -236,7 +236,7 @@ Item {
         return p ? p.gates.filter(g => g.key !== "open" && !(g.key === "advisor" && g.ok && p.agent.advisor === "none")) : []
     }
     function noChecks(p, g) { return g.key === "checks" && g.ok && p.checks.state === "none" }
-    function checksPending(p, g) { return g.key === "checks" && !g.ok && p.checks.state === "pending" }
+    function checksPending(p, g) { return g.key === "checks" && !g.ok && p.checks.state === "pending" && !failing.length }
     function gateText(g) {
         if (pv && noChecks(pv, g)) return g.label
         if (g.key === "checks" && pv) {
