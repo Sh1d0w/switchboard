@@ -145,6 +145,7 @@ SettingsSection {
             inset: 14
             title: modelData.name
             subtitle: sec.subtitle(modelData) + (sec.narrow ? " · " + sec.scope(modelData) : "")
+            subtitleWraps: sec.narrow
             leadingWidth: 34
             leading: IconTile { icon: srow.own ? "folder-git-2" : "globe"; tint: srow.on ? Ui.accent : Ui.muted }
             badges: Chip { icon: srow.lk.icon; text: srow.lk.word; tint: srow.lk.tint }
