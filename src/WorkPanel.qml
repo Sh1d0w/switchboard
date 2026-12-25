@@ -64,6 +64,7 @@ Item {
         const all = rows(), at = all.indexOf(rowOf(focused))
         if (at >= 0) place = { id: all[at].rowId, at: at }
         else if (focused.activeFocusOnTab) place = null // (it went to another control)
+        else Qt.callLater(keepPlace)
     }
     function rowOf(item) { for (let p = item; p && p !== wp; p = p.parent) if (p.rowKey) return p; return null }
     function rows() { // in the order they show
@@ -85,8 +86,12 @@ Item {
         e.accepted = at >= 0 && !!to
         if (e.accepted) to.rowKey.forceActiveFocus(forward ? Qt.TabFocusReason : Qt.BacktabFocusReason)
     }
+    function dropped() { // the keyboard is on nothing here: not on a control, nor in what is over the list (the picture viewer)
+        for (let p = wp; p; p = p.parent) if (p === focused) return true
+        return false
+    }
     function keepPlace() {
-        if (!place || !visible || detailed || !focused || focused.activeFocusOnTab) return
+        if (!place || settling || !visible || detailed || !dropped()) return
         const all = rows()
         const to = all.find(r => r.rowId === place.id) || all[Math.min(place.at, all.length - 1)]
         if (to) to.rowKey.forceActiveFocus()
@@ -149,9 +154,21 @@ Item {
         }
     }
 
-    // an answered card leaves, and another comes under the pointer: a double click's second one isn't for it
-    Timer { id: settle; interval: 700 }
-    MouseArea { objectName: "workSettle"; anchors.fill: parent; z: 1; visible: settle.running }
+    // an answered card leaves, and another comes under the pointer: a double click's second one isn't for it, nor a second Enter
+    // (by the clock: a Timer keeps the animations' time, which can run ahead of it)
+    property int settleMs: 700
+    property double answeredAt: 0
+    property bool settling: false
+    Timer {
+        interval: 50; repeat: true; running: wp.settling
+        onTriggered: {
+            const since = Date.now() - wp.answeredAt
+            if (since >= 0 && since < wp.settleMs) return
+            wp.settling = false
+            wp.keepPlace()
+        }
+    }
+    MouseArea { objectName: "workSettle"; anchors.fill: parent; z: 1; visible: wp.settling }
 
     ColumnLayout {
         anchors.fill: parent
@@ -262,7 +279,7 @@ Item {
                                     onOpenPull: (pr) => wp.openPull(pr)
                                     onOpenMedia: (index) => wp.openMedia(card, index)
                                     onOpenInboxAt: (id) => wp.openInboxAt(id)
-                                    onAnswered: settle.restart()
+                                    onAnswered: { wp.answeredAt = Date.now(); wp.settling = true }
                                 }
                             }
                         }

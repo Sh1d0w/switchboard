@@ -11,16 +11,38 @@ Item {
     property real corner: Ui.smallRadius
     signal pressed()
     anchors.fill: parent
-    Accessible.role: Accessible.Button
-    Accessible.name: parent ? parent.Accessible.name || parent.text || "" : ""
+    Accessible.role: parent && parent.Accessible.role === Accessible.CheckBox ? Accessible.CheckBox : Accessible.Button
+    Accessible.name: !parent ? "" : parent.Accessible.name || parent.text || words(parent)
+    Accessible.description: parent ? parent.Accessible.description : ""
+    Accessible.checkable: !!parent && parent.Accessible.checkable
+    Accessible.checked: !!parent && parent.Accessible.checked
     Accessible.focusable: true
-    Accessible.onPressAction: kp.pressed()
+    Accessible.onPressAction: if (kp.enabled) kp.pressed()
+    Connections { // (having a handler is what offers it)
+        target: kp.Accessible.checkable ? kp.Accessible : null
+        function onToggleAction() { if (kp.enabled) kp.pressed() }
+    }
     readonly property ListView view: parent ? parent.ListView.view : null
     activeFocusOnTab: activeFocus || Ui.modals > 0 && (!view || parent.ListView.isCurrentItem || view.currentIndex < 0 && parent.y === view.originY)
     onActiveFocusChanged: if (activeFocus && view && view.currentIndex < 0) view.currentIndex = view.indexAt(parent.x + 1, parent.y + 1)
     Connections { // (a list gives the focus to the row it makes current: on to here)
         target: kp.view ? kp.parent : null
         function onActiveFocusChanged() { if (kp.parent.activeFocus) kp.forceActiveFocus() }
+    }
+    // What the row shows, for one without a name of its own; its other controls have theirs.
+    function words(item) {
+        const out = []
+        for (const c of item.children) {
+            if (!c.visible || c.activeFocusOnTab) continue
+            const own = !(c instanceof Text) ? "" : c.textFormat === Text.StyledText || c.textFormat === Text.RichText ? plain(c.text) : c.text
+            const said = own.trim() || words(c)
+            if (said) out.push(said)
+        }
+        return out.join(", ")
+    }
+    function plain(html) {
+        const named = { lt: "<", gt: ">", quot: '"', nbsp: " ", amp: "&" }
+        return html.replace(/<[^>]*>/g, "").replace(/&(lt|gt|quot|nbsp|amp);/g, (all, n) => named[n])
     }
     function press(e) { if (!e.isAutoRepeat) kp.pressed() }
     // (only between rows: past the last one the view scrolls)

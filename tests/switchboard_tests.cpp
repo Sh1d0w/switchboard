@@ -11303,6 +11303,24 @@ private slots:
         h.click(boxes[2]);
         QTRY_COMPARE(puts.size(), 1);
         QCOMPARE(puts[0].value("android_keep").toArray(), (QJsonArray{35, 36}));
+        // its key is the check box to a screen reader too, and does what one asks of it
+        QQuickItem *key = nullptr;
+        for (QQuickItem *c : boxes[2]->childItems())
+            if (c->property("beside").isValid()) key = c;
+        QVERIFY(key);
+        QAccessibleInterface *ax = QAccessible::queryAccessibleInterface(key);
+        QVERIFY(ax && ax->actionInterface());
+        QCOMPARE(ax->role(), QAccessible::CheckBox);
+        QCOMPARE(ax->text(QAccessible::Name), QString("Android 16 (API 36)"));
+        QTRY_VERIFY(ax->state().checked && key->isEnabled());
+        for (const QJsonArray &kept : {QJsonArray{35}, QJsonArray{35, 36}}) {
+            const auto before = puts.size();
+            ax->actionInterface()->doAction(QAccessibleActionInterface::toggleAction());
+            QVERIFY(!key->isEnabled()); // (until it is saved)
+            QTRY_COMPARE(puts.size(), before + 1);
+            QCOMPARE(puts.last().value("android_keep").toArray(), kept);
+            QTRY_VERIFY(ax->state().checked == kept.contains(36) && key->isEnabled());
+        }
         // Set up: accepts the licence and sets the kept versions up
         h.click(shownItems("androidSetupAll").value(0));
         QTRY_COMPARE(posts.size(), 1);
@@ -19589,6 +19607,8 @@ private slots:
                 return out;
             };
             QVERIFY2(rows().size() >= 6, qPrintable(QString::number(rows().size())));
+            for (QQuickItem *r : rows())
+                QCOMPARE(readOnce(r), QString());
             QTRY_COMPARE(lit().size(), 0);
             // one of each list that streams: an agent at work, a question waiting, a failed automation
             for (const char *words : {"Fix the login form", "Approval · push", "Dependency audit"}) {
@@ -21140,11 +21160,27 @@ private slots:
             }
     }
 
+    // A GlanceRow read once: by its own name, without the key that is off inside it.
+    static QString readOnce(QQuickItem *row) {
+        QAccessibleInterface *ax = QAccessible::queryAccessibleInterface(row);
+        if (!ax || ax->text(QAccessible::Name).trimmed().isEmpty()) return "a row without a name";
+        for (int i = 0; i < ax->childCount(); ++i)
+            if (ax->child(i) && ax->child(i)->object() && ax->child(i)->object()->property("beside").isValid())
+                return ax->text(QAccessible::Name) + ": read twice";
+        return {};
+    }
+
+    // A control to a screen reader (else at most a container).
+    static bool pressable(QQuickItem *i) {
+        QAccessibleInterface *ax = QAccessible::queryAccessibleInterface(i);
+        return ax && QList<QAccessible::Role>{QAccessible::Button, QAccessible::CheckBox, QAccessible::RadioButton}.contains(ax->role());
+    }
+
     // Goes round a modal with Tab: what can be clicked or typed in (whatever its type) and
     // wasn't reached, or how Tab left it. Empty when all is well.
     static QString tabMisses(QQuickWindow *w, QQuickItem *body) {
         QSet<QQuickItem *> reached;
-        QStringList order, missed, unseen;
+        QStringList order, missed, unseen, unnamed;
         auto tabAway = [&](Qt::Key key, Qt::KeyboardModifiers with) {
             QQuickItem *from = w->activeFocusItem();
             QTest::keyClick(w, key, with);
@@ -21163,6 +21199,15 @@ private slots:
                 return QString("Tab stops on something unseen (%1 %2 %3x%4, in %5) after ").arg(at->metaObject()->className(), at->objectName()).arg(at->width()).arg(at->height()).arg(at->parentItem()->objectName()) + order.join(" > ");
             if (reached.contains(at) && i > 2 * reached.size())
                 break;
+            if (at->property("beside").isValid() && !reached.contains(at)) { // (what a screen reader says there)
+                QAccessibleInterface *ax = QAccessible::queryAccessibleInterface(at);
+                const QString said = ax ? ax->text(QAccessible::Name).trimmed() : QString();
+                const bool box = ax && (ax->role() == QAccessible::CheckBox || ax->role() == QAccessible::RadioButton);
+                if (said.isEmpty() || !(box || ax->role() == QAccessible::Button) || !said.contains(at->parentItem()->property("title").toString())
+                    || (at->parentItem()->property("title").isValid() && pressable(at->parentItem())) // (a project choice said twice; rows that name themselves still are)
+                    || box != ax->actionInterface()->actionNames().contains(QAccessibleActionInterface::toggleAction()))
+                    unnamed << QString("\"%1\" [%2]").arg(textsIn(at->parentItem()).simplified().left(40), qmlContext(at->parentItem()) ? qmlContext(at->parentItem())->baseUrl().fileName() : QString());
+            }
             // (seen where it is: the ring, or the cursor of what's typed in)
             bool shown = at->property("cursorPosition").isValid();
             const QObject *theme = qmlContext(body)->contextProperty("theme").value<QObject *>();
@@ -21218,7 +21263,41 @@ private slots:
                 missed << "(Shift+Tab) " + QString(r->metaObject()->className()) + " " + textsIn(r).simplified().left(40) + " " + r->objectName();
         if (!unseen.isEmpty())
             return "no ring on " + unseen.join(", ");
+        if (!unnamed.isEmpty())
+            return "no name or role for " + unnamed.join(", ");
         return !found ? QString("nothing to press in it") : missed.isEmpty() ? QString() : "Tab misses " + missed.join(", ") + " (went " + order.join(" > ") + ")";
+    }
+
+    // A row without a name of its own is read by its words, before the keyboard is on it too;
+    // one that is off does nothing when a screen reader presses it.
+    void keyPressSaysWhatItsRowShows() {
+        QmlHarness h(400, 200);
+        h.backend.setEngine(h.view.engine());
+        QVERIFY2(h.load("import QtQuick\nimport Switchboard\nRectangle { width: 400; height: 200; property int hits: 0;"
+                        " Item { width: 300; height: 40;"
+                        " Row { Text { text: \"if a < b and c > d\" } Text { textFormat: Text.StyledText; text: \"<b>Tom &amp;amp; Jerry</b> &lt;3\" } Text { visible: false; text: \"unseen\" } }"
+                        " KeyPress { objectName: \"key\"; enabled: false; onPressed: parent.parent.hits++ } }"
+                        " Item { y: 50; width: 300; height: 40; Accessible.role: Accessible.CheckBox; Accessible.checkable: true; TextEdit { textFormat: TextEdit.RichText; text: \"typed\" } Text { text: \"Tick\" }"
+                        " KeyPress { objectName: \"box\"; enabled: false; onPressed: parent.parent.hits++ } } }"),
+                 qPrintable(h.warnings.join("\n")));
+        QVERIFY2(h.find("key"), qPrintable(h.warnings.join("\n")));
+        QAccessibleInterface *ax = QAccessible::queryAccessibleInterface(h.find("key"));
+        QVERIFY(ax && ax->actionInterface());
+        QCOMPARE(ax->text(QAccessible::Name), QString("if a < b and c > d, Tom &amp; Jerry <3"));
+        ax->actionInterface()->doAction(QAccessibleActionInterface::pressAction());
+        QCOMPARE(h.view.rootObject()->property("hits").toInt(), 0);
+        h.find("key")->setProperty("enabled", true);
+        ax->actionInterface()->doAction(QAccessibleActionInterface::pressAction());
+        QCOMPARE(h.view.rootObject()->property("hits").toInt(), 1);
+        QVERIFY(h.find("box"));
+        ax = QAccessible::queryAccessibleInterface(h.find("box"));
+        QVERIFY(ax && ax->actionInterface());
+        QCOMPARE(ax->text(QAccessible::Name), QString("Tick"));
+        ax->actionInterface()->doAction(QAccessibleActionInterface::toggleAction());
+        QCOMPARE(h.view.rootObject()->property("hits").toInt(), 1);
+        h.find("box")->setProperty("enabled", true);
+        ax->actionInterface()->doAction(QAccessibleActionInterface::toggleAction());
+        QCOMPARE(h.view.rootObject()->property("hits").toInt(), 2);
     }
 
     // Every modal at two window sizes: its width goes by what it holds, its height by its content
@@ -21275,6 +21354,18 @@ private slots:
         QTRY_VERIFY2(w->activeFocusItem() && body->isAncestorOf(w->activeFocusItem()), "the modal didn't take the keyboard");
         QVERIFY(still(w, body));
         QCOMPARE(tabMisses(w, body), QString());
+        if (key == "or-models") { // a model is ticked on and off, also by a screen reader
+            for (int i = 0; i < 60 && !w->activeFocusItem()->property("beside").isValid(); ++i)
+                QTest::keyClick(w, Qt::Key_Tab);
+            QAccessibleInterface *ax = QAccessible::queryAccessibleInterface(w->activeFocusItem());
+            QVERIFY(ax && ax->role() == QAccessible::CheckBox);
+            QVERIFY(!pressable(w->activeFocusItem()->parentItem())); // (once, not the row too)
+            const bool was = ax->state().checked;
+            for (const bool now : {!was, was}) {
+                ax->actionInterface()->doAction(QAccessibleActionInterface::toggleAction());
+                QTRY_COMPARE(bool(ax->state().checked), now);
+            }
+        }
 
         // a click outside: nothing on a small one; the others hold nothing here, so they close
         const bool nested = QStringList{"mcp-connect", "mcp-tools", "or-models", "skill-file", "machine-usage"}.contains(key);
@@ -22049,6 +22140,8 @@ private slots:
         QTRY_VERIFY(textsIn(h1Row).contains("Add a test"));
         QVERIFY(textsIn(h1Row).contains("2/3"));
         QCOMPARE(rowsNamed(agents, "overviewAgentRow").value(1), h1Row);
+        for (QQuickItem *r : rowsNamed(agents, "overviewAgentRow"))
+            QCOMPARE(readOnce(r), QString());
 
         // ---- Pull requests: the tree's open ones (the dock pill's number), worst first ----
         QList<QQuickItem *> prRows = rowsNamed(pulls, "overviewPullRow");
@@ -42795,7 +42888,7 @@ private slots:
         WorkSeed work;
         QJsonObject api = work.cards[1].toObject();
         api["artifacts"] = QJsonArray{QJsonObject{{"id", "ar_0000000001"}, {"title", "Load test: checkout"}, {"kind", "plan"}, {"version", 1}, {"updated", work.now}}};
-        api["proof"] = QJsonArray{QJsonObject{{"sha", QString(64, 'a')}, {"mime", "application/pdf"}, {"name", "load.pdf"}}, QJsonObject{{"sha", QString(64, 'b')}, {"mime", "application/pdf"}, {"name", "before.pdf"}}};
+        api["proof"] = QJsonArray{QJsonObject{{"sha", QString(64, 'a')}, {"mime", "image/png"}, {"name", "load.png"}}, QJsonObject{{"sha", QString(64, 'b')}, {"mime", "application/pdf"}, {"name", "before.pdf"}}};
         api["proof_total"] = 4;
         api["report"] = "Checkout answers in 240 ms.";
         api["report_cut"] = true;
@@ -42872,6 +42965,27 @@ private slots:
         mw.backend.loadWork();
         QTRY_COMPARE(rowsNamed(named(list, "workGroup_working"), "workCard").size(), 2);
         QTRY_COMPARE(on(), QString("h2"));
+        // ---- a picture over the list keeps the keyboard while the list changes behind it
+        auto onA = [&] { QQuickItem *f = w->activeFocusItem(); return f && f->parentItem() ? f->parentItem()->objectName() : QString(); };
+        for (int i = 0; i < 60 && onA() != "workPic"; ++i)
+            QTest::keyClick(w, Qt::Key_Tab);
+        QCOMPARE(onA(), QString("workPic"));
+        QTest::keyClick(w, Qt::Key_Return);
+        auto *viewer = w->findChild<QObject *>("workViewer");
+        QTRY_VERIFY(viewer->property("opened").toBool());
+        QTest::qWait(100);
+        QQuickItem *inViewer = w->activeFocusItem();
+        QVERIFY(!body->isAncestorOf(inViewer));
+        moving["group"] = "ready";
+        work.cards[0] = moving;
+        mw.backend.loadWork();
+        QTRY_COMPARE(rowsNamed(named(list, "workGroup_ready"), "workCard").size(), 1);
+        QTest::qWait(100);
+        QCOMPARE(w->activeFocusItem(), inViewer);
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!viewer->property("visible").toBool());
+        QVERIFY(dialog->property("opened").toBool() && !named(list, "workDetail"));
+        QTRY_COMPARE(on(), QString("h2"));
         // ---- the keyboard elsewhere stays there
         for (int i = 0; i < 60 && w->activeFocusItem()->objectName() != "modalClose"; ++i)
             QTest::keyClick(w, Qt::Key_Tab);
@@ -42884,6 +42998,46 @@ private slots:
         QCOMPARE(w->activeFocusItem(), close);
         QTest::keyClick(w, Qt::Key_Escape);
         QTRY_VERIFY(!dialog->property("visible").toBool());
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+    }
+
+    // Enter twice on an answer answers once and opens nothing; the keyboard then goes on from its card.
+    void workAnsweredByKeyboard() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        WorkSeed work;
+        work.serve(mw);
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        w->resize(1440, 900);
+        mw.backend.loadWork();
+        QMetaObject::invokeMethod(w, "inspect", Q_ARG(QVariant, "work"));
+        QTRY_VERIFY(w->findChild<QObject *>("workDialog")->property("opened").toBool());
+        auto *list = w->findChild<QQuickItem *>("workPanel");
+        QTRY_COMPARE(rowsNamed(list, "workCard").size(), 4);
+        for (int i = 0; i < 20 && w->activeFocusItem()->objectName() != "workPick"; ++i)
+            QTest::keyClick(w, Qt::Key_Tab);
+        QCOMPARE(w->activeFocusItem()->objectName(), QString("workPick"));
+        QVERIFY(list->setProperty("settleMs", 600000));
+        QTest::keyClick(w, Qt::Key_Return);
+        QTRY_COMPARE(work.answers.size(), 1);
+        mw.backend.loadWork();
+        QTRY_VERIFY(!named(list, "workGroup_needs")->isVisible());
+        QTest::qWait(200); // (past several ticks: only the clock ends it)
+        QTest::keyClick(w, Qt::Key_Return);
+        QTest::qWait(50);
+        QVERIFY(!named(list, "workDetail") && work.marks.isEmpty());
+        QCOMPARE(work.answers.size(), 1);
+        QVERIFY(named(list, "workSettle")->isVisible());
+        list->setProperty("answeredAt", list->property("answeredAt").toDouble() - 600000); // (that long ago)
+        QTRY_VERIFY(!named(list, "workSettle")->isVisible());
+        auto on = [&] {
+            QQuickItem *row = w->activeFocusItem() ? w->activeFocusItem()->parentItem() : nullptr;
+            return row ? row->property("rowId").toString() : QString();
+        };
+        QTRY_COMPARE(on(), QString("h1"));
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     }
 
