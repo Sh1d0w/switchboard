@@ -209,8 +209,6 @@ ApplicationWindow {
             win.showArtifacts()
         }
     }
-    // The Artifacts view takes the place of the view that shows (a link in Memory, Skills or a
-    // review comment, the browser): one view at a time, unless an edit holds Skills open.
     // a request in the app's preview, as every list opens it; where this app can't read one
     // (an older server, a device that isn't an Owner's) its page in the browser
     function openPull(pr) {
@@ -223,6 +221,8 @@ ApplicationWindow {
         pullsDialog.open()
         pullsPanel.openDetail(pr.repo, pr.number)
     }
+    // The Artifacts view takes the place of the view that shows (a link in Memory, Skills or a
+    // review comment, the browser): one view at a time, unless an edit holds Skills open.
     function showArtifacts() {
         // (.visible: a view still animating in counts; Memory and Skills stay under a file of
         //  theirs that shows, which goes back to them)
