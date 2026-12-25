@@ -1392,14 +1392,14 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         // Operator's turns end with a reason (switchboard-core: docs/site/reference/operator.md):
         // one that isn't the turn's own end says so in a line (a chat's run_finished has none)
         if (type == "run_finished" && !text("reason").isEmpty()) {
-            const QString reason = text("reason");
+            const QString reason = text("reason"), why = oneLine(text("note"), 300);
             QString line = reason == "stopped" ? tr("Stopped")
-                         : reason == "cap"     ? tr("Stopped at a limit") // (which one: the note)
+                         : reason == "cap"     ? (why.isEmpty() ? tr("Stopped at a limit") : why) // (the server says which)
                          : reason == "restart" ? tr("Stopped: the server restarted")
                          : reason == "error"   ? tr("Stopped by an error") : QString();
             if (!line.isEmpty()) {
-                if (!text("note").isEmpty())
-                    line += QStringLiteral(" · ") + oneLine(text("note"), 300);
+                if (!why.isEmpty() && reason != "cap")
+                    line += QStringLiteral(" · ") + why;
                 Item note;
                 note.kind = "system";
                 note.ts = ts;
