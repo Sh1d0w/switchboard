@@ -18,6 +18,7 @@ Item {
     Accessible.checked: !!parent && parent.Accessible.checked
     Accessible.focusable: true
     Accessible.onPressAction: kp.pressed()
+    Accessible.onToggleAction: kp.pressed()
     readonly property ListView view: parent ? parent.ListView.view : null
     activeFocusOnTab: activeFocus || Ui.modals > 0 && (!view || parent.ListView.isCurrentItem || view.currentIndex < 0 && parent.y === view.originY)
     onActiveFocusChanged: if (activeFocus && view && view.currentIndex < 0) view.currentIndex = view.indexAt(parent.x + 1, parent.y + 1)

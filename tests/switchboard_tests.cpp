@@ -11303,6 +11303,23 @@ private slots:
         h.click(boxes[2]);
         QTRY_COMPARE(puts.size(), 1);
         QCOMPARE(puts[0].value("android_keep").toArray(), (QJsonArray{35, 36}));
+        // its key is the check box to a screen reader too, and does what one asks of it
+        QQuickItem *key = nullptr;
+        for (QQuickItem *c : boxes[2]->childItems())
+            if (c->property("beside").isValid()) key = c;
+        QVERIFY(key);
+        QAccessibleInterface *ax = QAccessible::queryAccessibleInterface(key);
+        QVERIFY(ax && ax->actionInterface());
+        QCOMPARE(ax->role(), QAccessible::CheckBox);
+        QCOMPARE(ax->text(QAccessible::Name), QString("Android 16 (API 36)"));
+        QTRY_VERIFY(ax->state().checked && key->isEnabled());
+        for (const QJsonArray &kept : {QJsonArray{35}, QJsonArray{35, 36}}) {
+            const auto before = puts.size();
+            ax->actionInterface()->doAction(QAccessibleActionInterface::toggleAction());
+            QTRY_COMPARE(puts.size(), before + 1);
+            QCOMPARE(puts.last().value("android_keep").toArray(), kept);
+            QTRY_VERIFY(ax->state().checked == kept.contains(36) && key->isEnabled());
+        }
         // Set up: accepts the licence and sets the kept versions up
         h.click(shownItems("androidSetupAll").value(0));
         QTRY_COMPARE(posts.size(), 1);
