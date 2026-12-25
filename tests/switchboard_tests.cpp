@@ -31425,6 +31425,89 @@ Rectangle {
         h.shot("pull-detail-gates-narrow");
     }
 
+    // A request no checks ran on: a muted chip that isn't counted as green, nothing waited for
+    // after a push; checks that hold the merge say why.
+    void pullDetailWithoutChecks() {
+        QString state = "none", note, head = "7be0d13f42";
+        bool older = false; // (a server that holds a request without checks)
+        QJsonArray runs;
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &body) {
+            if (r.path != "/projects/pj/pulls/portal/42/preview" || r.method != "GET")
+                return false;
+            const bool ok = state == "none" && !older;
+            const auto gate = [](const char *key, bool ok, const char *label) { return QJsonObject{{"key", key}, {"ok", ok}, {"label", label}}; };
+            body = QJsonDocument(QJsonObject{{"repo", "portal"}, {"number", 42}, {"kind", "pull_request"}, {"title", "Fix the login redirect loop"}, {"state", "open"},
+                                             {"draft", false}, {"branch", "sb/fix-login"}, {"base", "main"}, {"head_sha", head},
+                                             {"description_html", "<p>Signing in from a deep link no longer loops back to the login page.</p>"},
+                                             {"additions", 12}, {"deletions", 3}, {"changed_files", 1}, {"url", "https://example.invalid/portal/pull/42"},
+                                             {"commits", QJsonArray{QJsonObject{{"sha", head}, {"title", "Stop the redirect loop"}, {"author", "sb-agent"}}}},
+                                             {"files", QJsonArray{QJsonObject{{"path", "src/auth.ts"}, {"additions", 12}, {"deletions", 3}}}},
+                                             {"checks", QJsonObject{{"state", state}, {"note", note}, {"runs", runs}}},
+                                             {"reviews", QJsonArray{}}, {"threads", QJsonArray{}}, {"unresolved", 0}, {"related", QJsonArray{}},
+                                             {"agent", QJsonObject{{"thread_id", "th_a"}, {"title", "Fix login"}, {"status", "idle"}, {"advisor", "none"}}},
+                                             {"gates", QJsonArray{gate("open", true, "Open"), gate("checks", ok, ok ? "No checks ran" : "Checks passing"),
+                                                                  gate("conflict", true, "No conflicts"), gate("draft", true, "Ready for review"),
+                                                                  gate("changes", true, "No changes requested"), gate("threads", true, "Threads resolved")}},
+                                             {"mergeable", ok}, {"blocked", ok ? "" : "Checks passing"}}).toJson();
+            return true;
+        };
+        AppHarness h(host.url(), "dark", 900, 640);
+        h.backend.m_projectId = "pj";
+        QVERIFY2(h.load(R"(Rectangle { color: Ui.sidebar
+            PullDetail { objectName: "pd"; anchors.fill: parent; repo: "portal"; number: 42 } })"), qPrintable(h.warnings.join("\n")));
+        auto load = [&] { QMetaObject::invokeMethod(h.find("pd"), "load", Q_ARG(QVariant, true)); };
+        load();
+        QTRY_VERIFY2(h.texts().contains("All 4 gates green."), qPrintable(h.texts()));
+        QQuickItem *chip = itemsNamed(qobject_cast<QQuickItem *>(h.find("pullGates")), "pullGate").value(0);
+        QVERIFY(chip);
+        QCOMPARE(chip->property("text").toString(), QString("No checks ran"));
+        QCOMPARE(chip->property("icon").toString(), QString("circle-dashed"));
+        QVERIFY(qobject_cast<QQuickItem *>(h.find("mergeButton"))->isEnabled());
+        h.shot("pull-detail-no-checks");
+
+        const QString look = "You merge what you've seen: look at the new commit first.";
+        head = "9d2a4f0e88";
+        load();
+        QTRY_VERIFY(h.texts().contains(look));
+        QVERIFY(!h.texts().contains("Waiting for checks"));
+        h.shot("pull-detail-no-checks-moved");
+        state = "pending";
+        load();
+        QTRY_VERIFY(h.texts().contains("Waiting for checks on 9d2a4f0. " + look));
+
+        h.click(qobject_cast<QQuickItem *>(h.find("reviewNewCommit")));
+        h.find("pd")->setProperty("tab", "overview"); // (it opened Changes)
+        const struct { const char *state, *note, *bar, *section, *icon; } held[] = {
+            {"pending", "", "Can't merge yet: checks still running.", "Checks still running", "loader"},
+            {"pending", "the pipeline waits for a manual job", "Can't merge yet: the pipeline waits for a manual job.", "the pipeline waits for a manual job", "loader"},
+            {"unknown", "the connection can't read check runs", "Can't merge yet: the connection can't read check runs.", "the connection can't read check runs", "circle-x"},
+            {"unknown", "", "Can't merge yet: checks unknown.", "Checks unknown", "circle-x"},
+            {"failing", "", "Can't merge yet: checks failing.", "Checks failing", "circle-x"},
+            {"none", "", "Can't merge yet: no checks ran.", "No checks ran on this commit", "circle-x"},
+        };
+        for (const auto &c : held) {
+            state = c.state;
+            note = c.note;
+            older = state == "none";
+            load();
+            QTRY_VERIFY2(h.texts().contains(c.bar), qPrintable(QString("%1: %2").arg(c.bar, h.texts())));
+            QVERIFY2(h.texts().contains(c.section), qPrintable(QString("%1: %2").arg(c.section, h.texts())));
+            QCOMPARE(h.texts().contains("No checks ran"), older);
+            QCOMPARE(itemsNamed(qobject_cast<QQuickItem *>(h.find("pullGates")), "pullGate").value(0)->property("icon").toString(), QString(c.icon));
+            h.shot(QString("pull-detail-checks-%1%2").arg(c.state, *c.note ? "-note" : ""));
+        }
+
+        // a job failed while its pipeline still runs: red already
+        state = "pending";
+        older = false;
+        runs = {QJsonObject{{"name", "build"}, {"status", "failing"}}, QJsonObject{{"name", "ui-tests"}, {"status", "pending"}}};
+        load();
+        QTRY_VERIFY2(h.texts().contains("Can't merge yet: build failing."), qPrintable(h.texts()));
+        QCOMPARE(itemsNamed(qobject_cast<QQuickItem *>(h.find("pullGates")), "pullGate").value(0)->property("icon").toString(), QString("circle-x"));
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
     // The project's stage agents as gates: each state's chip, the merge bar's words, and the
     // planner's with the agent.
     void pullDetailStageGates() {
@@ -39116,15 +39199,20 @@ Rectangle {
         m.apply(ev(9, "run_finished", {{"reason", "stopped"}}));
         m.apply(ev(10, "run_finished", {{"reason", "restart"}}));
         m.apply(ev(11, "run_finished", {{"reason", "error"}}));
+        m.apply(ev(12, "run_finished", {{"reason", "cap"}, {"note", "This turn reached its limit of 10 minutes."}}));
+        m.apply(ev(13, "run_finished", {{"reason", "cap"}}));
+        m.apply(ev(14, "run_finished", {{"reason", "stopped"}, {"note", "2 waiting messages were dropped."}}));
         QStringList kinds, lines;
         for (const auto &it : m.items()) {
             kinds << it.kind;
             if (it.kind == "system")
                 lines << it.title;
         }
-        QCOMPARE(kinds, (QStringList{"user", "op_proposal", "op_health", "op_feed_post", "system", "system", "system", "system"}));
-        QCOMPARE(lines, (QStringList{"Stopped: the daily token cap is reached · 2,000,000 tokens a day", "Stopped",
-                                     "Stopped: the server restarted", "Stopped by an error"}));
+        QCOMPARE(kinds, (QStringList{"user", "op_proposal", "op_health", "op_feed_post", "system", "system", "system", "system", "system", "system", "system"}));
+        QCOMPARE(lines, (QStringList{"2,000,000 tokens a day", "Stopped",
+                                     "Stopped: the server restarted", "Stopped by an error",
+                                     "This turn reached its limit of 10 minutes.", "Stopped at a limit",
+                                     "Stopped · 2 waiting messages were dropped."}));
         const auto &items = m.items();
         QCOMPARE(items[0].meta.value("chat").toString(), QString("t1b35c7a398"));
         QCOMPARE(items[1].status, QString("applied")); // (one card, its state changed in place)
