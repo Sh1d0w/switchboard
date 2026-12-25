@@ -63,8 +63,8 @@ Rectangle {
             onCursorRectangleChanged: flick.ensureVisible(cursorRectangle)
             activeFocusOnTab: true
             // (Tab goes on to the next control: a tab character can be pasted)
-            Keys.onTabPressed: Ui.tabOn(this, true)
-            Keys.onBacktabPressed: Ui.tabOn(this, false)
+            Keys.onTabPressed: (e) => Ui.tabOn(edit, true, e)
+            Keys.onBacktabPressed: (e) => Ui.tabOn(edit, false, e)
             // (deleting text shrinks the line: keep the view within it)
             onWidthChanged: flick.contentX = Math.max(0, Math.min(flick.contentX, width - flick.width))
         }

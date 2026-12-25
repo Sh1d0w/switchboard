@@ -143,7 +143,7 @@ Popup {
         tally(false)
         placed = false
     }
-    Component.onDestruction: tally(false)
+    Component.onDestruction: if (counted) { tally(false); if (Ui.modals === 0) Ui.keyFocus = false }
 
     contentItem: FocusScope {
         id: scope

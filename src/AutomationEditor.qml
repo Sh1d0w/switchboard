@@ -366,8 +366,8 @@ Item {
                                     else if (taskFlick.contentY + taskFlick.height <= r.y + r.height) taskFlick.contentY = r.y + r.height - taskFlick.height
                                 }
                                 activeFocusOnTab: true
-                                Keys.onTabPressed: Ui.tabOn(this, true)
-                                Keys.onBacktabPressed: Ui.tabOn(this, false)
+                                Keys.onTabPressed: (e) => Ui.tabOn(taskEdit, true, e)
+                                Keys.onBacktabPressed: (e) => Ui.tabOn(taskEdit, false, e)
                             }
                             Text {
                                 visible: taskEdit.text === "" && !taskEdit.activeFocus

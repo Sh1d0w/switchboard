@@ -21024,7 +21024,7 @@ private slots:
     static QObject *openModal(MainWindowHarness &mw, QQuickWindow *w, const QString &key) {
         Backend &b = mw.backend;
         const char *name = nullptr;
-        auto up = [&](const char *under) { QTest::qWaitFor([&] { return w->findChild<QObject *>(under)->property("opened").toBool(); }); };
+        auto up = [&](const char *under) { QVERIFY2(QTest::qWaitFor([&] { return w->findChild<QObject *>(under)->property("opened").toBool(); }), under); };
         if (key.startsWith("settings")) {
             winDo(w, qPrintable("settings.openTab(" + key.mid(9) + ")"));
             name = "settings";
@@ -21305,10 +21305,9 @@ private slots:
         QStringList wrong;
         auto check = [&](const char *dialog, const QString &open, const QString &what) {
             winDo(w, open.toUtf8().constData());
-            QTest::qWaitFor([&] { QObject *o = w->findChild<QObject *>(dialog); return o && o->property("opened").toBool(); });
+            if (!QTest::qWaitFor([&] { QObject *o = w->findChild<QObject *>(dialog); return o && o->property("opened").toBool(); })) { wrong << what + ": didn't open"; return; }
             QObject *m = w->findChild<QObject *>(dialog);
-            if (!m || !m->property("opened").toBool()) { wrong << what + ": didn't open"; return; }
-            still(w, m->property("contentItem").value<QQuickItem *>());
+            if (!still(w, m->property("contentItem").value<QQuickItem *>())) { wrong << what + ": never settled"; return; }
             if (const QString miss = tabMisses(w, m->property("contentItem").value<QQuickItem *>()); miss != "")
                 wrong << what + ": " + miss;
         };

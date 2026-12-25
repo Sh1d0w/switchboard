@@ -567,8 +567,8 @@ Rectangle {
                 objectName: "artifactEditor"
                 padding: 18
                 topPadding: 18 // (the style sets its own)
-                Keys.onTabPressed: Ui.tabOn(this, true) // (on to the buttons, not a tab in the text)
-                Keys.onBacktabPressed: Ui.tabOn(this, false)
+                Keys.onTabPressed: (e) => Ui.tabOn(editor, true, e) // (on to the buttons, not a tab in the text)
+                Keys.onBacktabPressed: (e) => Ui.tabOn(editor, false, e)
                 font.family: Ui.mono
                 font.pixelSize: Ui.fontBody
                 color: Ui.strong

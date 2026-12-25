@@ -215,8 +215,8 @@ ModalFrame {
                     color: Ui.strong
                     wrapMode: TextEdit.Wrap
                     background: Rectangle { color: Qt.rgba(Ui.bg.r, Ui.bg.g, Ui.bg.b, 0.55) }
-                    Keys.onTabPressed: Ui.tabOn(this, true) // (to Save, not a tab in the note)
-                    Keys.onBacktabPressed: Ui.tabOn(this, false)
+                    Keys.onTabPressed: (e) => Ui.tabOn(editor, true, e) // (to Save, not a tab in the note)
+                    Keys.onBacktabPressed: (e) => Ui.tabOn(editor, false, e)
                     selectionColor: Ui.selection
                 }
             }
