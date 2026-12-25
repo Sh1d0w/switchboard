@@ -747,6 +747,31 @@ QString Mentions::linkFor(const QString &title, const QString &id) {
     return QLatin1Char('[') + (t.isEmpty() ? id : t) + QStringLiteral("](artifact:") + id + QLatin1Char(')');
 }
 
+QString Mentions::linkName(const QVariantMap &link, const QVariantList &artifacts) {
+    const QString id = link.value("id").toString();
+    QString title;
+    for (const QVariant &a : artifacts)
+        if (const QVariantMap m = a.toMap(); m.value("id").toString() == id) {
+            title = m.value("title").toString().simplified();
+            break;
+        }
+    if (title.isEmpty())
+        title = link.value("title").toString().simplified();
+    return title.isEmpty() ? id : title;
+}
+
+QString Mentions::named(const QString &text, const QVariantList &artifacts) {
+    QString out;
+    qsizetype at = 0;
+    for (const QVariant &v : linksIn(text)) {
+        const QVariantMap l = v.toMap();
+        out += QStringView(text).mid(at, l.value("start").toInt() - at);
+        out += linkName(l, artifacts);
+        at = l.value("end").toInt();
+    }
+    return out + QStringView(text).mid(at);
+}
+
 QVariantList Mentions::artifactRowsFor(const QVariantList &artifacts, const QString &query, int cap) {
     const QStringList words = wordsOf(query);
     // ranked and ordered first, on what each row needs for that alone; the rows themselves (and

@@ -1,4 +1,5 @@
 #include "markdown.h"
+#include "mentions.h"
 
 #include <QColor>
 #include <QCryptographicHash>
@@ -1057,11 +1058,14 @@ static QString swapChatIds(const QString &plain, const QHash<QString, QString> &
     QString out;
     qsizetype at = 0;
     const auto text = [&](QStringView s) {
-        if (!links)
+        if (!links) {
             out += s;
-        else
-            // (StyledText collapses runs of spaces: all but the last of a run kept as &nbsp;)
-            out += s.toString().toHtmlEscaped().replace(QLatin1Char('\n'), QLatin1String("<br>")).replace(QRegularExpression(QStringLiteral(" (?= )")), QStringLiteral("&nbsp;"));
+            return;
+        }
+        // (StyledText collapses runs of spaces and drops a line's first one: those, and tabs, are kept as &nbsp;)
+        static const QRegularExpression lost(QStringLiteral(" (?= )|(?<=\n) "));
+        out += s.toString().toHtmlEscaped().replace(QChar(QChar::LineSeparator), QLatin1Char('\n')).replace(QLatin1Char('\t'), QLatin1String("    "))
+                   .replace(lost, QStringLiteral("&nbsp;")).replace(QLatin1Char('\n'), QLatin1String("<br>"));
     };
     if (!titles.isEmpty())
         for (auto it = chatIdPattern().globalMatch(plain); it.hasNext();) {
@@ -1082,6 +1086,19 @@ static QString swapChatIds(const QString &plain, const QHash<QString, QString> &
 
 QString Markdown::chatLinked(const QString &plain) const {
     return swapChatIds(plain, m_chatTitles, true);
+}
+
+QString Markdown::linked(const QString &plain, const QVariantList &artifacts) const {
+    QString out;
+    qsizetype at = 0;
+    for (const QVariant &v : Mentions::linksIn(plain)) {
+        const QVariantMap l = v.toMap();
+        const int start = l.value("start").toInt();
+        out += chatLinked(plain.mid(at, start - at));
+        out += QStringLiteral("<a href=\"artifact:%1\">%2</a>").arg(l.value("id").toString(), Mentions::linkName(l, artifacts).toHtmlEscaped());
+        at = l.value("end").toInt();
+    }
+    return out + chatLinked(plain.mid(at));
 }
 
 QString Markdown::chatTitled(const QString &plain) const {

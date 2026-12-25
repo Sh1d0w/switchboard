@@ -722,6 +722,9 @@ public:
     // An artifact of the open project's list, by id: {id, title, kind, version} ({} when it
     // isn't there: deleted, or another project's). For a link's chip in the transcript.
     Q_INVOKABLE QVariantMap artifactBrief(const QString &id) const;
+    // A question for a one-line preview: each artifact link as its name (Mentions::linkName).
+    // QML binds on artifactsTotal too.
+    Q_INVOKABLE QString artifactNames(const QString &text) const;
     // fromLink: an artifact: link in agent text, which opens only the open project's artifacts.
     // user: a click asked for it — stamped on the artifact so Main's reopen guard tells a click
     // from a server-side refresh (which must not re-open a view being dismissed).
