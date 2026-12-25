@@ -21024,7 +21024,7 @@ private slots:
     static QObject *openModal(MainWindowHarness &mw, QQuickWindow *w, const QString &key) {
         Backend &b = mw.backend;
         const char *name = nullptr;
-        auto up = [&](const char *under) { QVERIFY2(QTest::qWaitFor([&] { return w->findChild<QObject *>(under)->property("opened").toBool(); }), under); };
+        auto up = [&](const char *under) { QVERIFY2(QTest::qWaitFor([&] { QObject *o = w->findChild<QObject *>(under); return o && o->property("opened").toBool(); }), under); };
         if (key.startsWith("settings")) {
             winDo(w, qPrintable("settings.openTab(" + key.mid(9) + ")"));
             name = "settings";
