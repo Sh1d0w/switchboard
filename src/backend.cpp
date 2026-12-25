@@ -3149,6 +3149,9 @@ void Backend::loadWork() {
     }
     if (!workSupported() || m_workChat.isEmpty() || m_projectId.isEmpty())
         return;
+    const QString owner = m_threads.value(m_workChat).toMap().value("project_id").toString();
+    if (!owner.isEmpty() && owner != m_projectId) // (another project was picked, its chat not open yet)
+        return;
     if (m_workLoading) {
         m_workAgain = true;
         return;

@@ -41746,6 +41746,8 @@ private slots:
         QCOMPARE(mw.backend.projectId(), QString("pj_two"));
         QCOMPARE(w->property("view").toString(), QString("chat"));
         QTRY_COMPARE(w->findChild<QQuickItem *>("pullDetail")->property("row").toMap().value("title").toString(), QString("New landing page"));
+        for (const auto &r : mw.host.log) // (the chat left isn't asked for in the project it isn't of)
+            QVERIFY2(!(r.path.startsWith("/projects/pj_two/work") && r.query.contains("chat=main")), qPrintable(r.path));
         QTest::keyClick(w, Qt::Key_Escape);
         QTRY_VERIFY(!pullsPanel->property("detailed").toBool());
         QTest::keyClick(w, Qt::Key_Escape);
