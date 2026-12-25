@@ -135,8 +135,9 @@ ApplicationWindow {
             toast.show(qsTr("Save or cancel the edit first.")) // (an edit in progress keeps its view)
             return
         }
-        if (cur) cur.close()
-        if (cur !== v) v.open() // (its own key again: closed; another's: that one instead)
+        if (cur === v) cur.close() // (its own key again: closed; another's: that one instead)
+        else if (cur) win.closeThen(cur, () => v.open())
+        else v.open()
     }
     Connections {
         target: backend
@@ -217,9 +218,14 @@ ApplicationWindow {
             return
         }
         if (pr.project_id && pr.project_id !== backend.projectId) backend.selectProject(pr.project_id)
-        workDialog.close()
-        pullsDialog.open()
-        pullsPanel.openDetail(pr.repo, pr.number)
+        win.closeThen(workDialog, () => { pullsDialog.open(); pullsPanel.openDetail(pr.repo, pr.number) })
+    }
+    // what takes a view's place opens once the view is gone: closing, it would take the keyboard from it
+    function closeThen(view, then) {
+        if (!view.visible) { then(); return }
+        const once = () => { view.closed.disconnect(once); then() }
+        view.closed.connect(once)
+        view.close()
     }
     // The Artifacts view takes the place of the view that shows (a link in Memory, Skills or a
     // review comment, the browser): one view at a time, unless an edit holds Skills open.
@@ -620,7 +626,7 @@ ApplicationWindow {
             visible: workDialog.visible
             onClosed: workDialog.close()
             onOpenPull: (pr) => win.openPull(pr)
-            onOpenInboxAt: (id) => { workDialog.close(); inbox.openAt(id) }
+            onOpenInboxAt: (id) => win.closeThen(workDialog, () => inbox.openAt(id))
             onSaveImage: (item, from) => imageSaver.save(item, from)
         }
         Connections { target: backend; function onThreadRequested() { workDialog.close() } } // (a chat opened from it)

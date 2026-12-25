@@ -41545,8 +41545,14 @@ private slots:
         // ---- the question, on its card
         QQuickItem *coupon = cardNamed(list, "Fix the coupon field on Safari");
         QVERIFY(coupon && textsIn(coupon).contains("Should coupon codes ignore case?"));
-        tap(w, rowsNamed(coupon, "workPick").value(0));
+        {
+            QQuickItem *pick = rowsNamed(coupon, "workPick").value(0);
+            const QPoint at = pick->mapToScene(QPointF(pick->width() / 2, pick->height() / 2)).toPoint();
+            QTest::mouseClick(w, Qt::LeftButton, {}, at);
+            QTest::mouseClick(w, Qt::LeftButton, {}, at); // (a double click answers once, and opens nothing)
+        }
         QTRY_COMPARE(work.answers, QStringList{"Ignore case"});
+        QVERIFY(!list->property("detailed").toBool());
         b.handleEvent(streamEvent(60, "inbox_resolved", "h1", {{"id", "ib_case"}}));
         QTRY_COMPARE(rowsNamed(named(list, "workGroup_working"), "workCard").size(), 2);
         QVERIFY(work.marks.isEmpty()); // (nor does an answer)
@@ -41663,6 +41669,39 @@ private slots:
         QVERIFY(m_opened.isEmpty());
         for (const auto &r : mw.host.log)
             QVERIFY2(!r.path.endsWith("/merge"), qPrintable(r.path));
+
+        // ---- what opens in the view's place has the keyboard: Esc goes back to the list, then closes
+        auto *pullsPanel = w->findChild<QQuickItem *>("pullsPanel");
+        QTRY_VERIFY(!dialog->property("visible").toBool() && pullsPanel->property("detailed").toBool());
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!pullsPanel->property("detailed").toBool());
+        QVERIFY(pulls->property("opened").toBool());
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!pulls->property("visible").toBool());
+
+        // another view by its key
+        auto *artifacts = w->findChild<QObject *>("artifactViewer");
+        QMetaObject::invokeMethod(w, "inspect", Q_ARG(QVariant, "work"));
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QMetaObject::invokeMethod(w, "inspect", Q_ARG(QVariant, "artifacts"));
+        QTRY_VERIFY(artifacts->property("opened").toBool() && !dialog->property("visible").toBool());
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!artifacts->property("visible").toBool());
+
+        // an approval, in Needs you
+        QJsonObject c = work.cards[0].toObject();
+        c["asks"] = QJsonArray{QJsonObject{{"id", "ib_push"}, {"kind", "approval"}, {"body", "Open a pull request"}, {"created", work.now}}};
+        work.cards[0] = c;
+        mw.backend.loadWork();
+        QMetaObject::invokeMethod(w, "inspect", Q_ARG(QVariant, "work"));
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        auto answer = [&] { return rowsNamed(cardNamed(list, "Fix the coupon field on Safari"), "workAnswer").value(0); };
+        QTRY_VERIFY(answer() && answer()->property("text").toString() == "Review");
+        auto *inbox = w->findChild<QObject *>("inbox");
+        tap(w, answer());
+        QTRY_VERIFY(inbox->property("opened").toBool() && !dialog->property("visible").toBool());
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!inbox->property("visible").toBool());
     }
 
     // A server without Work cards is asked for none, and the Overview keeps its old sections.

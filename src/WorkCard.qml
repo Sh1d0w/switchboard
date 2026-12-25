@@ -146,7 +146,7 @@ Rectangle {
                 implicitHeight: askCol.implicitHeight + 20
                 radius: Math.max(Ui.smallRadius, 4)
                 color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.07)
-                TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: ask.question ? wc.opened() : wc.openInboxAt(ask.modelData.id) } // (not the card's own tap)
+                TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: if (ask.sent === "") ask.question ? wc.opened() : wc.openInboxAt(ask.modelData.id) } // (not the card's own tap, nor a pick's second click)
                 ColumnLayout {
                     id: askCol
                     anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
