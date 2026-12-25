@@ -145,7 +145,7 @@ ColumnLayout {
                     textFormat: Text.PlainText
                     Layout.fillWidth: true
                     text: qsTr("Back up everything on this server, encrypted with a key only you keep, to storage you own: AWS S3, Cloudflare R2, Backblaze B2, Wasabi or MinIO. If this server is ever lost, a new one picks up where it left off.")
-                    color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap; lineHeight: 1.1
+                    color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap; lineHeight: 1.1
                 }
             }
         }
@@ -154,7 +154,7 @@ ColumnLayout {
             Layout.leftMargin: 60
             spacing: 12
             PrimaryButton { text: qsTr("Set up backups"); icon: "cloud-upload"; onClicked: { pane.mode = "setup"; pane.err = ""; pane.testResult = "" } }
-            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: qsTr("Nothing is uploaded until you set it up."); color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; elide: Text.ElideRight }
+            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: qsTr("Nothing is uploaded until you set it up."); color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1; elide: Text.ElideRight }
         }
     }
 
@@ -181,7 +181,7 @@ ColumnLayout {
                 visible: pane.mode === "change" && !!pane.s.key_saved
                 Layout.fillWidth: true
                 text: qsTr("Backups hold every secret on this server, so sending them somewhere else needs the key: anyone who can reach this server could otherwise redirect them.")
-                color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+                color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
             }
             RowLayout {
                 visible: pane.testResult !== ""
@@ -309,7 +309,7 @@ ColumnLayout {
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap
                         text: qsTr("switchboard-vault-key-%1.sbvk · hidden until you confirm the export").arg(backend.vaultStatus.key_id || "")
-                        color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono
+                        color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono
                     }
                 }
                 PrimaryButton {
@@ -400,7 +400,7 @@ ColumnLayout {
                         : pane.st.last_success ? qsTr("%1 · %2 files · %3").arg(pane.size(pane.st.last_success.size)).arg(pane.st.last_success.files).arg(pane.when(pane.st.last_success.at))
                             + (pane.v.next ? "\n" + qsTr("Next: %1").arg(pane.when(pane.v.next)) : "")
                         : pane.v.next ? qsTr("The first one starts within a minute.") : ""
-                    color: pane.v.warning && pane.s.enabled ? Ui.text : Ui.muted
+                    color: pane.v.warning && pane.s.enabled ? Ui.text : Ui.secondary
                     font.pixelSize: Ui.fontSmall + 1
                 }
             }
@@ -516,7 +516,7 @@ ColumnLayout {
                         color: lrow.checked ? (lrow.checked.error ? Ui.bad : Ui.ok) : Ui.muted
                     }
                     metaWidth: 80
-                    meta: Text { Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; textFormat: Text.PlainText; text: pane.size(lrow.modelData.size); color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono }
+                    meta: Text { Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; textFormat: Text.PlainText; text: pane.size(lrow.modelData.size); color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono }
                     actionsWidth: 90
                     actions: PrimaryButton {
                         text: qsTr("Verify"); quiet: true; flat: true
@@ -585,7 +585,7 @@ ColumnLayout {
                     textFormat: Text.PlainText
                     Layout.fillWidth: true
                     text: qsTr("To restore: set up a new Switchboard and choose Restore from a backup on its first screen, or run swbctl restore on the server (switchboard-core: docs/disaster-recovery.md).")
-                    color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap; lineHeight: 1.1
+                    color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap; lineHeight: 1.1
                 }
             }
         }

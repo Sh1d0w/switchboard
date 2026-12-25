@@ -20,6 +20,7 @@ SettingsSection {
     readonly property var everywhere: servers.filter(s => !s.project_id && s.global_on)
     readonly property var own: servers.filter(s => !!s.project_id)
     readonly property var offEverywhere: servers.filter(s => !s.project_id && !s.global_on)
+    readonly property bool narrow: width < 680 // (the scope goes under the name: it needs the room)
     readonly property var listed: everywhere.concat(own, offEverywhere)
     function scope(s) { return s.project_id ? qsTr("This project") : s.global_on ? qsTr("Everywhere") : qsTr("Off everywhere") }
     // what the Network section lists: "mcp.atlassian.com (Jira)"
@@ -123,7 +124,7 @@ SettingsSection {
                   ? qsTr("%n tools in agents' instructions", "", sec.context.tools) + " " + qsTr("from %n servers", "", sec.context.servers)
                     + " · " + qsTr("about %1 tokens. Switch off what this project doesn't need.").arg(Math.max(1, Math.round(sec.context.chars / 4)))
                   : qsTr("No connected tools are on for this project: nothing is added to its agents' instructions.")
-            color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+            color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1
         }
     }
 
@@ -143,18 +144,19 @@ SettingsSection {
             divider: true
             inset: 14
             title: modelData.name
-            subtitle: sec.subtitle(modelData)
+            subtitle: sec.subtitle(modelData) + (sec.narrow ? " · " + sec.scope(modelData) : "")
+            subtitleWraps: sec.narrow
             leadingWidth: 34
             leading: IconTile { icon: srow.own ? "folder-git-2" : "globe"; tint: srow.on ? Ui.accent : Ui.muted }
             badges: Chip { icon: srow.lk.icon; text: srow.lk.word; tint: srow.lk.tint }
-            metaWidth: 104
+            metaWidth: sec.narrow ? 0 : 104
             meta: Text {
                 objectName: "mcpScope"
                 Layout.fillWidth: true
                 Layout.minimumWidth: 104 // (holds the column when a subtitle runs long)
                 textFormat: Text.PlainText
                 text: sec.scope(srow.modelData)
-                color: Ui.muted
+                color: Ui.secondary
                 font.pixelSize: Ui.fontSmall
                 elide: Text.ElideRight
             }
@@ -241,8 +243,8 @@ SettingsSection {
             inset: 14
             title: qsTr("Server")
             leadingWidth: 34
-            metaWidth: 104
-            meta: Text { textFormat: Text.PlainText; text: qsTr("Scope"); color: Ui.muted; font.pixelSize: Ui.fontSmall; font.weight: Font.Medium }
+            metaWidth: sec.narrow ? 0 : 104
+            meta: Text { textFormat: Text.PlainText; text: qsTr("Scope"); color: Ui.secondary; font.pixelSize: Ui.fontSmall; font.weight: Font.Medium }
             actionsWidth: 260
             actions: PrimaryButton {
                 text: qsTr("Add a tool server")
@@ -277,13 +279,13 @@ SettingsSection {
         Text {
             textFormat: Text.PlainText
             text: qsTr("Tools for every project are added in Settings → Connections.")
-            color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+            color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1
         }
         PrimaryButton { text: qsTr("Open Settings"); trailingIcon: "arrow-right"; quiet: true; flat: true; implicitHeight: 26; onClicked: sec.openSettings() }
         Item { Layout.fillWidth: true }
     }
     ErrorBanner { text: sec.err; onDismissed: sec.err = "" }
 
-    McpTools { id: toolsDlg; parent: Overlay.overlay; onChanged: sec.load() }
+    McpTools { id: toolsDlg; objectName: "mcpTools"; parent: Overlay.overlay; onChanged: sec.load() }
     McpConnect { id: connectDlg; parent: Overlay.overlay; onClosed: sec.load() }
 }

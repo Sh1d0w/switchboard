@@ -13,6 +13,7 @@ ListView {
     property string repo: ""        // with counts: whose comments
     property var counts: ({})       // "repo|path" -> {total, open}
     signal picked(int index)
+    onSelectedChanged: currentIndex = selected // (the arrows go on from the open file)
     implicitHeight: Math.min(contentHeight, 180)
     clip: true
     model: KeyedModel { key: "path"; rows: fl.files } // (keyed: the rows stay while the agent commits more)
@@ -23,7 +24,7 @@ ListView {
         required property int index
         width: fl.width
         height: 28
-        color: index === fl.selected ? Ui.selection : fh.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
+        color: index === fl.selected ? Qt.rgba(Ui.text.r, Ui.text.g, Ui.text.b, 0.12) : fh.hovered ? Ui.lit : "transparent"
         RowLayout {
             anchors.fill: parent
             anchors.leftMargin: 14
@@ -51,5 +52,6 @@ ListView {
         }
         HoverHandler { id: fh; cursorShape: Qt.PointingHandCursor }
         TapHandler { onTapped: fl.picked(index) }
+        KeyPress { onPressed: fl.picked(index) }
     }
 }

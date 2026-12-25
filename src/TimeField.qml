@@ -38,11 +38,12 @@ Rectangle {
             anchors.verticalCenter: parent.verticalCenter
             text: ":"
             textFormat: Text.PlainText
-            color: Ui.muted
+            color: Ui.secondary
             font.pixelSize: Ui.fontBody
         }
         TextInput {
             id: hh
+            activeFocusOnTab: true
             visible: !tf.minutesOnly
             width: 22
             anchors.verticalCenter: parent.verticalCenter
@@ -76,12 +77,13 @@ Rectangle {
             anchors.verticalCenter: parent.verticalCenter
             text: ":"
             textFormat: Text.PlainText
-            color: Ui.muted
+            color: Ui.secondary
             font.pixelSize: Ui.fontBody
             font.family: Ui.mono
         }
         TextInput {
             id: mm
+            activeFocusOnTab: true
             width: 22
             anchors.verticalCenter: parent.verticalCenter
             horizontalAlignment: TextInput.AlignHCenter
@@ -119,6 +121,7 @@ Rectangle {
             }
             HoverHandler { id: apHover; cursorShape: Qt.PointingHandCursor }
             TapHandler { onTapped: tf.setHour(tf.hour + 12) }
+            KeyPress { onPressed: tf.setHour(tf.hour + 12) }
         }
     }
 }

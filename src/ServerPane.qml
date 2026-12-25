@@ -63,19 +63,19 @@ ColumnLayout {
             columns: 2
             columnSpacing: 24
             rowSpacing: 8
-            Text { textFormat: Text.PlainText; text: qsTr("Server version"); color: Ui.muted; font.pixelSize: Ui.fontSmall + 1 }
+            Text { textFormat: Text.PlainText; text: qsTr("Server version"); color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1 }
             Text {
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
                 text: backend.server.version || "—"
-                color: backend.server.version ? Ui.text : Ui.muted
+                color: backend.server.version ? Ui.text : Ui.secondary
                 font.pixelSize: Ui.fontSmall + 1
                 font.family: backend.server.version ? Ui.mono : Qt.application.font.family
                 elide: Text.ElideRight
             }
-            Text { textFormat: Text.PlainText; text: qsTr("This app"); color: Ui.muted; font.pixelSize: Ui.fontSmall + 1 }
+            Text { textFormat: Text.PlainText; text: qsTr("This app"); color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1 }
             Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: backend.appVersion; color: Ui.text; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono; elide: Text.ElideRight }
-            Text { textFormat: Text.PlainText; text: qsTr("Installs"); color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; visible: swbctl.version !== "" }
+            Text { textFormat: Text.PlainText; text: qsTr("Installs"); color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1; visible: swbctl.version !== "" }
             Text { // the release Update server puts on the server: the swbctl this app pins
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
@@ -91,7 +91,7 @@ ColumnLayout {
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
             text: qsTr("The server is newer than this app: everything works, and an app update brings what's new.")
-            color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+            color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1
         }
     }
 
@@ -270,7 +270,7 @@ ColumnLayout {
                                     Layout.fillWidth: true
                                     visible: (modelData.sources || []).length > 0
                                     text: qsTr("From %1 only").arg((modelData.sources || []).join(", "))
-                                    color: Ui.muted; font.pixelSize: Ui.fontSmall
+                                    color: Ui.secondary; font.pixelSize: Ui.fontSmall
                                     wrapMode: Text.Wrap
                                 }
                                 Text {

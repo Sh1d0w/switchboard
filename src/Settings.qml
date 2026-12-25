@@ -9,8 +9,15 @@ import QtQuick.Layouts
 // 8 Export, 9 Notifications, 10 Docker & devices, 11 Operator, 12 Security.
 // Every page stays made while the panel is, so what's typed in one survives a visit to
 // another; a page loads what it shows when it's opened.
-Popup {
+ModalFrame {
     id: dlg
+    size: "large"
+    title: qsTr("Settings")
+    closeName: "settingsClose"
+    fixedHeight: 600
+    // (what changes is saved at once; a key half typed or a pairing code would be lost)
+    form: true
+    holdOpen: securityPane.pairing
     property int tab: 0
     // the sections in the order the list shows them, under their group's name
     readonly property var sections: [
@@ -57,24 +64,8 @@ Popup {
     // a section opened on one of its parts (Connections: "git", "tools", "repos")
     function openPart(i, part) { if (i === 1) connectionsPane.part = part; openTab(i) }
 
-    anchors.centerIn: Overlay.overlay
-    width: Math.min(980, (parent ? parent.width : 1000) - 80)
-    height: Math.min(740, (parent ? parent.height : 800) - 80)
-    // narrow: the list shows only its icons
-    readonly property bool compact: width < 780
-    modal: true
-    focus: true // (Esc reaches it at once)
-    padding: 0
-    closePolicy: Popup.CloseOnEscape
-    Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.5) }
-    enter: Transition {
-        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast }
-        NumberAnimation { property: "scale"; from: 0.97; to: 1; duration: Ui.slow; easing.type: Easing.OutCubic }
-    }
-    exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Ui.fast } }
-    background: Rectangle { color: Ui.raised; radius: Math.max(Ui.radius, 10); border.color: Ui.line }
-
-    contentItem: RowLayout {
+    fill: RowLayout {
+        anchors.fill: parent
         spacing: 0
 
         // ===== the sections =====
@@ -84,23 +75,12 @@ Popup {
             Behavior on Layout.preferredWidth { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
             sections: dlg.sections
             current: dlg.tab
-            compact: dlg.compact
             onPicked: (k) => dlg.loadTab(k)
-            Icon { visible: dlg.compact; Layout.alignment: Qt.AlignHCenter; Layout.fillWidth: true; name: "settings"; size: 18; color: Ui.strong; fillMode: Image.Pad }
-            Text {
-                visible: !dlg.compact
-                textFormat: Text.PlainText
-                text: qsTr("Settings")
-                color: Ui.strong
-                font.pixelSize: Ui.fontLarge + 1
-                font.weight: Font.DemiBold
-            }
             footer: Text { // this app's version, out of the way
-                visible: !dlg.compact
                 Layout.leftMargin: 10
                 textFormat: Text.PlainText
                 text: qsTr("Switchboard %1").arg(backend.appVersion)
-                color: Ui.muted
+                color: Ui.secondary
                 font.pixelSize: Ui.fontSmall
                 elide: Text.ElideRight
                 Layout.fillWidth: true
@@ -113,32 +93,22 @@ Popup {
             Layout.fillHeight: true
             spacing: 0
 
-            RowLayout { // its name, what it's for, and the way out
+            RowLayout { // its name; what it's for is behind a help icon
                 Layout.fillWidth: true
-                Layout.leftMargin: 32
-                Layout.rightMargin: 14
-                Layout.topMargin: 16
-                Layout.bottomMargin: 14
-                spacing: 12
-                RowLayout { // (the intro is a help icon: the page says what it is)
-                    Layout.fillWidth: true
-                    Layout.topMargin: 8
-                    spacing: 8
-                    Text {
-                        textFormat: Text.PlainText
-                        text: dlg.current.name
-                        color: Ui.strong
-                        font.pixelSize: Ui.fontTitle
-                        font.weight: Font.DemiBold
-                    }
-                    InfoTip { objectName: "settingsBlurb"; visible: text !== ""; text: dlg.current.blurb || "" }
-                    Item { Layout.fillWidth: true }
+                Layout.leftMargin: 20
+                Layout.rightMargin: 20
+                Layout.topMargin: 20
+                spacing: 8
+                Text {
+                    objectName: "settingsSection"
+                    textFormat: Text.PlainText
+                    text: dlg.current.name
+                    color: Ui.strong
+                    font.pixelSize: 15
+                    font.weight: Font.DemiBold
                 }
-                CloseButton {
-                    objectName: "settingsClose"
-                    Layout.alignment: Qt.AlignTop
-                    onClicked: dlg.close()
-                }
+                InfoTip { objectName: "settingsBlurb"; visible: text !== ""; text: dlg.current.blurb || "" }
+                Item { Layout.fillWidth: true }
             }
 
             Item {

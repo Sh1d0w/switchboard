@@ -18,6 +18,12 @@ Item {
     property bool busy: false
     implicitHeight: card.height + 10
 
+    // a box closes: the keyboard goes back to what opened it, unless it has gone on elsewhere
+    function closeBox(kind, opener) {
+        const here = Ui.within(th, Window.activeFocusItem)
+        Review.closeNote(kind + ":" + comment.id)
+        if (here) opener.forceActiveFocus()
+    }
     function md(s) { return (theme.accent, markdown.revision, markdown.render(s, Ui.fontBody)) }
 
     Rectangle {
@@ -75,6 +81,7 @@ Item {
                     text: (th.comment.replies || []).length === 1 ? qsTr("1 reply") : qsTr("%1 replies").arg((th.comment.replies || []).length)
                 }
                 IconButton {
+                    id: editButton
                     visible: th.draft && th.open
                     icon: "pencil"; iconSize: 14
                     tip: qsTr("Edit")
@@ -174,6 +181,8 @@ Item {
                         ScrollBar.vertical: ScrollBar {}
                         TextArea.flickable: TextArea {
                             id: editArea
+                            Keys.onTabPressed: (e) => Ui.tabOn(editArea, true, e)
+                            Keys.onBacktabPressed: (e) => Ui.tabOn(editArea, false, e)
                             text: th.editing ? Review.note("edit:" + th.comment.id) : ""
                             onTextChanged: if (th.editing) Review.setNote("edit:" + th.comment.id, text)
                             color: Ui.strong
@@ -183,7 +192,7 @@ Item {
                             leftPadding: 0; rightPadding: 0; topPadding: 0; bottomPadding: 0
                             Keys.onPressed: (e) => {
                                 if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && (e.modifiers & Qt.ControlModifier)) { saveEdit.clicked(); e.accepted = true }
-                                else if (e.key === Qt.Key_Escape) { Review.closeNote("edit:" + th.comment.id); e.accepted = true }
+                                else if (e.key === Qt.Key_Escape) { th.closeBox("edit", editButton); e.accepted = true }
                             }
                         }
                     }
@@ -191,14 +200,14 @@ Item {
                 RowLayout {
                     Layout.alignment: Qt.AlignRight
                     spacing: 6
-                    PrimaryButton { text: qsTr("Cancel"); quiet: true; flat: true; implicitHeight: 28; onClicked: Review.closeNote("edit:" + th.comment.id) }
+                    PrimaryButton { text: qsTr("Cancel"); quiet: true; flat: true; implicitHeight: 28; onClicked: th.closeBox("edit", editButton) }
                     PrimaryButton {
                         id: saveEdit
                         text: qsTr("Save")
                         implicitHeight: 28
                         enabled: editArea.text.trim() !== ""
                         busy: th.busy
-                        onClicked: { th.busy = true; Review.editDraft(th.comment.id, editArea.text, (err) => { th.busy = false; if (!err) Review.closeNote("edit:" + th.comment.id) }) }
+                        onClicked: { th.busy = true; Review.editDraft(th.comment.id, editArea.text, (err) => { th.busy = false; if (!err) th.closeBox("edit", editButton) }) }
                     }
                 }
             }
@@ -260,6 +269,7 @@ Item {
                 }
                 HoverHandler { id: rh; cursorShape: Qt.IBeamCursor }
                 TapHandler { onTapped: { Review.openNote("reply:" + th.comment.id, ""); replyArea.forceActiveFocus() } }
+                KeyPress { id: replyRow; onPressed: { Review.openNote("reply:" + th.comment.id, ""); replyArea.forceActiveFocus() } }
             }
             ColumnLayout {
                 Layout.fillWidth: true
@@ -280,6 +290,8 @@ Item {
                         ScrollBar.vertical: ScrollBar {}
                         TextArea.flickable: TextArea {
                             id: replyArea
+                            Keys.onTabPressed: (e) => Ui.tabOn(replyArea, true, e)
+                            Keys.onBacktabPressed: (e) => Ui.tabOn(replyArea, false, e)
                             objectName: "reply:" + th.comment.id
                             text: th.replying ? Review.note("reply:" + th.comment.id) : ""
                             onTextChanged: if (th.replying) Review.setNote("reply:" + th.comment.id, text)
@@ -298,7 +310,7 @@ Item {
                             }
                             Keys.onPressed: (e) => {
                                 if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && (e.modifiers & Qt.ControlModifier)) { sendReply.clicked(); e.accepted = true }
-                                else if (e.key === Qt.Key_Escape) { Review.closeNote("reply:" + th.comment.id); e.accepted = true }
+                                else if (e.key === Qt.Key_Escape) { th.closeBox("reply", replyRow); e.accepted = true }
                             }
                         }
                     }
@@ -309,7 +321,7 @@ Item {
                     ReviewGrants { text: replyArea.text; key: "reply:" + th.comment.id }
                     Item { Layout.fillWidth: true }
                     KeyCap { text: "Ctrl+Enter"; tint: Ui.muted; pixelSize: Ui.fontSmall - 1; opacity: 0.7 }
-                    PrimaryButton { text: qsTr("Cancel"); quiet: true; flat: true; implicitHeight: 28; onClicked: Review.closeNote("reply:" + th.comment.id) }
+                    PrimaryButton { text: qsTr("Cancel"); quiet: true; flat: true; implicitHeight: 28; onClicked: th.closeBox("reply", replyRow) }
                     PrimaryButton {
                         id: sendReply
                         text: qsTr("Reply")
@@ -322,7 +334,7 @@ Item {
                             th.busy = true
                             Review.reply(th.comment.id, replyArea.text, (err) => {
                                 th.busy = false
-                                if (!err) Review.closeNote("reply:" + th.comment.id)
+                                if (!err) th.closeBox("reply", replyRow)
                             })
                         }
                     }

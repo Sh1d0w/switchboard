@@ -85,7 +85,7 @@ Popup {
                 textFormat: Text.PlainText
                 text: shortName.slice(0, 2)
                 horizontalAlignment: Text.AlignHCenter
-                color: Ui.muted
+                color: Ui.secondary
                 font.pixelSize: Ui.fontSmall
             }
         }

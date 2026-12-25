@@ -24,16 +24,19 @@ Popup {
     anchors.centerIn: parent
     readonly property real winW: parent ? parent.width : 1200
     readonly property real winH: parent ? parent.height : 800
-    width: fullscreen || fullWindow ? winW : Math.min(1480, winW - 80)
-    height: fullscreen || fullWindow ? winH : winH - 80
+    width: fullscreen || fullWindow ? winW : Math.min(Ui.modalWidth("viewer"), winW - 2 * Ui.modalMargin)
+    height: fullscreen || fullWindow ? winH : winH - 2 * Ui.modalMargin
     modal: true
     focus: true
     padding: 0
     closePolicy: Popup.CloseOnPressOutside // (Esc goes through pressEscape(): a mark, a range, fullscreen first)
-    Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, fullscreen ? 1 : 0.55) }
-    background: Rectangle { color: vv.fullscreen ? "black" : Ui.sidebar; radius: vv.fullscreen || vv.fullWindow ? 0 : Ui.radius; border.color: vv.fullscreen ? "transparent" : Ui.line }
-    enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast } }
-    exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Ui.fast } }
+    Overlay.modal: ModalBackdrop { color: Qt.rgba(0, 0, 0, vv.fullscreen ? 1 : 0.5) }
+    background: Rectangle { color: vv.fullscreen ? "black" : Ui.raised; radius: vv.fullscreen || vv.fullWindow ? 0 : Ui.modalRadius; border.color: vv.fullscreen ? "transparent" : Ui.line }
+    enter: Transition {
+        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.modalIn }
+        NumberAnimation { property: "scale"; from: 0.98; to: 1; duration: Ui.modalIn; easing.type: Easing.OutCubic }
+    }
+    exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Ui.modalOut } }
 
     // ---- the version shown ----
     property var art: ({})          // GET /artifacts/{id}[?version=N]: {id, version, title, content, thread_id, project_id…}

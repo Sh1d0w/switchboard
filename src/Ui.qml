@@ -9,11 +9,19 @@ QtObject {
     readonly property color surface: theme.surface
     readonly property color raised: Qt.lighter(theme.surface, 1.12)
     readonly property color selection: theme.selection
+    readonly property color lit: Qt.rgba(text.r, text.g, text.b, 0.08) // a row under the pointer, on raised (selection is nearly that colour)
     readonly property color line: Qt.rgba(lineBase.r, lineBase.g, lineBase.b, 0.55)
     readonly property color lineBase: theme.line
     readonly property color text: theme.foreground
     readonly property color strong: theme.strong
     readonly property color muted: theme.muted
+    // muted, mixed towards the text until it reads on a modal (4.5:1): what a modal says in small print
+    readonly property color secondary: {
+        const mix = (t) => Qt.rgba(muted.r + (text.r - muted.r) * t, muted.g + (text.g - muted.g) * t, muted.b + (text.b - muted.b) * t, 1)
+        let t = 0
+        while (t < 1 && contrast(mix(t), raised) < 4.6) t += 0.05
+        return mix(Math.min(1, t))
+    }
     readonly property color accent: theme.accent
     readonly property color accentSoft: Qt.rgba(accent.r, accent.g, accent.b, 0.14)
     readonly property color accentText: theme.accentForeground
@@ -37,6 +45,30 @@ QtObject {
     readonly property int fontLarge: 15
     readonly property int fontTitle: 19
     readonly property string mono: "monospace"
+
+    // ---- modals (ModalFrame.qml) ----
+    readonly property int modalMargin: 24
+    readonly property int modalHeight: 720
+    readonly property int modalRadius: Math.max(radius, 10)
+    readonly property int modalIn: 200
+    readonly property int modalOut: 120
+    function modalWidth(size) { return ({ small: 440, medium: 640, large: 960, viewer: 1600 })[size] || 640 }
+    property var openModals: []     // the last one is on top
+    readonly property int modals: openModals.length // (buttons and rows are Tab stops while there is one)
+    property bool keyFocus: false   // the focus was moved with the keyboard (its ring shows)
+    readonly property bool showsFocus: keyFocus || modals === 0 // (a click hides it in a modal)
+    // Tab leaving a text box (which keeps the key to itself); outside a modal it types a tab
+    function tabOn(from, forward, e) {
+        if (modals === 0) { e.accepted = false; return }
+        keyFocus = true
+        from.nextItemInFocusChain(forward).forceActiveFocus(forward ? Qt.TabFocusReason : Qt.BacktabFocusReason)
+    }
+    // whether the keyboard is on something inside `item` (a row's buttons show for it as for the pointer)
+    function keyedIn(item, focused) { return keyFocus && within(item, focused) }
+    function within(item, focused) {
+        for (let p = focused; p; p = p.parent) if (p === item) return true
+        return false
+    }
 
     readonly property int fast: 120
     readonly property int normal: 200

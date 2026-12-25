@@ -64,6 +64,7 @@ Item {
             Text { id: lnText; Layout.fillWidth: true; textFormat: Text.PlainText; text: ln.text; color: Ui.text; font.pixelSize: Ui.fontSmall + 1; elide: Text.ElideRight }
             Text { textFormat: Text.PlainText; text: ln.end; color: Ui.muted; font.pixelSize: Ui.fontSmall }
         }
+        KeyPress { enabled: ln.clickable; onPressed: ln.tapped() }
         HoverHandler { id: lnHover; cursorShape: ln.clickable ? Qt.PointingHandCursor : Qt.ArrowCursor }
         TapHandler { enabled: ln.clickable; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: ln.tapped() }
         ToolTip.visible: lnHover.hovered && (tip !== "" || lnText.truncated)
@@ -222,6 +223,7 @@ Item {
                         textFormat: Text.PlainText
                         text: qsTr("The rest is in its chat")
                         color: moreHover.hovered ? Ui.strong : Ui.link; font.pixelSize: Ui.fontSmall + 1
+                        KeyPress { inset: false; onPressed: wd.openChat() }
                         HoverHandler { id: moreHover; cursorShape: Qt.PointingHandCursor }
                         TapHandler { onTapped: wd.openChat() }
                     }
@@ -273,6 +275,7 @@ Item {
                             radius: Math.max(Ui.smallRadius, 4)
                             color: prHover.hovered ? Ui.selection : Ui.surface
                             border.color: Ui.line
+                            KeyPress { corner: prBox.radius; onPressed: wd.openPull(prBox.modelData) }
                             HoverHandler { id: prHover; cursorShape: Qt.PointingHandCursor }
                             TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: wd.openPull(prBox.modelData) }
                             Accessible.role: Accessible.Button

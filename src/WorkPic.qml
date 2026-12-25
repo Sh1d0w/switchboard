@@ -47,6 +47,7 @@ Rectangle {
         opacity: hover.hovered ? 0.07 : 0
         Behavior on opacity { NumberAnimation { duration: Ui.fast } }
     }
+    KeyPress { corner: tile.radius; enabled: tile.interactive; onPressed: tile.tapped() }
     HoverHandler { id: hover; enabled: tile.interactive; cursorShape: Qt.PointingHandCursor }
     TapHandler { enabled: tile.interactive; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: tile.tapped() }
     Accessible.role: interactive ? Accessible.Button : Accessible.Graphic

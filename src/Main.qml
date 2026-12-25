@@ -323,18 +323,18 @@ ApplicationWindow {
     // The window's popups, in one place: the dialogs over it, and the dock's views (opened
     // large over it, one at a time). A page's own menu (the Dashboard's scope, Operator's
     // pickers) takes Esc for itself but leaves the window usable.
-    readonly property var dialogs: [picker, settings, projectDlg, inbox, artifactsBrowser, automations, videoViewer, memoryViewer]
+    readonly property var dialogs: [picker, settings, projectDlg, inbox, artifactsBrowser, automations, videoViewer, memoryViewer, help]
     readonly property var popups: dialogs.concat([artifactViewer, workDialog, pullsDialog, memoryDialog, skillsDialog, switcher, actions])
     readonly property bool pageMenuOpen: dashboardPage.scopePopup.visible || operatorPage.menuOpen
-    readonly property bool popupOpen: popups.some(p => p.opened) || pageMenuOpen || confirmDialog.opened
+    readonly property bool popupOpen: popups.some(p => p.opened) || pageMenuOpen || confirmDialog.opened || approvalRequest.opened
     // (also while one animates in or out)
     readonly property bool popupShown: popups.some(p => p.visible)
     Shortcut {
         sequence: "Esc"
         context: Qt.ApplicationShortcut
         // (not while the picture's save dialog is up: Esc is that dialog's, the viewer under it stays)
-        enabled: !win.blocked && !win.popupOpen && !chat.skillListOpen && !imageSaver.visible && (help.visible || lightbox.visible || docViewer.shown || win.artifactOpen || win.view !== "chat" || win.sidebarPeek)
-        onActivated: help.shown ? help.toggle() : lightbox.visible ? lightbox.hide() : docViewer.shown ? docViewer.back() : win.sidebarPeek ? win.sidebarPeek = false : win.artifactOpen ? backend.closeArtifact() : win.view = "chat"
+        enabled: !win.blocked && !win.popupOpen && !chat.skillListOpen && !imageSaver.visible && (lightbox.visible || docViewer.shown || win.artifactOpen || win.view !== "chat" || win.sidebarPeek)
+        onActivated: lightbox.visible ? lightbox.hide() : docViewer.shown ? docViewer.back() : win.sidebarPeek ? win.sidebarPeek = false : win.artifactOpen ? backend.closeArtifact() : win.view = "chat"
     }
 
     Connections {
@@ -553,8 +553,8 @@ ApplicationWindow {
             objectName: "imageSaver"
             onNotice: (message, file) => file ? toast.show(message, qsTr("Show in folder"), () => backend.showInFolder(file)) : toast.show(message)
         }
-        HelpOverlay { id: help }
     }
+    HelpOverlay { id: help; objectName: "help" }
 
     ModelPicker { id: picker; objectName: "picker"; chip: chat.modelChipItem }
     ChatSwitcher { id: switcher }
@@ -623,16 +623,17 @@ ApplicationWindow {
     // a video the agent made: watch it and send notes on it (VideoViewer.qml)
     VideoViewer { id: videoViewer }
     // Work: what the coordinator's agents did, one card each
-    DockDialog {
+    ModalFrame {
         id: workDialog
         objectName: "workDialog"
+        size: "large"
         title: qsTr("Work")
-        subtitle: qsTr("What the agents of this chat did, one card each")
-        help: qsTr("A card is new until you open it or press Mark all seen, on any of your devices. Nothing merges by itself: Review and merge opens the request first.")
-        icon: "list-checks"
+        help: qsTr("What the agents of this chat did, one card each. A card is new until you open it or press Mark all seen, on any of your devices. Nothing merges by itself: Review and merge opens the request first.")
         bare: workPanel.detailed
-        maxWidth: 1040
-        WorkPanel {
+        holdHeight: true
+        function pressEscape() { if (workPanel.detailed) workPanel.back(); else close() }
+        fillHeight: workPanel.implicitHeight
+        fill: WorkPanel {
             id: workPanel
             anchors.fill: parent
             visible: workDialog.visible
@@ -646,42 +647,80 @@ ApplicationWindow {
         Binding { target: backend; property: "workReadAfter"; value: workDialog.visible ? 150 : overview.visible ? 1500 : -1 }
     }
     // Pull requests: the coordinator's lists only the open ones
-    DockDialog {
+    ModalFrame {
         id: pullsDialog
         objectName: "pullsDialog"
-        title: win.lean ? qsTr("Open pull requests") : qsTr("Pull requests")
-        icon: "git-pull-request"
+        size: pullsPanel.detailed ? "viewer" : "medium" // (a diff wants the room)
         bare: pullsPanel.detailed
-        maxWidth: pullsPanel.detailed ? 1500 : 960 // (a diff wants the room)
-        PullsPanel { id: pullsPanel; anchors.fill: parent; visible: pullsDialog.visible; openOnly: win.lean; onChatOpened: pullsDialog.close(); onClosed: pullsDialog.close() }
+        title: win.lean ? qsTr("Open pull requests") : qsTr("Pull requests")
+        note: pullsPanel.summary
+        holdHeight: !pullsPanel.detailed
+        headerActions: [
+            Segmented {
+                objectName: "pullsScope"
+                visible: pullsPanel.root !== "" && pullsPanel.any
+                options: [{ key: "chat", label: qsTr("This chat") }, { key: "project", label: qsTr("Project") }]
+                cellMin: 78
+                current: pullsPanel.scope
+                onPicked: (k) => pullsPanel.scope = k
+            },
+            IconButton {
+                objectName: "pullsReload"
+                visible: pullsPanel.any
+                implicitWidth: 32; implicitHeight: 32
+                icon: "refresh-cw"; tip: qsTr("Check again on GitHub/GitLab")
+                enabled: !backend.pullsLoading
+                onClicked: pullsPanel.recheck()
+                RotationAnimator on rotation { running: backend.pullsLoading; from: 0; to: 360; duration: 900; loops: Animation.Infinite; onStopped: if (target) target.rotation = 0 }
+            }
+        ]
+        fillHeight: pullsPanel.implicitHeight
+        fill: PullsPanel { id: pullsPanel; anchors.fill: parent; visible: pullsDialog.visible; openOnly: win.lean; onChatOpened: pullsDialog.close(); onClosed: pullsDialog.close() }
     }
     // Memory: the files (one opens over it, in the MemoryViewer)
-    DockDialog {
+    ModalFrame {
         id: memoryDialog
         objectName: "memoryDialog"
         title: qsTr("Memory")
-        subtitle: qsTr("Rules, facts and notes every agent of the project reads")
-        help: qsTr("Every agent follows RULES.md. Facts, notes and past work come up when a message is about them. Ask an agent to “remember …” or edit here.")
-        icon: "book-open"
-        maxWidth: 900
-        MemoryView { anchors.fill: parent; visible: memoryDialog.visible; onOpenFile: (path) => memoryViewer.openFile(path); onNewNote: memoryViewer.newNote() }
+        note: memoryView.files.length === 0 ? "" : memoryView.files.length === 1 ? qsTr("1 file") : qsTr("%1 files").arg(memoryView.files.length)
+        help: qsTr("Rules, facts and notes every agent of the project reads. Every agent follows RULES.md. Facts, notes and past work come up when a message is about them. Ask an agent to “remember …” or edit here.")
+        holdHeight: true
+        initialFocus: memoryView.searchField
+        onAboutToShow: memoryView.searchField.selectAll() // (typing starts a new search)
+        fillHeight: memoryView.implicitHeight
+        fill: MemoryView { id: memoryView; anchors.fill: parent; visible: memoryDialog.visible; onOpenFile: (path) => memoryViewer.openFile(path) }
+        footer: PrimaryButton { text: qsTr("New note"); icon: "plus"; onClicked: memoryViewer.newNote() }
     }
     // A memory file (MemoryViewer.qml), over the Memory view
     MemoryViewer { id: memoryViewer; objectName: "memoryViewerPopup" }
     // Skills (an edit in progress keeps it open)
-    DockDialog {
+    ModalFrame {
         id: skillsDialog
         objectName: "skillsDialog"
         title: qsTr("Skills")
         help: qsTr("Instructions agents load when a task matches one. Run one yourself by starting a message with /name.")
-        icon: "wand-sparkles"
-        maxWidth: 1000
+        bare: skillsEditor.mode !== "list"
         holdOpen: skillsEditor.mode === "edit" || skillsEditor.saving
-        SkillsEditor {
+        function pressEscape() { if (!holdOpen) close() }
+        initialFocus: skillsEditor.mode === "list" && skillsEditor.ownCount > 8 ? skillsSearch : null
+        onAboutToShow: skillsSearch.selectAll() // (typing starts a new search)
+        headerActions: Field {
+            id: skillsSearch
+            objectName: "skillsSearch"
+            visible: skillsEditor.ownCount > 8
+            Layout.preferredWidth: 220
+            leftPadding: 30
+            placeholderText: qsTr("Search skills")
+            onTextChanged: skillsEditor.query = text
+            Icon { x: 10; anchors.verticalCenter: parent.verticalCenter; name: "search"; size: 14; color: Ui.muted }
+        }
+        fillHeight: skillsEditor.implicitHeight
+        fill: SkillsEditor {
             id: skillsEditor
             anchors.fill: parent
             visible: skillsDialog.visible
             onUseSkill: (name) => { skillsDialog.close(); win.compose("/" + name + " ") }
+            onClosed: skillsDialog.close()
         }
     }
     AutomationsBrowser { id: automations; objectName: "automations" }

@@ -24,6 +24,16 @@ Rectangle {
     color: Qt.rgba(Ui.bg.r, Ui.bg.g, Ui.bg.b, 0.55)
     border.color: Ui.line
     opacity: enabled ? 1 : 0.5
+    // one Tab stop: Left and Right pick the choice beside it
+    function step(d) {
+        const at = options.findIndex(o => o.key === current), to = Math.max(0, Math.min(options.length - 1, at + d))
+        if (to !== at && options.length) picked(options[to].key)
+    }
+    activeFocusOnTab: Ui.modals > 0 || activeFocus
+    Keys.onLeftPressed: step(-1)
+    Keys.onRightPressed: step(1)
+    Keys.onSpacePressed: (e) => { if (repick && !e.isAutoRepeat) picked(current); else e.accepted = false }
+    FocusRing { corner: seg.radius }
 
     Rectangle {
         visible: seg.options.findIndex(o => o.key === seg.current) >= 0

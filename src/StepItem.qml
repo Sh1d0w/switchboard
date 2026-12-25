@@ -32,7 +32,7 @@ Item {
             anchors.centerIn: parent
             visible: step.state_ !== 2
             text: step.number
-            color: step.state_ === 0 ? Ui.muted : Ui.accentText
+            color: step.state_ === 0 ? Ui.secondary : Ui.accentText
             font.pixelSize: 13
             font.bold: true
         }
@@ -50,7 +50,7 @@ Item {
             Layout.fillWidth: true
             Layout.topMargin: 4
             text: step.title
-            color: step.state_ === 0 ? Ui.muted : Ui.strong
+            color: step.state_ === 0 ? Ui.secondary : Ui.strong
             font.pixelSize: Ui.fontBody + 1
             font.weight: Font.DemiBold
         }
@@ -59,7 +59,7 @@ Item {
             visible: step.state_ === 2 && step.summary !== ""
             Layout.fillWidth: true
             text: step.summary
-            color: Ui.muted
+            color: Ui.secondary
             font.pixelSize: Ui.fontSmall + 1
             wrapMode: Text.Wrap
         }

@@ -71,6 +71,7 @@ Rectangle {
             }
         }
     }
+    KeyPress { inset: wp.wide; corner: wp.radius; onPressed: wp.tapped() }
     HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
     TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: wp.tapped() }
 }

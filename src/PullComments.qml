@@ -151,6 +151,7 @@ ColumnLayout {
                                     textFormat: Text.PlainText
                                     HoverHandler { id: lh; cursorShape: parent.links ? Qt.PointingHandCursor : Qt.ArrowCursor }
                                     TapHandler { enabled: parent.links; onTapped: pc.openLine(slot.modelData.path, slot.modelData.line) }
+                                    KeyPress { inset: false; enabled: parent.links; onPressed: pc.openLine(slot.modelData.path, slot.modelData.line) }
                                 }
                                 Chip { text: slot.modelData.resolved ? qsTr("resolved") : qsTr("open"); tint: slot.modelData.resolved ? Ui.ok : Ui.warn }
                             }
@@ -203,6 +204,8 @@ ColumnLayout {
                 ScrollBar.vertical: ScrollBar {}
                 TextArea.flickable: TextArea {
                     id: area
+                    Keys.onTabPressed: (e) => Ui.tabOn(area, true, e)
+                    Keys.onBacktabPressed: (e) => Ui.tabOn(area, false, e)
                     objectName: "pullCommentText"
                     Accessible.name: qsTr("Comment")
                     // (its own binding goes once typed in: a new request's draft is put in by hand)

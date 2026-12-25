@@ -139,7 +139,7 @@ ColumnLayout {
                 visible: pane.loaded && pane.preview.projects.length === 0 && pane.projects.length === 0
                 textFormat: Text.PlainText
                 text: qsTr("No chats in this range.")
-                color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+                color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1
             }
         }
     }
@@ -169,7 +169,7 @@ ColumnLayout {
                 visible: pane.loaded && pane.preview.models.length === 0 && pane.models.length === 0
                 textFormat: Text.PlainText
                 text: qsTr("No chats in this range.")
-                color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+                color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1
             }
         }
     }
@@ -196,7 +196,7 @@ ColumnLayout {
                     Layout.fillWidth: true
                     textFormat: Text.PlainText
                     text: qsTr("A zip with an events.jsonl per chat (one JSON object per line: every event, with reasoning, tool calls, model changes, errors, compactions and usage) and a manifest.")
-                    color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+                    color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
                 }
             }
             PrimaryButton {
@@ -238,7 +238,7 @@ ColumnLayout {
             textFormat: Text.PlainText
             Layout.fillWidth: true
             text: qsTr("Secret values were masked when the chats were recorded; nothing else is removed. Check the export before you share it.")
-            color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+            color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
         }
     }
 

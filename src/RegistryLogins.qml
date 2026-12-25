@@ -142,7 +142,7 @@ SettingsSection {
             Layout.bottomMargin: 4
             textFormat: Text.PlainText
             text: qsTr("No registry logins yet. Public images need none.")
-            color: Ui.muted
+            color: Ui.secondary
             font.pixelSize: Ui.fontSmall + 1
             wrapMode: Text.Wrap
         }
@@ -165,7 +165,6 @@ SettingsSection {
                 rows: 3
                 maxHeight: 180
                 wrapMode: TextEdit.WrapAnywhere // (a key is one long line or a JSON file: shown whole)
-                tabMoves: true // (a tab is no part of a password: Tab goes on to the next field)
                 placeholder: qsTr("Password or token (paste a service account's JSON key whole)")
             }
             PrimaryButton {
@@ -202,7 +201,7 @@ SettingsSection {
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
         text: qsTr("The image cache uses these to pull this project's private images once per machine; agents never see them. Use read-only credentials: a token with read:packages (ghcr.io), a read-only access token (Docker Hub), a service account with read access and username _json_key (gcr.io, Artifact Registry).")
-        color: Ui.muted
+        color: Ui.secondary
         font.pixelSize: Ui.fontSmall
         lineHeight: 1.1
     }

@@ -25,17 +25,13 @@ Rectangle {
     implicitHeight: Math.max(col.implicitHeight, media.visible ? media.implicitHeight : 0) + 28
     radius: Math.max(Ui.smallRadius, 6)
     color: hover.hovered ? Qt.tint(Ui.surface, Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.35)) : Ui.surface
-    border.color: activeFocus ? Ui.accent : card.group === "needs" ? Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.55) : Ui.line
-    border.width: activeFocus ? 2 : 1
+    border.color: card.group === "needs" ? Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.55) : Ui.line
     Behavior on color { ColorAnimation { duration: Ui.fast } }
-    activeFocusOnTab: true
-    Keys.onReturnPressed: opened()
-    Keys.onEnterPressed: opened()
-    Keys.onSpacePressed: opened()
     Accessible.role: Accessible.Button
     Accessible.name: card.title + (card.new ? ", " + Ui.workNew(card.new_kind) : "") + (card.outcome ? ", " + card.outcome : "")
     Accessible.focusable: true
     Accessible.onPressAction: opened()
+    KeyPress { corner: wc.radius; onPressed: wc.opened() }
     HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
     TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: wc.opened() }
 
@@ -235,6 +231,7 @@ Rectangle {
                 Text { anchors.horizontalCenter: parent.horizontalCenter; textFormat: Text.PlainText; text: "+" + media.more; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
                 Text { anchors.horizontalCenter: parent.horizontalCenter; textFormat: Text.PlainText; text: qsTr("more"); color: Ui.muted; font.pixelSize: Ui.fontSmall }
             }
+            KeyPress { corner: parent.radius; onPressed: wc.opened() }
             HoverHandler { id: moreHover; cursorShape: Qt.PointingHandCursor }
             TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: wc.opened() }
             Accessible.role: Accessible.Button

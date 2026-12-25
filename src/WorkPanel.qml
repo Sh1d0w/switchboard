@@ -28,7 +28,9 @@ Item {
     property double since: 0
     property double sinceAt: 0
     property var card: null
+    property Item openedFrom: null // the row that opened it: the keyboard goes back there
     readonly property bool detailed: card !== null
+    implicitHeight: detailed ? 720 : cards.length ? 51 + groupsCol.implicitHeight + 36 : 320
     function find(id) { return cards.find(c => c.id === id) || null }
     function openCard(id) {
         const c = find(id)
@@ -36,6 +38,7 @@ Item {
         since = c.seen
         sinceAt = c.seen_at || 0
         openId = id
+        openedFrom = wp.Window.activeFocusItem
         card = c
         mark(c)
     }
@@ -44,8 +47,8 @@ Item {
         const c = find(openId)
         openId = ""
         card = null
+        if (visible) (openedFrom && openedFrom.visible ? openedFrom : wp).forceActiveFocus()
         mark(c)
-        wp.forceActiveFocus()
     }
     onCardsChanged: if (openId !== "") { const c = find(openId); if (c) card = c; else back() }
     onVisibleChanged: { if (visible) { now = Date.now(); backend.loadWork() } else { if (openId !== "") back(); showEarlier = false } }
@@ -61,7 +64,6 @@ Item {
     }
     function openChat(c) { backend.selectThread(c.id) } // (Main closes the view as a chat opens)
     focus: true
-    Keys.onEscapePressed: (e) => { if (detailed) back(); else e.accepted = false }
 
     // The picture viewer, over the dialog and as large as the window
     Popup {
@@ -118,7 +120,7 @@ Item {
         RowLayout {
             Layout.fillWidth: true
             Layout.preferredHeight: 50
-            Layout.leftMargin: 20; Layout.rightMargin: 14
+            Layout.leftMargin: 20; Layout.rightMargin: 20
             spacing: 16
             component Count: Row {
                 height: 20
@@ -230,10 +232,8 @@ Item {
                     Item {
                         objectName: "workEarlier"
                         implicitWidth: earlierRow.implicitWidth + 8; implicitHeight: 24
-                        activeFocusOnTab: true
                         function act() { wp.showEarlier = !wp.showEarlier }
-                        Keys.onReturnPressed: act()
-                        Keys.onSpacePressed: act()
+                        KeyPress { id: earlierKey; inset: false; onPressed: parent.act() }
                         Accessible.role: Accessible.Button
                         Accessible.name: qsTr("Earlier, %1").arg(wp.earlier.length)
                         Accessible.onPressAction: act()
@@ -242,7 +242,7 @@ Item {
                             anchors.verticalCenter: parent.verticalCenter
                             spacing: 6
                             Icon { anchors.verticalCenter: parent.verticalCenter; name: wp.showEarlier ? "chevron-down" : "chevron-right"; size: 14; color: Ui.muted; mirror: !wp.showEarlier && Qt.application.layoutDirection === Qt.RightToLeft }
-                            Text { textFormat: Text.PlainText; text: qsTr("Earlier"); color: earlierHover.hovered || parent.parent.activeFocus ? Ui.strong : Ui.text; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.Medium }
+                            Text { textFormat: Text.PlainText; text: qsTr("Earlier"); color: earlierHover.hovered || earlierKey.activeFocus ? Ui.strong : Ui.text; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.Medium }
                             Text { textFormat: Text.PlainText; text: wp.earlier.length; color: Ui.muted; font.pixelSize: Ui.fontSmall + 1 }
                         }
                         HoverHandler { id: earlierHover; cursorShape: Qt.PointingHandCursor }
@@ -267,6 +267,7 @@ Item {
                                     readonly property var glyph: Ui.workGlyph(card)
                                     readonly property var pr: card.pulls[0] || null
                                     objectName: "workEarlierRow"
+                                    keyed: true
                                     width: parent ? parent.width : 0
                                     implicitHeight: 40
                                     accessibleName: card.title + ", " + card.outcome

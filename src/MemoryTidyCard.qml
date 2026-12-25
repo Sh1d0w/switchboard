@@ -80,7 +80,8 @@ Rectangle {
                     font.underline: card.running && runHover.hovered
                     elide: Text.ElideRight
                     HoverHandler { id: runHover; cursorShape: card.running ? Qt.PointingHandCursor : Qt.ArrowCursor }
-                    TapHandler { onTapped: if (card.running) backend.selectThread(card.s.running) }
+                    TapHandler { enabled: !!card.running; onTapped: backend.selectThread(card.s.running) }
+                    KeyPress { inset: false; enabled: !!card.running; onPressed: backend.selectThread(card.s.running) }
                 }
             }
             IconButton {
@@ -104,7 +105,7 @@ Rectangle {
             Layout.fillWidth: true
             visible: card.settingsOpen
             text: qsTr("An agent merges duplicate facts, checks them against the repositories, moves detail into notes and archives what's only history. Your rules (RULES.md) stay word for word: about one that looks outdated it asks you, and your answer is applied as you chose. Unless set to only when you ask, it also runs on its own when MEMORY.md grows past 24 KB or after 20 changes by agents (at most once a day). Every tidy can be reverted from its line in the chat.")
-            color: Ui.muted
+            color: Ui.secondary
             font.pixelSize: Ui.fontSmall
             wrapMode: Text.Wrap
         }

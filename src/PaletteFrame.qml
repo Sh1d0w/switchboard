@@ -15,13 +15,13 @@ Popup {
     modal: true
     focus: true
     padding: 0
-    Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.45); Behavior on opacity { NumberAnimation { duration: Ui.normal } } }
+    Overlay.modal: ModalBackdrop {}
     enter: Transition {
-        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast }
-        NumberAnimation { property: "scale"; from: 0.97; to: 1; duration: Ui.normal; easing.type: Easing.OutCubic }
+        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.modalIn }
+        NumberAnimation { property: "scale"; from: 0.98; to: 1; duration: Ui.modalIn; easing.type: Easing.OutCubic }
     }
-    exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Ui.fast } }
-    background: Rectangle { color: Ui.raised; radius: Math.max(Ui.radius, 8); border.color: Ui.line }
+    exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Ui.modalOut } }
+    background: Rectangle { color: Ui.raised; radius: Ui.modalRadius; border.color: Ui.line }
 
     property string placeholder: ""
     property string keyHint: ""      // the key that opens it, in the field

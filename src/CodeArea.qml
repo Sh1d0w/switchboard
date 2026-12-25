@@ -12,11 +12,11 @@ Rectangle {
     property int maxHeight: 360
     property alias readOnly: edit.readOnly
     property alias wrapMode: edit.wrapMode // NoWrap for code (scrolls sideways); Wrap for prose
-    property bool tabMoves: false // Tab leaves the field (a password) instead of typing a tab (code)
     implicitHeight: Math.min(Math.max(rows * 18, edit.contentHeight) + 20, maxHeight)
     radius: Ui.smallRadius
     color: Ui.sidebar
     border.color: edit.activeFocus ? Ui.accent : Ui.line
+    onActiveFocusChanged: if (activeFocus) edit.forceActiveFocus() // (asked for by the box itself)
     Behavior on border.color { ColorAnimation { duration: Ui.fast } }
     Flickable {
         id: flick
@@ -61,14 +61,10 @@ Rectangle {
             selectByMouse: true
             wrapMode: TextEdit.NoWrap
             onCursorRectangleChanged: flick.ensureVisible(cursorRectangle)
-            Keys.onTabPressed: (e) => {
-                if (area.tabMoves) nextItemInFocusChain(true).forceActiveFocus(Qt.TabFocusReason)
-                else e.accepted = false
-            }
-            Keys.onBacktabPressed: (e) => {
-                if (area.tabMoves) nextItemInFocusChain(false).forceActiveFocus(Qt.BacktabFocusReason)
-                else e.accepted = false
-            }
+            activeFocusOnTab: true
+            // (Tab goes on to the next control: a tab character can be pasted)
+            Keys.onTabPressed: (e) => Ui.tabOn(edit, true, e)
+            Keys.onBacktabPressed: (e) => Ui.tabOn(edit, false, e)
             // (deleting text shrinks the line: keep the view within it)
             onWidthChanged: flick.contentX = Math.max(0, Math.min(flick.contentX, width - flick.width))
         }

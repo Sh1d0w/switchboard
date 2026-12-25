@@ -151,6 +151,7 @@ Rectangle {
                 }
                 HoverHandler { id: moreHover; cursorShape: Qt.PointingHandCursor }
                 TapHandler { onTapped: card.expanded = !card.expanded }
+                KeyPress { inset: false; corner: 12; onPressed: card.expanded = !card.expanded }
             }
         }
         // what the user still adds themselves (secrets, variables), in the agent's words

@@ -16,7 +16,7 @@ ScrollView {
     visible: current
     clip: true
     contentWidth: availableWidth
-    contentHeight: col.implicitHeight + 46
+    contentHeight: col.implicitHeight + 34
     ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
     onCurrentChanged: if (current) { scrollToTop(); enter.restart() }
     transform: Translate { id: shift }
@@ -27,9 +27,9 @@ ScrollView {
     }
     ColumnLayout {
         id: col
-        x: 32
+        x: 20
         y: 14
-        width: page.availableWidth - 64
-        spacing: 28
+        width: page.availableWidth - 40
+        spacing: 24
     }
 }
