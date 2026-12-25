@@ -16,6 +16,7 @@ Rectangle {
     radius: Ui.smallRadius
     color: Ui.sidebar
     border.color: edit.activeFocus ? Ui.accent : Ui.line
+    onActiveFocusChanged: if (activeFocus) edit.forceActiveFocus() // (asked for by the box itself)
     Behavior on border.color { ColorAnimation { duration: Ui.fast } }
     Flickable {
         id: flick

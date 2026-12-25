@@ -21419,7 +21419,8 @@ private slots:
         QTest::keyClick(w, Qt::Key_Backtab, Qt::ShiftModifier);
         QTRY_COMPARE(row(), QString("00"));
 
-        for (const char *form : {"skillsEditor.create()", "skillsEditor.startImport()"}) {
+        for (const char *form : {"skillsEditor.create()", "skillsEditor.startImport()",
+                                 "skillsEditor.open = { name: 'skill-00', description: 'x', source: 'project', body: '' }; skillsEditor.edit(false)"}) {
             winDo(w, "skillsEditor.mode = 'list'");
             QTest::qWait(400);
             winDo(w, form);
