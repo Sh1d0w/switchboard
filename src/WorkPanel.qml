@@ -86,7 +86,7 @@ Item {
         if (e.accepted) to.rowKey.forceActiveFocus(forward ? Qt.TabFocusReason : Qt.BacktabFocusReason)
     }
     function keepPlace() {
-        if (!place || !visible || detailed || !focused || focused.activeFocusOnTab) return
+        if (!place || settle.running || !visible || detailed || !focused || focused.activeFocusOnTab) return
         const all = rows()
         const to = all.find(r => r.rowId === place.id) || all[Math.min(place.at, all.length - 1)]
         if (to) to.rowKey.forceActiveFocus()
@@ -149,8 +149,8 @@ Item {
         }
     }
 
-    // an answered card leaves, and another comes under the pointer: a double click's second one isn't for it
-    Timer { id: settle; interval: 700 }
+    // an answered card leaves, and another comes under the pointer: a double click's second one isn't for it, nor a second Enter
+    Timer { id: settle; interval: 700; onTriggered: wp.keepPlace() }
     MouseArea { objectName: "workSettle"; anchors.fill: parent; z: 1; visible: settle.running }
 
     ColumnLayout {

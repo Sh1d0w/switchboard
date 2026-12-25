@@ -21144,7 +21144,7 @@ private slots:
     // wasn't reached, or how Tab left it. Empty when all is well.
     static QString tabMisses(QQuickWindow *w, QQuickItem *body) {
         QSet<QQuickItem *> reached;
-        QStringList order, missed, unseen;
+        QStringList order, missed, unseen, unnamed;
         auto tabAway = [&](Qt::Key key, Qt::KeyboardModifiers with) {
             QQuickItem *from = w->activeFocusItem();
             QTest::keyClick(w, key, with);
@@ -21163,6 +21163,11 @@ private slots:
                 return QString("Tab stops on something unseen (%1 %2 %3x%4, in %5) after ").arg(at->metaObject()->className(), at->objectName()).arg(at->width()).arg(at->height()).arg(at->parentItem()->objectName()) + order.join(" > ");
             if (reached.contains(at) && i > 2 * reached.size())
                 break;
+            if (at->property("beside").isValid() && !reached.contains(at)) { // (what a screen reader says there)
+                QAccessibleInterface *ax = QAccessible::queryAccessibleInterface(at);
+                if (!ax || ax->role() != QAccessible::Button || ax->text(QAccessible::Name).trimmed().isEmpty())
+                    unnamed << QString("\"%1\" [%2]").arg(textsIn(at->parentItem()).simplified().left(40), qmlContext(at->parentItem()) ? qmlContext(at->parentItem())->baseUrl().fileName() : QString());
+            }
             // (seen where it is: the ring, or the cursor of what's typed in)
             bool shown = at->property("cursorPosition").isValid();
             const QObject *theme = qmlContext(body)->contextProperty("theme").value<QObject *>();
@@ -21218,6 +21223,8 @@ private slots:
                 missed << "(Shift+Tab) " + QString(r->metaObject()->className()) + " " + textsIn(r).simplified().left(40) + " " + r->objectName();
         if (!unseen.isEmpty())
             return "no ring on " + unseen.join(", ");
+        if (!unnamed.isEmpty())
+            return "no name for " + unnamed.join(", ");
         return !found ? QString("nothing to press in it") : missed.isEmpty() ? QString() : "Tab misses " + missed.join(", ") + " (went " + order.join(" > ") + ")";
     }
 
@@ -42800,6 +42807,8 @@ private slots:
         api["report"] = "Checkout answers in 240 ms.";
         api["report_cut"] = true;
         work.cards[1] = api;
+        api["proof"] = QJsonArray{QJsonObject{{"sha", QString(64, 'a')}, {"mime", "image/png"}, {"name", "load.png"}}, QJsonObject{{"sha", QString(64, 'b')}, {"mime", "application/pdf"}, {"name", "before.pdf"}}};
+        work.cards[1] = api;
         work.serve(mw);
         std::unique_ptr<QQmlApplicationEngine> engine;
         QQuickWindow *w = mw.open(engine);
@@ -42872,6 +42881,26 @@ private slots:
         mw.backend.loadWork();
         QTRY_COMPARE(rowsNamed(named(list, "workGroup_working"), "workCard").size(), 2);
         QTRY_COMPARE(on(), QString("h2"));
+        // ---- a picture over the list keeps the keyboard while the list changes behind it
+        for (int i = 0; i < 60 && w->activeFocusItem()->parentItem()->objectName() != "workPic"; ++i)
+            QTest::keyClick(w, Qt::Key_Tab);
+        QCOMPARE(w->activeFocusItem()->parentItem()->objectName(), QString("workPic"));
+        QTest::keyClick(w, Qt::Key_Return);
+        auto *viewer = w->findChild<QObject *>("workViewer");
+        QTRY_VERIFY(viewer->property("opened").toBool());
+        QTest::qWait(100);
+        QQuickItem *inViewer = w->activeFocusItem();
+        QVERIFY(!body->isAncestorOf(inViewer));
+        moving["group"] = "ready";
+        work.cards[0] = moving;
+        mw.backend.loadWork();
+        QTRY_COMPARE(rowsNamed(named(list, "workGroup_ready"), "workCard").size(), 1);
+        QTest::qWait(100);
+        QCOMPARE(w->activeFocusItem(), inViewer);
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!viewer->property("visible").toBool());
+        QVERIFY(dialog->property("opened").toBool() && !named(list, "workDetail"));
+        QTRY_VERIFY(body->isAncestorOf(w->activeFocusItem()));
         // ---- the keyboard elsewhere stays there
         for (int i = 0; i < 60 && w->activeFocusItem()->objectName() != "modalClose"; ++i)
             QTest::keyClick(w, Qt::Key_Tab);
@@ -42884,6 +42913,38 @@ private slots:
         QCOMPARE(w->activeFocusItem(), close);
         QTest::keyClick(w, Qt::Key_Escape);
         QTRY_VERIFY(!dialog->property("visible").toBool());
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+    }
+
+    // Enter twice on an answer answers once and opens nothing; the keyboard then goes on from its card.
+    void workAnsweredByKeyboard() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        WorkSeed work;
+        work.serve(mw);
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        w->resize(1440, 900);
+        mw.backend.loadWork();
+        QMetaObject::invokeMethod(w, "inspect", Q_ARG(QVariant, "work"));
+        QTRY_VERIFY(w->findChild<QObject *>("workDialog")->property("opened").toBool());
+        auto *list = w->findChild<QQuickItem *>("workPanel");
+        QTRY_COMPARE(rowsNamed(list, "workCard").size(), 4);
+        for (int i = 0; i < 20 && w->activeFocusItem()->objectName() != "workPick"; ++i)
+            QTest::keyClick(w, Qt::Key_Tab);
+        QCOMPARE(w->activeFocusItem()->objectName(), QString("workPick"));
+        QTest::keyClick(w, Qt::Key_Return);
+        QTRY_COMPARE(work.answers.size(), 1);
+        mw.backend.loadWork();
+        QTRY_VERIFY(!named(list, "workGroup_needs")->isVisible());
+        QTest::qWait(50);
+        QTest::keyClick(w, Qt::Key_Return);
+        QTest::qWait(50);
+        QVERIFY(!named(list, "workDetail") && work.marks.isEmpty());
+        QCOMPARE(work.answers.size(), 1);
+        QTRY_COMPARE(w->activeFocusItem()->parentItem()->property("rowId").toString(), QString("h1"));
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     }
 

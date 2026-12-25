@@ -11,8 +11,11 @@ Item {
     property real corner: Ui.smallRadius
     signal pressed()
     anchors.fill: parent
-    Accessible.role: Accessible.Button
-    Accessible.name: parent ? parent.Accessible.name || parent.text || "" : ""
+    Accessible.role: parent && parent.Accessible.role === Accessible.CheckBox ? Accessible.CheckBox : Accessible.Button
+    Accessible.name: !parent ? "" : parent.Accessible.name || parent.text || (activeFocus ? words(parent) : "")
+    Accessible.description: parent ? parent.Accessible.description : ""
+    Accessible.checkable: !!parent && parent.Accessible.checkable
+    Accessible.checked: !!parent && parent.Accessible.checked
     Accessible.focusable: true
     Accessible.onPressAction: kp.pressed()
     readonly property ListView view: parent ? parent.ListView.view : null
@@ -21,6 +24,17 @@ Item {
     Connections { // (a list gives the focus to the row it makes current: on to here)
         target: kp.view ? kp.parent : null
         function onActiveFocusChanged() { if (kp.parent.activeFocus) kp.forceActiveFocus() }
+    }
+    // What the row shows, for one without a name of its own; its other controls have theirs.
+    function words(item) {
+        const out = []
+        for (const c of item.children) {
+            if (!c.visible || c.activeFocusOnTab) continue
+            const own = c.textFormat !== undefined && c.text ? c.text.replace(/<[^>]*>/g, "").trim() : ""
+            const said = own || words(c)
+            if (said) out.push(said)
+        }
+        return out.join(", ")
     }
     function press(e) { if (!e.isAutoRepeat) kp.pressed() }
     // (only between rows: past the last one the view scrolls)
