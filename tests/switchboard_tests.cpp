@@ -30378,11 +30378,12 @@ Rectangle {
     // after a push; checks that hold the merge say why.
     void pullDetailWithoutChecks() {
         QString state = "none", note, head = "7be0d13f42";
+        bool older = false; // (a server that holds a request without checks)
         MockGitHost host;
         host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &body) {
             if (r.path != "/projects/pj/pulls/portal/42/preview" || r.method != "GET")
                 return false;
-            const bool ok = state == "none";
+            const bool ok = state == "none" && !older;
             const auto gate = [](const char *key, bool ok, const char *label) { return QJsonObject{{"key", key}, {"ok", ok}, {"label", label}}; };
             body = QJsonDocument(QJsonObject{{"repo", "portal"}, {"number", 42}, {"kind", "pull_request"}, {"title", "Fix the login redirect loop"}, {"state", "open"},
                                              {"draft", false}, {"branch", "sb/fix-login"}, {"base", "main"}, {"head_sha", head},
@@ -30424,18 +30425,25 @@ Rectangle {
         QTRY_VERIFY(h.texts().contains("Waiting for checks on 9d2a4f0. " + look));
 
         h.click(qobject_cast<QQuickItem *>(h.find("reviewNewCommit")));
-        const struct { const char *state, *note, *bar; } held[] = {
-            {"pending", "", "Can't merge yet: checks still running."},
-            {"pending", "the pipeline waits for a manual job", "Can't merge yet: the pipeline waits for a manual job."},
-            {"unknown", "the connection can't read check runs", "Can't merge yet: the connection can't read check runs."},
-            {"unknown", "", "Can't merge yet: checks unknown."},
-            {"failing", "", "Can't merge yet: checks failing."},
+        h.find("pd")->setProperty("tab", "overview"); // (it opened Changes)
+        const struct { const char *state, *note, *bar, *section, *icon; } held[] = {
+            {"pending", "", "Can't merge yet: checks still running.", "Checks still running", "loader"},
+            {"pending", "the pipeline waits for a manual job", "Can't merge yet: the pipeline waits for a manual job.", "the pipeline waits for a manual job", "loader"},
+            {"unknown", "the connection can't read check runs", "Can't merge yet: the connection can't read check runs.", "the connection can't read check runs", "circle-x"},
+            {"unknown", "", "Can't merge yet: checks unknown.", "Checks unknown", "circle-x"},
+            {"failing", "", "Can't merge yet: checks failing.", "Checks failing", "circle-x"},
+            {"none", "", "Can't merge yet: no checks ran.", "No checks ran on this commit", "circle-x"},
         };
         for (const auto &c : held) {
             state = c.state;
             note = c.note;
+            older = state == "none";
             load();
             QTRY_VERIFY2(h.texts().contains(c.bar), qPrintable(QString("%1: %2").arg(c.bar, h.texts())));
+            QVERIFY2(h.texts().contains(c.section), qPrintable(QString("%1: %2").arg(c.section, h.texts())));
+            QCOMPARE(h.texts().contains("No checks ran"), older);
+            QCOMPARE(itemsNamed(qobject_cast<QQuickItem *>(h.find("pullGates")), "pullGate").value(0)->property("icon").toString(), QString(c.icon));
+            h.shot(QString("pull-detail-checks-%1%2").arg(c.state, *c.note ? "-note" : ""));
         }
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }

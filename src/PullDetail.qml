@@ -236,6 +236,7 @@ Item {
         return p ? p.gates.filter(g => g.key !== "open" && !(g.key === "advisor" && g.ok && p.agent.advisor === "none")) : []
     }
     function noChecks(p, g) { return g.key === "checks" && g.ok && p.checks.state === "none" }
+    function checksPending(p, g) { return g.key === "checks" && !g.ok && p.checks.state === "pending" }
     function gateText(g) {
         if (pv && noChecks(pv, g)) return g.label
         if (g.key === "checks" && pv) {
@@ -256,6 +257,11 @@ Item {
         case "none": return qsTr("no checks ran") // (a server that holds the merge for it)
         default: return pv.checks.note || qsTr("checks unknown")
         }
+    }
+    // the Checks section without runs or a note
+    function checksEmpty() {
+        return ({ passing: qsTr("Checks passing"), failing: qsTr("Checks failing"), pending: qsTr("Checks still running"),
+                  unknown: qsTr("Checks unknown") })[pv ? pv.checks.state : ""] || qsTr("No checks ran on this commit")
     }
     // what keeps it from merging, as the merge bar says it ("ui-tests failing, 1 open thread")
     function blockers() {
@@ -497,9 +503,10 @@ Item {
                                 required property var modelData
                                 objectName: "pullGate"
                                 readonly property var stage: modelData.state ? Ui.stageLook(modelData.state)
-                                                             : pd.pv && pd.noChecks(pd.pv, modelData) ? { icon: "circle-dashed", tint: Ui.muted } : null
-                                icon: stage ? stage.icon : modelData.ok ? "circle-check" : modelData.key === "checks" && pd.pending.length && !pd.failing.length ? "loader" : "circle-x"
-                                turning: stage ? modelData.state === "running" : !modelData.ok && modelData.key === "checks" && pd.pending.length > 0 && !pd.failing.length
+                                                             : pd.pv && pd.noChecks(pd.pv, modelData) ? { icon: "circle-dashed", tint: Ui.muted }
+                                                             : pd.pv && pd.checksPending(pd.pv, modelData) ? Ui.stageLook("running") : null
+                                icon: stage ? stage.icon : modelData.ok ? "circle-check" : "circle-x"
+                                turning: icon === "loader"
                                 text: pd.gateText(modelData)
                                 tint: stage ? stage.tint : modelData.ok ? Ui.ok : modelData.key === "advisor" || modelData.key === "draft" ? Ui.warn : Ui.bad
                                 tip: modelData.detail || ""
@@ -572,7 +579,7 @@ Item {
                             Layout.fillWidth: true
                             wrapMode: Text.Wrap
                             textFormat: Text.PlainText
-                            text: pd.pv && pd.pv.checks.note ? pd.pv.checks.note : qsTr("No checks ran on this commit")
+                            text: pd.pv && pd.pv.checks.note ? pd.pv.checks.note : pd.checksEmpty()
                             color: Ui.muted
                             font.pixelSize: Ui.fontBody
                         }
