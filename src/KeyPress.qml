@@ -34,7 +34,7 @@ Item {
         const out = []
         for (const c of item.children) {
             if (!c.visible || c.activeFocusOnTab) continue
-            const own = c.textFormat === undefined ? "" : c.textFormat === Text.StyledText || c.textFormat === Text.RichText ? plain(c.text) : c.text
+            const own = !(c instanceof Text) ? "" : c.textFormat === Text.StyledText || c.textFormat === Text.RichText ? plain(c.text) : c.text
             const said = own.trim() || words(c)
             if (said) out.push(said)
         }

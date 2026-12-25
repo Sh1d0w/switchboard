@@ -24,7 +24,7 @@ Rectangle {
     Behavior on color { ColorAnimation { duration: Ui.fast } }
     activeFocusOnTab: false
     Accessible.role: Accessible.Button
-    Accessible.name: accessibleName
+    Accessible.name: accessibleName || key.words(rowBox)
     Accessible.focusable: true
     Accessible.onPressAction: if (actionable) rowItem.tapped()
     Keys.onReturnPressed: if (actionable) rowItem.tapped()
@@ -41,7 +41,7 @@ Rectangle {
         border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.75)
     }
     property alias rowKey: key
-    KeyPress { id: key; enabled: rowItem.keyed; onPressed: rowItem.tapped() }
+    KeyPress { id: key; enabled: rowItem.keyed; Accessible.ignored: !rowItem.keyed; onPressed: rowItem.tapped() }
     HoverHandler { id: rowHover; cursorShape: rowItem.actionable ? Qt.PointingHandCursor : Qt.ArrowCursor }
     TapHandler { onTapped: if (rowItem.actionable) rowItem.tapped() }
 }

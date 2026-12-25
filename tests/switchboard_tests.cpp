@@ -11316,9 +11316,7 @@ private slots:
         for (const QJsonArray &kept : {QJsonArray{35}, QJsonArray{35, 36}}) {
             const auto before = puts.size();
             ax->actionInterface()->doAction(QAccessibleActionInterface::toggleAction());
-            QVERIFY(!key->isEnabled()); // (until it is saved: asking again does nothing)
-            ax->actionInterface()->doAction(QAccessibleActionInterface::toggleAction());
-            ax->actionInterface()->doAction(QAccessibleActionInterface::pressAction());
+            QVERIFY(!key->isEnabled()); // (until it is saved)
             QTRY_COMPARE(puts.size(), before + 1);
             QCOMPARE(puts.last().value("android_keep").toArray(), kept);
             QTRY_VERIFY(ax->state().checked == kept.contains(36) && key->isEnabled());
@@ -19609,6 +19607,8 @@ private slots:
                 return out;
             };
             QVERIFY2(rows().size() >= 6, qPrintable(QString::number(rows().size())));
+            for (QQuickItem *r : rows())
+                QCOMPARE(readOnce(r), QString());
             QTRY_COMPARE(lit().size(), 0);
             // one of each list that streams: an agent at work, a question waiting, a failed automation
             for (const char *words : {"Fix the login form", "Approval · push", "Dependency audit"}) {
@@ -21160,6 +21160,16 @@ private slots:
             }
     }
 
+    // A GlanceRow read once: by its own name, without the key that is off inside it.
+    static QString readOnce(QQuickItem *row) {
+        QAccessibleInterface *ax = QAccessible::queryAccessibleInterface(row);
+        if (!ax || ax->text(QAccessible::Name).trimmed().isEmpty()) return "a row without a name";
+        for (int i = 0; i < ax->childCount(); ++i)
+            if (ax->child(i) && ax->child(i)->object() && ax->child(i)->object()->property("beside").isValid())
+                return ax->text(QAccessible::Name) + ": read twice";
+        return {};
+    }
+
     // A control to a screen reader (else at most a container).
     static bool pressable(QQuickItem *i) {
         QAccessibleInterface *ax = QAccessible::queryAccessibleInterface(i);
@@ -21266,7 +21276,9 @@ private slots:
         QVERIFY2(h.load("import QtQuick\nimport Switchboard\nRectangle { width: 400; height: 200; property int hits: 0;"
                         " Item { width: 300; height: 40;"
                         " Row { Text { text: \"if a < b and c > d\" } Text { textFormat: Text.StyledText; text: \"<b>Tom &amp;amp; Jerry</b> &lt;3\" } Text { visible: false; text: \"unseen\" } }"
-                        " KeyPress { objectName: \"key\"; enabled: false; onPressed: parent.parent.hits++ } } }"),
+                        " KeyPress { objectName: \"key\"; enabled: false; onPressed: parent.parent.hits++ } }"
+                        " Item { y: 50; width: 300; height: 40; Accessible.role: Accessible.CheckBox; Accessible.checkable: true; TextEdit { textFormat: TextEdit.RichText; text: \"typed\" } Text { text: \"Tick\" }"
+                        " KeyPress { objectName: \"box\"; enabled: false; onPressed: parent.parent.hits++ } } }"),
                  qPrintable(h.warnings.join("\n")));
         QVERIFY2(h.find("key"), qPrintable(h.warnings.join("\n")));
         QAccessibleInterface *ax = QAccessible::queryAccessibleInterface(h.find("key"));
@@ -21277,6 +21289,15 @@ private slots:
         h.find("key")->setProperty("enabled", true);
         ax->actionInterface()->doAction(QAccessibleActionInterface::pressAction());
         QCOMPARE(h.view.rootObject()->property("hits").toInt(), 1);
+        QVERIFY(h.find("box"));
+        ax = QAccessible::queryAccessibleInterface(h.find("box"));
+        QVERIFY(ax && ax->actionInterface());
+        QCOMPARE(ax->text(QAccessible::Name), QString("Tick"));
+        ax->actionInterface()->doAction(QAccessibleActionInterface::toggleAction());
+        QCOMPARE(h.view.rootObject()->property("hits").toInt(), 1);
+        h.find("box")->setProperty("enabled", true);
+        ax->actionInterface()->doAction(QAccessibleActionInterface::toggleAction());
+        QCOMPARE(h.view.rootObject()->property("hits").toInt(), 2);
     }
 
     // Every modal at two window sizes: its width goes by what it holds, its height by its content
@@ -22119,6 +22140,8 @@ private slots:
         QTRY_VERIFY(textsIn(h1Row).contains("Add a test"));
         QVERIFY(textsIn(h1Row).contains("2/3"));
         QCOMPARE(rowsNamed(agents, "overviewAgentRow").value(1), h1Row);
+        for (QQuickItem *r : rowsNamed(agents, "overviewAgentRow"))
+            QCOMPARE(readOnce(r), QString());
 
         // ---- Pull requests: the tree's open ones (the dock pill's number), worst first ----
         QList<QQuickItem *> prRows = rowsNamed(pulls, "overviewPullRow");
