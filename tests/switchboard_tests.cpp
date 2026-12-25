@@ -11316,6 +11316,9 @@ private slots:
         for (const QJsonArray &kept : {QJsonArray{35}, QJsonArray{35, 36}}) {
             const auto before = puts.size();
             ax->actionInterface()->doAction(QAccessibleActionInterface::toggleAction());
+            QVERIFY(!key->isEnabled()); // (until it is saved: asking again does nothing)
+            ax->actionInterface()->doAction(QAccessibleActionInterface::toggleAction());
+            ax->actionInterface()->doAction(QAccessibleActionInterface::pressAction());
             QTRY_COMPARE(puts.size(), before + 1);
             QCOMPARE(puts.last().value("android_keep").toArray(), kept);
             QTRY_VERIFY(ax->state().checked == kept.contains(36) && key->isEnabled());
@@ -21160,7 +21163,7 @@ private slots:
     // A control to a screen reader (else at most a container).
     static bool pressable(QQuickItem *i) {
         QAccessibleInterface *ax = QAccessible::queryAccessibleInterface(i);
-        return ax && (ax->role() == QAccessible::Button || ax->role() == QAccessible::CheckBox);
+        return ax && QList<QAccessible::Role>{QAccessible::Button, QAccessible::CheckBox, QAccessible::RadioButton}.contains(ax->role());
     }
 
     // Goes round a modal with Tab: what can be clicked or typed in (whatever its type) and
@@ -21189,9 +21192,9 @@ private slots:
             if (at->property("beside").isValid() && !reached.contains(at)) { // (what a screen reader says there)
                 QAccessibleInterface *ax = QAccessible::queryAccessibleInterface(at);
                 const QString said = ax ? ax->text(QAccessible::Name).trimmed() : QString();
-                const bool box = ax && ax->role() == QAccessible::CheckBox;
+                const bool box = ax && (ax->role() == QAccessible::CheckBox || ax->role() == QAccessible::RadioButton);
                 if (said.isEmpty() || !(box || ax->role() == QAccessible::Button) || !said.contains(at->parentItem()->property("title").toString())
-                    || (at->parentItem()->property("title").isValid() && pressable(at->parentItem())) // (said twice)
+                    || (at->parentItem()->property("title").isValid() && pressable(at->parentItem())) // (a project choice said twice; rows that name themselves still are)
                     || box != ax->actionInterface()->actionNames().contains(QAccessibleActionInterface::toggleAction()))
                     unnamed << QString("\"%1\" [%2]").arg(textsIn(at->parentItem()).simplified().left(40), qmlContext(at->parentItem()) ? qmlContext(at->parentItem())->baseUrl().fileName() : QString());
             }
@@ -21253,6 +21256,27 @@ private slots:
         if (!unnamed.isEmpty())
             return "no name or role for " + unnamed.join(", ");
         return !found ? QString("nothing to press in it") : missed.isEmpty() ? QString() : "Tab misses " + missed.join(", ") + " (went " + order.join(" > ") + ")";
+    }
+
+    // A row without a name of its own is read by its words, before the keyboard is on it too;
+    // one that is off does nothing when a screen reader presses it.
+    void keyPressSaysWhatItsRowShows() {
+        QmlHarness h(400, 200);
+        h.backend.setEngine(h.view.engine());
+        QVERIFY2(h.load("import QtQuick\nimport Switchboard\nRectangle { width: 400; height: 200; property int hits: 0;"
+                        " Item { width: 300; height: 40;"
+                        " Row { Text { text: \"if a < b and c > d\" } Text { textFormat: Text.StyledText; text: \"<b>Tom &amp;amp; Jerry</b> &lt;3\" } Text { visible: false; text: \"unseen\" } }"
+                        " KeyPress { objectName: \"key\"; enabled: false; onPressed: parent.parent.hits++ } } }"),
+                 qPrintable(h.warnings.join("\n")));
+        QVERIFY2(h.find("key"), qPrintable(h.warnings.join("\n")));
+        QAccessibleInterface *ax = QAccessible::queryAccessibleInterface(h.find("key"));
+        QVERIFY(ax && ax->actionInterface());
+        QCOMPARE(ax->text(QAccessible::Name), QString("if a < b and c > d, Tom &amp; Jerry <3"));
+        ax->actionInterface()->doAction(QAccessibleActionInterface::pressAction());
+        QCOMPARE(h.view.rootObject()->property("hits").toInt(), 0);
+        h.find("key")->setProperty("enabled", true);
+        ax->actionInterface()->doAction(QAccessibleActionInterface::pressAction());
+        QCOMPARE(h.view.rootObject()->property("hits").toInt(), 1);
     }
 
     // Every modal at two window sizes: its width goes by what it holds, its height by its content
@@ -42919,9 +42943,10 @@ private slots:
         QTRY_COMPARE(rowsNamed(named(list, "workGroup_working"), "workCard").size(), 2);
         QTRY_COMPARE(on(), QString("h2"));
         // ---- a picture over the list keeps the keyboard while the list changes behind it
-        for (int i = 0; i < 60 && w->activeFocusItem()->parentItem()->objectName() != "workPic"; ++i)
+        auto onA = [&] { QQuickItem *f = w->activeFocusItem(); return f && f->parentItem() ? f->parentItem()->objectName() : QString(); };
+        for (int i = 0; i < 60 && onA() != "workPic"; ++i)
             QTest::keyClick(w, Qt::Key_Tab);
-        QCOMPARE(w->activeFocusItem()->parentItem()->objectName(), QString("workPic"));
+        QCOMPARE(onA(), QString("workPic"));
         QTest::keyClick(w, Qt::Key_Return);
         auto *viewer = w->findChild<QObject *>("workViewer");
         QTRY_VERIFY(viewer->property("opened").toBool());
@@ -42985,7 +43010,11 @@ private slots:
         QVERIFY(named(list, "workSettle")->isVisible());
         list->setProperty("answeredAt", list->property("answeredAt").toDouble() - 600000); // (that long ago)
         QTRY_VERIFY(!named(list, "workSettle")->isVisible());
-        QTRY_COMPARE(w->activeFocusItem()->parentItem()->property("rowId").toString(), QString("h1"));
+        auto on = [&] {
+            QQuickItem *row = w->activeFocusItem() ? w->activeFocusItem()->parentItem() : nullptr;
+            return row ? row->property("rowId").toString() : QString();
+        };
+        QTRY_COMPARE(on(), QString("h1"));
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     }
 

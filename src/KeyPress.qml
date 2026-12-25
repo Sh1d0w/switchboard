@@ -12,15 +12,15 @@ Item {
     signal pressed()
     anchors.fill: parent
     Accessible.role: parent && parent.Accessible.role === Accessible.CheckBox ? Accessible.CheckBox : Accessible.Button
-    Accessible.name: !parent ? "" : parent.Accessible.name || parent.text || (activeFocus ? words(parent) : "")
+    Accessible.name: !parent ? "" : parent.Accessible.name || parent.text || words(parent)
     Accessible.description: parent ? parent.Accessible.description : ""
     Accessible.checkable: !!parent && parent.Accessible.checkable
     Accessible.checked: !!parent && parent.Accessible.checked
     Accessible.focusable: true
-    Accessible.onPressAction: kp.pressed()
+    Accessible.onPressAction: if (kp.enabled) kp.pressed()
     Connections { // (having a handler is what offers it)
         target: kp.Accessible.checkable ? kp.Accessible : null
-        function onToggleAction() { kp.pressed() }
+        function onToggleAction() { if (kp.enabled) kp.pressed() }
     }
     readonly property ListView view: parent ? parent.ListView.view : null
     activeFocusOnTab: activeFocus || Ui.modals > 0 && (!view || parent.ListView.isCurrentItem || view.currentIndex < 0 && parent.y === view.originY)
@@ -34,11 +34,15 @@ Item {
         const out = []
         for (const c of item.children) {
             if (!c.visible || c.activeFocusOnTab) continue
-            const own = c.textFormat === undefined ? "" : c.textFormat === Text.PlainText ? c.text : c.text.replace(/<[^>]*>/g, "")
+            const own = c.textFormat === undefined ? "" : c.textFormat === Text.StyledText || c.textFormat === Text.RichText ? plain(c.text) : c.text
             const said = own.trim() || words(c)
             if (said) out.push(said)
         }
         return out.join(", ")
+    }
+    function plain(html) {
+        const named = { lt: "<", gt: ">", quot: '"', nbsp: " ", amp: "&" }
+        return html.replace(/<[^>]*>/g, "").replace(/&(lt|gt|quot|nbsp|amp);/g, (all, n) => named[n])
     }
     function press(e) { if (!e.isAutoRepeat) kp.pressed() }
     // (only between rows: past the last one the view scrolls)
