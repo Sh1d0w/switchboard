@@ -41752,6 +41752,20 @@ private slots:
         QTRY_VERIFY(!pullsPanel->property("detailed").toBool());
         QTest::keyClick(w, Qt::Key_Escape);
         QTRY_VERIFY(!pulls->property("visible").toBool());
+
+        // the open project's, from the Dashboard: over it, with the project's list behind, and back
+        w->setProperty("view", "dashboard");
+        QTest::qWait(100);
+        QMetaObject::invokeMethod(w, "openPull", Q_ARG(QVariant, (QVariantMap{{"project_id", "pj_two"}, {"repo", "website"}, {"number", 7}})));
+        QTRY_VERIFY(pulls->property("opened").toBool() && pullsPanel->property("detailed").toBool());
+        QCOMPARE(w->property("view").toString(), QString("dashboard"));
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!pullsPanel->property("detailed").toBool());
+        QCOMPARE(pullsPanel->property("scope").toString(), QString("project"));
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!pulls->property("visible").toBool());
+        QCOMPARE(w->property("view").toString(), QString("dashboard"));
+        QTRY_COMPARE(pullsPanel->property("scope").toString(), QString("chat")); // (as it was, for the chat's own view)
     }
 
     // A server without Work cards is asked for none, and the Overview keeps its old sections.

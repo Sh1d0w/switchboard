@@ -217,7 +217,16 @@ ApplicationWindow {
             if (pr.url) backend.openLink(pr.url)
             return
         }
-        const show = () => { pullsDialog.open(); pullsPanel.openDetail(pr.repo, pr.number) }
+        const show = () => {
+            if (win.view !== "chat") { // (over the Dashboard: the list behind it is the project's, not a hidden chat's)
+                const was = pullsPanel.scope
+                const once = () => { pullsDialog.closed.disconnect(once); pullsPanel.scope = was }
+                pullsPanel.scope = "project"
+                pullsDialog.closed.connect(once)
+            }
+            pullsDialog.open()
+            pullsPanel.openDetail(pr.repo, pr.number)
+        }
         if (pr.project_id && pr.project_id !== backend.projectId) {
             backend.selectProject(pr.project_id)
             Qt.callLater(show) // (after its chat took the keyboard: onViewChanged)
