@@ -98,7 +98,7 @@ Item {
                 visible: msearch.text.trim() !== ""
                 Layout.topMargin: 8
                 clip: true
-                model: mv.hits
+                model: KeyedModel { key: "path,heading"; rows: mv.hits } // (keyed: a row the keyboard is on stays when memory changes)
                 spacing: 2
                 delegate: Rectangle {
                     required property var modelData

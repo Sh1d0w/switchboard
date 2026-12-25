@@ -204,6 +204,8 @@ ColumnLayout {
                 ScrollBar.vertical: ScrollBar {}
                 TextArea.flickable: TextArea {
                     id: area
+                    Keys.onTabPressed: Ui.tabOn(this, true)
+                    Keys.onBacktabPressed: Ui.tabOn(this, false)
                     objectName: "pullCommentText"
                     Accessible.name: qsTr("Comment")
                     // (its own binding goes once typed in: a new request's draft is put in by hand)

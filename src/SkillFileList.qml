@@ -44,7 +44,7 @@ ColumnLayout {
             Layout.fillWidth: true
             implicitHeight: 26
             radius: Math.max(Ui.smallRadius, 5)
-            color: rh.hovered && openable ? Ui.selection : "transparent"
+            color: rh.hovered && openable ? Ui.lit : "transparent"
             Behavior on color { ColorAnimation { duration: Ui.fast } }
             RowLayout {
                 anchors.fill: parent

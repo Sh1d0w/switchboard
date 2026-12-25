@@ -79,7 +79,7 @@ Rectangle {
     Keys.onEnterPressed: (e) => { if (clickable) clicked(); else e.accepted = false }
     Keys.onSpacePressed: (e) => { if (clickable) clicked(); else e.accepted = false }
     Rectangle { // (inside: the chip clips)
-        visible: chip.activeFocus && chip.clickable && (Ui.keyFocus || Ui.modals === 0)
+        visible: chip.activeFocus && chip.clickable && Ui.showsFocus
         anchors.fill: parent
         radius: chip.radius
         color: "transparent"

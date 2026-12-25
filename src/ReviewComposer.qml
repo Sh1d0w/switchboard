@@ -126,6 +126,8 @@ Item {
                     ScrollBar.vertical: ScrollBar {}
                     TextArea.flickable: TextArea {
                         id: area
+                        Keys.onTabPressed: Ui.tabOn(this, true)
+                        Keys.onBacktabPressed: Ui.tabOn(this, false)
                         text: box.composer ? box.composer.text : ""
                         onTextChanged: if (box.composer) box.composer.text = text // kept while the box is closed or rebuilt
                         color: Ui.strong

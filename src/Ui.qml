@@ -55,6 +55,7 @@ QtObject {
     function modalWidth(size) { return ({ small: 440, medium: 640, large: 960, viewer: 1600 })[size] || 640 }
     property int modals: 0          // open now: buttons and rows are Tab stops while there is one
     property bool keyFocus: false   // the focus was moved with the keyboard (its ring shows)
+    readonly property bool showsFocus: keyFocus || modals === 0 // (a click hides it in a modal)
     // Tab leaving a text box (which keeps the key to itself)
     function tabOn(from, forward) {
         keyFocus = true

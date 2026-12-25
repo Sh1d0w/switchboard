@@ -21058,8 +21058,14 @@ private slots:
     static QString tabMisses(QQuickWindow *w, QQuickItem *body) {
         QSet<QQuickItem *> reached;
         QStringList order, missed, unseen;
+        auto tabAway = [&](Qt::Key key, Qt::KeyboardModifiers with) {
+            QQuickItem *from = w->activeFocusItem();
+            QTest::keyClick(w, key, with);
+            if (from && !qmlContext(from)) // (a web page answers the key from its own process)
+                (void)QTest::qWaitFor([&] { return w->activeFocusItem() != from; }, 3000);
+        };
         for (int i = 0; i < 150; ++i) {
-            QTest::keyClick(w, Qt::Key_Tab);
+            tabAway(Qt::Key_Tab, {});
             QQuickItem *at = w->activeFocusItem();
             if (!at || !body->isAncestorOf(at))
                 return "Tab left it (to " + QString(at ? at->metaObject()->className() : "nothing") + ") after " + order.join(" > ");
@@ -21072,9 +21078,16 @@ private slots:
                 break;
             // (seen where it is: the ring, or the cursor of what's typed in)
             bool shown = at->property("cursorPosition").isValid();
-            const QObject *theme = qmlContext(at)->contextProperty("theme").value<QObject *>();
+            const QObject *theme = qmlContext(body)->contextProperty("theme").value<QObject *>();
             const QColor accent(theme->property("accent").toString()), strong(theme->property("strong").toString());
-            for (QQuickItem *near : QList<QQuickItem *>{at} + at->findChildren<QQuickItem *>() + (at->parentItem() ? at->parentItem()->childItems() : QList<QQuickItem *>()) + at->childItems()) {
+            QList<QQuickItem *> nearby = QList<QQuickItem *>{at} + at->findChildren<QQuickItem *>() + at->childItems();
+            if (at->parentItem())
+                nearby += at->parentItem()->childItems();
+            if (!qmlContext(at)) // (a web page's view is made in C++, one level down)
+                nearby += at->parentItem()->parentItem()->childItems();
+            if (QQuickItem *list = at->parentItem() ? at->parentItem()->parentItem() : nullptr; list && list->inherits("QQuickListView")) // (a ring round the whole list)
+                nearby += list->parentItem()->childItems();
+            for (QQuickItem *near : std::as_const(nearby)) {
                 const QColor line = QQmlProperty(near, "border.color").read().value<QColor>();
                 const bool bordered = line.isValid() && QQmlProperty(near, "border.width").read().toReal() > 0 && line.alphaF() > 0.5
                                       && (line.rgb() == accent.rgb() || line.rgb() == strong.rgb());
@@ -21109,7 +21122,7 @@ private slots:
         go(body);
         QSet<QQuickItem *> back, comes; // (and the other way round; some show only on the row the keyboard is on)
         for (int i = 0; i < 150; ++i) {
-            QTest::keyClick(w, Qt::Key_Backtab, Qt::ShiftModifier);
+            tabAway(Qt::Key_Backtab, Qt::ShiftModifier);
             back << w->activeFocusItem();
             for (QQuickItem *r : std::as_const(reached))
                 if (!r->isVisible())
@@ -21430,6 +21443,109 @@ private slots:
             }
             QCOMPARE(w->activeFocusItem()->property("text").toString(), QString("aaaaa"));
         }
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+    }
+
+    // A request opened from the list: each of its tabs by keyboard, a file of its changes among
+    // them, and back to the row it was opened from. Skills' search has the keyboard as it shows.
+    void modalPullRequestByKeyboard() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedModals(mw);
+        mw.backend.m_server.insert("pull_preview", true);
+        mw.backend.m_server.insert("pull_review", true);
+        const QString head(40, 'a');
+        const auto seeded = mw.custom;
+        mw.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &out) {
+            if (r.path.contains("/pulls/") && r.path.endsWith("/preview")) {
+                out = QJsonDocument(QJsonObject{{"repo", "shop-web"}, {"number", 212}, {"kind", "pull_request"}, {"title", "Checkout: stop the flaky retry"}, {"state", "open"},
+                          {"draft", false}, {"branch", "sb/retry"}, {"base", "main"}, {"head_sha", head}, {"description_html", "<p>Stops it.</p>"}, {"additions", 24}, {"deletions", 0},
+                          {"changed_files", 24}, {"files_truncated", false}, {"url", "https://example.invalid/pull/212"}, {"fetched", QDateTime::currentMSecsSinceEpoch()},
+                          {"commits", QJsonArray{QJsonObject{{"sha", head}, {"title", "Stop it"}, {"author", "sb-agent"}}}}, {"files", QJsonArray{}},
+                          {"checks", QJsonObject{{"state", "passing"}, {"runs", QJsonArray{QJsonObject{{"name", "build"}, {"status", "passing"}, {"seconds", 61}}}}}},
+                          {"reviews", QJsonArray{}}, {"threads", QJsonArray{}}, {"unresolved", 0}, {"related", QJsonArray{}}, {"comments", QJsonArray{}}, {"comment_as", "mara"},
+                          {"agent", QJsonObject{{"thread_id", "h1"}, {"title", "Fix the login form"}, {"status", "idle"}, {"advisor", "none"}}},
+                          {"gates", QJsonArray{QJsonObject{{"key", "open"}, {"ok", true}, {"label", "Open"}}}}, {"mergeable", true}, {"blocked", ""}}).toJson();
+                return true;
+            }
+            if (r.path.contains("/pulls/") && r.path.endsWith("/diff")) {
+                QJsonArray files;
+                for (int i = 0; i < 24; ++i)
+                    files << QJsonObject{{"path", QString("src/file-%1.ts").arg(i, 2, 10, QChar('0'))}, {"old_path", ""}, {"status", "modified"}, {"additions", 1}, {"deletions", 0},
+                                         {"patch", "@@ -1 +1,2 @@\n x\n+y"}, {"omitted", ""}};
+                out = QJsonDocument(QJsonObject{{"head_sha", head}, {"files_truncated", false}, {"files", files}}).toJson();
+                return true;
+            }
+            if (r.path.endsWith("/skills")) {
+                QJsonArray list;
+                for (int i = 0; i < 12; ++i)
+                    list << QJsonObject{{"name", QString("skill-%1").arg(i)}, {"description", "x"}, {"source", "project"}};
+                out = QJsonDocument(list).toJson();
+                return true;
+            }
+            return seeded && seeded(r, status, out);
+        };
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        w->resize(900, 560);
+        winDo(w, "pullsDialog.open()");
+        QObject *pulls = w->findChild<QObject *>("pullsDialog");
+        QTRY_VERIFY(pulls->property("opened").toBool());
+        auto *body = pulls->property("contentItem").value<QQuickItem *>();
+        auto onRow = [&] { return QString(w->activeFocusItem()->metaObject()->className()).startsWith("KeyPress") && textsIn(w->activeFocusItem()->parentItem()).contains("Checkout: stop the flaky retry"); };
+        for (int i = 0; i < 20 && !onRow(); ++i)
+            QTest::keyClick(w, Qt::Key_Tab);
+        QVERIFY(onRow());
+        QQuickItem *opener = w->activeFocusItem();
+        QTest::keyClick(w, Qt::Key_Return);
+        QTRY_VERIFY(w->findChild<QObject *>("pullDetail"));
+        QObject *pd = w->findChild<QObject *>("pullDetail");
+        QTRY_VERIFY(!pd->property("pv").isNull());
+        QStringList wrong;
+        for (const char *tab : {"overview", "changes", "comments"}) {
+            pd->setProperty("tab", tab);
+            if (!strcmp(tab, "changes"))
+                QTRY_COMPARE(pd->property("diffFiles").toList().size(), 24);
+            QTest::qWait(300);
+            if (const QString miss = tabMisses(w, body); miss != "")
+                wrong << QString(tab) + ": " + miss;
+        }
+        QVERIFY2(wrong.isEmpty(), qPrintable(wrong.join("\n")));
+        // the diff takes the arrows
+        pd->setProperty("tab", "changes");
+        QTest::qWait(200);
+        QQuickItem *diff = nullptr;
+        for (int i = 0; i < 40 && !diff; ++i) {
+            QTest::keyClick(w, Qt::Key_Tab);
+            for (QQuickItem *p = w->activeFocusItem(); p && !diff; p = p->parentItem())
+                if (QString(p->metaObject()->className()).startsWith("DiffView"))
+                    diff = p;
+        }
+        QVERIFY(diff);
+        QTest::keyClick(w, Qt::Key_Down);
+        QCOMPARE(diff->property("cursor").toInt(), 1);
+        // the third file, opened with the arrows
+        pd->setProperty("tab", "changes");
+        QTest::qWait(200);
+        auto file = [&] { return textsIn(w->activeFocusItem()->parentItem()).section('\n', 0, 0); };
+        for (int i = 0; i < 40 && file() != "src/file-00.ts"; ++i)
+            QTest::keyClick(w, Qt::Key_Tab);
+        QCOMPARE(file(), QString("src/file-00.ts"));
+        QTest::keyClick(w, Qt::Key_Down);
+        QTest::keyClick(w, Qt::Key_Down);
+        QTRY_COMPARE(file(), QString("src/file-02.ts"));
+        QTest::keyClick(w, Qt::Key_Return);
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!pulls->property("bare").toBool());
+        QTRY_COMPARE(w->activeFocusItem(), opener);
+        winDo(w, "pullsDialog.close()");
+        QTRY_VERIFY(!pulls->property("visible").toBool());
+
+        winDo(w, "skillsDialog.open()");
+        QTRY_VERIFY(w->activeFocusItem() && w->activeFocusItem()->objectName() == "skillsSearch");
+        QTest::keyClick(w, Qt::Key_1);
+        QCOMPARE(w->activeFocusItem()->property("text").toString(), QString("1"));
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     }
 

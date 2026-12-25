@@ -174,6 +174,8 @@ Item {
                         ScrollBar.vertical: ScrollBar {}
                         TextArea.flickable: TextArea {
                             id: editArea
+                            Keys.onTabPressed: Ui.tabOn(this, true)
+                            Keys.onBacktabPressed: Ui.tabOn(this, false)
                             text: th.editing ? Review.note("edit:" + th.comment.id) : ""
                             onTextChanged: if (th.editing) Review.setNote("edit:" + th.comment.id, text)
                             color: Ui.strong
@@ -281,6 +283,8 @@ Item {
                         ScrollBar.vertical: ScrollBar {}
                         TextArea.flickable: TextArea {
                             id: replyArea
+                            Keys.onTabPressed: Ui.tabOn(this, true)
+                            Keys.onBacktabPressed: Ui.tabOn(this, false)
                             objectName: "reply:" + th.comment.id
                             text: th.replying ? Review.note("reply:" + th.comment.id) : ""
                             onTextChanged: if (th.replying) Review.setNote("reply:" + th.comment.id, text)

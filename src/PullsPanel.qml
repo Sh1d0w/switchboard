@@ -67,7 +67,8 @@ Item {
     function known(id) { return (backend.threads, backend.chatTitle(id) !== "") }
     property var detail: null // { repo, number, row }: the request opened in full
     readonly property bool detailed: detail !== null || branchRepo !== ""
-    onDetailedChanged: if (!detailed && visible) forceActiveFocus() // (the one that had it is gone: else Esc closes nothing)
+    property Item openedFrom: null // the row that opened it: the keyboard goes back there
+    onDetailedChanged: if (!detailed && visible) (openedFrom || pp).forceActiveFocus() // (the one that had it is gone: else Esc closes nothing)
     // the open chat's commits that no request shows, per repository: read when the list shows
     property string branchRepo: "" // the one opened in full
     BranchChanges { id: committed; thread: pp.openOnly ? "" : backend.threadId }
@@ -230,6 +231,7 @@ Item {
                                     }
                                     readonly property bool lit: lr.hovered || Ui.keyedIn(rowItem, rowItem.Window.activeFocusItem)
                                     function openIt() {
+                                        pp.openedFrom = rowKey
                                         if (backend.pullPreviewSupported) pp.openDetail(rowItem.modelData.repo, rowItem.modelData.number)
                                         else if (rowItem.modelData.url) backend.openLink(rowItem.modelData.url)
                                     }
@@ -240,7 +242,7 @@ Item {
                                         color: lr.hovered ? Ui.lit : "transparent"
                                         Behavior on color { ColorAnimation { duration: Ui.fast } }
                                     }
-                                    KeyPress { onPressed: rowItem.openIt() } // (before the row's own buttons)
+                                    KeyPress { id: rowKey; onPressed: rowItem.openIt() } // (before the row's own buttons)
                                     SettingsListRow {
                                         id: lr
                                         width: parent.width

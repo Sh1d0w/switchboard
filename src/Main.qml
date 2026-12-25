@@ -643,7 +643,9 @@ ApplicationWindow {
         bare: skillsEditor.mode !== "list"
         holdOpen: skillsEditor.mode === "edit" || skillsEditor.saving
         function pressEscape() { if (!holdOpen) close() }
+        initialFocus: skillsEditor.mode === "list" && skillsEditor.ownCount > 8 ? skillsSearch : null
         headerActions: Field {
+            id: skillsSearch
             objectName: "skillsSearch"
             visible: skillsEditor.ownCount > 8
             Layout.preferredWidth: 220

@@ -2,8 +2,8 @@ import QtQuick
 
 // Makes a row or a link that is clicked reachable from the keyboard inside a modal: Tab stops on
 // it, Up and Down go to the ones beside it, Enter and Space press it. The rows of a ListView are
-// one Tab stop, its current row: a list remakes its rows as it scrolls, so their order in the
-// focus chain isn't the one on screen.
+// one Tab stop, its current row (the first while it has none): a list remakes its rows as it
+// scrolls, so their order in the focus chain isn't the one on screen.
 //   KeyPress { onPressed: mv.openFile(path) }
 Item {
     id: kp
@@ -12,7 +12,12 @@ Item {
     signal pressed()
     anchors.fill: parent
     readonly property ListView view: parent ? parent.ListView.view : null
-    activeFocusOnTab: activeFocus || Ui.modals > 0 && (!view || parent.ListView.isCurrentItem)
+    activeFocusOnTab: activeFocus || Ui.modals > 0 && (!view || parent.ListView.isCurrentItem || view.currentIndex < 0 && parent.y === view.originY)
+    onActiveFocusChanged: if (activeFocus && view && view.currentIndex < 0) view.currentIndex = view.indexAt(parent.x + 1, parent.y + 1)
+    Connections { // (a list gives the focus to the row it makes current: on to here)
+        target: kp.view ? kp.parent : null
+        function onActiveFocusChanged() { if (kp.parent.activeFocus) kp.forceActiveFocus() }
+    }
     function press(e) { if (!e.isAutoRepeat) kp.pressed() }
     // (only between rows: past the last one the view scrolls)
     function step(e, forward) {

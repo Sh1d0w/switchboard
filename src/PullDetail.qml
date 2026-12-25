@@ -392,14 +392,14 @@ Item {
                     width: boldWidth.implicitWidth + 20 // (the current one is bold: the others stay put)
                     height: 34
                     radius: Ui.smallRadius
-                    color: jh.hovered ? Ui.selection : "transparent"
+                    color: jh.hovered ? Ui.lit : "transparent"
                     activeFocusOnTab: true
                     Accessible.role: Accessible.PageTab
                     Accessible.name: modelData.label
                     Accessible.selected: current
                     Accessible.onPressAction: pd.tab = modelData.key
                     Keys.onPressed: (e) => { if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Space) { pd.tab = modelData.key; e.accepted = true } }
-                    Rectangle { anchors.fill: parent; radius: parent.radius; color: "transparent"; border.width: 2; border.color: Ui.accent; visible: parent.activeFocus }
+                    Rectangle { anchors.fill: parent; radius: parent.radius; color: "transparent"; border.width: 2; border.color: Ui.accent; visible: parent.activeFocus && Ui.showsFocus }
                     Text { id: boldWidth; visible: false; textFormat: Text.PlainText; text: jl.text; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
                     Text {
                         id: jl
@@ -520,6 +520,7 @@ Item {
                                 source: parent.has ? pd.page(pd.pv.description_html) : ""
                                 onLinkRequested: (url) => pd.pendingLink = url
                             }
+                            FocusRing { target: desc; visible: Ui.showsFocus && Ui.keyedIn(desc, desc.Window.activeFocusItem) }
                             Item { // the wheel scrolls the page while it can, then the request
                                 anchors.fill: parent
                                 WheelHandler {
@@ -775,7 +776,7 @@ Item {
                                     required property var modelData
                                     Layout.fillWidth: true
                                     implicitHeight: rl.implicitHeight + 16
-                                    Rectangle { anchors.fill: parent; anchors.margins: 4; radius: Ui.smallRadius; color: rh.hovered && !rr.modelData.current ? Ui.selection : "transparent" }
+                                    Rectangle { anchors.fill: parent; anchors.margins: 4; radius: Ui.smallRadius; color: rh.hovered && !rr.modelData.current ? Ui.lit : "transparent" }
                                     RowLayout {
                                         id: rl
                                         anchors.left: parent.left

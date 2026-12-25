@@ -123,6 +123,8 @@ Popup {
         takeFocus()
     }
     function takeFocus() { (initialFocus && initialFocus.enabled ? initialFocus : start).forceActiveFocus() }
+    // (a search that shows once its list has come: unless the keyboard has gone on)
+    onInitialFocusChanged: if (visible && initialFocus && focused === start) takeFocus()
     // Another modal or menu that closes hands the focus to the window: it comes back here
     function keepFocus() {
         if (!opened || !focused) return

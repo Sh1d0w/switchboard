@@ -41,7 +41,7 @@ Item {
     Rectangle {
         anchors.fill: parent
         radius: Ui.smallRadius + 2
-        color: hover.hovered ? Ui.selection : "transparent"
+        color: hover.hovered ? Ui.lit : "transparent"
         Behavior on color { ColorAnimation { duration: Ui.fast } }
     }
     Row {

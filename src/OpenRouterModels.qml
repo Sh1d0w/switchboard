@@ -177,6 +177,7 @@ ModalFrame {
         Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
+            clip: true // (else its rows scroll over the filters)
             ListView {
                 id: list
                 anchors.fill: parent

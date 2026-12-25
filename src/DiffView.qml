@@ -222,6 +222,7 @@ FocusScope {
         anchors.fill: parent
         clip: true
         focus: true
+        activeFocusOnTab: activeFocus || Ui.modals > 0 && dv.rows.length > 0 // (the arrows go on from here)
         model: dv.rows
         boundsBehavior: Flickable.StopAtBounds
         interactive: !dv.dragging
@@ -439,6 +440,8 @@ FocusScope {
         color: Ui.muted
         font.pixelSize: Ui.fontBody
     }
+
+    FocusRing { inset: true; visible: dv.keysHere && Ui.keyFocus } // (the list, or the row it hands the focus to)
 
     // One handler over the gutter for presses: press starts a comment, a drag across line
     // numbers selects a range (Shift+click extends one), release opens the box. It takes no

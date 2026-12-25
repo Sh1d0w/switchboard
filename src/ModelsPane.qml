@@ -324,7 +324,7 @@ ColumnLayout {
                             anchors.fill: parent; anchors.margins: -2
                             radius: Ui.smallRadius + 2
                             color: "transparent"; border.width: 2; border.color: Ui.accent
-                            visible: disclose.activeFocus
+                            visible: disclose.activeFocus && Ui.showsFocus
                         }
                         Rectangle {
                             width: 20; height: 34
@@ -361,11 +361,13 @@ ColumnLayout {
                                 : pane.tokenEnd(card.modelData) ? qsTr("Token valid until %1").arg(pane.dateOf(pane.tokenEnd(card.modelData))) : ""
                         }
                     ]
-                    metaWidth: Math.min(250, sharedLine.implicitWidth)
+                    readonly property bool narrow: width < 640 // (the name needs the room)
+                    metaWidth: narrow ? 0 : Math.min(250, sharedLine.implicitWidth)
                     meta: [
                         Item { Layout.fillWidth: true },
                         Text { // what every one of its models can do, said once
                             id: sharedLine
+                            visible: !provRow.narrow
                             objectName: "providerShared"
                             Layout.maximumWidth: 250
                             textFormat: Text.PlainText

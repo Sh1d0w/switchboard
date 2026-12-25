@@ -26,11 +26,11 @@ Item {
         anchors.fill: parent
         radius: width / 2
         color: "transparent"; border.width: 2; border.color: Ui.accent
-        visible: tip.activeFocus
+        visible: tip.activeFocus && Ui.showsFocus
     }
     ToolTip {
         id: tt
-        visible: (hover.hovered || tip.activeFocus) && tip.text !== ""
+        visible: (hover.hovered || tip.activeFocus && Ui.showsFocus) && tip.text !== ""
         delay: 250
         text: tip.text
         width: Math.min(implicitWidth, 360)

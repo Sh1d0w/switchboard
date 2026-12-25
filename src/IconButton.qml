@@ -20,7 +20,7 @@ Item {
     Rectangle {
         anchors.fill: parent
         radius: Ui.smallRadius
-        color: btn.active ? Ui.accentSoft : hover.hovered ? Ui.selection : "transparent"
+        color: btn.active ? Ui.accentSoft : hover.hovered ? Ui.lit : "transparent"
         Behavior on color { ColorAnimation { duration: Ui.fast } }
     }
     Icon {
