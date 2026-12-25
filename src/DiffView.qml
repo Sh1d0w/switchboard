@@ -305,7 +305,7 @@ FocusScope {
             }
             else if (e.key === Qt.Key_N) { dv.jumpThread(1); e.accepted = true }
             else if (e.key === Qt.Key_P) { dv.jumpThread(-1); e.accepted = true }
-            else if (e.key === Qt.Key_Escape && (dv.selFrom >= 0 || dv.cursor >= 0)) { dv.clearSelection(); dv.cursor = -1; e.accepted = true }
+            else if (e.key === Qt.Key_Escape && (dv.selFrom >= 0 || dv.cursor >= 0)) { dv.clearSelection(); dv.cursor = dv.jumpRow = -1; e.accepted = true }
         }
 
         delegate: Column {
@@ -439,7 +439,7 @@ FocusScope {
                     HoverHandler { cursorShape: rowItem.isLine ? Qt.PointingHandCursor : Qt.ArrowCursor }
                 }
                 TapHandler {
-                    onTapped: { keys.forceActiveFocus(); if (rowItem.isLine) dv.cursor = rowItem.index }
+                    onTapped: { dv.takeKeys(); dv.jumpRow = -1; if (rowItem.isLine) dv.cursor = rowItem.index }
                 }
             }
 

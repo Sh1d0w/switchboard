@@ -1004,7 +1004,7 @@ Item {
             + "code{font-family:" + Ui.mono + ";font-size:.9em;background:" + c(Ui.sidebar) + ";padding:.1em .35em;border-radius:4px}"
             + "pre{background:" + c(Ui.sidebar) + ";padding:10px 12px;border-radius:6px;overflow:auto}pre code{padding:0;background:none}"
             + "img,video{max-width:100%;height:auto;border-radius:6px;border:1px solid " + c(Ui.line) + "}"
-            + "blockquote{margin:.5em 0;padding:0 1em;border-left:3px solid " + c(Ui.line) + ";color:" + c(Ui.muted) + "}"
+            + "blockquote{margin:.5em 0;padding:0 1em;border-left:3px solid " + c(Ui.line) + ";color:" + c(Ui.secondary) + "}"
             + "table{border-collapse:collapse}td,th{border:1px solid " + c(Ui.line) + ";padding:4px 8px}hr{border:0;border-top:1px solid " + c(Ui.line) + "}"
             + "</style></head><body>" + html + "</body></html>"
     }

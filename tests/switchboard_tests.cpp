@@ -21707,6 +21707,12 @@ private slots:
             QCOMPARE(walk(Qt::Key_Tab, {}), QString("diff rc_l3 rc_l60 rc_l118 rc_l900"));
             QCOMPARE(walk(Qt::Key_Backtab, Qt::ShiftModifier), QString("rc_l900 rc_l118 rc_l60 rc_l3 diff"));
         }
+        auto commentHere = [&] {
+            QString in;
+            for (QQuickItem *p = w->activeFocusItem(); p && in.isEmpty(); p = p->parentItem())
+                in = p->property("commentId").toString();
+            return in;
+        };
         // the review bar's count leads to its draft, from another file too: Tab goes into it
         for (const char *from : {"src/file-01.ts", "src/file-00.ts"}) {
             w->findChild<QObject *>("pullChanges")->setProperty("path", from);
@@ -21719,10 +21725,25 @@ private slots:
             QTRY_COMPARE(w->activeFocusItem()->objectName(), QString("diffKeys"));
             QTest::qWait(200);
             QTest::keyClick(w, Qt::Key_Tab);
-            QString in;
-            for (QQuickItem *p = w->activeFocusItem(); p && in.isEmpty(); p = p->parentItem())
-                in = p->property("commentId").toString();
-            QCOMPARE(in, QString("rc_2"));
+            QCOMPARE(commentHere(), QString("rc_2"));
+        }
+        // ... unless a line is clicked, or Esc pressed, in between: then to the first one again
+        for (const char *way : {"click", "Esc"}) {
+            QMetaObject::invokeMethod(diff, "takeKeys");
+            for (int i = 0; i < 2 && diff->property("jumpRow").toInt() != 2; ++i)
+                QTest::keyClick(w, Qt::Key_N);
+            QCOMPARE(diff->property("jumpRow").toInt(), 2);
+            QTest::qWait(200);
+            if (!strcmp(way, "click")) {
+                QQuickItem *line = itemsNamed(diff, "diffLine").value(1);
+                QVERIFY(line);
+                QTest::mouseClick(w, Qt::LeftButton, {}, line->mapToScene({200, line->height() / 2}).toPoint());
+                QTRY_COMPARE(diff->property("cursor").toInt(), 1);
+            } else {
+                QTest::keyClick(w, Qt::Key_Escape);
+            }
+            QTest::keyClick(w, Qt::Key_Tab);
+            QVERIFY2(commentHere() == "rc_1", way);
         }
         // a draft deleted, the review discarded or sent: the keyboard stays with the diff
         QTRY_COMPARE(diff->property("rows").toList().size(), 3);
