@@ -21157,6 +21157,12 @@ private slots:
             }
     }
 
+    // A control to a screen reader (else at most a container).
+    static bool pressable(QQuickItem *i) {
+        QAccessibleInterface *ax = QAccessible::queryAccessibleInterface(i);
+        return ax && (ax->role() == QAccessible::Button || ax->role() == QAccessible::CheckBox);
+    }
+
     // Goes round a modal with Tab: what can be clicked or typed in (whatever its type) and
     // wasn't reached, or how Tab left it. Empty when all is well.
     static QString tabMisses(QQuickWindow *w, QQuickItem *body) {
@@ -21185,6 +21191,7 @@ private slots:
                 const QString said = ax ? ax->text(QAccessible::Name).trimmed() : QString();
                 const bool box = ax && ax->role() == QAccessible::CheckBox;
                 if (said.isEmpty() || !(box || ax->role() == QAccessible::Button) || !said.contains(at->parentItem()->property("title").toString())
+                    || (at->parentItem()->property("title").isValid() && pressable(at->parentItem())) // (said twice)
                     || box != ax->actionInterface()->actionNames().contains(QAccessibleActionInterface::toggleAction()))
                     unnamed << QString("\"%1\" [%2]").arg(textsIn(at->parentItem()).simplified().left(40), qmlContext(at->parentItem()) ? qmlContext(at->parentItem())->baseUrl().fileName() : QString());
             }
@@ -21307,6 +21314,7 @@ private slots:
                 QTest::keyClick(w, Qt::Key_Tab);
             QAccessibleInterface *ax = QAccessible::queryAccessibleInterface(w->activeFocusItem());
             QVERIFY(ax && ax->role() == QAccessible::CheckBox);
+            QVERIFY(!pressable(w->activeFocusItem()->parentItem())); // (once, not the row too)
             const bool was = ax->state().checked;
             for (const bool now : {!was, was}) {
                 ax->actionInterface()->doAction(QAccessibleActionInterface::toggleAction());

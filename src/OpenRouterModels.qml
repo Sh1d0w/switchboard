@@ -207,11 +207,12 @@ ModalFrame {
                     opacity: usable || on ? 1 : 0.55
                     HoverHandler { id: rh; cursorShape: row.usable || row.on ? Qt.PointingHandCursor : Qt.ArrowCursor }
                     TapHandler { id: tp; onTapped: om.toggle(row.modelData) }
-                    KeyPress { onPressed: om.toggle(row.modelData) }
-                    Accessible.role: Accessible.CheckBox
-                    Accessible.checkable: true
-                    Accessible.checked: on
-                    Accessible.ignored: true // (its KeyPress is the check box, named by what the row shows)
+                    KeyPress {
+                        Accessible.role: Accessible.CheckBox
+                        Accessible.checkable: true
+                        Accessible.checked: row.on
+                        onPressed: om.toggle(row.modelData)
+                    }
                     RowLayout {
                         anchors.fill: parent
                         anchors.leftMargin: 20
