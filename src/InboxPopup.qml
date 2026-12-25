@@ -25,7 +25,13 @@ Sheet {
         unmark.restart()
     }
     onOpened: if (markId !== "") revealMarked()
-    onClosed: markId = ""
+    property string linkAfter: "" // (opens once the sheet is gone: closing, it would take the keyboard from the viewer)
+    onClosed: {
+        markId = ""
+        const link = linkAfter
+        linkAfter = ""
+        if (link !== "") backend.openLink(link)
+    }
     Timer { id: unmark; interval: 1600; onTriggered: dlg.markId = "" }
     // another Owner device's card, put off with Later: reviewed in the approval modal
     property real nowMs: Date.now() + backend.clockOffset
@@ -354,12 +360,14 @@ Sheet {
     // A link in a question. An artifact opens over the sheet, so the question can be answered
     // after; only the open project's do, so another project's question opens its chat first.
     function openLink(item, link) {
-        const elsewhere = item.project_id && item.project_id !== backend.projectId
-        if (elsewhere)
-            openItem(item, null)
-        else if (!/^artifact:/i.test(link))
-            dlg.close()
-        backend.openLink(link)
+        const here = !item.project_id || item.project_id === backend.projectId
+        if (here && /^artifact:/i.test(link)) {
+            backend.openLink(link)
+            return
+        }
+        linkAfter = link
+        if (here) dlg.close()
+        else openItem(item, null)
     }
     // an item's place: an automation notice opens Automations (on that automation, or on its
     // project's list); anything else, its chat

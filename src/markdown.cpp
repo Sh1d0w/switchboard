@@ -1085,15 +1085,14 @@ QString Markdown::chatLinked(const QString &plain) const {
     return swapChatIds(plain, m_chatTitles, true);
 }
 
-QString Markdown::linked(const QString &plain) const {
+QString Markdown::linked(const QString &plain, const QVariantList &artifacts) const {
     QString out;
     qsizetype at = 0;
     for (const QVariant &v : Mentions::linksIn(plain)) {
         const QVariantMap l = v.toMap();
         const int start = l.value("start").toInt();
-        const QString id = l.value("id").toString(), title = l.value("title").toString().trimmed();
         out += chatLinked(plain.mid(at, start - at));
-        out += QStringLiteral("<a href=\"artifact:%1\">%2</a>").arg(id, (title.isEmpty() ? id : title).toHtmlEscaped());
+        out += QStringLiteral("<a href=\"artifact:%1\">%2</a>").arg(l.value("id").toString(), Mentions::linkName(l, artifacts).toHtmlEscaped());
         at = l.value("end").toInt();
     }
     return out + chatLinked(plain.mid(at));

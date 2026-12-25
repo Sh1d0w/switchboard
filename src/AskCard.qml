@@ -79,7 +79,7 @@ ColumnLayout {
         objectName: "askQuestion"
         textFormat: Text.StyledText
         Layout.fillWidth: true
-        text: (markdown.revision, backend.artifactsTotal, markdown.linked(backend.artifactLinksTitled(card.question)))
+        text: (markdown.revision, markdown.linked(card.question, backend.artifacts))
         linkColor: Ui.link
         onLinkActivated: (link) => card.linkActivated(link)
         LinkCursor {}

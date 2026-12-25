@@ -5581,23 +5581,24 @@ private slots:
         Theme theme(QDir::tempPath() + "/sb-no-theme");
         Markdown md(&theme);
         md.setChatTitles({{"t07cb27175a", "Fix chat follow"}});
-        QCOMPARE(md.linked("Read [the <plan>](artifact:ar_ffc7b4a9ae) & **t07cb27175a**\n[x](https://e.com)"),
+        QCOMPARE(md.linked("Read [the <plan>](artifact:ar_ffc7b4a9ae) & **t07cb27175a**\n[x](https://e.com)", {}),
                  QString("Read <a href=\"artifact:ar_ffc7b4a9ae\">the &lt;plan&gt;</a> &amp; **<a href=\"chat:t07cb27175a\">Fix chat follow</a>**<br>[x](https://e.com)"));
-        QCOMPARE(md.linked("[a](artifact://AR_FFC7B4A9AE/)[](artifact:ar_0000000001)"),
+        QCOMPARE(md.linked("[a](artifact://AR_FFC7B4A9AE/)[](artifact:ar_0000000001)", {}),
                  QString("<a href=\"artifact:ar_ffc7b4a9ae\">a</a><a href=\"artifact:ar_0000000001\">ar_0000000001</a>"));
         for (const char *odd : {"[x](artifact:ar_12)", "[x](artifact:ar_ffc7b4a9ae?v=1)", "artifact:ar_ffc7b4a9ae", "[x](javascript:alert(1))"})
-            QCOMPARE(md.linked(odd), QString(odd));
+            QCOMPARE(md.linked(odd, {}), QString(odd));
     }
 
     // An artifact link says the artifact's own title; one the open project doesn't list keeps the agent's words.
     void artifactLinksSayTheTitle() {
         const QVariantList arts{QVariantMap{{"id", "ar_ffc7b4a9ae"}, {"title", "Mistral  provider [v2]"}}, QVariantMap{{"id", "ar_0000000002"}, {"title", ""}}};
         const QString text = "See [the plan](artifact:ar_ffc7b4a9ae), [it](artifact:ar_0000000002) and [notes](artifact:ar_0000000003).";
-        QCOMPARE(Mentions::retitled(text, arts, true), QString("See Mistral provider [v2], it and notes."));
-        QCOMPARE(Mentions::retitled(text, arts, false),
-                 QString("See [Mistral provider (v2)](artifact:ar_ffc7b4a9ae), [it](artifact:ar_0000000002) and [notes](artifact:ar_0000000003)."));
-        QCOMPARE(Mentions::retitled("[](artifact:ar_0000000003) a < b", {}, true), QString("ar_0000000003 a < b"));
-        QCOMPARE(Mentions::retitled("no links", arts, true), QString("no links"));
+        QCOMPARE(Mentions::named(text, arts), QString("See Mistral provider [v2], it and notes."));
+        Theme theme(QDir::tempPath() + "/sb-no-theme");
+        QCOMPARE(Markdown(&theme).linked(text, arts),
+                 QString("See <a href=\"artifact:ar_ffc7b4a9ae\">Mistral provider [v2]</a>, <a href=\"artifact:ar_0000000002\">it</a> and <a href=\"artifact:ar_0000000003\">notes</a>."));
+        QCOMPARE(Mentions::named("[](artifact:ar_0000000003) a < b", {}), QString("ar_0000000003 a < b"));
+        QCOMPARE(Mentions::named("no links", arts), QString("no links"));
     }
 
     // Text rendered before the titles arrive is re-rendered with them: revision goes up, and
@@ -30583,6 +30584,8 @@ Rectangle {
         for (const auto &t : toasts)
             QVERIFY2(!t.first().toString().contains("another project"), qPrintable(t.first().toString()));
         mw.shot(w, "needs-you-other-project");
+        pressEscapeOnPopup(w, viewer);
+        QTRY_VERIFY(!viewer->property("visible").toBool());
     }
 
     // The one-line previews and the notification name the artifact, without the link's markup.
