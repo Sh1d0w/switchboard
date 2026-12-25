@@ -42964,9 +42964,7 @@ private slots:
         for (int i = 0; i < 20 && w->activeFocusItem()->objectName() != "workPick"; ++i)
             QTest::keyClick(w, Qt::Key_Tab);
         QCOMPARE(w->activeFocusItem()->objectName(), QString("workPick"));
-        list->setProperty("settleMs", 600000);
-        QElapsedTimer since;
-        since.start();
+        QVERIFY(list->setProperty("settleMs", 600000));
         QTest::keyClick(w, Qt::Key_Return);
         QTRY_COMPARE(work.answers.size(), 1);
         mw.backend.loadWork();
@@ -42977,9 +42975,8 @@ private slots:
         QVERIFY(!named(list, "workDetail") && work.marks.isEmpty());
         QCOMPARE(work.answers.size(), 1);
         QVERIFY(named(list, "workSettle")->isVisible());
-        list->setProperty("settleMs", 700);
+        list->setProperty("answeredAt", list->property("answeredAt").toDouble() - 600000); // (that long ago)
         QTRY_VERIFY(!named(list, "workSettle")->isVisible());
-        QVERIFY2(since.elapsed() >= 695, qPrintable(QString::number(since.elapsed())));
         QTRY_COMPARE(w->activeFocusItem()->parentItem()->property("rowId").toString(), QString("h1"));
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     }
