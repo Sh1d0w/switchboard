@@ -162,6 +162,12 @@ class Backend : public QObject {
     Q_PROPERTY(bool resourcesSupported READ resourcesSupported NOTIFY machinesChanged)
     // Whether the server has the project's feed: /whoami's "feed" (additive: no level for it).
     Q_PROPERTY(bool feedSupported READ feedSupported NOTIFY serverChanged)
+    // Work cards: /whoami's "work" (additive), and what GET /projects/{id}/work answered for the
+    // coordinator's chat that is open: {chat, seen_at, counts, cards}.
+    Q_PROPERTY(bool workSupported READ workSupported NOTIFY serverChanged)
+    Q_PROPERTY(QVariantMap work READ work NOTIFY workChanged)
+    Q_PROPERTY(bool workLoaded READ workLoaded NOTIFY workChanged)
+    Q_PROPERTY(QString workError READ workError NOTIFY workChanged)
     // Whether projects have stage agents: client API level 3
     Q_PROPERTY(bool stagesSupported READ stagesSupported NOTIFY serverChanged)
     Q_PROPERTY(bool agentEffortSupported READ agentEffortSupported NOTIFY serverChanged) // (default_agent_effort: client API level 4)
@@ -223,6 +229,12 @@ public:
     bool agentEffortSupported() const { return m_server.value("api").toInt() >= 4; }
     bool resourcesSupported() const;
     bool feedSupported() const;
+    bool workSupported() const;
+    QVariantMap work() const { return m_workView; }
+    bool workLoaded() const { return !m_workView.isEmpty(); }
+    QString workError() const { return m_workError; }
+    Q_INVOKABLE void loadWork();                            // the open coordinator's cards
+    Q_INVOKABLE void markWorkSeen(const QVariantList &cards); // [{id, through}]
     bool usageReportSupported() const;
     bool pullPreviewSupported() const;
     bool pullReviewSupported() const;
@@ -1046,6 +1058,7 @@ signals:
     void toast(const QString &message);
     void automationsChanged();
     void feedChanged();
+    void workChanged();
     // an automation changed or one of its runs moved on (the popup reloads its runs)
     void automationEvent(const QString &id, const QString &action);
     void automationRequested(const QString &id, const QVariantMap &approval);
@@ -1366,6 +1379,12 @@ private:
     void applyResourceList(const QVariantList &list, const std::function<bool(const QVariantMap &)> &inScope, int asked);
     bool handleResourceEvent(const QString &type, const QVariantMap &p);
     QVariantList m_automations;
+    QVariantMap m_workView;
+    QString m_workError;
+    QString m_workChat; // whose m_workView is (or is being read)
+    bool m_workLoading = false;
+    bool m_workAgain = false;
+    QTimer m_workTimer;
     QVariantList m_feed;
     QString m_feedNext;
     int m_feedUnread = 0;

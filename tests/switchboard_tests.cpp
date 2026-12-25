@@ -41400,6 +41400,290 @@ private slots:
         QCOMPARE(backend.m_error, QString("The server at 127.0.0.1:1 can't be reached.")); // (the own server's state: untouched)
         QVERIFY(!backend.paired()); // (the token is the target's, not the app's own server's)
     }
+
+    // ---- Work cards (switchboard-core: client-contract.md, "Work cards")
+private:
+    // The Storefront coordinator's cards, with a server that takes marks and answers.
+    struct WorkSeed {
+        QJsonArray cards;
+        QJsonObject counts;
+        qint64 now = QDateTime::currentMSecsSinceEpoch(), min = 60000, seenAt = 0;
+        int reads = 0;
+        QList<QJsonObject> marks;
+        QStringList answers;
+        QJsonObject card(const char *id, const char *title, const char *group, const char *news, const char *outcome, int through, qint64 ago) const {
+            return {{"id", id}, {"kind", "agent"}, {"title", title}, {"role", "implementer"}, {"status", QLatin1String(group) == QLatin1String("working") ? "running" : "idle"}, {"model_id", ""},
+                    {"started", now - 60 * min}, {"updated", now - ago * min}, {"group", group}, {"new", *news != 0}, {"new_kind", news}, {"outcome", outcome},
+                    {"proof", QJsonArray{}}, {"proof_total", 0}, {"artifacts", QJsonArray{}}, {"pulls", QJsonArray{}}, {"asks", QJsonArray{}},
+                    {"checked_by", QJsonArray{}}, {"news", QJsonArray{}}, {"seen", 10}, {"seen_at", now - 90 * min}, {"through", through}};
+        }
+        static QJsonObject news(int id, const char *kind, const char *text, qint64 ts) { return {{"id", id}, {"kind", kind}, {"text", text}, {"ts", ts}, {"thread_id", "h1"}}; }
+        QJsonObject pull(const char *repo, int number, const char *title, bool draft, const char *checks) const {
+            return {{"thread_id", "h1"}, {"repo", repo}, {"project_id", "pj_window"}, {"kind", "pull_request"}, {"number", number},
+                    {"url", QString("https://example.invalid/%1/pull/%2").arg(repo).arg(number)}, {"title", title}, {"branch", "sb/x"}, {"base", "main"},
+                    {"state", "open"}, {"draft", draft}, {"checks", checks}, {"conflict", false}, {"ready", !draft}, {"created", now}, {"updated", now}};
+        }
+        WorkSeed() {
+            seenAt = now - 90 * min;
+            QJsonObject coupon = card("h1", "Fix the coupon field on Safari", "needs", "question", "Coupons paste and autofill again on Safari 19", 40, 4);
+            coupon["asks"] = QJsonArray{QJsonObject{{"id", "ib_case"}, {"kind", "question"}, {"body", "Should coupon codes ignore case?"}, {"created", now - 4 * min},
+                {"ask", QJsonObject{{"kind", "choice"}, {"allow_other", true}, {"options", QJsonArray{QJsonObject{{"label", "Ignore case"}, {"recommended", true}}, QJsonObject{{"label", "Keep as typed"}}}}}}}};
+            coupon["report"] = "Coupons paste and autofill again.\n\n- **Fix:** the field reads both";
+            coupon["report_at"] = now - 6 * min;
+            coupon["pulls"] = QJsonArray{pull("storefront", 215, "Fix the coupon field on Safari", true, "pending")};
+            coupon["checked_by"] = QJsonArray{QJsonObject{{"stage", "tester"}, {"thread_id", "t1"}, {"state", "passed"}}, QJsonObject{{"stage", "reviewer"}, {"state", "missing"}}};
+            coupon["news"] = QJsonArray{news(40, "question", "Asked you a question", now - 4 * min), news(30, "report", "Reported its result", now - 6 * min),
+                                        news(8, "artifact", "Wrote Why Safari drops the coupon", now - 100 * min)};
+            QJsonObject api = card("h2", "Speed up the checkout API", "ready", "report", "Checkout answers in 240 ms instead of 1.8 s", 56, 12);
+            api["pulls"] = QJsonArray{pull("storefront", 214, "Batch cart item loads in checkout", false, "passing"), pull("checkout-api", 88, "Load cart items in one query", false, "passing")};
+            QJsonObject promo = card("h5", "Cut the autumn-drop promo", "new", "report", "Twelve seconds, silent", 44, 26);
+            QJsonObject home = card("h4", "Autumn storefront homepage", "working", "", "", 50, 1);
+            home["steps"] = QJsonObject{{"done", 3}, {"total", 5}, {"now", "Product page on a phone"}};
+            QJsonObject dates = card("h7", "Show delivery dates in the cart", "earlier", "", "Merged: the cart shows a delivery date", 9, 300);
+            cards = {coupon, api, promo, home, dates};
+            counts = {{"needs", 1}, {"ready", 2}, {"new", 3}, {"working", 1}};
+        }
+        void seen(const QJsonObject &req) {
+            marks << req;
+            seenAt = now;
+            for (const QJsonValue &m : req["cards"].toArray())
+                for (int i = 0; i < cards.size(); ++i) {
+                    QJsonObject c = cards[i].toObject();
+                    if (c["id"] != m.toObject()["id"]) continue;
+                    if (c["new"].toBool()) counts["new"] = counts["new"].toInt() - 1;
+                    c["new"] = false; c["new_kind"] = ""; c["seen"] = m.toObject()["through"]; c["seen_at"] = now;
+                    if (c["group"] == "new") c["group"] = "earlier";
+                    cards[i] = c;
+                }
+        }
+        void serve(MainWindowHarness &mw) {
+            mw.backend.m_server.insert("work", true);
+            const auto before = mw.custom;
+            mw.custom = [this, before, pid = mw.pid](const MockGitHost::Req &r, int &status, QByteArray &body) {
+                if (r.method == "GET" && r.path == "/projects/" + pid + "/work") {
+                    ++reads;
+                    body = QJsonDocument(QJsonObject{{"chat", "main"}, {"seen_at", seenAt}, {"counts", counts}, {"cards", cards}}).toJson();
+                    return true;
+                }
+                if (r.method == "POST" && r.path == "/projects/" + pid + "/work/seen") {
+                    seen(r.body);
+                    body = R"({"changed":true})";
+                    return true;
+                }
+                if (r.method == "POST" && r.path == "/inbox/ib_case/answer") {
+                    answers << r.body["text"].toString();
+                    QJsonObject c = cards[0].toObject();
+                    c["asks"] = QJsonArray{}; c["group"] = "working"; c["status"] = "running";
+                    cards[0] = c;
+                    counts["needs"] = 0;
+                    body = R"({"ok":true})";
+                    return true;
+                }
+                return before && before(r, status, body);
+            };
+        }
+    };
+    static void tap(QQuickWindow *w, QQuickItem *i) {
+        if (!i) { QTest::qFail("tap: no such item", __FILE__, __LINE__); return; }
+        QTest::qWait(50);
+        const QPoint at = i->mapToScene(QPointF(i->width() / 2, i->height() / 2)).toPoint();
+        QTest::mouseMove(w, at);
+        QTest::mouseClick(w, Qt::LeftButton, {}, at);
+    }
+    static QQuickItem *cardNamed(QQuickItem *root, const QString &title) {
+        for (QQuickItem *c : rowsNamed(root, "workCard"))
+            if (c->property("card").toMap().value("title") == title) return c;
+        return nullptr;
+    }
+
+private slots:
+    // The Overview has the Work section in place of Agents and Pull requests; the view groups the
+    // cards; a question is answered on its card; a card opened is marked through what it showed,
+    // Mark all marks the rest, and a live event brings the list again.
+    void workCardsAreReadAnsweredAndMarked() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        OverviewSeed s;
+        seedOverview(mw, s);
+        WorkSeed work;
+        work.serve(mw);
+        Backend &b = mw.backend;
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        w->resize(1440, 900);
+        b.loadWork();
+        auto *panel = w->findChild<QQuickItem *>("overviewPanel");
+        QTRY_VERIFY(panel && panel->isVisible());
+
+        // ---- the Overview's section
+        QTRY_COMPARE(rowsNamed(panel, "overviewWorkRow").size(), 3); // (what needs you has its own section above)
+        QVERIFY(rowsNamed(panel, "overviewAgentRow").isEmpty() && rowsNamed(panel, "overviewPullRow").isEmpty());
+        const QString section = textsIn(named(panel, "overviewWork"));
+        QVERIFY2(section.contains("3 new") && section.contains("2 to merge") && section.contains("Product page on a phone") && section.contains("1 earlier, already seen"), qPrintable(section));
+        const QString counts = textsIn(named(panel, "overviewCounts"));
+        QVERIFY2(counts.contains("2 to merge") && counts.contains("1 working"), qPrintable(counts));
+
+        // ---- the view
+        QMetaObject::invokeMethod(w, "inspect", Q_ARG(QVariant, "work"));
+        auto *dialog = w->findChild<QObject *>("workDialog");
+        QVERIFY(dialog);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        auto *list = w->findChild<QQuickItem *>("workPanel");
+        QVERIFY(list);
+        QTRY_COMPARE(rowsNamed(list, "workCard").size(), 4);
+        QStringList groups;
+        for (const char *g : {"needs", "ready", "new", "working"})
+            groups << QString::number(rowsNamed(named(list, QString("workGroup_") + g), "workCard").size());
+        QCOMPARE(groups.join(","), QString("1,1,1,1"));
+        QVERIFY(work.marks.isEmpty()); // (showing the list marks nothing)
+        mw.shot(w, "work-list");
+        tap(w, named(list, "workEarlier"));
+        QTRY_COMPARE(rowsNamed(list, "workEarlierRow").size(), 1);
+
+        // ---- the question, on its card
+        QQuickItem *coupon = cardNamed(list, "Fix the coupon field on Safari");
+        QVERIFY(coupon && textsIn(coupon).contains("Should coupon codes ignore case?"));
+        tap(w, rowsNamed(coupon, "workPick").value(0));
+        QTRY_COMPARE(work.answers, QStringList{"Ignore case"});
+        b.handleEvent(streamEvent(60, "inbox_resolved", "h1", {{"id", "ib_case"}}));
+        QTRY_COMPARE(rowsNamed(named(list, "workGroup_working"), "workCard").size(), 2);
+        QVERIFY(work.marks.isEmpty()); // (nor does an answer)
+
+        // ---- one card: marked through what it shows; what comes meanwhile stays "new since" and
+        // is marked as it is left
+        tap(w, cardNamed(list, "Fix the coupon field on Safari"));
+        QQuickItem *detail = nullptr;
+        QTRY_VERIFY((detail = named(list, "workDetail")));
+        QTRY_COMPARE(work.marks.size(), 1);
+        QCOMPARE(work.marks[0]["chat"].toString(), QString("main"));
+        QCOMPARE(QJsonDocument(work.marks[0]["cards"].toArray()).toJson(QJsonDocument::Compact), QByteArray(R"([{"id":"h1","through":40}])"));
+        QTRY_VERIFY(!b.work().value("cards").toList()[0].toMap()["new"].toBool());
+        QVERIFY(textsIn(detail).contains("New since"));
+        QCOMPARE(rowsNamed(detail, "workNews").size(), 2); // (not what was seen before)
+        QVERIFY(textsIn(detail).contains("passed") && textsIn(detail).contains("not run yet"));
+        mw.shot(w, "work-card");
+        {
+            QJsonObject c = work.cards[0].toObject();
+            QJsonArray news = c["news"].toArray();
+            news.prepend(WorkSeed::news(70, "pull_ready", "storefront #215 is ready for review", work.now));
+            c["news"] = news; c["through"] = 70; c["new"] = true; c["new_kind"] = "pull_ready";
+            work.cards[0] = c;
+            work.counts["new"] = 3;
+        }
+        const int reads = work.reads;
+        for (int i = 0; i < 5; ++i)
+            b.handleEvent(streamEvent(61 + i, "work", "", {{"project", mw.pid}}));
+        QTRY_COMPARE(rowsNamed(detail, "workNews").size(), 3);
+        QCOMPARE(work.reads, reads + 1); // (one read for a burst)
+        b.handleEvent(streamEvent(70, "work", "", {{"project", "pj_two"}}));
+        QTest::qWait(250);
+        QCOMPARE(work.reads, reads + 1); // (another project's)
+        tap(w, named(detail, "workBack"));
+        QTRY_COMPARE(work.marks.size(), 2);
+        QCOMPARE(work.marks[1]["cards"].toArray()[0].toObject()["through"].toInt(), 70);
+
+        // ---- Mark all seen: what is still new, no more
+        QQuickItem *all = named(list, "workMarkAll");
+        QTRY_VERIFY(all->isVisible() && all->isEnabled());
+        QTRY_VERIFY(textsIn(named(list, "workCounts")).contains("2 new"));
+        tap(w, all);
+        QTRY_COMPARE(work.marks.size(), 3);
+        QCOMPARE(work.marks[2]["cards"].toArray().size(), 2);
+        QTRY_VERIFY(!all->isEnabled());
+        QTRY_VERIFY(named(list, "workSeenAt")->property("text").toString().startsWith("Nothing new since"));
+
+        // ---- Esc: the card, then the view
+        {
+            const QPoint title = cardNamed(list, "Speed up the checkout API")->mapToScene(QPointF(80, 20)).toPoint(); // (its middle is a request)
+            QTest::mouseClick(w, Qt::LeftButton, {}, title);
+        }
+        QTRY_VERIFY(named(list, "workDetail"));
+        QTest::qWait(100);
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!named(list, "workDetail"));
+        QVERIFY(dialog->property("opened").toBool());
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+
+        // ---- a row of the Overview opens its card; Open chat closes the view
+        tap(w, rowsNamed(panel, "overviewWorkRow").value(0));
+        QTRY_VERIFY((detail = named(list, "workDetail")));
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QVERIFY(textsIn(detail).contains("Speed up the checkout API"));
+        tap(w, named(detail, "workOpenChat"));
+        QTRY_COMPARE(b.threadId(), QString("h2"));
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        for (const QString &x : std::as_const(mw.warnings))
+            QVERIFY2(!x.contains("Work") && !x.contains("OverviewPanel"), qPrintable(x));
+    }
+
+    // Review and merge opens the request in the app's preview and merges nothing; without a
+    // preview, or on a device that isn't an Owner's, its page opens in the browser.
+    void workReviewOpensTheRequest() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        OverviewSeed s;
+        seedOverview(mw, s);
+        WorkSeed work;
+        work.serve(mw);
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        w->resize(1440, 900);
+        mw.backend.loadWork();
+        QTRY_VERIFY(mw.backend.workLoaded());
+        auto *dialog = w->findChild<QObject *>("workDialog");
+        auto *pulls = w->findChild<QObject *>("pullsDialog");
+        QVERIFY(dialog && pulls);
+        QMetaObject::invokeMethod(w, "inspect", Q_ARG(QVariant, "work"));
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        auto *list = w->findChild<QQuickItem *>("workPanel");
+        QTRY_VERIFY(cardNamed(list, "Speed up the checkout API"));
+        auto review = [&] { return rowsNamed(cardNamed(list, "Speed up the checkout API"), "workReview").value(0); };
+        m_opened.clear();
+        tap(w, review());
+        QTRY_COMPARE(m_opened, QList<QUrl>{QUrl("https://example.invalid/storefront/pull/214")});
+        QVERIFY(!pulls->property("visible").toBool());
+
+        mw.backend.m_server.insert("pull_preview", true);
+        m_opened.clear();
+        mw.host.log.clear();
+        tap(w, review());
+        QTRY_VERIFY(pulls->property("opened").toBool());
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        auto asked = [&] {
+            for (const auto &r : mw.host.log)
+                if (r.path == "/projects/" + mw.pid + "/pulls/storefront/214/preview") return true;
+            return false;
+        };
+        QTRY_VERIFY(asked());
+        QVERIFY(m_opened.isEmpty());
+        for (const auto &r : mw.host.log)
+            QVERIFY2(!r.path.endsWith("/merge"), qPrintable(r.path));
+    }
+
+    // A server without Work cards is asked for none, and the Overview keeps its old sections.
+    void workNeedsTheServersFlag() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        OverviewSeed s;
+        seedOverview(mw, s);
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        w->resize(1440, 900);
+        mw.backend.loadWork();
+        auto *panel = w->findChild<QQuickItem *>("overviewPanel");
+        QTRY_VERIFY(!rowsNamed(panel, "overviewAgentRow").isEmpty());
+        QVERIFY(!named(panel, "overviewWork") || !named(panel, "overviewWork")->isVisible());
+        QTest::qWait(200);
+        for (const auto &r : mw.host.log)
+            QVERIFY2(!r.path.contains("/work"), qPrintable(r.path));
+    }
 };
 
 // QTEST_MAIN, with the web engine set up as the app does (main.cpp): the preview sandbox's

@@ -19,6 +19,7 @@ Rectangle {
     // does nothing for the chat already selected, so the page would stay over it).
     signal openChat(string threadId)
     signal openAutomations()
+    signal openPull(var pr)
     readonly property alias scopePopup: scopeMenu // (the test opens and watches the scope menu through it)
 
     // "" every project, else a project id: the scope chip filters every widget.
@@ -1647,7 +1648,7 @@ Rectangle {
                         required property var modelData
                         readonly property var pr: modelData
                         readonly property var look: Ui.prLook(pr.state, pr.draft)
-                        onTapped: if (pr.url) backend.openLink(pr.url)
+                        onTapped: page.openPull(pr)
                         Icon { name: prRow.look.icon; size: 15; color: prRow.look.tint }
                         ColumnLayout {
                             Layout.fillWidth: true

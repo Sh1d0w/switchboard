@@ -71,6 +71,12 @@
         <file>OverviewPanel.qml</file>
         <file>GlanceSection.qml</file>
         <file>GlanceRow.qml</file>
+        <file>WorkPanel.qml</file>
+        <file>WorkCard.qml</file>
+        <file>WorkDetail.qml</file>
+        <file>WorkPic.qml</file>
+        <file>WorkPull.qml</file>
+        <file>WorkFact.qml</file>
         <file>Meter.qml</file>
         <file>Tag.qml</file>
         <file>MessageDelegate.qml</file>

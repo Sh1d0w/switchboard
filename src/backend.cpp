@@ -130,6 +130,10 @@ Backend::Backend(const QString &baseUrl, QObject *parent)
     m_pullsTimer.setSingleShot(true);
     m_pullsTimer.setInterval(150);
     connect(&m_pullsTimer, &QTimer::timeout, this, [this] { loadPulls(); });
+    // One reload for a burst of work events.
+    m_workTimer.setSingleShot(true);
+    m_workTimer.setInterval(150);
+    connect(&m_workTimer, &QTimer::timeout, this, &Backend::loadWork);
     // A timer's events can come in twos (fired, then ended): one reload for them.
     m_timersTimer.setSingleShot(true);
     m_timersTimer.setInterval(150);
@@ -3125,6 +3129,51 @@ void Backend::loadInbox() {
     });
 }
 
+// The cards are the open coordinator's; while one of its agents' chats is open they stay, and
+// stay fresh, for the way back.
+void Backend::loadWork() {
+    const QVariantMap t = thread();
+    if (t.value("kind").toString() == "orchestrator" && t.value("parent_id").toString().isEmpty() && m_threadId != m_workChat) {
+        m_workChat = m_threadId;
+        m_workError.clear();
+        if (!m_workView.isEmpty()) {
+            m_workView.clear();
+            emit workChanged();
+        }
+    }
+    if (!workSupported() || m_workChat.isEmpty() || m_projectId.isEmpty())
+        return;
+    if (m_workLoading) {
+        m_workAgain = true;
+        return;
+    }
+    m_workLoading = true;
+    const QString chat = m_workChat;
+    call("GET", "/projects/" + m_projectId + "/work?chat=" + chat, {}, [this, chat](const QString &err, const QVariant &data) {
+        m_workLoading = false;
+        if (chat == m_workChat) {
+            m_workError = err; // (what was read before stays on screen)
+            if (err.isEmpty())
+                m_workView = data.toMap();
+            emit workChanged();
+        }
+        if (m_workAgain || chat != m_workChat) {
+            m_workAgain = false;
+            loadWork();
+        }
+    });
+}
+
+void Backend::markWorkSeen(const QVariantList &cards) {
+    if (cards.isEmpty() || m_workChat.isEmpty())
+        return;
+    call("POST", "/projects/" + m_projectId + "/work/seen", QVariantMap{{"chat", m_workChat}, {"cards", cards}}, [this](const QString &err, const QVariant &) {
+        if (!err.isEmpty())
+            emit toast(err);
+        loadWork();
+    });
+}
+
 // The feed: one page of the scope's items, newest content first; events patch it from then on.
 void Backend::loadFeed(const QString &project) {
     if (!feedSupported()) // (an older server has no /feed: no card, and nothing asked)
@@ -3772,6 +3821,9 @@ void Backend::switchProject(const QString &id) {
     m_artifact.clear();
     dropArtifactCache();
     m_pulls.clear();
+    m_workView.clear();
+    m_workChat.clear();
+    m_workError.clear();
     m_buildLog.clear();
     m_collapsed.remove(id); // the open project is always expanded
     scheduleTree();
@@ -3780,6 +3832,7 @@ void Backend::switchProject(const QString &id) {
     emit artifactsChanged();
     emit artifactChanged();
     emit pullsChanged();
+    emit workChanged();
     emit buildLogChanged();
     if (id.isEmpty())
         return;
@@ -5931,6 +5984,7 @@ void Backend::resync() {
     loadThreads({});
     loadInbox();
     loadFeed(m_feedProject); // (a feed event missed while the stream was away isn't replayed)
+    loadWork();
     loadResources(); // (what changed while the stream was away: the events are ephemeral)
     loadUploadLimits(); // (the server may have been updated meanwhile)
     loadModels(); // (and its models with it; their events aren't replayed)
@@ -6089,6 +6143,11 @@ void Backend::handleEvent(const QVariantMap &ev) {
         applyFeedEvent(p);
         return;
     }
+    if (type == "work") {
+        if (p.value("project").toString() == m_projectId && !m_workTimer.isActive())
+            m_workTimer.start();
+        return;
+    }
     if (type == "project_mcp") {
         emit projectMcpChanged(ev.value("project_id").toString());
         return;
@@ -6102,6 +6161,8 @@ void Backend::handleEvent(const QVariantMap &ev) {
     }
     if (type == "mcp_auth" || type == "inbox_resolved") {
         loadInbox();
+        if (!m_workTimer.isActive())
+            m_workTimer.start();
         loadMcpServers();
         return;
     }

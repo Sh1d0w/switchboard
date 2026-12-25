@@ -70,7 +70,7 @@ ApplicationWindow {
     // the coordinator (a lean chat): only open pull requests
     readonly property bool lean: backend.thread.kind === "orchestrator" && !backend.thread.parent_id
     // which view shows (its pill is marked)
-    readonly property string openView: artifactViewer.visible ? "artifacts"
+    readonly property string openView: artifactViewer.visible ? "artifacts" : workDialog.visible ? "work"
                                      : pullsDialog.visible ? "pulls" : memoryDialog.visible ? "memory"
                                      : skillsDialog.visible ? "skills" : ""
     // The projects sidebar, hidden or shown (its button) as the user last left it
@@ -124,7 +124,7 @@ ApplicationWindow {
     // a dock view (its pill, its shortcut): opened large, or closed when it shows
     function inspect(tab) {
         if (win.view !== "chat" || backend.threadId === "") return // (the views belong to the chat that shows)
-        const views = { pulls: pullsDialog, artifacts: artifactViewer, memory: memoryDialog, skills: skillsDialog }
+        const views = { work: workDialog, pulls: pullsDialog, artifacts: artifactViewer, memory: memoryDialog, skills: skillsDialog }
         const v = views[tab]
         if (!v) return
         // another dialog (or one over a view) has the window: nothing changes under it
@@ -211,6 +211,18 @@ ApplicationWindow {
     }
     // The Artifacts view takes the place of the view that shows (a link in Memory, Skills or a
     // review comment, the browser): one view at a time, unless an edit holds Skills open.
+    // a request in the app's preview, as every list opens it; where this app can't read one
+    // (an older server, a device that isn't an Owner's) its page in the browser
+    function openPull(pr) {
+        if (!backend.pullPreviewSupported || !backend.ownerSurface) {
+            if (pr.url) backend.openLink(pr.url)
+            return
+        }
+        if (pr.project_id && pr.project_id !== backend.projectId) backend.selectProject(pr.project_id)
+        workDialog.close()
+        pullsDialog.open()
+        pullsPanel.openDetail(pr.repo, pr.number)
+    }
     function showArtifacts() {
         // (.visible: a view still animating in counts; Memory and Skills stay under a file of
         //  theirs that shows, which goes back to them)
@@ -294,7 +306,7 @@ ApplicationWindow {
     // large over it, one at a time). A page's own menu (the Dashboard's scope, Operator's
     // pickers) takes Esc for itself but leaves the window usable.
     readonly property var dialogs: [picker, settings, projectDlg, inbox, artifactsBrowser, automations, videoViewer, memoryViewer]
-    readonly property var popups: dialogs.concat([artifactViewer, pullsDialog, memoryDialog, skillsDialog, switcher, actions])
+    readonly property var popups: dialogs.concat([artifactViewer, workDialog, pullsDialog, memoryDialog, skillsDialog, switcher, actions])
     readonly property bool pageMenuOpen: dashboardPage.scopePopup.visible || operatorPage.menuOpen
     readonly property bool popupOpen: popups.some(p => p.opened) || pageMenuOpen || confirmDialog.opened
     // (also while one animates in or out)
@@ -402,6 +414,7 @@ ApplicationWindow {
                 onOpenInbox: inbox.open()
                 onOpenChat: (threadId) => { win.view = "chat"; backend.selectThread(threadId) }
                 onOpenAutomations: automations.open()
+                onOpenPull: (pr) => win.openPull(pr)
             }
             OperatorPage {
                 id: operatorPage
@@ -420,6 +433,9 @@ ApplicationWindow {
                 onOpenInbox: inbox.open()
                 onOpenInboxAt: (id) => inbox.openAt(id)
                 onOpenPulls: win.inspect("pulls")
+                onOpenPull: (pr) => win.openPull(pr)
+                onOpenWork: win.inspect("work")
+                onOpenWorkCard: (id) => { win.inspect("work"); if (workDialog.visible) workPanel.openCard(id) }
                 onOpenArtifacts: win.inspect("artifacts")
                 onOpenMemory: win.inspect("memory")
                 onCloseView: win.inspect(win.openView)
@@ -588,6 +604,27 @@ ApplicationWindow {
     ArtifactViewer { id: artifactViewer; objectName: "artifactViewer"; onBrowseRequested: artifactsBrowser.open() }
     // a video the agent made: watch it and send notes on it (VideoViewer.qml)
     VideoViewer { id: videoViewer }
+    // Work: what the coordinator's agents did, one card each
+    DockDialog {
+        id: workDialog
+        objectName: "workDialog"
+        title: qsTr("Work")
+        subtitle: qsTr("What the agents of this chat did, one card each")
+        help: qsTr("A card is new until you open it or press Mark all seen, on any of your devices. Nothing merges by itself: Review and merge opens the request first.")
+        icon: "list-checks"
+        bare: workPanel.detailed
+        maxWidth: 1040
+        WorkPanel {
+            id: workPanel
+            anchors.fill: parent
+            visible: workDialog.visible
+            onClosed: workDialog.close()
+            onOpenPull: (pr) => win.openPull(pr)
+            onOpenInboxAt: (id) => { workDialog.close(); inbox.openAt(id) }
+            onSaveImage: (item, from) => imageSaver.save(item, from)
+        }
+        Connections { target: backend; function onThreadRequested() { workDialog.close() } } // (a chat opened from it)
+    }
     // Pull requests: the coordinator's lists only the open ones
     DockDialog {
         id: pullsDialog
