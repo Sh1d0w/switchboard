@@ -2618,7 +2618,6 @@ private slots:
     // The QML types the app registers (main.cpp): once, for every test.
     void initTestCase() {
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
-        qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel");
         qmlRegisterType<Mentions>("Switchboard", 1, 0, "Mentions");
         qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel");
         qmlRegisterType<DeviceScreen>("Switchboard", 1, 0, "DeviceScreen");
@@ -21708,8 +21707,24 @@ private slots:
             QCOMPARE(walk(Qt::Key_Tab, {}), QString("diff rc_l3 rc_l60 rc_l118 rc_l900"));
             QCOMPARE(walk(Qt::Key_Backtab, Qt::ShiftModifier), QString("rc_l900 rc_l118 rc_l60 rc_l3 diff"));
         }
+        // the review bar's count leads to its draft, from another file too: Tab goes into it
+        for (const char *from : {"src/file-01.ts", "src/file-00.ts"}) {
+            w->findChild<QObject *>("pullChanges")->setProperty("path", from);
+            QTest::qWait(300);
+            auto count = [&] { return textsIn(w->activeFocusItem()->parentItem()) == "1 comment"; };
+            for (int i = 0; i < 80 && !count(); ++i)
+                QTest::keyClick(w, Qt::Key_Tab);
+            QVERIFY2(count(), from);
+            QTest::keyClick(w, Qt::Key_Return);
+            QTRY_COMPARE(w->activeFocusItem()->objectName(), QString("diffKeys"));
+            QTest::qWait(200);
+            QTest::keyClick(w, Qt::Key_Tab);
+            QString in;
+            for (QQuickItem *p = w->activeFocusItem(); p && in.isEmpty(); p = p->parentItem())
+                in = p->property("commentId").toString();
+            QCOMPARE(in, QString("rc_2"));
+        }
         // a draft deleted, the review discarded or sent: the keyboard stays with the diff
-        w->findChild<QObject *>("pullChanges")->setProperty("path", "src/file-00.ts");
         QTRY_COMPARE(diff->property("rows").toList().size(), 3);
         for (const char *way : {"trash-2", "Discard", "Send to agent"}) {
             drafts = true;
@@ -21807,6 +21822,8 @@ private slots:
         w->resize(1440, 900);
         auto item = [&](const char *name) { return itemsNamed(w->contentItem(), name).value(0); };
         auto shows = [&](const char *name) { QQuickItem *i = item(name); return i && i->isVisible(); };
+        // (a modal that closed hands the keyboard on a turn later)
+        auto hasKeys = [&](QObject *modal) { auto *in = modal->property("contentItem").value<QQuickItem *>(); return in && w->activeFocusItem() && (in == w->activeFocusItem() || in->isAncestorOf(w->activeFocusItem())); };
 
         QObject *pd = openModal(mw, w, "project-general");
         QVERIFY(pd && pd->property("opened").toBool());
@@ -21837,6 +21854,7 @@ private slots:
         QTRY_VERIFY(!ask->property("visible").toBool());
         QVERIFY(pd->property("opened").toBool());
         QCOMPARE(mw.host.count("DELETE", "/projects/" + mw.pid), 0);
+        QTRY_VERIFY(hasKeys(pd));
         QTest::keyClick(w, Qt::Key_Escape);
         QTRY_VERIFY(!pd->property("visible").toBool());
 
@@ -21850,6 +21868,7 @@ private slots:
         QVERIFY(add->property("opened").toBool());
         QTest::keyClick(w, Qt::Key_Escape);
         QTRY_VERIFY(!add->property("visible").toBool());
+        QTRY_VERIFY(hasKeys(w->findChild<QObject *>("settings")));
         QTest::keyClick(w, Qt::Key_Escape);
         QTRY_VERIFY(!w->property("popupShown").toBool());
 
@@ -21864,6 +21883,7 @@ private slots:
         QCOMPARE(composer->property("text").toString(), QString("a"));
         QTest::keyClick(w, Qt::Key_Escape);
         QTRY_VERIFY(!help->property("visible").toBool());
+        QTRY_VERIFY(composer->hasActiveFocus());
         QTest::keyClick(w, 'c');
         QTRY_COMPARE(composer->property("text").toString(), QString("ac"));
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));

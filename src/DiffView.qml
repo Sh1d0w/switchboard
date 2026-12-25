@@ -74,8 +74,8 @@ FocusScope {
             const was = rowOf(placed), now = rowOf({ byRow: byRow, rest: rest })
             if (was !== now) {
                 takeKeys()
-                cursor = Math.min(now >= 0 ? now : was, rows.length - 1)
-                jumped = true
+                jumpRow = now >= 0 ? now : was
+                cursor = Math.min(jumpRow, rows.length - 1)
             }
         }
         placedKey = key
@@ -152,7 +152,7 @@ FocusScope {
         return from
     }
     function moveCursor(dir, extend) {
-        jumped = false
+        jumpRow = -1
         const start = cursor < 0 ? (dir > 0 ? step(-1, 1) : step(rows.length, -1)) : step(cursor, dir)
         if (extend) {
             if (selFrom < 0) selFrom = cursor < 0 ? start : cursor
@@ -168,11 +168,10 @@ FocusScope {
         if (!keys.length) return
         let next = dir > 0 ? keys.find(k => k > cursor) : keys.slice().reverse().find(k => k < cursor)
         if (next === undefined) next = dir > 0 ? keys[0] : keys[keys.length - 1]
-        cursor = next
-        jumped = true
+        cursor = jumpRow = next
         list.positionViewAtIndex(next, ListView.Center)
     }
-    property bool jumped: false // N or P was the last move: Tab goes into that comment
+    property int jumpRow: -1 // the comment last gone to (N, P, the review bar): Tab goes into it
 
     // Tab between the rows with comments or a box, by line: the list makes its rows as it
     // scrolls, so their order in the focus chain isn't the one on screen, and far ones aren't
@@ -208,6 +207,8 @@ FocusScope {
             if (c) {
                 Review.setOutdatedOpen(fileKey, true)
                 Qt.callLater(() => list.positionViewAtEnd())
+                takeKeys()
+                jumpRow = rows.length
             }
             return
         }
@@ -215,7 +216,8 @@ FocusScope {
         flashRow = row
         flash.restart()
         Qt.callLater(() => list.positionViewAtIndex(row, ListView.Center))
-        keys.forceActiveFocus()
+        takeKeys()
+        if (c) jumpRow = row
     }
     Timer { id: flash; interval: 1400; onTriggered: dv.flashRow = -1 }
 
@@ -225,6 +227,7 @@ FocusScope {
         target: dm
         function onAboutToReset() {
             if (Ui.within(list, list.Window.activeFocusItem)) dv.takeKeys() // (its rows are made anew)
+            dv.jumpRow = -1
             dv.restoring = true; dv.gutterRow = -1; dv.codeRow = -1; dv.clearSelection()
         }
         function onRowsChanged() { dv.placedKey = ""; dv.place(); Qt.callLater(dv.placeComposer); Qt.callLater(dv.restoreScroll) } // (the box: once the tip has changed too)
@@ -273,9 +276,9 @@ FocusScope {
         Keys.forwardTo: [list]
         Keys.onTabPressed: (e) => {
             e.accepted = Ui.modals > 0 && !(e.modifiers & ~Qt.KeypadModifier)
-            if (e.accepted) dv.goBoxes(dv.jumped ? dv.cursor - 1 : -1, true)
+            if (e.accepted) dv.goBoxes(dv.jumpRow - 1, true)
         }
-        onActiveFocusChanged: if (!activeFocus) dv.jumped = false
+        onActiveFocusChanged: if (!activeFocus) dv.jumpRow = -1
     }
     ListView {
         id: list

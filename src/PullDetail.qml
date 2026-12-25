@@ -534,7 +534,7 @@ Item {
                                 visible: parent.has
                                 anchors.fill: parent
                                 kind: "pr"
-                                backgroundColor: Ui.sidebar
+                                backgroundColor: Ui.raised
                                 source: parent.has ? pd.page(pd.pv.description_html) : ""
                                 onLinkRequested: (url) => pd.pendingLink = url
                             }
@@ -998,11 +998,11 @@ Item {
     function page(html) {
         const c = (x) => x.toString()
         return "<!doctype html><html><head><meta charset=\"utf-8\"><style>"
-            + "html,body{margin:0;background:" + c(Ui.sidebar) + ";color:" + c(Ui.text) + ";font:14px/1.55 system-ui,sans-serif;overflow:hidden}"
+            + "html,body{margin:0;background:" + c(Ui.raised) + ";color:" + c(Ui.text) + ";font:14px/1.55 system-ui,sans-serif;overflow:hidden}"
             + "body{padding:2px 2px 8px}h1,h2,h3,h4{color:" + c(Ui.strong) + ";margin:1.1em 0 .4em;line-height:1.3}h1{font-size:1.35em}h2{font-size:1.15em}h3{font-size:1.05em}"
             + "body>:first-child{margin-top:0}a{color:" + c(Ui.link) + "}p,ul,ol{margin:.4em 0 .7em}li{margin:.15em 0}"
-            + "code{font-family:" + Ui.mono + ";font-size:.9em;background:" + c(Ui.surface) + ";padding:.1em .35em;border-radius:4px}"
-            + "pre{background:" + c(Ui.surface) + ";padding:10px 12px;border-radius:6px;overflow:auto}pre code{padding:0;background:none}"
+            + "code{font-family:" + Ui.mono + ";font-size:.9em;background:" + c(Ui.sidebar) + ";padding:.1em .35em;border-radius:4px}"
+            + "pre{background:" + c(Ui.sidebar) + ";padding:10px 12px;border-radius:6px;overflow:auto}pre code{padding:0;background:none}"
             + "img,video{max-width:100%;height:auto;border-radius:6px;border:1px solid " + c(Ui.line) + "}"
             + "blockquote{margin:.5em 0;padding:0 1em;border-left:3px solid " + c(Ui.line) + ";color:" + c(Ui.muted) + "}"
             + "table{border-collapse:collapse}td,th{border:1px solid " + c(Ui.line) + ";padding:4px 8px}hr{border:0;border-top:1px solid " + c(Ui.line) + "}"
