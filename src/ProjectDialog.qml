@@ -1069,7 +1069,7 @@ ModalFrame {
                             Choice {
                                 icon: "zap"
                                 title: qsTr("Run freely")
-                                text: qsTr("Agents run commands and edit files without asking: each chat's container is its sandbox, and pushes still need your permission.")
+                                text: qsTr("Agents run commands and edit files without asking: each chat's container is its sandbox. They open draft pull requests for their own work and keep them up to date; any other push needs your permission.")
                                 on: dlg.permission === "auto"
                                 onPicked: dlg.permission = "auto"
                             }
