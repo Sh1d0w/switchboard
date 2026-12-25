@@ -256,8 +256,8 @@ QtObject {
         return { icon: "shield-check", tint: warn, action: qsTr("Review") }
     }
     // A Needs you item in one line (the Dashboard's and the Overview panel's rows): a question's
-    // first line (its body is prose; an artifact link by its name), an approval's action (its body is the JSON the Needs you
-    // sheet renders), a sign-in's server, an automation's notice.
+    // first line (its body is prose; an artifact link by its name), an approval's action (its body
+    // is the JSON the Needs you sheet renders), a sign-in's server, an automation's notice.
     function inboxTitle(item) {
         let req = null
         if (item.kind !== "question")
