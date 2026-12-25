@@ -235,7 +235,9 @@ Item {
     function shownGates(p) {
         return p ? p.gates.filter(g => g.key !== "open" && !(g.key === "advisor" && g.ok && p.agent.advisor === "none")) : []
     }
+    function noChecks(p, g) { return g.key === "checks" && g.ok && p.checks.state === "none" }
     function gateText(g) {
+        if (pv && noChecks(pv, g)) return g.label
         if (g.key === "checks" && pv) {
             const n = runs.length
             const why = failing.length === 1 ? " · " + failing[0].name : failing.length > 1 ? " · " + qsTr("%n failing", "", failing.length) : ""
@@ -246,6 +248,15 @@ Item {
         return g.label
     }
 
+    function checksBlocker() {
+        if (failing.length) return qsTr("%1 failing").arg(failing.map(r => r.name).join(", "))
+        switch (pv.checks.state) {
+        case "failing": return qsTr("checks failing")
+        case "pending": return pv.checks.note || qsTr("checks still running")
+        case "none": return qsTr("no checks ran") // (a server that holds the merge for it)
+        default: return pv.checks.note || qsTr("checks unknown")
+        }
+    }
     // what keeps it from merging, as the merge bar says it ("ui-tests failing, 1 open thread")
     function blockers() {
         if (!pv) return ""
@@ -253,8 +264,7 @@ Item {
         for (const g of pv.gates || []) {
             if (g.ok || g.key === "open") continue
             switch (g.key) {
-            case "checks": out.push(failing.length ? qsTr("%1 failing").arg(failing.map(r => r.name).join(", "))
-                                   : pending.length ? qsTr("checks still running") : qsTr("no passing checks")); break
+            case "checks": out.push(checksBlocker()); break
             case "conflict": out.push(qsTr("conflicts with %1").arg(pv.base)); break
             case "draft": out.push(qsTr("still a draft")); break
             case "advisor": out.push(pv.agent.advisor === "running" ? qsTr("the advisor is still reviewing")
@@ -486,7 +496,8 @@ Item {
                             delegate: Chip {
                                 required property var modelData
                                 objectName: "pullGate"
-                                readonly property var stage: modelData.state ? Ui.stageLook(modelData.state) : null
+                                readonly property var stage: modelData.state ? Ui.stageLook(modelData.state)
+                                                             : pd.pv && pd.noChecks(pd.pv, modelData) ? { icon: "circle-dashed", tint: Ui.muted } : null
                                 icon: stage ? stage.icon : modelData.ok ? "circle-check" : modelData.key === "checks" && pd.pending.length && !pd.failing.length ? "loader" : "circle-x"
                                 turning: stage ? modelData.state === "running" : !modelData.ok && modelData.key === "checks" && pd.pending.length > 0 && !pd.failing.length
                                 text: pd.gateText(modelData)
@@ -912,7 +923,7 @@ Item {
                             case "merging": return qsTr("Merging at %1…").arg(code(pd.short(p.head_sha)))
                             case "confirm": return qsTr("Merge #%1 into %2 at exactly %3?").arg(pd.number).arg(esc(p.base)).arg(code(pd.short(p.head_sha)))
                             case "ready": {
-                                const n = pd.shownGates(p).length
+                                const n = pd.shownGates(p).filter(g => !pd.noChecks(p, g)).length
                                 return (n === 1 ? qsTr("The gate is green. Merges exactly %1; refused if the branch moves.").arg(code(pd.short(p.head_sha)))
                                                 : qsTr("All %1 gates green. Merges exactly %2; refused if the branch moves.").arg(n).arg(code(pd.short(p.head_sha))))
                             }
@@ -928,7 +939,7 @@ Item {
                         font.pixelSize: Ui.fontSmall + 1
                         color: pd.mergeError !== "" ? Ui.bad : Ui.muted
                         text: pd.mergeError !== "" ? pd.mergeError
-                            : mb.mode === "moved" ? (pd.pv.checks.state === "passing" ? qsTr("You merge what you've seen: look at the new commit first.") : qsTr("Waiting for checks on %1. You merge what you've seen: look at the new commit first.").arg(pd.short(pd.pv.head_sha)))
+                            : mb.mode === "moved" ? (pd.pv.checks.state === "pending" ? qsTr("Waiting for checks on %1. You merge what you've seen: look at the new commit first.").arg(pd.short(pd.pv.head_sha)) : qsTr("You merge what you've seen: look at the new commit first."))
                             : mb.mode === "confirm" ? qsTr("Pick how it merges. Nothing else merges with it.")
                             : mb.mode === "blocked" && pd.pv.agent.title ? qsTr("The agent on it: %1").arg(pd.pv.agent.title)
                             : ""
