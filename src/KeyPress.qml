@@ -11,6 +11,10 @@ Item {
     property real corner: Ui.smallRadius
     signal pressed()
     anchors.fill: parent
+    Accessible.role: Accessible.Button
+    Accessible.name: parent ? parent.Accessible.name || parent.text || "" : ""
+    Accessible.focusable: true
+    Accessible.onPressAction: kp.pressed()
     readonly property ListView view: parent ? parent.ListView.view : null
     activeFocusOnTab: activeFocus || Ui.modals > 0 && (!view || parent.ListView.isCurrentItem || view.currentIndex < 0 && parent.y === view.originY)
     onActiveFocusChanged: if (activeFocus && view && view.currentIndex < 0) view.currentIndex = view.indexAt(parent.x + 1, parent.y + 1)
@@ -21,6 +25,8 @@ Item {
     function press(e) { if (!e.isAutoRepeat) kp.pressed() }
     // (only between rows: past the last one the view scrolls)
     function step(e, forward) {
+        for (let p = parent; p; p = p.parent)
+            if (p.ownArrows) { e.accepted = false; return } // (a list of cards with controls in them: WorkPanel)
         if (view) {
             const to = view.currentIndex + (forward ? 1 : -1)
             e.accepted = to >= 0 && to < view.count

@@ -40,7 +40,8 @@ Rectangle {
         border.width: 2
         border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.75)
     }
-    KeyPress { enabled: rowItem.keyed; onPressed: rowItem.tapped() }
+    property alias rowKey: key
+    KeyPress { id: key; enabled: rowItem.keyed; onPressed: rowItem.tapped() }
     HoverHandler { id: rowHover; cursorShape: rowItem.actionable ? Qt.PointingHandCursor : Qt.ArrowCursor }
     TapHandler { onTapped: if (rowItem.actionable) rowItem.tapped() }
 }

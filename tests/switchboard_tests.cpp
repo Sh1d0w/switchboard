@@ -1495,7 +1495,7 @@ struct MainWindowHarness {
     QString ownWarnings() const {
         QStringList out;
         for (const QString &w : warnings)
-            if (QRegularExpression("(Main|Sidebar|ChatPane|ChatDock|DockChip|ModalFrame|ArtifactViewer|PullsPanel|PullDetail|PullComments|DiffFiles|BranchDetail|BranchChanges|ChangedFileList|OverflowMenu|TimersList|Composer|OperatorEntry|OperatorPage|OperatorChangeCard|OperatorPane)\\.qml").match(w).hasMatch())
+            if (QRegularExpression("(Main|Sidebar|ChatPane|ChatDock|DockChip|ModalFrame|ArtifactViewer|PullsPanel|PullDetail|PullComments|DiffFiles|BranchDetail|BranchChanges|ChangedFileList|OverflowMenu|TimersList|Composer|OperatorEntry|OperatorPage|OperatorChangeCard|OperatorPane|Work[A-Za-z]+|GlanceRow|KeyPress)\\.qml").match(w).hasMatch())
                 out << w;
         return out.join("\n");
     }
@@ -42608,6 +42608,16 @@ private:
                     body = R"({"changed":1})";
                     return true;
                 }
+                static const QRegularExpression preview("^/projects/[^/]+/pulls/([^/]+)/(\\d+)/preview$");
+                if (const auto m = preview.match(r.path); m.hasMatch()) {
+                    body = QJsonDocument(QJsonObject{{"repo", m.captured(1)}, {"number", m.captured(2).toInt()}, {"kind", "pull_request"}, {"title", "A request"}, {"state", "open"}, {"draft", false},
+                          {"branch", "sb/x"}, {"base", "main"}, {"head_sha", QString(40, 'a')}, {"description_html", ""}, {"changed_files", 0}, {"additions", 0}, {"deletions", 0},
+                          {"url", "https://example.invalid/pull"}, {"commits", QJsonArray{}}, {"files", QJsonArray{}}, {"checks", QJsonObject{{"state", "passing"}, {"runs", QJsonArray{}}}},
+                          {"reviews", QJsonArray{}}, {"threads", QJsonArray{}}, {"unresolved", 0}, {"related", QJsonArray{}}, {"comments", QJsonArray{}},
+                          {"agent", QJsonObject{{"thread_id", "h1"}, {"title", "Fix the login form"}, {"status", "idle"}, {"advisor", "none"}}},
+                          {"gates", QJsonArray{}}, {"mergeable", true}, {"blocked", ""}}).toJson();
+                    return true;
+                }
                 if (r.method == "POST" && r.path == "/inbox/ib_case/answer") {
                     answers << r.body["text"].toString();
                     QJsonObject c = cards[0].toObject();
@@ -42774,7 +42784,8 @@ private slots:
     }
 
     // The Work view by keyboard: Tab reaches every control of the list and of a card, Enter opens
-    // one, Esc goes back to where it was opened from.
+    // one, Esc goes back to where it was opened from. Up and Down go from card to card, and a card
+    // that goes or moves leaves the keyboard in its place.
     void workByKeyboard() {
         MainWindowHarness mw;
         QVERIFY(mw.ready);
@@ -42822,6 +42833,55 @@ private slots:
         QTRY_VERIFY(!named(list, "workDetail"));
         QTRY_COMPARE(w->activeFocusItem(), at);
         QVERIFY(dialog->property("opened").toBool());
+
+        // ---- the arrows, past a card's own buttons and requests
+        auto on = [&] {
+            QQuickItem *f = w->activeFocusItem();
+            QQuickItem *row = f ? f->parentItem() : nullptr;
+            return row && f->property("beside").toBool() ? row->property("rowId").toString() : QString("nothing");
+        };
+        auto walk = [&](Qt::Key key, int n) {
+            QStringList out;
+            for (int i = 0; i < n; ++i) {
+                QTest::keyClick(w, key);
+                out << on();
+            }
+            return out.join(" ");
+        };
+        QCOMPARE(on(), QString("h2"));
+        QCOMPARE(walk(Qt::Key_Up, 2), QString("h1 h1"));
+        QCOMPARE(walk(Qt::Key_Down, 6), QString("h2 h5 h4 earlier h7 h7"));
+        QCOMPARE(walk(Qt::Key_Up, 3), QString("earlier h4 h5"));
+
+        // ---- a new result read moves to Earlier, folded: the keyboard is on what took its place
+        winDo(w, "workPanel.showEarlier = false");
+        QTest::keyClick(w, Qt::Key_Return);
+        QTRY_VERIFY(named(list, "workDetail"));
+        QTRY_VERIFY(!named(list, "workGroup_new")->property("rows").toList().size());
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_COMPARE(on(), QString("h4"));
+        // ---- one that goes from the list
+        QCOMPARE(walk(Qt::Key_Up, 2), QString("h2 h1"));
+        work.cards.removeAt(0);
+        mw.backend.loadWork();
+        QTRY_COMPARE(on(), QString("h2"));
+        // ---- one that moves to another group is followed
+        QJsonObject moving = work.cards[0].toObject();
+        moving["group"] = "working";
+        work.cards[0] = moving;
+        mw.backend.loadWork();
+        QTRY_COMPARE(rowsNamed(named(list, "workGroup_working"), "workCard").size(), 2);
+        QTRY_COMPARE(on(), QString("h2"));
+        // ---- the keyboard elsewhere stays there
+        for (int i = 0; i < 60 && w->activeFocusItem()->objectName() != "modalClose"; ++i)
+            QTest::keyClick(w, Qt::Key_Tab);
+        QQuickItem *close = w->activeFocusItem();
+        QCOMPARE(close->objectName(), QString("modalClose"));
+        work.cards.removeAt(0);
+        mw.backend.loadWork();
+        QTRY_COMPARE(rowsNamed(list, "workCard").size(), 1);
+        QTest::qWait(50);
+        QCOMPARE(w->activeFocusItem(), close);
         QTest::keyClick(w, Qt::Key_Escape);
         QTRY_VERIFY(!dialog->property("visible").toBool());
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
@@ -42961,6 +43021,7 @@ private slots:
         QTRY_VERIFY(!pulls->property("visible").toBool());
         QCOMPARE(w->property("view").toString(), QString("dashboard"));
         QTRY_COMPARE(pullsPanel->property("scope").toString(), QString("chat")); // (as it was, for the chat's own view)
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     }
 
     // A server without Work cards is asked for none, and the Overview keeps its old sections.

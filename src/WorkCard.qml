@@ -31,7 +31,9 @@ Rectangle {
     Accessible.name: card.title + (card.new ? ", " + Ui.workNew(card.new_kind) : "") + (card.outcome ? ", " + card.outcome : "")
     Accessible.focusable: true
     Accessible.onPressAction: opened()
-    KeyPress { corner: wc.radius; onPressed: wc.opened() }
+    readonly property string rowId: card.id
+    property alias rowKey: key
+    KeyPress { id: key; corner: wc.radius; onPressed: wc.opened() }
     HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
     TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: wc.opened() }
 

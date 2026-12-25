@@ -48,10 +48,50 @@ Item {
         openId = ""
         card = null
         if (visible) (openedFrom && openedFrom.visible ? openedFrom : wp).forceActiveFocus()
+        Qt.callLater(keepPlace)
         mark(c)
     }
-    onCardsChanged: if (openId !== "") { const c = find(openId); if (c) card = c; else back() }
-    onVisibleChanged: { if (visible) { now = Date.now(); backend.loadWork() } else { if (openId !== "") back(); showEarlier = false } }
+    onCardsChanged: {
+        if (openId !== "") { const c = find(openId); if (c) card = c; else back() }
+        Qt.callLater(keepPlace)
+    }
+
+    // ---- the keyboard in the list: Up and Down go from card to card (Tab to what is in one)
+    property var place: null // {id, at}: the row it is in; one that goes or moves leaves its place
+    readonly property Item focused: visible ? Window.activeFocusItem : null
+    onFocusedChanged: {
+        if (!focused || detailed) return
+        const all = rows(), at = all.indexOf(rowOf(focused))
+        if (at >= 0) place = { id: all[at].rowId, at: at }
+        else if (focused.activeFocusOnTab) place = null // (it went to another control)
+    }
+    function rowOf(item) { for (let p = item; p && p !== wp; p = p.parent) if (p.rowKey) return p; return null }
+    function rows() { // in the order they show
+        const byId = {}
+        const look = (item) => {
+            for (const c of item.children) {
+                if (!c.visible) continue
+                if (c.rowKey) byId[c.rowId] = c
+                else look(c)
+            }
+        }
+        look(groupsCol)
+        const ids = [].concat(...groups.map(g => cards.filter(c => c.group === g.key)), { id: "earlier" }, earlier).map(c => c.id)
+        return ids.map(id => byId[id]).filter(r => r)
+    }
+    function step(e, forward) {
+        const all = rows(), row = rowOf(focused), at = all.indexOf(row)
+        const to = !forward && row && focused !== row.rowKey ? row : all[at + (forward ? 1 : -1)]
+        e.accepted = at >= 0 && !!to
+        if (e.accepted) to.rowKey.forceActiveFocus(forward ? Qt.TabFocusReason : Qt.BacktabFocusReason)
+    }
+    function keepPlace() {
+        if (!place || !visible || detailed || !focused || focused.activeFocusOnTab) return
+        const all = rows()
+        const to = all.find(r => r.rowId === place.id) || all[Math.min(place.at, all.length - 1)]
+        if (to) to.rowKey.forceActiveFocus()
+    }
+    onVisibleChanged: { if (visible) { now = Date.now(); backend.loadWork() } else { if (openId !== "") back(); showEarlier = false; place = null } }
 
     function openMedia(c, index) {
         const m = c.proof[index]
@@ -188,6 +228,9 @@ Item {
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; width: 6 }
             ColumnLayout {
                 id: groupsCol
+                readonly property bool ownArrows: true
+                Keys.onDownPressed: (e) => wp.step(e, true)
+                Keys.onUpPressed: (e) => wp.step(e, false)
                 x: 20; y: 16
                 width: list.width - 40
                 spacing: 18
@@ -231,6 +274,8 @@ Item {
                     spacing: 8
                     Item {
                         objectName: "workEarlier"
+                        readonly property string rowId: "earlier"
+                        property alias rowKey: earlierKey
                         implicitWidth: earlierRow.implicitWidth + 8; implicitHeight: 24
                         function act() { wp.showEarlier = !wp.showEarlier }
                         KeyPress { id: earlierKey; inset: false; onPressed: parent.act() }
@@ -267,6 +312,7 @@ Item {
                                     readonly property var glyph: Ui.workGlyph(card)
                                     readonly property var pr: card.pulls[0] || null
                                     objectName: "workEarlierRow"
+                                    readonly property string rowId: card.id
                                     keyed: true
                                     width: parent ? parent.width : 0
                                     implicitHeight: 40
