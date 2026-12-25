@@ -217,8 +217,11 @@ ApplicationWindow {
             if (pr.url) backend.openLink(pr.url)
             return
         }
-        if (pr.project_id && pr.project_id !== backend.projectId) backend.selectProject(pr.project_id)
-        win.closeThen(workDialog, () => { pullsDialog.open(); pullsPanel.openDetail(pr.repo, pr.number) })
+        const show = () => { pullsDialog.open(); pullsPanel.openDetail(pr.repo, pr.number) }
+        if (pr.project_id && pr.project_id !== backend.projectId) {
+            backend.selectProject(pr.project_id)
+            Qt.callLater(show) // (after its chat took the keyboard: onViewChanged)
+        } else win.closeThen(workDialog, show)
     }
     // what takes a view's place opens once the view is gone: closing, it would take the keyboard from it
     function closeThen(view, then) {

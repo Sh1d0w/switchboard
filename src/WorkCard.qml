@@ -20,6 +20,7 @@ Rectangle {
     signal openPull(var pr)
     signal openMedia(int index)
     signal openInboxAt(string id)
+    signal answered()
 
     implicitHeight: Math.max(col.implicitHeight, media.visible ? media.implicitHeight : 0) + 28
     radius: Math.max(Ui.smallRadius, 6)
@@ -146,7 +147,7 @@ Rectangle {
                 implicitHeight: askCol.implicitHeight + 20
                 radius: Math.max(Ui.smallRadius, 4)
                 color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.07)
-                TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: if (ask.sent === "") ask.question ? wc.opened() : wc.openInboxAt(ask.modelData.id) } // (not the card's own tap, nor a pick's second click)
+                TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: ask.question ? wc.opened() : wc.openInboxAt(ask.modelData.id) } // (not the card's own tap)
                 ColumnLayout {
                     id: askCol
                     anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
@@ -174,7 +175,7 @@ Rectangle {
                                 text: modelData.shown || modelData.label
                                 enabled: ask.sent === ""
                                 busy: ask.sent === modelData.label
-                                onClicked: { ask.sent = modelData.label; backend.answer(ask.modelData.id, modelData.label) }
+                                onClicked: { ask.sent = modelData.label; backend.answer(ask.modelData.id, modelData.label); wc.answered() }
                                 ToolTip.visible: hovered && !!modelData.description
                                 ToolTip.text: modelData.description || ""
                                 ToolTip.delay: 500

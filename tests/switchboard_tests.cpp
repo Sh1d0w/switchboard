@@ -41541,6 +41541,7 @@ private slots:
         mw.shot(w, "work-list");
         tap(w, named(list, "workEarlier"));
         QTRY_COMPARE(rowsNamed(list, "workEarlierRow").size(), 1);
+        m_opened.clear();
 
         // ---- the question, on its card
         QQuickItem *coupon = cardNamed(list, "Fix the coupon field on Safari");
@@ -41549,10 +41550,16 @@ private slots:
             QQuickItem *pick = rowsNamed(coupon, "workPick").value(0);
             const QPoint at = pick->mapToScene(QPointF(pick->width() / 2, pick->height() / 2)).toPoint();
             QTest::mouseClick(w, Qt::LeftButton, {}, at);
-            QTest::mouseClick(w, Qt::LeftButton, {}, at); // (a double click answers once, and opens nothing)
+            QTRY_COMPARE(work.answers, QStringList{"Ignore case"});
+            // a double click's second one, once the cards under it have moved up: opens nothing
+            b.loadWork();
+            QTRY_VERIFY(!named(list, "workGroup_needs")->isVisible());
+            QTest::mouseClick(w, Qt::LeftButton, {}, at);
         }
-        QTRY_COMPARE(work.answers, QStringList{"Ignore case"});
-        QVERIFY(!list->property("detailed").toBool());
+        QTest::qWait(150);
+        QCOMPARE(work.answers.size(), 1);
+        QVERIFY(dialog->property("opened").toBool() && !list->property("detailed").toBool() && m_opened.isEmpty());
+        QTRY_VERIFY(!named(list, "workSettle")->isVisible());
         b.handleEvent(streamEvent(60, "inbox_resolved", "h1", {{"id", "ib_case"}}));
         QTRY_COMPARE(rowsNamed(named(list, "workGroup_working"), "workCard").size(), 2);
         QVERIFY(work.marks.isEmpty()); // (nor does an answer)
@@ -41702,6 +41709,20 @@ private slots:
         QTRY_VERIFY(inbox->property("opened").toBool() && !dialog->property("visible").toBool());
         QTest::keyClick(w, Qt::Key_Escape);
         QTRY_VERIFY(!inbox->property("visible").toBool());
+
+        // another project's request, from the Dashboard: its chat opens under the preview
+        mw.backend.m_threads.insert("w_main", QVariantMap{{"id", "w_main"}, {"project_id", "pj_two"}, {"parent_id", ""}, {"kind", "orchestrator"},
+                                                          {"title", "Website chat"}, {"status", "idle"}, {"created", 1}});
+        w->setProperty("view", "dashboard");
+        QTest::qWait(100);
+        QMetaObject::invokeMethod(w, "openPull", Q_ARG(QVariant, (QVariantMap{{"project_id", "pj_two"}, {"repo", "website"}, {"number", 7}})));
+        QTRY_VERIFY(pulls->property("opened").toBool() && pullsPanel->property("detailed").toBool());
+        QCOMPARE(mw.backend.projectId(), QString("pj_two"));
+        QCOMPARE(w->property("view").toString(), QString("chat"));
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!pullsPanel->property("detailed").toBool());
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!pulls->property("visible").toBool());
     }
 
     // A server without Work cards is asked for none, and the Overview keeps its old sections.

@@ -107,6 +107,10 @@ Item {
         }
     }
 
+    // an answered card leaves, and another comes under the pointer: a double click's second one isn't for it
+    Timer { id: settle; interval: 700 }
+    MouseArea { objectName: "workSettle"; anchors.fill: parent; z: 1; visible: settle.running }
+
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
@@ -213,6 +217,7 @@ Item {
                                     onOpenPull: (pr) => wp.openPull(pr)
                                     onOpenMedia: (index) => wp.openMedia(card, index)
                                     onOpenInboxAt: (id) => wp.openInboxAt(id)
+                                    onAnswered: settle.restart()
                                 }
                             }
                         }
