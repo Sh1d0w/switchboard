@@ -20,10 +20,9 @@ Item {
 
     // a box closes: the keyboard goes back to what opened it, unless it has gone on elsewhere
     function closeBox(kind, opener) {
-        let p = Window.activeFocusItem
-        while (p && p !== th) p = p.parent
+        const here = Ui.within(th, Window.activeFocusItem)
         Review.closeNote(kind + ":" + comment.id)
-        if (p) opener.forceActiveFocus()
+        if (here) opener.forceActiveFocus()
     }
     function md(s) { return (theme.accent, markdown.revision, markdown.render(s, Ui.fontBody)) }
 

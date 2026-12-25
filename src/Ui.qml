@@ -62,8 +62,8 @@ QtObject {
         from.nextItemInFocusChain(forward).forceActiveFocus(forward ? Qt.TabFocusReason : Qt.BacktabFocusReason)
     }
     // whether the keyboard is on something inside `item` (a row's buttons show for it as for the pointer)
-    function keyedIn(item, focused) {
-        if (!keyFocus) return false
+    function keyedIn(item, focused) { return keyFocus && within(item, focused) }
+    function within(item, focused) {
         for (let p = focused; p; p = p.parent) if (p === item) return true
         return false
     }

@@ -65,8 +65,23 @@ FocusScope {
             byRow[row].push(c.id)
         }
         const key = JSON.stringify([byRow, rest])
-        if (key !== placedKey) { placedKey = key; placed = { byRow: byRow, rest: rest } }
+        if (key === placedKey) return
+        // the comment the keyboard is in goes or moves: the keyboard stays with the diff, there
+        let id
+        for (let p = Window.activeFocusItem; p && p !== dv && id === undefined; p = p.parent) id = p.commentId
+        if (id !== undefined && Ui.within(list, Window.activeFocusItem)) {
+            const rowOf = (at) => at.rest.includes(id) ? rows.length : Number(Object.keys(at.byRow).find(r => at.byRow[r].includes(id)) ?? -1)
+            const was = rowOf(placed), now = rowOf({ byRow: byRow, rest: rest })
+            if (was !== now) {
+                takeKeys()
+                cursor = Math.min(now >= 0 ? now : was, rows.length - 1)
+                jumped = true
+            }
+        }
+        placedKey = key
+        placed = { byRow: byRow, rest: rest }
     }
+    function takeKeys() { keys.forceActiveFocus() }
     onFileCommentsChanged: place()
     // This file's comment box, and the row it sits under. When the branch moved since the box
     // opened, it stays on its lines only if their code is still there; otherwise it's stale
@@ -208,7 +223,10 @@ FocusScope {
     property bool restoring: false
     Connections {
         target: dm
-        function onAboutToReset() { dv.restoring = true; dv.gutterRow = -1; dv.codeRow = -1; dv.clearSelection() }
+        function onAboutToReset() {
+            if (Ui.within(list, list.Window.activeFocusItem)) dv.takeKeys() // (its rows are made anew)
+            dv.restoring = true; dv.gutterRow = -1; dv.codeRow = -1; dv.clearSelection()
+        }
         function onRowsChanged() { dv.placedKey = ""; dv.place(); Qt.callLater(dv.placeComposer); Qt.callLater(dv.restoreScroll) } // (the box: once the tip has changed too)
     }
     function saveScroll() {
@@ -424,7 +442,7 @@ FocusScope {
 
             Gate { id: rowBefore; visible: rowItem.boxed; row: rowItem.index }
             Repeater { // this line's threads
-                model: rowItem.threads
+                model: KeyedModel { rows: rowItem.threads } // (keyed: a reply being written stays when another comment comes or goes)
                 ReviewThread {
                     required property var modelData
                     width: rowItem.width

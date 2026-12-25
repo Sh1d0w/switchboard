@@ -2618,6 +2618,7 @@ private slots:
     // The QML types the app registers (main.cpp): once, for every test.
     void initTestCase() {
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel");
         qmlRegisterType<Mentions>("Switchboard", 1, 0, "Mentions");
         qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel");
         qmlRegisterType<DeviceScreen>("Switchboard", 1, 0, "DeviceScreen");
@@ -7946,6 +7947,7 @@ private slots:
     void diffViewGutterDragAndKeys() {
         QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel");
         Theme theme;
         Markdown markdown(&theme);
         Backend backend("http://127.0.0.1:1");
@@ -8039,6 +8041,7 @@ private slots:
     void reviewThreadReplyKeepsFocusAcrossReloads() {
         QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel");
         Theme theme;
         Markdown markdown(&theme);
         Backend backend("http://127.0.0.1:1");
@@ -8095,6 +8098,7 @@ private slots:
     void diffViewKeepsItsLineAcrossReloads() {
         QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel");
         Theme theme;
         Markdown markdown(&theme);
         Backend backend("http://127.0.0.1:1");
@@ -8504,6 +8508,7 @@ private slots:
 
         // the card shows the line, dim and selectable, under it
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel");
         QmlHarness h(760, 520);
         auto *md = new Markdown(&h.theme);
         md->setParent(&h.view);
@@ -8624,6 +8629,7 @@ private slots:
 
         // the card renders the report as markdown, the line dim and selectable under it
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel");
         QmlHarness h(760, 420);
         auto *md = new Markdown(&h.theme);
         md->setParent(&h.view);
@@ -8849,6 +8855,7 @@ private slots:
     // steps; the closed row shows the newest line as its caption.
     void narrationOpensInTheWorkRow() {
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel");
         QmlHarness h(760, 700);
         auto *md = new Markdown(&h.theme);
         md->setParent(&h.view);
@@ -9022,6 +9029,7 @@ private slots:
     // the lines above stay the same items (their selection and hover stay).
     void narrationOpenRowKeepsItsLines() {
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel");
         QmlHarness h(760, 900);
         auto *md = new Markdown(&h.theme);
         md->setParent(&h.view);
@@ -9837,6 +9845,7 @@ private slots:
     // coordinator's chat, and changed in place by a pr_status.
     void pullRequestCardShowsItsStatus() {
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel");
         QmlHarness h(760, 400);
         stubPulls(h.backend);
         auto *md = new Markdown(&h.theme);
@@ -9937,6 +9946,7 @@ private slots:
         if (dir.isEmpty() || qEnvironmentVariableIsEmpty("SB_STATE_SHOTS"))
             QSKIP("set SB_SHOTS and SB_STATE_SHOTS");
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel");
         const QMap<QString, QByteArray> palettes{
             {"dark", "accent = \"#7aa2f7\"\nbackground = \"#1a1b26\"\nlighter_background = \"#24283b\"\ndark_background = \"#16161e\"\nselection = \"#283457\"\n"
                      "muted = \"#414868\"\nforeground = \"#a9b1d6\"\nbright_foreground = \"#c0caf5\"\ndark_foreground = \"#565f89\"\nred = \"#f7768e\"\n"
@@ -10138,6 +10148,7 @@ private slots:
     // out) before installing it, and Cancel drops it. Pictures with SB_SHOTS.
     void skillFoldersAndImport() {
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel");
         MockGitHost host;
         const QString sha = QString(40, 'a');
         host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &out) {
@@ -10263,6 +10274,7 @@ private slots:
     // source, the files and their scripts; what goes with a delete) and its button's verb.
     void skillImportAndDeleteCards() {
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel");
         QmlHarness h(760, 900);
         auto *md = new Markdown(&h.theme);
         md->setParent(&h.view);
@@ -10308,6 +10320,7 @@ private slots:
     // (the inbox spans projects), and Install stays off until it has (an error offers Retry).
     void inboxSkillImportLoadsFirst() {
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel");
         MockGitHost host;
         bool fail = true;
         host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &out) {
@@ -15393,6 +15406,7 @@ private slots:
     // the link the text keeps its own cursor. Checked on the window's cursor: what the user sees.
     void linksShowThePointingHand() {
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel");
         QmlHarness h(760, 600);
         auto *md = new Markdown(&h.theme);
         md->setParent(&h.view);
@@ -15467,6 +15481,7 @@ private slots:
     // after it still map to their own models.
     void projectAdvisorChoiceSurvives() {
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel");
         QmlHarness h(900, 800);
         Markdown md(&h.theme);
         PreviewSandbox preview;
@@ -15503,6 +15518,7 @@ private slots:
     // or Danger zone, and opens on General.
     void projectDialogSections() {
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel");
         QmlHarness h(1100, 800);
         Markdown md(&h.theme);
         PreviewSandbox preview;
@@ -17288,6 +17304,7 @@ private slots:
         if (dir.isEmpty() || qEnvironmentVariableIsEmpty("SB_STATE_SHOTS"))
             QSKIP("set SB_SHOTS and SB_STATE_SHOTS");
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel");
         QmlHarness h(qEnvironmentVariableIntValue("SB_SHOT_W") > 0 ? qEnvironmentVariableIntValue("SB_SHOT_W") : 1280,
                      qEnvironmentVariableIntValue("SB_SHOT_H") > 0 ? qEnvironmentVariableIntValue("SB_SHOT_H") : 860);
         Markdown md(&h.theme);
@@ -17439,6 +17456,7 @@ private slots:
     // the report's card shows it above the agent's words, even while the card is collapsed.
     void reportShowsItsRunLine() {
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel");
         QmlHarness h(760, 420);
         auto *md = new Markdown(&h.theme);
         md->setParent(&h.view);
@@ -17468,6 +17486,7 @@ private slots:
     // the card under the header, apart from the agent's words; a message with none shows none.
     void agentMessageShowsHandedFiles() {
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel");
         QmlHarness h(760, 360);
         auto *md = new Markdown(&h.theme);
         md->setParent(&h.view);
@@ -21528,6 +21547,7 @@ private slots:
         for (int i = 1; i <= 120; ++i)
             far += QString("\n line %1").arg(i);
         const auto seeded = mw.custom;
+        bool drafts = true;
         mw.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &out) {
             if (r.path.contains("/pulls/") && r.path.endsWith("/preview")) {
                 out = QJsonDocument(QJsonObject{{"repo", "shop-web"}, {"number", 212}, {"kind", "pull_request"}, {"title", "Checkout: stop the flaky retry"}, {"state", "open"},
@@ -21554,10 +21574,16 @@ private slots:
                                                QJsonObject{{"path", "src/file-01.ts"}, {"added", 0}, {"removed", 0}, {"patch", far}}}}}}).toJson();
                 return true;
             }
+            if (r.path.contains("/review") && (r.method == "DELETE" || r.method == "POST")) { // (deleted, discarded or sent)
+                drafts = false;
+                out = "{}";
+                return true;
+            }
             if (r.method == "GET" && r.path.endsWith("/review")) {
                 QJsonArray said;
                 for (auto [id, line, state] : std::initializer_list<std::tuple<const char *, int, const char *>>{{"rc_1", 1, "open"}, {"rc_2", 2, "draft"}})
-                    said << QJsonObject{{"id", id}, {"repo", "shop-web"}, {"path", "src/file-00.ts"}, {"side", "new"}, {"line_start", line}, {"line_end", line},
+                    if (drafts || strcmp(state, "draft"))
+                        said << QJsonObject{{"id", id}, {"repo", "shop-web"}, {"path", "src/file-00.ts"}, {"side", "new"}, {"line_start", line}, {"line_end", line},
                                         {"commit", head}, {"state", state}, {"body", "Why twice?"}, {"replies", QJsonArray{}}, {"created", QDateTime::currentMSecsSinceEpoch()}};
                 for (int line : {60, 3, 118, 900}) // (the last one is on no line here: it sits at the end)
                     said << QJsonObject{{"id", QString("rc_l%1").arg(line)}, {"repo", "shop-web"}, {"path", "src/file-01.ts"}, {"side", "new"}, {"line_start", line}, {"line_end", line},
@@ -21671,6 +21697,8 @@ private slots:
             return went.join(' ');
         };
         winDo(w, "Review.setOutdatedOpen('shop-web|src/file-01.ts', true)");
+        QTRY_COMPARE(w->activeFocusItem()->objectName(), QString("diffKeys")); // (kept while its rows are made anew)
+        QTest::keyClick(w, Qt::Key_Backtab, Qt::ShiftModifier);
         for (int round = 0; round < 2; ++round) {
             for (qreal y : {1e6, 0.0}) {
                 const qreal most = lines->property("originY").toReal() + lines->property("contentHeight").toReal() - lines->height();
@@ -21680,13 +21708,41 @@ private slots:
             QCOMPARE(walk(Qt::Key_Tab, {}), QString("diff rc_l3 rc_l60 rc_l118 rc_l900"));
             QCOMPARE(walk(Qt::Key_Backtab, Qt::ShiftModifier), QString("rc_l900 rc_l118 rc_l60 rc_l3 diff"));
         }
+        // a draft deleted, the review discarded or sent: the keyboard stays with the diff
+        w->findChild<QObject *>("pullChanges")->setProperty("path", "src/file-00.ts");
+        QTRY_COMPARE(diff->property("rows").toList().size(), 3);
+        for (const char *way : {"trash-2", "Discard", "Send to agent"}) {
+            drafts = true;
+            winDo(w, "Review.load()");
+            QTRY_VERIFY2(textsIn(body).contains("1 comment"), way);
+            QTest::qWait(300);
+            auto here = [&] { return w->activeFocusItem()->property("icon").toString() == way || w->activeFocusItem()->property("text").toString() == way; };
+            for (int i = 0; i < 60 && !here(); ++i)
+                QTest::keyClick(w, Qt::Key_Tab);
+            QVERIFY2(here(), way);
+            QTest::keyClick(w, Qt::Key_Return);
+            if (strcmp(way, "Send to agent")) { // (asks once)
+                QTest::qWait(650);
+                QTest::keyClick(w, Qt::Key_Return);
+            }
+            QTRY_VERIFY2(!drafts, way);
+            QTRY_VERIFY2(w->activeFocusItem() && w->activeFocusItem()->objectName() == "diffKeys", way);
+            QTest::qWait(500);
+            QVERIFY2(w->activeFocusItem()->objectName() == "diffKeys", way);
+            QTest::keyClick(w, Qt::Key_Tab);
+            if (!strcmp(way, "trash-2"))
+                QVERIFY2(w->activeFocusItem()->objectName() == "mergeButton", qPrintable(w->activeFocusItem()->objectName()));
+            else
+                QVERIFY2(diff->isAncestorOf(w->activeFocusItem()), way);
+        }
         // the third file, opened with the arrows
         pd->setProperty("tab", "changes");
         QTest::qWait(200);
         auto file = [&] { return textsIn(w->activeFocusItem()->parentItem()).section('\n', 0, 0); };
-        for (int i = 0; i < 40 && file() != "src/file-01.ts"; ++i)
+        for (int i = 0; i < 40 && file() != "src/file-00.ts"; ++i)
             QTest::keyClick(w, Qt::Key_Tab);
-        QCOMPARE(file(), QString("src/file-01.ts"));
+        QCOMPARE(file(), QString("src/file-00.ts"));
+        QTest::keyClick(w, Qt::Key_Down);
         QTest::keyClick(w, Qt::Key_Down);
         QTRY_COMPARE(file(), QString("src/file-02.ts"));
         QTest::keyClick(w, Qt::Key_Return);
@@ -27373,6 +27429,7 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
     void stagedDiffShowsFilesReadOnly() {
         QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel");
         Theme theme;
         Markdown markdown(&theme);
         Backend backend("http://127.0.0.1:1");
@@ -27433,6 +27490,7 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
     void approvalsOfferTheStagedDiff() {
         QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel");
         Theme theme;
         Markdown md(&theme);
         PreviewSandbox preview;
@@ -29733,6 +29791,7 @@ Rectangle {
             QSKIP("set SB_SHOTS");
         QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel");
         QTemporaryDir themeDir;
         QDir(themeDir.path()).mkpath("theme");
         const QString hyprctl = themeDir.path() + "/hyprctl";
@@ -29803,6 +29862,7 @@ Rectangle {
         const bool gpu = !qEnvironmentVariableIsEmpty("SB_SHOTS_GPU");
         QQuickWindow::setGraphicsApi(gpu ? QSGRendererInterface::OpenGL : QSGRendererInterface::Software);
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel");
         MockGitHost host;
         QHash<QString, QByteArray> blobs;
         const QString poster(64, 'e');
@@ -29957,6 +30017,7 @@ Rectangle {
         const QString tag = qEnvironmentVariable("SB_SHOT_TAG", "after");
         QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel");
         QTemporaryDir themeDir;
         QDir(themeDir.path()).mkpath("theme");
         for (const QString look : {"dark", "light"}) {
@@ -30033,6 +30094,7 @@ Rectangle {
             QSKIP("set SB_SHOTS");
         QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel");
         QTemporaryDir themeDir;
         QDir(themeDir.path()).mkpath("theme");
         auto look = [&](const QString &name) {
@@ -30196,6 +30258,7 @@ Rectangle {
 
         QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel");
         Theme theme;
         Markdown md(&theme);
         PreviewSandbox preview;
@@ -30904,6 +30967,7 @@ Rectangle {
     void chatFollowsItsEnd() {
         QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel");
         Theme theme(QDir::tempPath() + "/sb-no-theme");
         Markdown md(&theme);
         PreviewSandbox preview;
@@ -31042,6 +31106,7 @@ Rectangle {
         } lines;
         QGuiApplication::styleHints()->setWheelScrollLines(Scrolling::WheelLines);
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel");
         Theme theme(QDir::tempPath() + "/sb-no-theme");
         Markdown md(&theme);
         PreviewSandbox preview;
@@ -31901,6 +31966,7 @@ Rectangle {
         } lines;
         QGuiApplication::styleHints()->setWheelScrollLines(Scrolling::WheelLines);
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel");
         Theme theme(QDir::tempPath() + "/sb-no-theme");
         Markdown md(&theme);
         PreviewSandbox preview;
@@ -32150,6 +32216,7 @@ Rectangle {
         if (server.isEmpty() || dir.isEmpty() || ids.isEmpty())
             QSKIP("set SB_SETTINGS_SERVER, SB_SHOTS and SB_SWITCH");
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel");
         QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
         Theme theme(qEnvironmentVariable("SB_SHOT_THEME"));
         Markdown md(&theme);
@@ -32219,6 +32286,7 @@ Rectangle {
         if (server.isEmpty() || dir.isEmpty() || chat.isEmpty())
             QSKIP("set SB_SETTINGS_SERVER, SB_SHOTS and SB_TIMER_CHAT");
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel");
         QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
         Theme theme(qEnvironmentVariable("SB_SHOT_THEME"));
         Markdown md(&theme);
@@ -32315,6 +32383,7 @@ Rectangle {
         if (server.isEmpty() || dir.isEmpty())
             QSKIP("set SB_SETTINGS_SERVER and SB_SHOTS");
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel");
         QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
         Theme theme(qEnvironmentVariable("SB_SHOT_THEME")); // (a folder with theme/colors.toml: another theme)
         Markdown md(&theme);
@@ -32797,6 +32866,7 @@ Rectangle {
         if (server.isEmpty() || dir.isEmpty())
             QSKIP("set SB_SETTINGS_SERVER and SB_SHOTS");
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel");
         QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
         Theme theme(qEnvironmentVariable("SB_SHOT_THEME")); // (a folder with theme/colors.toml: another theme)
         Markdown md(&theme);
@@ -32871,6 +32941,7 @@ Rectangle {
     // (atEnd cleared by the demote path), it shows again.
     void latestPillHidesAtBottom() {
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel");
         QmlHarness h(900, 700);
         QVariantList evs;
         for (int i = 1; i <= 60; ++i)

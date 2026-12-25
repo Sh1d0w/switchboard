@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
+import Switchboard
 
 // The end of a file's diff: comments whose code changed or went (the branch moved on), folded
 // under one header. Each shows the code it was about.
@@ -56,7 +57,7 @@ Column {
         }
     }
     Repeater {
-        model: os.open ? os.comments : []
+        model: KeyedModel { rows: os.open ? os.comments : [] }
         ReviewThread {
             required property var modelData
             width: os.width

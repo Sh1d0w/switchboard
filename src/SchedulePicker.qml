@@ -142,6 +142,10 @@ ColumnLayout {
                     height: seg.height - 6
                     Text {
                         anchors.centerIn: parent
+                        width: parent.width - 4
+                        horizontalAlignment: Text.AlignHCenter
+                        fontSizeMode: Text.HorizontalFit // (a narrow window: "Weekdays" stays in its segment)
+                        minimumPixelSize: 9
                         textFormat: Text.PlainText
                         text: modelData.label
                         color: index === seg.current ? Ui.accentText : segHover.hovered ? Ui.strong : Ui.text
