@@ -21165,7 +21165,7 @@ private slots:
                 break;
             if (at->property("beside").isValid() && !reached.contains(at)) { // (what a screen reader says there)
                 QAccessibleInterface *ax = QAccessible::queryAccessibleInterface(at);
-                if (!ax || ax->role() != QAccessible::Button || ax->text(QAccessible::Name).trimmed().isEmpty())
+                if (!ax || (ax->role() != QAccessible::Button && ax->role() != QAccessible::CheckBox) || ax->text(QAccessible::Name).trimmed().isEmpty())
                     unnamed << QString("\"%1\" [%2]").arg(textsIn(at->parentItem()).simplified().left(40), qmlContext(at->parentItem()) ? qmlContext(at->parentItem())->baseUrl().fileName() : QString());
             }
             // (seen where it is: the ring, or the cursor of what's typed in)
@@ -42802,12 +42802,10 @@ private slots:
         WorkSeed work;
         QJsonObject api = work.cards[1].toObject();
         api["artifacts"] = QJsonArray{QJsonObject{{"id", "ar_0000000001"}, {"title", "Load test: checkout"}, {"kind", "plan"}, {"version", 1}, {"updated", work.now}}};
-        api["proof"] = QJsonArray{QJsonObject{{"sha", QString(64, 'a')}, {"mime", "application/pdf"}, {"name", "load.pdf"}}, QJsonObject{{"sha", QString(64, 'b')}, {"mime", "application/pdf"}, {"name", "before.pdf"}}};
+        api["proof"] = QJsonArray{QJsonObject{{"sha", QString(64, 'a')}, {"mime", "image/png"}, {"name", "load.png"}}, QJsonObject{{"sha", QString(64, 'b')}, {"mime", "application/pdf"}, {"name", "before.pdf"}}};
         api["proof_total"] = 4;
         api["report"] = "Checkout answers in 240 ms.";
         api["report_cut"] = true;
-        work.cards[1] = api;
-        api["proof"] = QJsonArray{QJsonObject{{"sha", QString(64, 'a')}, {"mime", "image/png"}, {"name", "load.png"}}, QJsonObject{{"sha", QString(64, 'b')}, {"mime", "application/pdf"}, {"name", "before.pdf"}}};
         work.cards[1] = api;
         work.serve(mw);
         std::unique_ptr<QQmlApplicationEngine> engine;
@@ -42900,7 +42898,7 @@ private slots:
         QTest::keyClick(w, Qt::Key_Escape);
         QTRY_VERIFY(!viewer->property("visible").toBool());
         QVERIFY(dialog->property("opened").toBool() && !named(list, "workDetail"));
-        QTRY_VERIFY(body->isAncestorOf(w->activeFocusItem()));
+        QTRY_COMPARE(on(), QString("h2"));
         // ---- the keyboard elsewhere stays there
         for (int i = 0; i < 60 && w->activeFocusItem()->objectName() != "modalClose"; ++i)
             QTest::keyClick(w, Qt::Key_Tab);

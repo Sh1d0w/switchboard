@@ -64,6 +64,7 @@ Item {
         const all = rows(), at = all.indexOf(rowOf(focused))
         if (at >= 0) place = { id: all[at].rowId, at: at }
         else if (focused.activeFocusOnTab) place = null // (it went to another control)
+        else Qt.callLater(keepPlace)
     }
     function rowOf(item) { for (let p = item; p && p !== wp; p = p.parent) if (p.rowKey) return p; return null }
     function rows() { // in the order they show
@@ -85,8 +86,12 @@ Item {
         e.accepted = at >= 0 && !!to
         if (e.accepted) to.rowKey.forceActiveFocus(forward ? Qt.TabFocusReason : Qt.BacktabFocusReason)
     }
+    function dropped() { // the keyboard is on nothing here: not on a control, nor in what is over the list (the picture viewer)
+        for (let p = wp; p; p = p.parent) if (p === focused) return true
+        return false
+    }
     function keepPlace() {
-        if (!place || settle.running || !visible || detailed || !focused || focused.activeFocusOnTab) return
+        if (!place || settle.running || !visible || detailed || !dropped()) return
         const all = rows()
         const to = all.find(r => r.rowId === place.id) || all[Math.min(place.at, all.length - 1)]
         if (to) to.rowKey.forceActiveFocus()

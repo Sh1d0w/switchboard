@@ -30,8 +30,8 @@ Item {
         const out = []
         for (const c of item.children) {
             if (!c.visible || c.activeFocusOnTab) continue
-            const own = c.textFormat !== undefined && c.text ? c.text.replace(/<[^>]*>/g, "").trim() : ""
-            const said = own || words(c)
+            const own = c.textFormat === undefined ? "" : c.textFormat === Text.PlainText ? c.text : c.text.replace(/<[^>]*>/g, "")
+            const said = own.trim() || words(c)
             if (said) out.push(said)
         }
         return out.join(", ")
