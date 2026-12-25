@@ -132,7 +132,6 @@ Backend::Backend(const QString &baseUrl, QObject *parent)
     connect(&m_pullsTimer, &QTimer::timeout, this, [this] { loadPulls(); });
     // One reload for a burst of work events.
     m_workTimer.setSingleShot(true);
-    m_workTimer.setInterval(150);
     connect(&m_workTimer, &QTimer::timeout, this, &Backend::loadWork);
     // A timer's events can come in twos (fired, then ended): one reload for them.
     m_timersTimer.setSingleShot(true);
@@ -3129,9 +3128,16 @@ void Backend::loadInbox() {
     });
 }
 
-// The cards are the open coordinator's; while one of its agents' chats is open they stay, and
-// stay fresh, for the way back.
+// (what shows the cards reads them as it opens)
+void Backend::workMoved() {
+    if (m_workReadAfter >= 0 && !m_workTimer.isActive())
+        m_workTimer.start(m_workReadAfter);
+}
+
+// The cards are the open coordinator's; while one of its agents' chats is open they stay for
+// the way back.
 void Backend::loadWork() {
+    m_workTimer.stop();
     const QVariantMap t = thread();
     if (t.value("kind").toString() == "orchestrator" && t.value("parent_id").toString().isEmpty() && m_threadId != m_workChat) {
         m_workChat = m_threadId;
@@ -6144,8 +6150,8 @@ void Backend::handleEvent(const QVariantMap &ev) {
         return;
     }
     if (type == "work") {
-        if (p.value("project").toString() == m_projectId && !m_workTimer.isActive())
-            m_workTimer.start();
+        if (p.value("project").toString() == m_projectId)
+            workMoved();
         return;
     }
     if (type == "project_mcp") {
@@ -6161,8 +6167,7 @@ void Backend::handleEvent(const QVariantMap &ev) {
     }
     if (type == "mcp_auth" || type == "inbox_resolved") {
         loadInbox();
-        if (!m_workTimer.isActive())
-            m_workTimer.start();
+        workMoved();
         loadMcpServers();
         return;
     }

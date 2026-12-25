@@ -167,6 +167,8 @@ class Backend : public QObject {
     Q_PROPERTY(bool workSupported READ workSupported NOTIFY serverChanged)
     Q_PROPERTY(QVariantMap work READ work NOTIFY workChanged)
     Q_PROPERTY(bool workLoaded READ workLoaded NOTIFY workChanged)
+    // how long after a change they are read again (ms); below 0: nothing shows them, not at all
+    Q_PROPERTY(int workReadAfter MEMBER m_workReadAfter NOTIFY workReadAfterChanged)
     Q_PROPERTY(QString workError READ workError NOTIFY workChanged)
     // Whether projects have stage agents: client API level 3
     Q_PROPERTY(bool stagesSupported READ stagesSupported NOTIFY serverChanged)
@@ -1059,6 +1061,7 @@ signals:
     void automationsChanged();
     void feedChanged();
     void workChanged();
+    void workReadAfterChanged();
     // an automation changed or one of its runs moved on (the popup reloads its runs)
     void automationEvent(const QString &id, const QString &action);
     void automationRequested(const QString &id, const QVariantMap &approval);
@@ -1385,6 +1388,8 @@ private:
     bool m_workLoading = false;
     bool m_workAgain = false;
     QTimer m_workTimer;
+    int m_workReadAfter = -1;
+    void workMoved();
     QVariantList m_feed;
     QString m_feedNext;
     int m_feedUnread = 0;

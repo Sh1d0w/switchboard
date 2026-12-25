@@ -41467,7 +41467,7 @@ private:
                 }
                 if (r.method == "POST" && r.path == "/projects/" + pid + "/work/seen") {
                     seen(r.body);
-                    body = R"({"changed":true})";
+                    body = R"({"changed":1})";
                     return true;
                 }
                 if (r.method == "POST" && r.path == "/inbox/ib_case/answer") {
@@ -41710,7 +41710,33 @@ private slots:
         QTest::keyClick(w, Qt::Key_Escape);
         QTRY_VERIFY(!inbox->property("visible").toBool());
 
-        // another project's request, from the Dashboard: its chat opens under the preview
+        // ---- changes are read again soon while the view shows, later for the Overview alone, and
+        // not while neither does
+        auto moved = [&] { mw.backend.handleEvent(streamEvent(90, "work", "", {{"project", mw.pid}})); };
+        QTRY_VERIFY(w->findChild<QQuickItem *>("overviewPanel")->isVisible());
+        QCOMPARE(mw.backend.property("workReadAfter").toInt(), 1500);
+        QTRY_VERIFY(!mw.backend.m_workLoading);
+        int reads = work.reads;
+        moved();
+        QTest::qWait(500);
+        QCOMPARE(work.reads, reads);
+        QTRY_COMPARE(work.reads, reads + 1);
+        w->setProperty("view", "dashboard");
+        QTRY_COMPARE(mw.backend.property("workReadAfter").toInt(), -1);
+        QTRY_VERIFY(!mw.backend.m_workLoading);
+        reads = work.reads;
+        moved();
+        QVERIFY(!mw.backend.m_workTimer.isActive());
+        w->setProperty("view", "chat");
+        QTRY_COMPARE(work.reads, reads + 1); // (shown again)
+
+        // another project's request, from the Dashboard: its chat opens under the preview, and its
+        // row comes when that project's requests do
+        mw.custom = [before = mw.custom](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.path != "/projects/pj_two/pulls") return before(r, status, body);
+            body = R"([{"thread_id":"w_main","repo":"website","project_id":"pj_two","kind":"pull_request","number":7,"title":"New landing page","state":"open"}])";
+            return true;
+        };
         mw.backend.m_threads.insert("w_main", QVariantMap{{"id", "w_main"}, {"project_id", "pj_two"}, {"parent_id", ""}, {"kind", "orchestrator"},
                                                           {"title", "Website chat"}, {"status", "idle"}, {"created", 1}});
         w->setProperty("view", "dashboard");
@@ -41719,6 +41745,7 @@ private slots:
         QTRY_VERIFY(pulls->property("opened").toBool() && pullsPanel->property("detailed").toBool());
         QCOMPARE(mw.backend.projectId(), QString("pj_two"));
         QCOMPARE(w->property("view").toString(), QString("chat"));
+        QTRY_COMPARE(w->findChild<QQuickItem *>("pullDetail")->property("row").toMap().value("title").toString(), QString("New landing page"));
         QTest::keyClick(w, Qt::Key_Escape);
         QTRY_VERIFY(!pullsPanel->property("detailed").toBool());
         QTest::keyClick(w, Qt::Key_Escape);

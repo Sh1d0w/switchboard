@@ -633,6 +633,8 @@ ApplicationWindow {
             onSaveImage: (item, from) => imageSaver.save(item, from)
         }
         Connections { target: backend; function onThreadRequested() { workDialog.close() } } // (a chat opened from it)
+        // (agents at work change their cards several times a second: the Overview can wait a little)
+        Binding { target: backend; property: "workReadAfter"; value: workDialog.visible ? 150 : overview.visible ? 1500 : -1 }
     }
     // Pull requests: the coordinator's lists only the open ones
     DockDialog {

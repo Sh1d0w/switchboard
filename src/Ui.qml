@@ -317,11 +317,12 @@ QtObject {
         if (card.error || card.new_kind === "checks_failing" || card.new_kind === "stopped") return { icon: "circle-x", tint: bad }
         const prs = card.pulls || []
         if (prs.length > 0 && prs.every(p => p.state === "merged")) return { icon: "git-merge", tint: agent }
+        if ((card.checked_by || []).some(s => s.state === "failed")) return { icon: "circle-x", tint: bad }
         return { icon: "circle-check", tint: card.group === "earlier" ? muted : ok }
     }
     function workLine(card) { return card.group === "working" && card.steps && card.steps.now ? card.steps.now : card.outcome || "" }
     function workNew(kind) {
-        return ({ question: qsTr("New question"), approval: qsTr("New approval"), report: qsTr("New result"), checks_failing: qsTr("Checks failing"),
+        return ({ question: qsTr("New question"), approval: qsTr("New approval"), report: qsTr("New result"), checks_failing: qsTr("Checks failing"), check: qsTr("New review"),
                   pull_ready: qsTr("Ready"), pull_merged: qsTr("Merged"), stopped: qsTr("Stopped"), proof: qsTr("New proof") })[kind] || qsTr("New")
     }
     function workStage(state) {

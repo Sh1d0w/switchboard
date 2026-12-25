@@ -53,7 +53,7 @@ Item {
         return qsTr("checked %1").arg(new Date(ms).toLocaleDateString(Qt.locale(), Locale.ShortFormat))
     }
     function known(id) { return (backend.threads, backend.chatTitle(id) !== "") }
-    property var detail: null // { repo, number, row }: the request opened in full
+    property var detail: null // { repo, number }: the request opened in full
     readonly property bool detailed: detail !== null || branchRepo !== ""
     onDetailedChanged: if (!detailed && visible) forceActiveFocus() // (the one that had it is gone: else Esc closes nothing)
     // the open chat's commits that no request shows, per repository: read when the list shows
@@ -80,7 +80,7 @@ Item {
         if (pr && backend.pullPreviewSupported) { if (!pp.detail || pp.detail.repo !== repo || pp.detail.number !== pr.number) openDetail(repo, pr.number) }
         else openBranch(repo)
     }
-    function openDetail(repo, number) { pp.branchRepo = ""; pp.detail = { repo: repo, number: number, row: backend.pulls.find(p => p.repo === repo && p.number === number) || null } }
+    function openDetail(repo, number) { pp.branchRepo = ""; pp.detail = { repo: repo, number: number } }
     onVisibleChanged: if (visible) committed.load(); else { detail = null; branchRepo = "" }
 
     Loader {
@@ -91,7 +91,7 @@ Item {
             objectName: "pullDetail"
             repo: pp.detail.repo
             number: pp.detail.number
-            row: pp.detail.row
+            row: pp.detail ? backend.pulls.find(p => p.repo === pp.detail.repo && p.number === pp.detail.number) || null : null // (another project's come later)
             onBack: pp.detail = null
             onClosed: pp.closed()
             onChatOpened: pp.chatOpened()
