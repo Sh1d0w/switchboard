@@ -206,7 +206,7 @@ ModalFrame {
                     opacity: usable || on ? 1 : 0.55
                     HoverHandler { id: rh; cursorShape: row.usable || row.on ? Qt.PointingHandCursor : Qt.ArrowCursor }
                     TapHandler { id: tp; onTapped: om.toggle(row.modelData) }
-                    KeyPress { enabled: row.usable || row.on; onPressed: om.toggle(row.modelData) }
+                    KeyPress { onPressed: om.toggle(row.modelData) }
                     RowLayout {
                         anchors.fill: parent
                         anchors.leftMargin: 20

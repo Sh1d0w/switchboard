@@ -174,7 +174,7 @@ Item {
     Item {
         anchors.fill: parent
         opacity: se.mode === "list" ? 1 : 0
-        visible: opacity > 0.01
+        visible: se.mode === "list" || opacity > 0.01
         Behavior on opacity { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
         transform: Translate { x: se.mode === "list" ? 0 : -24; Behavior on x { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } } }
         ColumnLayout {
@@ -320,7 +320,7 @@ Item {
         id: view
         anchors.fill: parent
         opacity: se.mode === "view" ? 1 : 0
-        visible: opacity > 0.01
+        visible: se.mode === "view" || opacity > 0.01
         Behavior on opacity { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
         transform: Translate { x: se.mode === "view" ? 0 : se.mode === "list" ? 24 : -24; Behavior on x { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } } }
         readonly property var s: se.open || ({})
@@ -463,7 +463,7 @@ Item {
     Item {
         anchors.fill: parent
         opacity: se.mode === "edit" ? 1 : 0
-        visible: opacity > 0.01
+        visible: se.mode === "edit" || opacity > 0.01
         Behavior on opacity { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
         transform: Translate { x: se.mode === "edit" ? 0 : 24; Behavior on x { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } } }
         ColumnLayout {
@@ -584,7 +584,7 @@ Item {
     Item {
         anchors.fill: parent
         opacity: se.mode === "import" ? 1 : 0
-        visible: opacity > 0.01
+        visible: se.mode === "import" || opacity > 0.01
         Behavior on opacity { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
         transform: Translate { x: se.mode === "import" ? 0 : 24; Behavior on x { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } } }
         ColumnLayout {

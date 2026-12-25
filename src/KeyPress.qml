@@ -1,7 +1,9 @@
 import QtQuick
 
 // Makes a row or a link that is clicked reachable from the keyboard inside a modal: Tab stops on
-// it, Up and Down go to the ones beside it, Enter and Space press it.
+// it, Up and Down go to the ones beside it, Enter and Space press it. The rows of a ListView are
+// one Tab stop, its current row: a list remakes its rows as it scrolls, so their order in the
+// focus chain isn't the one on screen.
 //   KeyPress { onPressed: mv.openFile(path) }
 Item {
     id: kp
@@ -9,10 +11,22 @@ Item {
     property real corner: Ui.smallRadius
     signal pressed()
     anchors.fill: parent
-    activeFocusOnTab: Ui.modals > 0 || activeFocus
+    readonly property ListView view: parent ? parent.ListView.view : null
+    activeFocusOnTab: activeFocus || Ui.modals > 0 && (!view || parent.ListView.isCurrentItem)
     function press(e) { if (!e.isAutoRepeat) kp.pressed() }
     // (only between rows: past the last one the view scrolls)
     function step(e, forward) {
+        if (view) {
+            const to = view.currentIndex + (forward ? 1 : -1)
+            e.accepted = to >= 0 && to < view.count
+            if (!e.accepted) return
+            const list = view // (this row may go as the list moves)
+            list.currentIndex = to
+            list.positionViewAtIndex(to, ListView.Contain)
+            for (const c of list.currentItem.children)
+                if (c.beside !== undefined) c.forceActiveFocus(forward ? Qt.TabFocusReason : Qt.BacktabFocusReason)
+            return
+        }
         const next = nextItemInFocusChain(forward)
         e.accepted = !!next && next.beside !== undefined
         if (e.accepted) next.forceActiveFocus(forward ? Qt.TabFocusReason : Qt.BacktabFocusReason)

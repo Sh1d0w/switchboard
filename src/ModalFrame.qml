@@ -148,7 +148,6 @@ Popup {
             e.accepted = e.key === Qt.Key_Escape && frame.escapes
         }
         Keys.onEscapePressed: (e) => { if (!frame.escapes) e.accepted = false; else if (!e.isAutoRepeat) frame.pressEscape() }
-        PointHandler { onActiveChanged: if (active) Ui.keyFocus = false }
         Keys.onPressed: (e) => { // (what the focused control didn't take)
             const f = frame.scroller(), page = f ? f.height - 40 : 0
             const by = { [Qt.Key_Down]: 60, [Qt.Key_Up]: -60, [Qt.Key_PageDown]: page, [Qt.Key_PageUp]: -page, [Qt.Key_Home]: -Infinity, [Qt.Key_End]: Infinity }[e.key]
@@ -156,6 +155,11 @@ Popup {
             f.contentY = Math.max(f.originY, Math.min(f.contentY + by, f.originY + f.contentHeight - f.height))
         }
 
+        Item { // (on top: a button that takes the press doesn't keep it from here)
+            anchors.fill: parent
+            z: 1000
+            PointHandler { onActiveChanged: if (active) Ui.keyFocus = false }
+        }
         // Tab goes on from here to the body's first control, then the footer (Cancel, the main
         // button, the side ones), then the header: the order of the items below
         Item {

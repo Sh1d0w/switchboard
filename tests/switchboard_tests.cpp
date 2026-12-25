@@ -21085,7 +21085,7 @@ private slots:
             reached << at;
             // (the arrows go on from a list's current row)
             for (QQuickItem *p = at; p && p != body; p = p->parentItem())
-                if (p->inherits("QQuickListView") && p->property("currentItem").value<QQuickItem *>() == at)
+                if (QQuickItem *row = p->inherits("QQuickListView") ? p->property("currentItem").value<QQuickItem *>() : nullptr; row && (row == at || row->isAncestorOf(at)))
                     reached << p;
             order << QString(at->metaObject()->className()).section("_QMLTYPE_", 0, 0) + ":" + at->property("text").toString().left(20);
         }
@@ -21312,8 +21312,11 @@ private slots:
         // a note over Memory
         winDo(w, "memoryDialog.open()");
         QTRY_VERIFY(isOpen("memoryDialog"));
-        opener = tabTo([](QQuickItem *i) { return textsIn(i->parentItem()).contains("deploy.md"); });
-        QVERIFY(opener);
+        QVERIFY(tabTo([](QQuickItem *i) { return textsIn(i->parentItem()).startsWith("RULES.md"); }));
+        QTest::keyClick(w, Qt::Key_Down);
+        QTest::keyClick(w, Qt::Key_Down);
+        opener = w->activeFocusItem();
+        QVERIFY(textsIn(opener->parentItem()).contains("deploy.md"));
         QTest::keyClick(w, Qt::Key_Return);
         QTRY_VERIFY(isOpen("memoryViewerPopup"));
         QTest::keyClick(w, Qt::Key_Escape);
@@ -21357,6 +21360,75 @@ private slots:
         QCOMPARE(deleted, QStringList());
         QTest::keyClick(w, Qt::Key_Delete);
         QTRY_COMPARE(deleted.size(), 1);
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+    }
+
+    // Up and Down go through a list longer than its view in the order on screen, there and back,
+    // though it remakes its rows as it scrolls; Tab takes it as one stop. A form that opens has
+    // the keyboard in its field.
+    void modalListsAndFormsTakeTheKeyboard() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedModals(mw);
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        w->resize(900, 560);
+        const auto seeded = mw.custom;
+        mw.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (!r.path.section('?', 0, 0).endsWith("/skills"))
+                return seeded && seeded(r, status, body);
+            QJsonArray list;
+            for (int i = 0; i < 40; ++i)
+                list << QJsonObject{{"name", QString("skill-%1").arg(i, 2, 10, QChar('0'))}, {"description", "x"}, {"source", "project"}};
+            body = QJsonDocument(list).toJson();
+            return true;
+        };
+        winDo(w, "skillsDialog.open()");
+        QObject *skills = w->findChild<QObject *>("skillsDialog");
+        QTRY_VERIFY(skills->property("opened").toBool());
+        QTRY_VERIFY(textsIn(skills->property("contentItem").value<QQuickItem *>()).contains("/skill-00"));
+        auto row = [&] {
+            QQuickItem *at = w->activeFocusItem();
+            if (!at || !QString(at->metaObject()->className()).startsWith("KeyPress"))
+                return QString("elsewhere");
+            QQuickItem *list = at->parentItem();
+            while (list && !list->inherits("QQuickListView"))
+                list = list->parentItem();
+            const QRectF r = at->mapRectToItem(list, at->boundingRect());
+            if (!list || r.top() < -1 || r.bottom() > list->height() + 1)
+                return QString("out of view");
+            const QString text = textsIn(at->parentItem());
+            return text.mid(text.indexOf("/skill-") + 7, 2);
+        };
+        for (int i = 0; i < 10 && row() == "elsewhere"; ++i)
+            QTest::keyClick(w, Qt::Key_Tab);
+        QTRY_COMPARE(row(), QString("00"));
+        for (int i = 1; i < 40; ++i) {
+            QTest::keyClick(w, Qt::Key_Down);
+            QTRY_COMPARE(row(), QString("%1").arg(i, 2, 10, QChar('0')));
+        }
+        QTest::keyClick(w, Qt::Key_Down); // (the last one stays)
+        QTRY_COMPARE(row(), QString("39"));
+        for (int i = 38; i >= 0; --i) {
+            QTest::keyClick(w, Qt::Key_Up);
+            QTRY_COMPARE(row(), QString("%1").arg(i, 2, 10, QChar('0')));
+        }
+        QTest::keyClick(w, Qt::Key_Tab);
+        QCOMPARE(row(), QString("elsewhere"));
+        QTest::keyClick(w, Qt::Key_Backtab, Qt::ShiftModifier);
+        QTRY_COMPARE(row(), QString("00"));
+
+        for (const char *form : {"skillsEditor.create()", "skillsEditor.startImport()"}) {
+            winDo(w, "skillsEditor.mode = 'list'");
+            QTest::qWait(400);
+            winDo(w, form);
+            for (int k = 0; k < 5; ++k) { // (while it fades in, and after)
+                QTest::keyClick(w, Qt::Key_A);
+                QTest::qWait(100);
+            }
+            QCOMPARE(w->activeFocusItem()->property("text").toString(), QString("aaaaa"));
+        }
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     }
 
