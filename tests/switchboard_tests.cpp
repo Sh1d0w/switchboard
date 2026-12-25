@@ -5576,6 +5576,30 @@ private slots:
         QCOMPARE(md.chatTitled("t07cb27175a and t07cb27175a"), QString("Fix chat <follow> & co and Fix chat <follow> & co"));
     }
 
+    // A question's text: artifact links and known chats' ids are links, all the rest is as written.
+    void markdownLinkedPlain() {
+        Theme theme(QDir::tempPath() + "/sb-no-theme");
+        Markdown md(&theme);
+        md.setChatTitles({{"t07cb27175a", "Fix chat follow"}});
+        QCOMPARE(md.linked("Read [the <plan>](artifact:ar_ffc7b4a9ae) & **t07cb27175a**\n[x](https://e.com)"),
+                 QString("Read <a href=\"artifact:ar_ffc7b4a9ae\">the &lt;plan&gt;</a> &amp; **<a href=\"chat:t07cb27175a\">Fix chat follow</a>**<br>[x](https://e.com)"));
+        QCOMPARE(md.linked("[a](artifact://AR_FFC7B4A9AE/)[](artifact:ar_0000000001)"),
+                 QString("<a href=\"artifact:ar_ffc7b4a9ae\">a</a><a href=\"artifact:ar_0000000001\">ar_0000000001</a>"));
+        for (const char *odd : {"[x](artifact:ar_12)", "[x](artifact:ar_ffc7b4a9ae?v=1)", "artifact:ar_ffc7b4a9ae", "[x](javascript:alert(1))"})
+            QCOMPARE(md.linked(odd), QString(odd));
+    }
+
+    // An artifact link says the artifact's own title; one the open project doesn't list keeps the agent's words.
+    void artifactLinksSayTheTitle() {
+        const QVariantList arts{QVariantMap{{"id", "ar_ffc7b4a9ae"}, {"title", "Mistral  provider [v2]"}}, QVariantMap{{"id", "ar_0000000002"}, {"title", ""}}};
+        const QString text = "See [the plan](artifact:ar_ffc7b4a9ae), [it](artifact:ar_0000000002) and [notes](artifact:ar_0000000003).";
+        QCOMPARE(Mentions::retitled(text, arts, true), QString("See Mistral provider [v2], it and notes."));
+        QCOMPARE(Mentions::retitled(text, arts, false),
+                 QString("See [Mistral provider (v2)](artifact:ar_ffc7b4a9ae), [it](artifact:ar_0000000002) and [notes](artifact:ar_0000000003)."));
+        QCOMPARE(Mentions::retitled("[](artifact:ar_0000000003) a < b", {}, true), QString("ar_0000000003 a < b"));
+        QCOMPARE(Mentions::retitled("no links", arts, true), QString("no links"));
+    }
+
     // Text rendered before the titles arrive is re-rendered with them: revision goes up, and
     // what QML binds on (render, renderCached, chatLinked) now shows the title.
     void markdownRevisionRebindsTitles() {
@@ -27450,11 +27474,10 @@ Rectangle {
     // Review fixes: linear scanning, plain text, labels, caching, nested lists, structure chars.
 
     void highlighterStaysLinear() {
-        auto timed = [](const QString &code, const QString &lang) {
-            QElapsedTimer t;
-            t.start();
+        auto timed = [](const QString &code, const QString &lang) { // (the time it ran: cpuMicros)
+            const qint64 t0 = cpuMicros();
             const auto tokens = Highlight::tokenize(code, lang);
-            return QPair<qint64, QList<Highlight::Token>>(t.elapsed(), tokens);
+            return QPair<qint64, QList<Highlight::Token>>((cpuMicros() - t0) / 1000, tokens);
         };
         // a string that ends on a very long line: the rest of that line stays plain
         const QString bash = "echo \"a\n\"" + QString("${x}").repeated(25000);
@@ -30428,6 +30451,162 @@ Rectangle {
             QVERIFY(h.texts().contains("planner skipped"));
             h.shot(QByteArray("pull-detail-stages-") + c.shot);
         }
+    }
+
+    // The first place on an artifact link in a question's text, in its coordinates ({-1, -1}: none).
+    static QPointF onQuestionLink(QQuickItem *t) {
+        for (qreal y = 4; y < t->height(); y += 4)
+            for (qreal x = 2; x < t->width(); x += 3) {
+                QString link;
+                QMetaObject::invokeMethod(t, "linkAt", Q_RETURN_ARG(QString, link), Q_ARG(qreal, x), Q_ARG(qreal, y));
+                if (link.startsWith("artifact:"))
+                    return {x + 3, y};
+            }
+        return {-1, -1};
+    }
+
+    // An artifact link in a question: the artifact's title, the pointing hand on it alone, and a
+    // click opens it. The title comes and goes with the project's list.
+    void questionLinksItsArtifact() {
+        AppHarness h("http://127.0.0.1:1", "dark", 820, 420);
+        h.backend.m_projectId = "pj";
+        const QVariantMap ask{{"kind", "multi"}, {"options", QVariantList{
+            QVariantMap{{"label", "Dedicated Mistral provider"}, {"description", "An Add provider dialog on desktop, a bottom sheet on Android."}},
+            QVariantMap{{"label", "Skip Mistral embeddings"}, {"description", "Memory search stays on the current providers."}}}}};
+        h.backend.m_inbox = {QVariantMap{{"id", "ib_1"}, {"kind", "question"}, {"project_id", "pj"}, {"body", "?"}}};
+        h.backend.m_chat.apply(ev(1, "question", {{"id", "ib_1"}, {"text", "I've prepared [the plan](artifact:ar_ffc7b4a9ae).\nWhich parts do you approve?"}, {"ask", ask}}));
+        QVERIFY2(h.load("Rectangle { color: Ui.bg; ListView { anchors.fill: parent; anchors.margins: 20; model: backend.chat; delegate: MessageDelegate { columnWidth: 780 } } }"),
+                 qPrintable(h.warnings.join("\n")));
+        QTRY_VERIFY(!itemsNamed(h.view.contentItem(), "askQuestion").isEmpty());
+        QQuickItem *t = itemsNamed(h.view.contentItem(), "askQuestion").first();
+        QVERIFY2(t->property("text").toString().contains(">the plan</a>"), qPrintable(t->property("text").toString())); // (not listed yet)
+        h.backend.m_artifacts = {QVariantMap{{"id", "ar_ffc7b4a9ae"}, {"project_id", "pj"}, {"title", "Mistral provider plan"}, {"kind", "plan"}, {"version", 1}}};
+        emit h.backend.artifactsChanged();
+        QTRY_VERIFY2(t->property("text").toString().contains(">Mistral provider plan</a>"), qPrintable(t->property("text").toString()));
+        QCOMPARE(t->property("lineCount").toInt(), 2); // (its line break stays)
+        QVERIFY(settledOn(h.view, t));
+        const QPointF on = onQuestionLink(t);
+        QVERIFY(on.x() >= 0);
+        auto cursorAt = [&](QPointF p) {
+            const QPoint at = t->mapToScene(p).toPoint();
+            QTest::mouseMove(&h.view, at + QPoint(1, 0));
+            QTest::mouseMove(&h.view, at);
+            QTest::qWait(20);
+            return h.view.cursor().shape();
+        };
+        QVERIFY(cursorAt({6, on.y()}) != Qt::PointingHandCursor);
+        QCOMPARE(cursorAt(on), Qt::PointingHandCursor);
+        h.shot("question-artifact-link");
+        QSignalSpy opening(&h.backend, &Backend::artifactOpening);
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, t->mapToScene(on).toPoint());
+        QCOMPARE(opening.size(), 1);
+        QCOMPARE(opening.first().first().toString(), QString("ar_ffc7b4a9ae"));
+        QVERIFY2(h.warnings.filter("AskCard").isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
+    // In Needs you a link opens over the sheet, which stays to answer; another project's question
+    // opens its chat first, as only the open project's artifacts open.
+    void needsYouLinksOpenInTheirProject() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        Backend &b = mw.backend;
+        b.m_threads.insert("x1", QVariantMap{{"id", "x1"}, {"project_id", "pj_two"}, {"parent_id", ""}, {"kind", "orchestrator"}, {"title", "Website"}, {"status", "idle"}, {"created", 1}});
+        b.m_threads.insert("x2", QVariantMap{{"id", "x2"}, {"project_id", "pj_two"}, {"parent_id", "x1"}, {"kind", "sub"}, {"title", "Redesign the pricing page"}, {"status", "idle"}, {"created", 1}});
+        const QJsonObject mine{{"id", "ar_0000000001"}, {"project_id", mw.pid}, {"title", "Login form plan"}, {"kind", "markdown"}, {"version", 1}, {"content", "# Login form\n\nKeep the session."}};
+        const QJsonObject theirs{{"id", "ar_0000000002"}, {"project_id", "pj_two"}, {"title", "Pricing page plan"}, {"kind", "markdown"}, {"version", 1}, {"content", "# Pricing page\n\nThree tiers."}};
+        const QJsonArray inboxItems{
+            QJsonObject{{"id", "ib_a"}, {"kind", "question"}, {"project_id", mw.pid}, {"thread_id", "h1"}, {"body", "Is [this](artifact:ar_0000000001) ready to build?"}, {"ask", QJsonObject{{"kind", "confirm"}}}},
+            QJsonObject{{"id", "ib_b"}, {"kind", "question"}, {"project_id", "pj_two"}, {"thread_id", "x2"}, {"body", "Do you approve [the pricing plan](artifact:ar_0000000002)?"}, {"ask", QJsonObject{{"kind", "confirm"}}}}};
+        mw.custom = [&](const MockGitHost::Req &r, int &, QByteArray &body) {
+            const QString path = r.path.section('?', 0, 0);
+            if (path == "/inbox")
+                body = QJsonDocument(inboxItems).toJson();
+            else if (path == "/artifacts/ar_0000000001")
+                body = QJsonDocument(mine).toJson();
+            else if (path == "/artifacts/ar_0000000002")
+                body = QJsonDocument(theirs).toJson();
+            else if (path == "/projects/" + mw.pid + "/artifacts")
+                body = QJsonDocument(QJsonArray{mine}).toJson();
+            else if (path == "/projects/pj_two/artifacts")
+                body = QJsonDocument(QJsonArray{theirs}).toJson();
+            else if (path == "/projects/pj_two/main")
+                body = QJsonDocument(QJsonObject::fromVariantMap(b.m_threads.value("x1").toMap())).toJson();
+            else
+                return false;
+            return true;
+        };
+        b.m_inbox = inboxItems.toVariantList();
+        b.m_artifacts = {mine.toVariantMap()};
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY(w);
+        QObject *inbox = w->findChild<QObject *>("inbox");
+        QVERIFY(inbox);
+        QMetaObject::invokeMethod(inbox, "open");
+        QTRY_VERIFY(inbox->property("opened").toBool());
+        auto question = [&](const QString &words) -> QQuickItem * {
+            for (QQuickItem *t : itemsNamed(w->contentItem(), "askQuestion"))
+                if (t->isVisible() && t->property("text").toString().contains(words))
+                    return t;
+            return nullptr;
+        };
+        auto clickLink = [&](QQuickItem *t) {
+            QVERIFY(settledOn(*w, t));
+            const QPointF on = onQuestionLink(t);
+            QVERIFY(on.x() >= 0);
+            QTest::mouseMove(w, t->mapToScene(on).toPoint());
+            QTest::mouseClick(w, Qt::LeftButton, {}, t->mapToScene(on).toPoint());
+        };
+        QTRY_VERIFY(question(">Login form plan</a>"));
+        QTRY_VERIFY(question(">the pricing plan</a>")); // (another project's: the agent's words)
+        mw.shot(w, "needs-you-links");
+        clickLink(question(">Login form plan</a>"));
+        QTRY_COMPARE(b.m_artifact.value("id").toString(), QString("ar_0000000001"));
+        QObject *viewer = w->findChild<QObject *>("artifactViewer");
+        QVERIFY(viewer);
+        QTRY_VERIFY(viewer->property("opened").toBool());
+        QVERIFY(inbox->property("opened").toBool());
+        mw.shot(w, "needs-you-artifact-over");
+        pressEscapeOnPopup(w, viewer);
+        QTRY_VERIFY(!viewer->property("visible").toBool());
+        QVERIFY(inbox->property("opened").toBool());
+        QCOMPARE(b.m_projectId, mw.pid);
+
+        QSignalSpy toasts(&b, &Backend::toast);
+        clickLink(question(">the pricing plan</a>"));
+        QTRY_COMPARE(b.m_artifact.value("id").toString(), QString("ar_0000000002"));
+        QTRY_VERIFY(viewer->property("opened").toBool());
+        QTRY_VERIFY(!inbox->property("visible").toBool());
+        QCOMPARE(b.m_projectId, QString("pj_two"));
+        QCOMPARE(b.m_threadId, QString("x2"));
+        for (const auto &t : toasts)
+            QVERIFY2(!t.first().toString().contains("another project"), qPrintable(t.first().toString()));
+        mw.shot(w, "needs-you-other-project");
+    }
+
+    // The one-line previews and the notification name the artifact, without the link's markup.
+    void questionPreviewsNameTheArtifact() {
+        AppHarness h("http://127.0.0.1:1", "dark", 600, 200);
+        h.backend.m_projectId = "pj";
+        h.backend.m_artifacts = {QVariantMap{{"id", "ar_ffc7b4a9ae"}, {"title", "Mistral provider plan"}}};
+        h.backend.m_threads.insert("h1", QVariantMap{{"id", "h1"}, {"project_id", "pj"}, {"title", "Plan it"}});
+        const QVariantMap item{{"id", "ib_1"}, {"kind", "question"}, {"project_id", "pj"}, {"thread_id", "h1"},
+                               {"body", "I've prepared [the plan](artifact:ar_ffc7b4a9ae). Which parts?\nSee [notes](artifact:ar_0000000009)."}};
+        h.view.rootContext()->setContextProperty("item", item);
+        QVERIFY2(h.load(R"(Rectangle { color: Ui.bg; Text { objectName: "line"; text: Ui.inboxTitle(item) } })"), qPrintable(h.warnings.join("\n")));
+        QCOMPARE(h.find("line")->property("text").toString(), QString("I've prepared Mistral provider plan. Which parts?"));
+        h.backend.m_artifacts.clear();
+        emit h.backend.artifactsChanged();
+        QCOMPARE(h.find("line")->property("text").toString(), QString("I've prepared the plan. Which parts?"));
+        h.backend.m_artifacts = {QVariantMap{{"id", "ar_ffc7b4a9ae"}, {"title", "Mistral provider plan"}}};
+        h.backend.m_inbox = {};
+        emit h.backend.inboxChanged(); // (what waits at the start isn't news)
+        h.backend.m_inbox = {item};
+        emit h.backend.inboxChanged();
+        QTRY_COMPARE_WITH_TIMEOUT(h.sink.shown.size(), 1, 10000);
+        const QString body = h.sink.shown.first().second.body;
+        QVERIFY2(body.contains("I've prepared Mistral provider plan. Which parts?") && body.contains("See notes.") && !body.contains("artifact:"), qPrintable(body));
     }
 
     // An option's label breaks only when the card has no room for it: its width has a fraction, and
