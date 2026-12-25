@@ -1394,7 +1394,7 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         if (type == "run_finished" && !text("reason").isEmpty()) {
             const QString reason = text("reason");
             QString line = reason == "stopped" ? tr("Stopped")
-                         : reason == "cap"     ? tr("Stopped: the daily token cap is reached")
+                         : reason == "cap"     ? tr("Stopped at a limit") // (which one: the note)
                          : reason == "restart" ? tr("Stopped: the server restarted")
                          : reason == "error"   ? tr("Stopped by an error") : QString();
             if (!line.isEmpty()) {

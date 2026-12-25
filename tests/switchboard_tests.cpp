@@ -38087,15 +38087,18 @@ Rectangle {
         m.apply(ev(9, "run_finished", {{"reason", "stopped"}}));
         m.apply(ev(10, "run_finished", {{"reason", "restart"}}));
         m.apply(ev(11, "run_finished", {{"reason", "error"}}));
+        m.apply(ev(12, "run_finished", {{"reason", "cap"}, {"note", "This turn reached its limit of 10 minutes."}}));
+        m.apply(ev(13, "run_finished", {{"reason", "cap"}}));
         QStringList kinds, lines;
         for (const auto &it : m.items()) {
             kinds << it.kind;
             if (it.kind == "system")
                 lines << it.title;
         }
-        QCOMPARE(kinds, (QStringList{"user", "op_proposal", "op_health", "op_feed_post", "system", "system", "system", "system"}));
-        QCOMPARE(lines, (QStringList{"Stopped: the daily token cap is reached · 2,000,000 tokens a day", "Stopped",
-                                     "Stopped: the server restarted", "Stopped by an error"}));
+        QCOMPARE(kinds, (QStringList{"user", "op_proposal", "op_health", "op_feed_post", "system", "system", "system", "system", "system", "system"}));
+        QCOMPARE(lines, (QStringList{"Stopped at a limit · 2,000,000 tokens a day", "Stopped",
+                                     "Stopped: the server restarted", "Stopped by an error",
+                                     "Stopped at a limit · This turn reached its limit of 10 minutes.", "Stopped at a limit"}));
         const auto &items = m.items();
         QCOMPARE(items[0].meta.value("chat").toString(), QString("t1b35c7a398"));
         QCOMPARE(items[1].status, QString("applied")); // (one card, its state changed in place)
