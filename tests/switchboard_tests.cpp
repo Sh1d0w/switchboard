@@ -21182,7 +21182,10 @@ private slots:
                 break;
             if (at->property("beside").isValid() && !reached.contains(at)) { // (what a screen reader says there)
                 QAccessibleInterface *ax = QAccessible::queryAccessibleInterface(at);
-                if (!ax || (ax->role() != QAccessible::Button && ax->role() != QAccessible::CheckBox) || ax->text(QAccessible::Name).trimmed().isEmpty())
+                const QString said = ax ? ax->text(QAccessible::Name).trimmed() : QString();
+                const bool box = ax && ax->role() == QAccessible::CheckBox;
+                if (said.isEmpty() || !(box || ax->role() == QAccessible::Button) || !said.contains(at->parentItem()->property("title").toString())
+                    || box != ax->actionInterface()->actionNames().contains(QAccessibleActionInterface::toggleAction()))
                     unnamed << QString("\"%1\" [%2]").arg(textsIn(at->parentItem()).simplified().left(40), qmlContext(at->parentItem()) ? qmlContext(at->parentItem())->baseUrl().fileName() : QString());
             }
             // (seen where it is: the ring, or the cursor of what's typed in)
@@ -21241,7 +21244,7 @@ private slots:
         if (!unseen.isEmpty())
             return "no ring on " + unseen.join(", ");
         if (!unnamed.isEmpty())
-            return "no name for " + unnamed.join(", ");
+            return "no name or role for " + unnamed.join(", ");
         return !found ? QString("nothing to press in it") : missed.isEmpty() ? QString() : "Tab misses " + missed.join(", ") + " (went " + order.join(" > ") + ")";
     }
 
@@ -21299,6 +21302,17 @@ private slots:
         QTRY_VERIFY2(w->activeFocusItem() && body->isAncestorOf(w->activeFocusItem()), "the modal didn't take the keyboard");
         QVERIFY(still(w, body));
         QCOMPARE(tabMisses(w, body), QString());
+        if (key == "or-models") { // a model is ticked on and off, also by a screen reader
+            for (int i = 0; i < 60 && !w->activeFocusItem()->property("beside").isValid(); ++i)
+                QTest::keyClick(w, Qt::Key_Tab);
+            QAccessibleInterface *ax = QAccessible::queryAccessibleInterface(w->activeFocusItem());
+            QVERIFY(ax && ax->role() == QAccessible::CheckBox);
+            const bool was = ax->state().checked;
+            for (const bool now : {!was, was}) {
+                ax->actionInterface()->doAction(QAccessibleActionInterface::toggleAction());
+                QTRY_COMPARE(bool(ax->state().checked), now);
+            }
+        }
 
         // a click outside: nothing on a small one; the others hold nothing here, so they close
         const bool nested = QStringList{"mcp-connect", "mcp-tools", "or-models", "skill-file", "machine-usage"}.contains(key);
@@ -42950,15 +42964,22 @@ private slots:
         for (int i = 0; i < 20 && w->activeFocusItem()->objectName() != "workPick"; ++i)
             QTest::keyClick(w, Qt::Key_Tab);
         QCOMPARE(w->activeFocusItem()->objectName(), QString("workPick"));
+        list->setProperty("settleMs", 600000);
+        QElapsedTimer since;
+        since.start();
         QTest::keyClick(w, Qt::Key_Return);
         QTRY_COMPARE(work.answers.size(), 1);
         mw.backend.loadWork();
         QTRY_VERIFY(!named(list, "workGroup_needs")->isVisible());
-        QTest::qWait(50);
+        QTest::qWait(200); // (past several ticks: only the clock ends it)
         QTest::keyClick(w, Qt::Key_Return);
         QTest::qWait(50);
         QVERIFY(!named(list, "workDetail") && work.marks.isEmpty());
         QCOMPARE(work.answers.size(), 1);
+        QVERIFY(named(list, "workSettle")->isVisible());
+        list->setProperty("settleMs", 700);
+        QTRY_VERIFY(!named(list, "workSettle")->isVisible());
+        QVERIFY2(since.elapsed() >= 695, qPrintable(QString::number(since.elapsed())));
         QTRY_COMPARE(w->activeFocusItem()->parentItem()->property("rowId").toString(), QString("h1"));
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     }
