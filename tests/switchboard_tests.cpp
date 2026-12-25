@@ -30525,6 +30525,9 @@ Rectangle {
             {"running", {gate("tester", true, "Tester passed", "passed"), gate("reviewer", false, "Reviewer running", "running", "Reviewer: still working")}, {"circle-check", "loader"}, "Can't merge yet: reviewer running."},
             {"failed", {gate("tester", false, "Tester failed", "failed", "Tester: it found something to fix")}, {"circle-x"}, "Can't merge yet: tester failed."},
             {"not-needed", {gate("tester", true, "Tester not needed", "not_needed", "Tester: no code changed"), gate("reviewer", false, "Reviewer hasn't passed", "missing", "Reviewer: it hasn't run")}, {"minus", "circle-x"}, "Can't merge yet: reviewer hasn't passed."},
+            // (ones the coordinator started: one more each, without a state when there was no verdict)
+            {"started", {gate("tester", true, "Tester reported", ""), gate("reviewer", true, "Reviewer passed", "passed"), gate("reviewer", false, "Reviewer failed", "failed", "Reviewer: “Review the API”, started by the coordinator")},
+             {"circle-check", "circle-check", "circle-x"}, "Can't merge yet: reviewer failed."},
         };
         for (const Case &c : cases) {
             stages = c.stages;
