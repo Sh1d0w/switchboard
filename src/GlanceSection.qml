@@ -15,6 +15,7 @@ Item {
     property string icon: ""
     property color tint: Ui.accent
     property int count: 0
+    property string badge: String(count) // (words in the count's place: "3 new")
     property string linkText: ""
     property string linkIcon: "arrow-right"
     property string linkTip: ""
@@ -55,7 +56,7 @@ Item {
             }
             Rectangle {
                 objectName: "glanceBadge"
-                visible: !sec.empty && sec.count > 0
+                visible: !sec.empty && sec.badge !== "" && sec.count > 0
                 radius: Ui.smallRadius
                 color: Qt.rgba(sec.tint.r, sec.tint.g, sec.tint.b, 0.16)
                 implicitWidth: Math.max(18, countText.implicitWidth + 10)
@@ -64,7 +65,7 @@ Item {
                     id: countText
                     anchors.centerIn: parent
                     textFormat: Text.PlainText
-                    text: sec.count
+                    text: sec.badge
                     color: Ui.ink(sec.tint)
                     font.pixelSize: Ui.fontSmall; font.family: Ui.mono; font.weight: Font.DemiBold
                 }

@@ -6,9 +6,10 @@ import QtQuick.Layouts
 // The coordinator's Overview panel: a static column at the right of a project's coordinator
 // chat (Main.qml shows it; agents' chats, consult agents and the Dashboard don't have it, and
 // nothing hides it). Live, at a glance: what needs the user, the coordinator's agents, their
-// open pull requests and the project's latest 10 artifacts. Every figure is data the app
-// already holds (backend.inbox, rawThreads, pendingSpawns, pulls, artifacts): no request of
-// its own but loadDashboardTodos' cached reads for the agents' plans.
+// open pull requests and the project's latest 10 artifacts; on a server with Work cards
+// (backend.work) one Work section in place of the agents and their requests. Every figure is
+// data the app already holds (backend.inbox, rawThreads, pendingSpawns, pulls, artifacts,
+// work): no request of its own but loadDashboardTodos' cached reads and loadWork.
 // Scopes: Agents and Pull requests are this chat's tree (as the dock's Pull requests pill
 // counts them); Needs you and Artifacts are the project's (an item with no chat, a sign-in,
 // belongs to the project, and the coordinator's Artifacts pill counts the project's).
@@ -24,6 +25,9 @@ FocusScope {
     signal openInbox()
     signal openInboxAt(string id)
     signal openPulls()
+    signal openPull(var pr) // one request, in the app's preview
+    signal openWork()
+    signal openWorkCard(string id)
     signal openArtifacts()
     signal openMemory()
     signal closeView() // the Overview tab: back from the view that shows
@@ -38,11 +42,21 @@ FocusScope {
         if (!visible) return
         now = Date.now()
         backend.loadDashboardTodos()
+        backend.loadWork()
     }
     onVisibleChanged: refresh()
     onRootChanged: { showAllAgents = false; refresh() }
 
     // ---- data ----
+    // Work cards stand in for Agents and Pull requests on a server that has them (backend.work)
+    readonly property bool withWork: backend.workSupported
+    onWithWorkChanged: refresh()
+    readonly property var cards: withWork ? backend.work.cards || [] : []
+    readonly property var workCounts: withWork && backend.work.counts ? backend.work.counts : ({ needs: 0, ready: 0, "new": 0, working: 0 })
+    readonly property var workRows: ["ready", "new", "working"].reduce((all, g) => all.concat(cards.filter(c => c.group === g)), [])
+    readonly property int workCap: 6
+    readonly property var pendingRows: agentRows.filter(r => r.type === "pending")
+    readonly property var newAsks: cards.filter(c => c.new && ["question", "approval"].includes(c.new_kind)).reduce((all, c) => all.concat(c.asks.map(a => a.id)), [])
     // Needs you: the project's inbox items (chat-less ones too), newest first
     readonly property var needs: backend.inbox.filter(i => i.project_id === backend.projectId)
                                               .sort((a, b) => (b.created || 0) - (a.created || 0))
@@ -83,7 +97,7 @@ FocusScope {
     }
     readonly property int agentCap: 5
     property bool showAllAgents: false
-    readonly property int working: agentRows.filter(r => r.st === "working").length
+    readonly property int working: withWork ? workCounts.working : agentRows.filter(r => r.st === "working").length
     readonly property int queued: agentRows.filter(r => r.st === "queued").length
     // Pull requests: this chat's tree's open ones (the dock pill's number), worst first, then
     // the newest. (backend.threads: a chat's parent can arrive after its requests.)
@@ -162,6 +176,8 @@ FocusScope {
         else if (event.key === Qt.Key_Escape) { panel.leave(); event.accepted = true }
     }
 
+    component NewDot: Rectangle { width: 6; height: 6; implicitWidth: 6; implicitHeight: 6; radius: 3; color: Ui.accent }
+
     Rectangle { anchors.fill: parent; color: Ui.sidebar }
     // the rule on the chat's side (mirrored: the right)
     Rectangle { anchors.left: parent.left; anchors.top: parent.top; anchors.bottom: parent.bottom; width: 1; color: Ui.line }
@@ -182,23 +198,27 @@ FocusScope {
                 objectName: "overviewTabs"
                 spacing: 2
                 // a narrow panel: the padding gives way, then the counts (the sections show them too)
-                readonly property real room: parent.width - 3 * spacing
-                readonly property real namesW: { let w = 0; for (const c of children) w += c.nameW || 0; return w }
+                readonly property real room: parent.width - (tabKeys.length - 1) * spacing
+                readonly property var tabKeys: panel.withWork ? ["", "work", "pulls", "artifacts", "memory"] : ["", "pulls", "artifacts", "memory"]
+                readonly property real namesW: { let w = 0; for (const c of children) w += (c.nameW || 0) + (c.dotW || 0); return w }
                 readonly property real countsW: { let w = 0; for (const c of children) w += c.countW || 0; return w }
-                readonly property bool withCounts: room >= namesW + countsW + 4 * 6
-                readonly property real pad: Math.max(6, Math.min(16, (room - namesW - (withCounts ? countsW : 0)) / 4))
+                readonly property bool withCounts: room >= namesW + countsW + tabKeys.length * 6
+                readonly property real pad: Math.max(6, Math.min(16, (room - namesW - (withCounts ? countsW : 0)) / tabKeys.length))
                 Repeater {
-                    model: [{ key: "", text: qsTr("Overview") },
-                            { key: "pulls", text: qsTr("PRs"), n: panel.pulls.length },
-                            { key: "artifacts", text: qsTr("Artifacts"), n: backend.artifactsTotal },
-                            { key: "memory", text: qsTr("Memory") }]
+                    model: tabs.tabKeys
                     delegate: Rectangle {
-                        required property var modelData
-                        readonly property bool current: panel.openTab === modelData.key
+                        id: tabItem
+                        required property string modelData
+                        readonly property string key: modelData
+                        readonly property string text: ({ work: qsTr("Work"), pulls: qsTr("PRs"), artifacts: qsTr("Artifacts"), memory: qsTr("Memory") })[key] || qsTr("Overview")
+                        readonly property int n: key === "pulls" ? panel.pulls.length : key === "artifacts" ? backend.artifactsTotal : 0
+                        readonly property bool dot: key === "work" && panel.workCounts.new > 0
+                        readonly property bool current: panel.openTab === key
                         objectName: "overviewTab"
                         readonly property real nameW: nameText.implicitWidth
-                        readonly property real countW: (modelData.n || 0) > 0 ? countText.implicitWidth + tabRow.spacing : 0
-                        implicitWidth: nameW + (tabs.withCounts ? countW : 0) + tabs.pad
+                        readonly property real countW: n > 0 ? countText.implicitWidth + tabRow.spacing : 0
+                        readonly property real dotW: dot ? 6 + tabRow.spacing : 0
+                        implicitWidth: nameW + dotW + (tabs.withCounts ? countW : 0) + tabs.pad
                         implicitHeight: 28
                         radius: Math.max(Ui.smallRadius, 6)
                         color: current ? Ui.selection : tabHover.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
@@ -210,33 +230,35 @@ FocusScope {
                             Text {
                                 id: nameText
                                 textFormat: Text.PlainText
-                                text: modelData.text
+                                text: tabItem.text
                                 color: current ? Ui.strong : Ui.muted
-                                font.pixelSize: Ui.fontSmall + 1
+                                font.pixelSize: panel.withWork ? Ui.fontSmall : Ui.fontSmall + 1 // (five tabs in the panel's width)
                                 font.weight: current ? Font.DemiBold : Font.Normal
                             }
                             Text {
                                 id: countText
-                                visible: (modelData.n || 0) > 0 && tabs.withCounts
+                                visible: n > 0 && tabs.withCounts
                                 textFormat: Text.PlainText
-                                text: String(modelData.n || 0)
+                                text: String(tabItem.n)
                                 color: Ui.muted
                                 font.pixelSize: Ui.fontSmall
                                 font.features: { "tnum": 1 }
                             }
+                            NewDot { objectName: "overviewWorkDot"; visible: dot; anchors.verticalCenter: parent.verticalCenter }
                         }
                         HoverHandler { id: tabHover; cursorShape: current ? Qt.ArrowCursor : Qt.PointingHandCursor }
                         TapHandler {
                             onTapped: {
-                                const k = modelData.key
+                                const k = key
                                 if (k === "") { if (panel.openTab !== "") panel.closeView() }
+                                else if (k === "work") panel.openWork()
                                 else if (k === "pulls") panel.openPulls()
                                 else if (k === "artifacts") panel.openArtifacts()
                                 else if (k === "memory") panel.openMemory()
                             }
                         }
                         Accessible.role: Accessible.PageTab
-                        Accessible.name: modelData.text + ((modelData.n || 0) > 0 ? ", " + modelData.n : "")
+                        Accessible.name: text + (n > 0 ? ", " + n : dot ? ", " + qsTr("new") : "")
                     }
                 }
             }
@@ -255,6 +277,17 @@ FocusScope {
                         textFormat: Text.PlainText
                         text: counts.needN === 1 ? qsTr("1 needs you") : qsTr("%1 need you").arg(counts.needN)
                         color: Ui.ink(Ui.bad); font.pixelSize: Ui.fontSmall
+                    }
+                }
+                Row {
+                    visible: panel.workCounts.ready > 0
+                    spacing: 4
+                    Icon { anchors.verticalCenter: parent.verticalCenter; name: "git-merge"; size: 12; color: Ui.ink(Ui.ok) }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        textFormat: Text.PlainText
+                        text: qsTr("%1 to merge").arg(panel.workCounts.ready)
+                        color: Ui.ink(Ui.ok); font.pixelSize: Ui.fontSmall
                     }
                 }
                 Row {
@@ -280,7 +313,7 @@ FocusScope {
                     }
                 }
                 Text {
-                    visible: counts.needN === 0 && panel.working === 0 && panel.queued === 0
+                    visible: counts.needN === 0 && panel.working === 0 && panel.queued === 0 && panel.workCounts.ready === 0
                     textFormat: Text.PlainText
                     text: qsTr("All quiet")
                     color: Ui.muted; font.pixelSize: Ui.fontSmall
@@ -353,18 +386,25 @@ FocusScope {
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 2
-                            Text {
-                                id: needTitle
+                            RowLayout {
                                 Layout.fillWidth: true
-                                textFormat: Text.PlainText // (agent-written)
-                                text: needRow.title
-                                color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.Medium
-                                elide: Text.ElideRight
+                                spacing: 6
+                                Text {
+                                    id: needTitle
+                                    Layout.fillWidth: true
+                                    Layout.maximumWidth: Math.ceil(implicitWidth)
+                                    textFormat: Text.PlainText // (agent-written)
+                                    text: needRow.title
+                                    color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.Medium
+                                    elide: Text.ElideRight
+                                }
+                                NewDot { visible: panel.newAsks.indexOf(needRow.item.id) >= 0 }
+                                Item { Layout.fillWidth: true; Layout.preferredWidth: 0 }
                             }
                             Text {
                                 Layout.fillWidth: true
                                 textFormat: Text.PlainText
-                                text: panel.whoOf(needRow.item) + " · " + schedule.ago(needRow.item.created || 0, panel.now)
+                                text: (backend.threads, panel.whoOf(needRow.item)) + " · " + schedule.ago(needRow.item.created || 0, panel.now)
                                 color: Ui.muted; font.pixelSize: Ui.fontSmall
                                 elide: Text.ElideRight
                             }
@@ -391,11 +431,142 @@ FocusScope {
                 }
             }
 
+            // ---- Work: what the agents did, one row each (those that need the user are above) ----
+            GlanceSection {
+                id: workSec
+                objectName: "overviewWork"
+                Layout.fillWidth: true
+                visible: panel.withWork
+                title: qsTr("Work")
+                icon: "list-checks"
+                tint: Ui.accent
+                count: panel.workCounts.new
+                badge: qsTr("%1 new").arg(count)
+                linkText: qsTr("Open")
+                onLinkClicked: panel.openWork()
+                empty: panel.cards.length === 0 && panel.pendingRows.length === 0
+                emptyText: qsTr("No agents yet. The coordinator starts them when work can run side by side.")
+                Repeater {
+                    model: KeyedModel { key: "id"; rows: panel.workRows.slice(0, panel.workCap) }
+                    delegate: GlanceRow {
+                        id: workRow
+                        objectName: "overviewWorkRow"
+                        required property var modelData
+                        readonly property var c: modelData
+                        readonly property bool busy: c.group === "working"
+                        readonly property var glyph: Ui.workGlyph(c)
+                        readonly property int ready: c.pulls.filter(p => p.ready).length
+                        readonly property string title: c.title
+                        width: parent ? parent.width : 0
+                        accessibleName: title + (c.new ? ", " + Ui.workNew(c.new_kind) : "") + (c.outcome ? ", " + c.outcome : "") + (ready ? ", " + qsTr("%1 to merge").arg(ready) : "")
+                        onTapped: panel.openWorkCard(c.id)
+                        Item {
+                            Layout.preferredWidth: 14; Layout.preferredHeight: 14
+                            StatusLamp { anchors.centerIn: parent; visible: workRow.busy; status: "running" }
+                            Icon { anchors.centerIn: parent; visible: !workRow.busy; name: workRow.glyph.icon; size: 14; color: Ui.ink(workRow.glyph.tint) }
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+                                Text {
+                                    id: workTitle
+                                    Layout.fillWidth: true
+                                    Layout.maximumWidth: Math.ceil(implicitWidth)
+                                    textFormat: Text.PlainText
+                                    text: workRow.title
+                                    color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.Medium
+                                    elide: Text.ElideRight
+                                }
+                                NewDot { objectName: "overviewWorkNew"; visible: workRow.c.new }
+                                Item { Layout.fillWidth: true; Layout.preferredWidth: 0 }
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                visible: text !== ""
+                                textFormat: Text.PlainText // (the agent's words)
+                                text: Ui.workLine(workRow.c)
+                                color: Ui.muted; font.pixelSize: Ui.fontSmall
+                                elide: Text.ElideRight
+                            }
+                        }
+                        Row {
+                            visible: workRow.ready > 0
+                            spacing: 4
+                            Icon { anchors.verticalCenter: parent.verticalCenter; name: "git-merge"; size: 12; color: Ui.ink(Ui.ok) }
+                            Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: qsTr("%1 to merge").arg(workRow.ready); color: Ui.ink(Ui.ok); font.pixelSize: Ui.fontSmall; font.weight: Font.DemiBold }
+                        }
+                        WorkPic {
+                            visible: !workRow.busy && workRow.ready === 0 && workRow.c.proof.length > 0
+                            Layout.preferredWidth: 46; Layout.preferredHeight: 29
+                            media: workRow.c.proof[0] || ({})
+                            interactive: false
+                        }
+                        ColumnLayout {
+                            visible: workRow.busy
+                            spacing: 3
+                            RowLayout {
+                                Layout.alignment: Qt.AlignRight
+                                spacing: 5
+                                AgentState { wordOnly: true; agentState: "working" }
+                                ResourceKinds { visible: backend.resourcesSupported && ks.length > 0; summary: (backend.threads, backend.threadRow(workRow.c.id).resources) || [] }
+                            }
+                            RowLayout {
+                                Layout.alignment: Qt.AlignRight
+                                visible: !!workRow.c.steps
+                                spacing: 5
+                                Meter { Layout.preferredWidth: 36; implicitHeight: 3; share: workRow.c.steps ? workRow.c.steps.done / Math.max(1, workRow.c.steps.total) : 0 }
+                                Text { textFormat: Text.PlainText; text: workRow.c.steps ? workRow.c.steps.done + "/" + workRow.c.steps.total : ""; color: Ui.muted; font.pixelSize: Ui.fontSmall - 1; font.family: Ui.mono }
+                            }
+                        }
+                        ToolTip.visible: workRow.lit && workTitle.truncated
+                        ToolTip.text: workRow.title
+                        ToolTip.delay: 600
+                    }
+                }
+                Repeater {
+                    model: KeyedModel { key: "key"; rows: panel.withWork ? panel.pendingRows : [] }
+                    delegate: GlanceRow {
+                        id: waitRow
+                        objectName: "overviewPendingRow"
+                        required property var modelData
+                        width: parent ? parent.width : 0
+                        actionable: false
+                        accessibleName: qsTr("%1, waiting for a free agent slot").arg(modelData.role)
+                        Icon { name: "circle-dashed"; size: 14; color: Ui.muted }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
+                            Text { Layout.fillWidth: true; textFormat: Text.PlainText; text: waitRow.modelData.role; color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.Medium; elide: Text.ElideRight }
+                            Text { Layout.fillWidth: true; textFormat: Text.PlainText; text: (waitRow.modelData.task || "").trim().split("\n")[0]; color: Ui.muted; font.pixelSize: Ui.fontSmall; elide: Text.ElideRight }
+                        }
+                        Text { textFormat: Text.PlainText; text: qsTr("waiting · %1").arg(schedule.ago(waitRow.modelData.created || 0, panel.now)); color: Ui.muted; font.pixelSize: Ui.fontSmall - 1 }
+                        ToolTip.visible: lit
+                        ToolTip.text: qsTr("Waiting for a free agent slot. Drop it from the sidebar.")
+                        ToolTip.delay: 600
+                    }
+                }
+                Text {
+                    objectName: "overviewWorkRest"
+                    readonly property int more: Math.max(0, panel.workRows.length - panel.workCap)
+                    readonly property int earlier: panel.cards.filter(c => c.group === "earlier").length
+                    visible: text !== ""
+                    leftPadding: 8; topPadding: 4; bottomPadding: 4
+                    textFormat: Text.PlainText
+                    text: [more > 0 ? qsTr("%1 more").arg(more) : "", earlier > 0 ? qsTr("%1 earlier, already seen").arg(earlier) : ""].filter(x => x).join(" · ")
+                          || (panel.workRows.length + panel.pendingRows.length === 0 ? qsTr("Nothing else under way.") : "")
+                    color: Ui.muted; font.pixelSize: Ui.fontSmall
+                }
+            }
+
             // ---- Agents ----
             GlanceSection {
                 id: agentsSec
                 objectName: "overviewAgents"
                 Layout.fillWidth: true
+                visible: !panel.withWork
                 title: qsTr("Agents")
                 icon: "bot"
                 tint: Ui.accent
@@ -519,6 +690,7 @@ FocusScope {
                 id: pullsSec
                 objectName: "overviewPulls"
                 Layout.fillWidth: true
+                visible: !panel.withWork
                 title: qsTr("Pull requests")
                 icon: "git-pull-request"
                 tint: panel.pulls.some(pr => Ui.prTrouble(pr)) ? Ui.bad : Ui.ok
@@ -553,7 +725,7 @@ FocusScope {
                         }
                         width: parent ? parent.width : 0
                         accessibleName: prRow.title + ", " + prRow.pr.repo + " #" + prRow.pr.number + (prRow.glyph ? ", " + prRow.glyph.word : "") + (prRow.pr.draft ? ", " + qsTr("Draft") : "")
-                        onTapped: if (pr.url) backend.openLink(pr.url)
+                        onTapped: panel.openPull(pr)
                         Icon { name: prRow.look.icon; size: 15; color: Ui.ink(prRow.look.tint) }
                         ColumnLayout {
                             Layout.fillWidth: true

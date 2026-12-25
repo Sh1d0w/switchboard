@@ -12,6 +12,7 @@ Rectangle {
     // a stop for the Overview panel's arrow keys (a row that does nothing on a tap still is one)
     readonly property bool glanceStop: true
     property bool actionable: true // false: no pointing hand, and a tap does nothing
+    property bool keyed: false     // reached with Tab and the arrows, in a modal
     property string accessibleName: ""
     default property alias content: rowBox.data
     property alias padding: rowBox.anchors.leftMargin
@@ -39,6 +40,8 @@ Rectangle {
         border.width: 2
         border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.75)
     }
+    property alias rowKey: key
+    KeyPress { id: key; enabled: rowItem.keyed; onPressed: rowItem.tapped() }
     HoverHandler { id: rowHover; cursorShape: rowItem.actionable ? Qt.PointingHandCursor : Qt.ArrowCursor }
     TapHandler { onTapped: if (rowItem.actionable) rowItem.tapped() }
 }

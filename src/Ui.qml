@@ -337,6 +337,43 @@ QtObject {
             || { icon: "circle-x", tint: bad }
     }
 
+    // a past moment: its time today, else its day too
+    function moment(ms, now) {
+        const d = new Date(ms), t = Qt.formatTime(d, "HH:mm")
+        return d.toDateString() === new Date(now).toDateString() ? t : Qt.locale().toString(d, "d MMM") + " " + t
+    }
+    // Work cards (switchboard-core: client-contract.md, "Work cards"): a card's state as an icon,
+    // what is new in it, and how a check of it stands.
+    function workGlyph(card) {
+        if (card.group === "needs") return { icon: "circle-alert", tint: bad }
+        if (card.error || card.new_kind === "checks_failing" || card.new_kind === "stopped") return { icon: "circle-x", tint: bad }
+        const prs = card.pulls || []
+        if (prs.length > 0 && prs.every(p => p.state === "merged")) return { icon: "git-merge", tint: agent }
+        if ((card.checked_by || []).some(s => s.state === "failed")) return { icon: "circle-x", tint: bad }
+        return { icon: "circle-check", tint: card.group === "earlier" ? muted : ok }
+    }
+    function workLine(card) { return card.group === "working" && card.steps && card.steps.now ? card.steps.now : card.outcome || "" }
+    function workNew(kind) {
+        return ({ question: qsTr("New question"), approval: qsTr("New approval"), report: qsTr("New result"), checks_failing: qsTr("Checks failing"), check: qsTr("New check"),
+                  pull_ready: qsTr("Ready"), pull_merged: qsTr("Merged"), stopped: qsTr("Stopped"), proof: qsTr("New proof") })[kind] || qsTr("New")
+    }
+    function workStage(state) {
+        return ({ passed: qsTr("passed"), failed: qsTr("failed"), running: qsTr("running"), blocked: qsTr("blocked"), missing: qsTr("not run yet"), waiting: qsTr("waiting"),
+                  stale: qsTr("needs another run"), unread: qsTr("passed, not read yet"), reported: qsTr("reported"), not_needed: qsTr("not needed"), skipped: qsTr("skipped") })[state] || state
+    }
+
+    function workStageLook(state) {
+        return state === "reported" ? { icon: "circle-check", tint: muted } : state === "missing" ? { icon: "circle-dashed", tint: muted } : stageLook(state)
+    }
+    function workNewsLook(n) {
+        return ({ question: { icon: "circle-help", tint: bad }, approval: { icon: "shield-check", tint: warn }, stopped: { icon: "circle-x", tint: bad },
+                  checks_failing: { icon: "circle-x", tint: bad }, report: { icon: "circle-check", tint: ok }, pull_ready: { icon: "git-merge", tint: ok },
+                  pull_merged: { icon: "git-merge", tint: agent }, pull_closed: { icon: "git-pull-request-closed", tint: bad }, pull_opened: { icon: "git-pull-request", tint: muted },
+                  proof: { icon: n.state === "video" ? "film" : n.state === "application" ? "file-text" : "image", tint: accent }, artifact: { icon: "file-text", tint: accent },
+                  check: n.state === "pass" ? { icon: "circle-check", tint: ok } : n.state === "fail" ? { icon: "circle-x", tint: bad } : { icon: "circle-check", tint: muted } })[n.kind]
+            || { icon: "circle", tint: muted }
+    }
+
     // A model provider's kind as an icon (Settings → Models, the mention picker).
     function providerIcon(kind) {
         return ({ anthropic: "sparkles", "claude-subscription": "sparkles", openai: "bot", google: "shapes", openrouter: "route" })[kind] || "server"
