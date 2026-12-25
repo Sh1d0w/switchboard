@@ -332,18 +332,18 @@ static void pressEscapeOnPopup(QQuickWindow *w, QObject *popup) {
     QTest::keyClick(w, Qt::Key_Escape);
 }
 
-// The time this process actually ran, in microseconds. A wall clock also counts the time the
+// The time this thread actually ran, in microseconds. A wall clock also counts the time the
 // scheduler gives other work, and the longer of two loads is delayed more: under contention the
 // ratio of two wall-clock loads drifted past narrationLoadScales' scaling bound while the load
 // itself stayed linear (measured: 5 of 20 runs under CPU load, ratios up to 9.9 for a 4x size).
 // CPU time counts only our own execution, so the ratio reflects the work, not the machine's busyness.
 static qint64 cpuMicros() {
-#ifdef CLOCK_PROCESS_CPUTIME_ID
+#ifdef CLOCK_THREAD_CPUTIME_ID
     timespec ts {};
-    if (clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts) == 0)
+    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) == 0)
         return (qint64(ts.tv_sec) * 1000000000 + ts.tv_nsec) / 1000;
 #endif
-    static QElapsedTimer wall; // (no process CPU clock here: the wall clock, started once)
+    static QElapsedTimer wall; // (no thread CPU clock here: the wall clock, started once)
     static bool started = false;
     if (!started) {
         wall.start();
@@ -5587,6 +5587,9 @@ private slots:
                  QString("<a href=\"artifact:ar_ffc7b4a9ae\">a</a><a href=\"artifact:ar_0000000001\">ar_0000000001</a>"));
         for (const char *odd : {"[x](artifact:ar_12)", "[x](artifact:ar_ffc7b4a9ae?v=1)", "artifact:ar_ffc7b4a9ae", "[x](javascript:alert(1))"})
             QCOMPARE(md.linked(odd, {}), QString(odd));
+        QCOMPARE(md.linked(QString("a\n - b\n  c\td") + QChar(QChar::LineSeparator) + "e", {}),
+                 QString("a<br>&nbsp;- b<br>&nbsp; c&nbsp;&nbsp;&nbsp; d<br>e"));
+        QCOMPARE(md.linked("Is [it](artifact:ar_0000000001) ready?", {}), QString("Is <a href=\"artifact:ar_0000000001\">it</a> ready?"));
     }
 
     // An artifact link says the artifact's own title; one the open project doesn't list keeps the agent's words.
@@ -30460,7 +30463,7 @@ Rectangle {
             for (qreal x = 2; x < t->width(); x += 3) {
                 QString link;
                 QMetaObject::invokeMethod(t, "linkAt", Q_RETURN_ARG(QString, link), Q_ARG(qreal, x), Q_ARG(qreal, y));
-                if (link.startsWith("artifact:"))
+                if (!link.isEmpty())
                     return {x + 3, y};
             }
         return {-1, -1};
@@ -30518,7 +30521,10 @@ Rectangle {
         const QJsonObject theirs{{"id", "ar_0000000002"}, {"project_id", "pj_two"}, {"title", "Pricing page plan"}, {"kind", "markdown"}, {"version", 1}, {"content", "# Pricing page\n\nThree tiers."}};
         const QJsonArray inboxItems{
             QJsonObject{{"id", "ib_a"}, {"kind", "question"}, {"project_id", mw.pid}, {"thread_id", "h1"}, {"body", "Is [this](artifact:ar_0000000001) ready to build?"}, {"ask", QJsonObject{{"kind", "confirm"}}}},
-            QJsonObject{{"id", "ib_b"}, {"kind", "question"}, {"project_id", "pj_two"}, {"thread_id", "x2"}, {"body", "Do you approve [the pricing plan](artifact:ar_0000000002)?"}, {"ask", QJsonObject{{"kind", "confirm"}}}}};
+            QJsonObject{{"id", "ib_b"}, {"kind", "question"}, {"project_id", "pj_two"}, {"thread_id", "x2"}, {"body", "Do you approve [the pricing plan](artifact:ar_0000000002)?"}, {"ask", QJsonObject{{"kind", "confirm"}}}},
+            QJsonObject{{"id", "ib_c"}, {"kind", "question"}, {"project_id", "pj_two"}, {"thread_id", "x2"}, {"body", "Should t0000000c01 finish first?"}, {"ask", QJsonObject{{"kind", "confirm"}}}}};
+        b.m_threads.insert("t0000000c01", QVariantMap{{"id", "t0000000c01"}, {"project_id", mw.pid}, {"parent_id", "h1"}, {"kind", "sub"}, {"title", "Check the coupons"}, {"status", "idle"}, {"created", 1}});
+        mw.md->setChatTitles(b.chatTitles()); // (main.cpp does this on threadsChanged)
         mw.custom = [&](const MockGitHost::Req &r, int &, QByteArray &body) {
             const QString path = r.path.section('?', 0, 0);
             if (path == "/inbox")
@@ -30586,6 +30592,18 @@ Rectangle {
         mw.shot(w, "needs-you-other-project");
         pressEscapeOnPopup(w, viewer);
         QTRY_VERIFY(!viewer->property("visible").toBool());
+
+        // a chat's id goes to that chat, from the open project's question and from another's
+        for (const QString &from : {QString("pj_two"), mw.pid}) {
+            QCOMPARE(b.m_projectId, from);
+            QMetaObject::invokeMethod(inbox, "open");
+            QTRY_VERIFY(inbox->property("opened").toBool());
+            QTRY_VERIFY(question(">Check the coupons</a>"));
+            clickLink(question(">Check the coupons</a>"));
+            QTRY_VERIFY(!inbox->property("visible").toBool());
+            QTRY_COMPARE(b.m_threadId, QString("t0000000c01"));
+            QCOMPARE(b.m_projectId, mw.pid);
+        }
     }
 
     // The one-line previews and the notification name the artifact, without the link's markup.

@@ -1058,11 +1058,14 @@ static QString swapChatIds(const QString &plain, const QHash<QString, QString> &
     QString out;
     qsizetype at = 0;
     const auto text = [&](QStringView s) {
-        if (!links)
+        if (!links) {
             out += s;
-        else
-            // (StyledText collapses runs of spaces: all but the last of a run kept as &nbsp;)
-            out += s.toString().toHtmlEscaped().replace(QLatin1Char('\n'), QLatin1String("<br>")).replace(QRegularExpression(QStringLiteral(" (?= )")), QStringLiteral("&nbsp;"));
+            return;
+        }
+        // (StyledText collapses runs of spaces and drops a line's first one: those, and tabs, are kept as &nbsp;)
+        static const QRegularExpression lost(QStringLiteral(" (?= )|(?<=\n) "));
+        out += s.toString().toHtmlEscaped().replace(QChar(QChar::LineSeparator), QLatin1Char('\n')).replace(QLatin1Char('\t'), QLatin1String("    "))
+                   .replace(lost, QStringLiteral("&nbsp;")).replace(QLatin1Char('\n'), QLatin1String("<br>"));
     };
     if (!titles.isEmpty())
         for (auto it = chatIdPattern().globalMatch(plain); it.hasNext();) {

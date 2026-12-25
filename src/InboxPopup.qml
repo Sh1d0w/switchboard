@@ -24,6 +24,7 @@ Sheet {
         }
         unmark.restart()
     }
+    onAboutToShow: linkAfter = ""
     onOpened: if (markId !== "") revealMarked()
     property string linkAfter: "" // (opens once the sheet is gone: closing, it would take the keyboard from the viewer)
     onClosed: {
