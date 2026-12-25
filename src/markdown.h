@@ -130,7 +130,9 @@ public:
     // know, and ids within a path, branch or file name, stay as written (as in render()).
     // QML binds on `revision` too, so new titles re-render.
     Q_INVOKABLE QString chatLinked(const QString &plain) const;
-    // The same as plain text with titles in place of ids, for labels that are already one
+    // chatLinked, with the artifact links in it ([Title](artifact:<id>)) as links too.
+    Q_INVOKABLE QString linked(const QString &plain) const;
+    // chatLinked's text as plain text with titles in place of ids, for labels that are already one
     // tap target (no links in them).
     Q_INVOKABLE QString chatTitled(const QString &plain) const;
 

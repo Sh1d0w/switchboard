@@ -14,6 +14,8 @@ ColumnLayout {
     property bool pending: true
     property string answer: ""
 
+    signal linkActivated(string link) // a link in the question was clicked
+
     readonly property string kind: ask && ask.kind ? ask.kind : "text"
     readonly property var options: ask && ask.options ? ask.options : []
     readonly property bool otherAllowed: kind === "text" || !ask || ask.allow_other !== false
@@ -73,10 +75,14 @@ ColumnLayout {
         }
     }
 
-    Text {
-        textFormat: Text.PlainText
+    Text { // (agent-written: only its artifact links and known chats' ids are links)
+        objectName: "askQuestion"
+        textFormat: Text.StyledText
         Layout.fillWidth: true
-        text: card.question
+        text: (markdown.revision, backend.artifactsTotal, markdown.linked(backend.artifactLinksTitled(card.question)))
+        linkColor: Ui.link
+        onLinkActivated: (link) => card.linkActivated(link)
+        LinkCursor {}
         color: Ui.strong
         font.pixelSize: Ui.fontBody + 1
         font.weight: Font.Medium

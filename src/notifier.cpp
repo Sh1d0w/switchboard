@@ -536,7 +536,9 @@ void Notifier::approvalsChanged() {
 }
 
 Note Notifier::needsNote(const QString &id) const {
-    const QVariantMap item = m_items.value(id);
+    QVariantMap item = m_items.value(id);
+    if (item.value("kind").toString() == QLatin1String("question"))
+        item.insert("body", m_backend->artifactNames(item.value("body").toString()));
     const QString tid = item.value("thread_id").toString();
     return describe(item, tid.isEmpty() ? QString() : chatTitle(tid), projectName(item.value("project_id").toString()));
 }

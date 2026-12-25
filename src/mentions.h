@@ -158,6 +158,9 @@ public:
     // comment does: the title with [ ] as ( ), on one line, at most 120 characters with "…";
     // the id when it has none.
     static QString linkFor(const QString &title, const QString &id);
+    // text with its artifact links named by the artifacts' own titles ([{id, title}]); a link to
+    // one that isn't among them keeps its wording. plain: the names alone, for a one-line preview.
+    static QString retitled(const QString &text, const QVariantList &artifacts, bool plain);
     // The artifact picker's rows: the artifacts whose title has every word of the query (the
     // @ picker's matchRank), best rank first, then newest (updated) first, at most cap:
     // [{id, title, kind, version, updated, link}]. Matched on the title as the row shows it (its

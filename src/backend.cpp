@@ -3261,6 +3261,9 @@ QVariantMap Backend::artifactBrief(const QString &id) const {
     return {};
 }
 
+QString Backend::artifactLinksTitled(const QString &text) const { return Mentions::retitled(text, m_artifacts, false); }
+QString Backend::artifactNames(const QString &text) const { return Mentions::retitled(text, m_artifacts, true); }
+
 QVariantList Backend::artifactRefRows(const QString &query, int cap) const { return Mentions::artifactRowsFor(m_artifacts, query, cap); }
 
 

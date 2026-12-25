@@ -1897,6 +1897,7 @@ Item {
                         ask: msg.meta.ask || ({ kind: "text", options: [], allow_other: true })
                         pending: qbox.pending
                         answer: msg.meta.answer || ""
+                        onLinkActivated: (link) => backend.openLink(link)
                     }
                 }
             }

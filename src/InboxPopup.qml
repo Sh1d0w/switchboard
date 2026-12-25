@@ -346,9 +346,20 @@ Sheet {
                     itemId: modelData.id
                     question: modelData.body
                     ask: modelData.ask || ({ kind: "text", options: [], allow_other: true })
+                    onLinkActivated: (link) => dlg.openLink(modelData, link)
                 }
             }
         }
+    }
+    // A link in a question. An artifact opens over the sheet, so the question can be answered
+    // after; only the open project's do, so another project's question opens its chat first.
+    function openLink(item, link) {
+        const elsewhere = item.project_id && item.project_id !== backend.projectId
+        if (elsewhere)
+            openItem(item, null)
+        else if (!/^artifact:/i.test(link))
+            dlg.close()
+        backend.openLink(link)
     }
     // an item's place: an automation notice opens Automations (on that automation, or on its
     // project's list); anything else, its chat
