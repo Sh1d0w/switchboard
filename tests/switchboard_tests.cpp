@@ -21735,6 +21735,8 @@ private slots:
             QCOMPARE(diff->property("jumpRow").toInt(), 2);
             QTest::qWait(200);
             if (!strcmp(way, "click")) {
+                lines->setProperty("contentY", lines->property("originY"));
+                QTest::qWait(100);
                 QQuickItem *line = itemsNamed(diff, "diffLine").value(1);
                 QVERIFY(line);
                 QTest::mouseClick(w, Qt::LeftButton, {}, line->mapToScene({200, line->height() / 2}).toPoint());
