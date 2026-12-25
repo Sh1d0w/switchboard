@@ -355,7 +355,7 @@ ColumnLayout {
                             textFormat: Text.PlainText
                             wrapMode: Text.Wrap
                             text: qsTr("Prepare now sets this version and device up on the project's machines, so an agent's first device starts in under a minute.")
-                            color: Ui.muted
+                            color: Ui.secondary
                             font.pixelSize: Ui.fontSmall
                         }
                         PrimaryButton {
@@ -445,7 +445,7 @@ ColumnLayout {
                                     textFormat: Text.PlainText
                                     wrapMode: Text.Wrap
                                     text: qsTr("For pages that need a WebGL context (three.js, canvas games). Slower and uses more CPU; from each browser's next start.")
-                                    color: Ui.muted
+                                    color: Ui.secondary
                                     font.pixelSize: Ui.fontSmall
                                 }
                             }
@@ -460,7 +460,7 @@ ColumnLayout {
                             textFormat: Text.PlainText
                             wrapMode: Text.Wrap
                             text: qsTr("Prepare now builds the browser's root (Chrome included, about 1 GB) on the project's machines, so an agent's first page opens in about a second.")
-                            color: Ui.muted
+                            color: Ui.secondary
                             font.pixelSize: Ui.fontSmall
                         }
                         PrimaryButton {
@@ -506,7 +506,7 @@ ColumnLayout {
                 Layout.margins: 16
                 textFormat: Text.PlainText
                 text: sec.err !== "" ? sec.err : qsTr("Reading…")
-                color: sec.err !== "" ? Ui.bad : Ui.muted
+                color: sec.err !== "" ? Ui.bad : Ui.secondary
                 font.pixelSize: Ui.fontSmall + 1
             }
             Repeater {
@@ -564,7 +564,7 @@ ColumnLayout {
                                     }
                                     return qsTr("Docker: not prepared (the first agent to use it prepares it)")
                                 }
-                                color: bad ? Ui.bad : mrow.ready.state === "ready" ? Ui.text : Ui.muted
+                                color: bad ? Ui.bad : mrow.ready.state === "ready" ? Ui.text : Ui.secondary
                                 font.pixelSize: Ui.fontSmall + 1
                             }
                             ProgressLine {
@@ -610,7 +610,7 @@ ColumnLayout {
                                     // (a device starts only when an agent asks for one: switchboard_device_start)
                                     return qsTr("%1: not prepared (the first agent to ask for a device here prepares it)").arg(vname)
                                 }
-                                color: bad ? Ui.bad : ar.state === "ready" ? Ui.text : Ui.muted
+                                color: bad ? Ui.bad : ar.state === "ready" ? Ui.text : Ui.secondary
                                 font.pixelSize: Ui.fontSmall + 1
                             }
                             ProgressLine {
@@ -653,7 +653,7 @@ ColumnLayout {
                                     }
                                     return qsTr("Browser: not prepared (the first agent to open a page here prepares it)")
                                 }
-                                color: bad ? Ui.bad : br.state === "ready" ? Ui.text : Ui.muted
+                                color: bad ? Ui.bad : br.state === "ready" ? Ui.text : Ui.secondary
                                 font.pixelSize: Ui.fontSmall + 1
                             }
                             ProgressLine {
@@ -671,7 +671,7 @@ ColumnLayout {
                                 textFormat: Text.PlainText
                                 wrapMode: Text.Wrap
                                 text: Res.apparmorNote
-                                color: Ui.muted
+                                color: Ui.secondary
                                 font.pixelSize: Ui.fontSmall
                             }
                             FixHelp { // the how-to's "What a machine needs"
@@ -753,7 +753,7 @@ ColumnLayout {
                 Layout.margins: 16
                 textFormat: Text.PlainText
                 text: qsTr("Nothing extra is running, and no disk is kept.")
-                color: Ui.muted
+                color: Ui.secondary
                 font.pixelSize: Ui.fontSmall + 1
             }
             Repeater {

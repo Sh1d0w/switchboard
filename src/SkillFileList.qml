@@ -44,7 +44,7 @@ ColumnLayout {
             Layout.fillWidth: true
             implicitHeight: 26
             radius: Math.max(Ui.smallRadius, 5)
-            color: rh.hovered && openable ? Ui.selection : "transparent"
+            color: rh.hovered && openable ? Ui.lit : "transparent"
             Behavior on color { ColorAnimation { duration: Ui.fast } }
             RowLayout {
                 anchors.fill: parent
@@ -81,6 +81,7 @@ ColumnLayout {
             }
             HoverHandler { id: rh; cursorShape: row.openable ? Qt.PointingHandCursor : Qt.ArrowCursor }
             TapHandler { enabled: row.openable; onTapped: fl.opened(row.modelData.path) }
+            KeyPress { enabled: row.openable; onPressed: fl.opened(row.modelData.path) }
             Accessible.role: Accessible.Button
             Accessible.name: row.modelData.path
             Accessible.onPressAction: if (row.openable) fl.opened(row.modelData.path)
@@ -96,5 +97,6 @@ ColumnLayout {
         font.pixelSize: Ui.fontSmall
         HoverHandler { id: moreH; cursorShape: Qt.PointingHandCursor }
         TapHandler { onTapped: fl.all = !fl.all }
+        KeyPress { inset: false; onPressed: fl.all = !fl.all }
     }
 }

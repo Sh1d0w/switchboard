@@ -1,31 +1,27 @@
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Layouts
 
 // One of a skill's text files, read-only, in a window over the app: from the server (path:
 // a request path) or given (text).
-Popup {
+ModalFrame {
     id: fv
     objectName: "skillFileViewer"
-    property string title: ""
+    property string file: ""
     property string text: ""
     property string err: ""
     property bool loading: false
-    parent: Overlay.overlay
-    anchors.centerIn: parent
-    width: Math.min(parent ? parent.width - 80 : 800, 860)
-    height: Math.min(parent ? parent.height - 80 : 600, 720)
-    modal: true
-    focus: true
-    padding: 0
-    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-    background: Rectangle { radius: Math.max(Ui.radius, 12); color: Ui.raised; border.color: Ui.line }
+    readonly property bool long: { const lines = text.split("\n"); return lines.length > 60 || lines.some(l => l.length > 78) }
+    size: long ? "large" : "medium"
+    title: file.slice(file.lastIndexOf("/") + 1)
+    note: file.slice(0, Math.max(0, file.lastIndexOf("/")))
+    mono: true
+    headerActions: CopyButton { visible: fv.text !== ""; implicitWidth: 32; implicitHeight: 32; text: fv.text }
 
     // a file from the server, as text
     property int req: 0 // (a reply for an earlier file is dropped)
     function showFrom(path, name) {
         const r = ++req
-        title = name; text = ""; err = ""; loading = true
+        file = name; text = ""; err = ""; loading = true
         open()
         backend.requestText(path, (e, body) => {
             if (r !== fv.req) return
@@ -33,48 +29,27 @@ Popup {
             if (e) err = e; else text = body
         })
     }
-    function showText(name, body) { ++req; title = name; text = body; err = ""; loading = false; open() }
+    function showText(name, body) { ++req; file = name; text = body; err = ""; loading = false; open() }
 
-    contentItem: ColumnLayout {
-        spacing: 0
-        RowLayout {
-            Layout.fillWidth: true
-            Layout.margins: 10
-            Layout.leftMargin: 16
-            spacing: 8
-            Icon { name: "file-text"; size: 15; color: Ui.muted }
-            Text {
-                Layout.fillWidth: true
-                textFormat: Text.PlainText
-                text: fv.title
-                color: Ui.strong
-                font.family: Ui.mono
-                font.pixelSize: Ui.fontBody
-                elide: Text.ElideMiddle
-            }
-            CopyButton { visible: fv.text !== ""; text: fv.text }
-            CloseButton { onClicked: fv.close() }
-        }
-        Rectangle { Layout.fillWidth: true; height: 1; color: Ui.line }
-        ScrollView {
-            id: readView
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            contentWidth: availableWidth
-            TextEdit {
-                objectName: "skillFileText"
-                width: readView.availableWidth // (not the parent's: see MemoryViewer.qml's text)
-                padding: 16
-                textFormat: TextEdit.PlainText // (a skill's file: never markup)
-                text: fv.loading ? qsTr("Loading…") : fv.err !== "" ? fv.err : fv.text
-                color: fv.err !== "" ? Ui.bad : Ui.text
-                font.family: Ui.mono
-                font.pixelSize: Ui.fontSmall + 1
-                wrapMode: TextEdit.Wrap
-                readOnly: true
-                selectByMouse: true
-                selectionColor: Ui.selection
-            }
+    fillHeight: fileText.implicitHeight
+    fill: ScrollView {
+        id: readView
+        anchors.fill: parent
+        contentWidth: availableWidth
+        TextEdit {
+            id: fileText
+            objectName: "skillFileText"
+            width: readView.availableWidth // (not the parent's: see MemoryViewer.qml's text)
+            padding: 20
+            textFormat: TextEdit.PlainText // (a skill's file: never markup)
+            text: fv.loading ? qsTr("Loading…") : fv.err !== "" ? fv.err : fv.text
+            color: fv.err !== "" ? Ui.bad : Ui.text
+            font.family: Ui.mono
+            font.pixelSize: Ui.fontBody
+            wrapMode: TextEdit.Wrap
+            readOnly: true
+            selectByMouse: true
+            selectionColor: Ui.selection
         }
     }
 }

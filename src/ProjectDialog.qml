@@ -7,10 +7,18 @@ import QtQuick.Layouts
 // Image, Environment, Models, Permissions, Network & tools, Machines, Automations, Danger
 // zone), the open one on the right. It's one form, saved at once with Save (body()); what
 // is typed in one section stays while another is open, and the sections with unsaved
-// changes carry a dot. Secrets, registry logins, connected tools, Rebuild and Delete act at
+// changes carry a dot (Cancel and Save show then). Secrets, registry logins, connected tools, Rebuild and Delete act at
 // once, and say so.
-Popup {
+ModalFrame {
     id: dlg
+    size: "large"
+    title: editing ? qsTr("Project settings") : qsTr("New project")
+    note: name.text.trim() || (editing ? (p.name || "") : "")
+    closeName: "projectDialogClose"
+    fixedHeight: 600
+    form: true
+    holdOpen: changed || saving
+    initialFocus: editing ? null : name
     property bool editing: false
     property string err: ""
     property bool saving: false
@@ -116,7 +124,7 @@ Popup {
         { key: "automations", icon: "calendar-clock", name: qsTr("Automations"), visible: editing, blurb: qsTr("Recurring work for this project, on a timetable.") },
         { key: "resources", icon: "container", name: qsTr("Docker & devices"), visible: editing && backend.resourcesSupported, blurb: qsTr("What agents may run beside their chat, and what runs now.") },
         { group: "", visible: editing },
-        { key: "danger", icon: "trash-2", name: qsTr("Danger zone"), danger: true, visible: editing, blurb: qsTr("What can't be undone.") }
+        { key: "danger", icon: "trash-2", name: qsTr("Danger zone"), danger: true, visible: editing, blurb: "" }
     ]
     readonly property var current: sections.find(s => s.key === section) || sections[1]
 
@@ -274,6 +282,7 @@ Popup {
         network: differs(["network", "allow"]),
         machines: differs(["machine_labels"])
     })
+    readonly property bool changed: differs(Object.keys(now || {})) // (a new project too)
     readonly property bool dirty: Object.keys(marks).some(k => marks[k])
     // the first variables line that isn't NAME=value ("" when they all are)
     readonly property string envProblem: vars().bad
@@ -299,22 +308,7 @@ Popup {
     readonly property var mineOn: mine.filter(a => a.enabled)
     readonly property real nextRun: mineOn.reduce((m, a) => a.next && a.next.length && (m === 0 || a.next[0] < m) ? a.next[0] : m, 0)
 
-    anchors.centerIn: Overlay.overlay
-    width: Math.min(980, (parent ? parent.width : 1000) - 80)
-    height: Math.min(740, (parent ? parent.height : 800) - 80)
-    readonly property bool compact: width < 912 // narrow: the list shows only its icons (a model and its effort need the room)
-    modal: true
-    focus: true // (Esc reaches it at once)
-    padding: 0
-    closePolicy: Popup.CloseOnEscape
-    Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.5) }
-    enter: Transition {
-        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast }
-        NumberAnimation { property: "scale"; from: 0.97; to: 1; duration: Ui.slow; easing.type: Easing.OutCubic }
-    }
-    exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Ui.fast } }
-    background: Rectangle { color: Ui.raised; radius: Math.max(Ui.radius, 10); border.color: Ui.line }
-    onOpened: if (!editing) name.forceActiveFocus()
+    readonly property int modelWidth: width < 888 ? 384 : 420 // a model and its effort
     onClosed: { secValue.text = ""; registryLogins.reset() } // (a typed secret or login doesn't stay behind)
     Shortcut { sequence: "Ctrl+S"; enabled: dlg.opened && name.text.trim() !== "" && !dlg.saving; onActivated: dlg.save() }
 
@@ -363,10 +357,11 @@ Popup {
                 }
             }
             Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: ch.title; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold; elide: Text.ElideRight }
-            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: ch.text; color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap; lineHeight: 1.1 }
+            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: ch.text; color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap; lineHeight: 1.1 }
         }
         HoverHandler { id: chHover; cursorShape: Qt.PointingHandCursor }
         TapHandler { onTapped: if (!ch.on) ch.picked() }
+        KeyPress { inset: false; corner: ch.radius; onPressed: if (!ch.on) ch.picked() }
     }
 
     // A model and its effort: the picked model's own levels, off when it has none.
@@ -380,14 +375,15 @@ Popup {
         property bool effortShown: true
         signal modelPicked(string id)
         signal effortPicked(string level)
-        controlWidth: 420
+        readonly property int less: 420 - dlg.modelWidth
+        controlWidth: dlg.modelWidth
         ModelSelect {
             id: meModel
             objectName: me.key + "Model"
             Layout.fillWidth: true
             readonly property int alone: me.effortShown ? 0 : 144 // (the effort's place too)
-            Layout.preferredWidth: 268 + alone
-            Layout.minimumWidth: 268 + alone // (its longest choice in full)
+            Layout.preferredWidth: 268 - me.less + alone
+            Layout.minimumWidth: 268 - me.less + alone // (its longest choice in full)
             value: me.model
             onPicked: (id) => me.modelPicked(id)
         }
@@ -407,7 +403,8 @@ Popup {
         }
     }
 
-    contentItem: RowLayout {
+    fill: RowLayout {
+        anchors.fill: parent
         spacing: 0
 
         // ===== the sections =====
@@ -418,40 +415,9 @@ Popup {
             Behavior on Layout.preferredWidth { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
             sections: dlg.sections
             current: dlg.section
-            compact: dlg.compact
             marks: dlg.marks
             onPicked: (k) => dlg.section = k
-            RowLayout { // the project
-                Layout.fillWidth: true
-                spacing: 10
-                IconTile {
-                    Layout.alignment: dlg.compact ? Qt.AlignHCenter : Qt.AlignVCenter
-                    Layout.fillWidth: false
-                    icon: dlg.editing ? "folder-git-2" : "plus"
-                    size: 32
-                }
-                ColumnLayout {
-                    visible: !dlg.compact
-                    Layout.fillWidth: true
-                    spacing: 1
-                    Text {
-                        Layout.fillWidth: true
-                        textFormat: Text.PlainText // (the user's words)
-                        text: name.text.trim() || (dlg.editing ? (dlg.p.name || "") : qsTr("New project"))
-                        color: Ui.strong
-                        font.pixelSize: Ui.fontLarge
-                        font.weight: Font.DemiBold
-                        elide: Text.ElideRight
-                    }
-                    Text {
-                        visible: dlg.editing || name.text.trim() !== ""
-                        textFormat: Text.PlainText
-                        text: dlg.editing ? qsTr("Project settings") : qsTr("New project")
-                        color: Ui.muted
-                        font.pixelSize: Ui.fontSmall
-                    }
-                }
-            }
+            square: dlg.footerShown
         }
 
         // ===== the open section =====
@@ -460,37 +426,28 @@ Popup {
             Layout.fillHeight: true
             spacing: 0
 
-            RowLayout { // its name, what it's for, and the way out
+            ColumnLayout { // its name, what it's for
                 Layout.fillWidth: true
-                Layout.leftMargin: 32
-                Layout.rightMargin: 14
-                Layout.topMargin: 16
-                Layout.bottomMargin: 14
-                spacing: 12
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    Layout.topMargin: 8
-                    spacing: 4
-                    Text {
-                        textFormat: Text.PlainText
-                        text: dlg.current.name
-                        color: dlg.current.danger ? Ui.bad : Ui.strong
-                        font.pixelSize: Ui.fontTitle
-                        font.weight: Font.DemiBold
-                    }
-                    Text {
-                        textFormat: Text.PlainText
-                        Layout.fillWidth: true
-                        text: dlg.current.blurb
-                        color: Ui.muted
-                        font.pixelSize: Ui.fontBody
-                        wrapMode: Text.Wrap
-                    }
+                Layout.leftMargin: 20
+                Layout.rightMargin: 20
+                Layout.topMargin: 20
+                spacing: 4
+                Text {
+                    objectName: "projectSection"
+                    textFormat: Text.PlainText
+                    text: dlg.current.name
+                    color: Ui.strong
+                    font.pixelSize: 15
+                    font.weight: Font.DemiBold
                 }
-                CloseButton {
-                    objectName: "projectDialogClose"
-                    Layout.alignment: Qt.AlignTop
-                    onClicked: dlg.close()
+                Text {
+                    textFormat: Text.PlainText
+                    Layout.fillWidth: true
+                    visible: text !== ""
+                    text: dlg.current.blurb
+                    color: Ui.secondary
+                    font.pixelSize: Ui.fontBody
+                    wrapMode: Text.Wrap
                 }
             }
 
@@ -635,7 +592,7 @@ Popup {
                                             textFormat: Text.PlainText
                                             Layout.fillWidth: true
                                             text: repo.branch.trim() === "" ? qsTr("The default branch") : qsTr("Agents start from it; pull requests go into it")
-                                            color: Ui.muted
+                                            color: Ui.secondary
                                             font.pixelSize: Ui.fontSmall
                                             elide: Text.ElideRight
                                         }
@@ -666,7 +623,7 @@ Popup {
                                                 : !repo.resynced.ok ? qsTr("Resync failed: %1").arg(repo.resynced.message || "")
                                                 : (repo.resynced.message ? qsTr("Resynced: %1").arg(repo.resynced.message) : qsTr("Resynced: The server's copy is complete"))
                                                   + (repo.resynced.problems ? "\n" + repo.resynced.problems : "")
-                                            color: repo.resynced.ok === false ? Ui.bad : Ui.muted
+                                            color: repo.resynced.ok === false ? Ui.bad : Ui.secondary
                                             font.pixelSize: Ui.fontSmall
                                             wrapMode: Text.Wrap
                                         }
@@ -927,7 +884,7 @@ Popup {
                                     leading: IconTile { icon: "key-round"; tint: Ui.accent }
                                     badges: Chip { text: srow.modelData.scope; tint: Ui.accent }
                                     metaWidth: 70
-                                    meta: Text { Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; textFormat: Text.PlainText; text: "•••••••"; color: Ui.muted }
+                                    meta: Text { Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; textFormat: Text.PlainText; text: "•••••••"; color: Ui.secondary }
                                     actionsWidth: 32
                                     actions: IconButton {
                                         icon: "trash-2"
@@ -944,7 +901,7 @@ Popup {
                                 Layout.bottomMargin: 4
                                 textFormat: Text.PlainText
                                 text: qsTr("No secrets yet. Add tokens and keys here instead of in the variables.")
-                                color: Ui.muted
+                                color: Ui.secondary
                                 font.pixelSize: Ui.fontSmall + 1
                                 wrapMode: Text.Wrap
                             }
@@ -1026,12 +983,12 @@ Popup {
                             title: qsTr("When rate-limited")
                             description: qsTr("When its provider keeps limiting requests.")
                             hint: qsTr("A wait of a minute or more, or rate limits in three separate 20-second spells within two minutes. The chat then switches to this model and carries on, or waits and retries.")
-                            controlWidth: 420
+                            controlWidth: dlg.modelWidth
                             ModelSelect {
                                 objectName: "fallbackSelect"
                                 Layout.fillWidth: true
-                                Layout.preferredWidth: 412
-                                Layout.minimumWidth: 412 // (the column, less the slot's spacing)
+                                Layout.preferredWidth: dlg.modelWidth - 8
+                                Layout.minimumWidth: dlg.modelWidth - 8 // (the column, less the slot's spacing)
                                 models: backend.models
                                 choices: [{ id: "", name: qsTr("Wait and retry") }]
                                 phrase: qsTr("Switch to %1")
@@ -1045,12 +1002,12 @@ Popup {
                             title: qsTr("Advisor")
                             description: qsTr("A model its agents and plain chats consult for a second opinion — and that reviews their finished work before they hand it over.")
                             hint: qsTr("A model its agents and plain chats consult for a second opinion: on their plan, when stuck, or when you ask — and that reviews their finished work before they hand it over. The coordinator only delegates and has none. Each consultation shows in the chat and counts in Usage.")
-                            controlWidth: 420
+                            controlWidth: dlg.modelWidth
                             ModelSelect {
                                 objectName: "advisorSelect"
                                 Layout.fillWidth: true
-                                Layout.preferredWidth: 412
-                                Layout.minimumWidth: 412 // (the column, less the slot's spacing)
+                                Layout.preferredWidth: dlg.modelWidth - 8
+                                Layout.minimumWidth: dlg.modelWidth - 8 // (the column, less the slot's spacing)
                                 models: backend.advisorModels
                                 choices: [{ id: "", name: qsTr("Server default"),
                                             note: (backend.models, backend.providers, dlg.serverAdvisor ? backend.modelText(dlg.serverAdvisor) : qsTr("none set")) },
@@ -1092,7 +1049,7 @@ Popup {
                             textFormat: Text.PlainText
                             Layout.fillWidth: true
                             text: qsTr("Default effort is the default model's, set above, when the stage's model has that level, else its model's own.")
-                            color: Ui.muted
+                            color: Ui.secondary
                             font.pixelSize: Ui.fontSmall + 1
                             wrapMode: Text.Wrap
                         }
@@ -1174,7 +1131,7 @@ Popup {
                                 Text {
                                     textFormat: Text.PlainText
                                     text: allowCard.picked === 0 ? qsTr("None picked") : allowCard.picked === 1 ? qsTr("1 picked") : qsTr("%1 picked").arg(allowCard.picked)
-                                    color: Ui.muted
+                                    color: Ui.secondary
                                     font.pixelSize: Ui.fontSmall
                                 }
                             }
@@ -1206,7 +1163,7 @@ Popup {
                                 visible: dlg.presets.length === 0
                                 textFormat: Text.PlainText
                                 text: qsTr("The server's presets couldn't be loaded.")
-                                color: Ui.muted
+                                color: Ui.secondary
                                 font.pixelSize: Ui.fontSmall + 1
                             }
                             Rectangle { Layout.fillWidth: true; Layout.topMargin: 4; implicitHeight: 1; color: Ui.line }
@@ -1229,7 +1186,7 @@ Popup {
                                 textFormat: Text.PlainText // server names are the user's, hosts from their addresses
                                 wrapMode: Text.Wrap
                                 text: qsTr("Also reachable through Switchboard: %1").arg(mcpSection.reach.map(r => qsTr("%1 (%2)").arg(r.host).arg(r.name)).join(", "))
-                                color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+                                color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1
                             }
                         }
                     }
@@ -1391,7 +1348,7 @@ Popup {
                                         horizontalAlignment: Text.AlignRight
                                         textFormat: Text.PlainText
                                         text: arow.a.enabled && arow.a.next && arow.a.next.length ? schedule.nextText(arow.a.next[0], Date.now()) : ""
-                                        color: Ui.muted
+                                        color: Ui.secondary
                                         font.pixelSize: Ui.fontSmall + 1
                                         elide: Text.ElideRight
                                     }
@@ -1422,20 +1379,18 @@ Popup {
                     current: dlg.section === "danger"
 
                     SettingsCard {
-                        tone: Ui.bad
                         padding: 0
                         spacing: 0
                         SettingRow {
                             title: qsTr("Delete project")
                             description: qsTr("Its chats, repositories, memory, secrets and image go too, here and on every machine. This can't be undone.")
-                            controlWidth: 230
-                            ConfirmButton {
-                                visible: dlg.editing
-                                flat: false
-                                icon: "trash-2"
-                                text: qsTr("Delete project")
-                                confirmText: qsTr("Delete it and all its chats?")
-                                onConfirmed: { backend.deleteProject(backend.projectId); dlg.close() }
+                            controlWidth: 150
+                            PrimaryButton {
+                                objectName: "projectDelete"
+                                text: qsTr("Delete project…")
+                                quiet: true
+                                tone: Ui.bad
+                                onClicked: deleteAsk.open()
                             }
                         }
                     }
@@ -1443,68 +1398,64 @@ Popup {
             }
 
             ErrorBanner {
-                Layout.leftMargin: 32
-                Layout.rightMargin: 32
+                Layout.leftMargin: 20
+                Layout.rightMargin: 20
                 Layout.bottomMargin: 10
                 text: dlg.err
                 onDismissed: dlg.err = ""
             }
-
-            // ===== save or not =====
-            Rectangle {
-                Layout.fillWidth: true
-                implicitHeight: 62
-                color: "transparent"
-                Rectangle { anchors.top: parent.top; width: parent.width; height: 1; color: Ui.line }
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: 32
-                    anchors.rightMargin: 16
-                    spacing: 8
-                    Item { // where the form stands
-                        Layout.fillWidth: true
-                        implicitHeight: 20
-                        Row {
-                            anchors.verticalCenter: parent.verticalCenter
-                            spacing: 8
-                            opacity: dlg.editing && dlg.dirty ? 1 : 0
-                            visible: opacity > 0
-                            Behavior on opacity { NumberAnimation { duration: Ui.normal } }
-                            Rectangle { anchors.verticalCenter: parent.verticalCenter; width: 8; height: 8; radius: 4; color: Ui.accent }
-                            Text {
-                                anchors.verticalCenter: parent.verticalCenter
-                                textFormat: Text.PlainText
-                                text: qsTr("Unsaved changes")
-                                color: Ui.strong
-                                font.pixelSize: Ui.fontSmall + 1
-                                font.weight: Font.Medium
-                            }
-                        }
-                        Text {
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: parent.width
-                            opacity: dlg.editing && dlg.dirty ? 0 : 1
-                            visible: opacity > 0
-                            Behavior on opacity { NumberAnimation { duration: Ui.normal } }
-                            textFormat: Text.PlainText
-                            text: dlg.editing ? qsTr("No unsaved changes") : qsTr("Only a name is needed; the rest can wait.")
-                            color: Ui.muted
-                            font.pixelSize: Ui.fontSmall + 1
-                            elide: Text.ElideRight
-                        }
-                    }
-                    PrimaryButton { text: qsTr("Cancel"); quiet: true; onClicked: dlg.close() }
-                    PrimaryButton {
-                        text: dlg.editing ? qsTr("Save") : qsTr("Create project")
-                        enabled: name.text.trim() !== ""
-                        busy: dlg.saving
-                        onClicked: dlg.save()
-                        ToolTip.visible: hovered
-                        ToolTip.delay: 600
-                        ToolTip.text: qsTr("Ctrl+S")
-                    }
-                }
-            }
         }
+    }
+
+    // ===== save or not (a project being edited: once something changed) =====
+    footerShown: !editing || dirty || saving
+    footerStart: [
+        Rectangle { visible: dlg.editing; implicitWidth: 8; implicitHeight: 8; radius: 4; color: Ui.accent },
+        Text {
+            Layout.fillWidth: true
+            textFormat: Text.PlainText
+            text: dlg.editing ? qsTr("Unsaved changes") : qsTr("Only a name is needed; the rest can wait.")
+            color: dlg.editing ? Ui.strong : Ui.secondary
+            font.pixelSize: Ui.fontBody
+            elide: Text.ElideRight
+        }
+    ]
+    footer: [
+        PrimaryButton { objectName: "projectCancel"; text: qsTr("Cancel"); quiet: true; onClicked: dlg.close() },
+        PrimaryButton {
+            objectName: "projectSave"
+            text: dlg.editing ? qsTr("Save") : qsTr("Create project")
+            enabled: name.text.trim() !== ""
+            busy: dlg.saving
+            onClicked: dlg.save()
+            ToolTip.visible: hovered
+            ToolTip.delay: 600
+            ToolTip.text: qsTr("Ctrl+S")
+        }
+    ]
+
+    ModalFrame {
+        id: deleteAsk
+        objectName: "projectDeleteAsk"
+        size: "small"
+        title: qsTr("Delete %1?").arg(dlg.p.name || qsTr("this project"))
+        initialFocus: keepProject
+        Text {
+            Layout.fillWidth: true
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            text: qsTr("Its chats, repositories, memory, secrets and image go too, here and on every machine. This can't be undone.")
+            color: Ui.secondary
+            font.pixelSize: Ui.fontBody
+        }
+        footer: [
+            PrimaryButton { id: keepProject; objectName: "projectKeep"; text: qsTr("Cancel"); quiet: true; onClicked: deleteAsk.close() },
+            PrimaryButton {
+                objectName: "projectDeleteGo"
+                text: qsTr("Delete project")
+                tone: Ui.bad
+                onClicked: { backend.deleteProject(backend.projectId); deleteAsk.close(); dlg.close() }
+            }
+        ]
     }
 }

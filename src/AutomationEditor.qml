@@ -62,7 +62,7 @@ Item {
         // ---- header ----
         RowLayout {
             Layout.fillWidth: true
-            Layout.leftMargin: 24
+            Layout.leftMargin: 20
             Layout.rightMargin: 16
             Layout.topMargin: 16
             spacing: 10
@@ -74,7 +74,7 @@ Item {
                     textFormat: Text.PlainText
                     text: (ed.d.name || "").trim() !== "" ? ed.d.name : br.isNew ? qsTr("New automation") : qsTr("Untitled")
                     color: Ui.strong
-                    font.pixelSize: Ui.fontLarge + 2
+                    font.pixelSize: 15
                     font.weight: Font.DemiBold
                     elide: Text.ElideRight
                 }
@@ -85,7 +85,7 @@ Item {
                     text: (ed.project.name || "")
                           + ((ed.live.created_by || "user") !== "user" ? "  ·  " + qsTr("made by the coordinator") : "")
                           + (br.isNew ? "  ·  " + qsTr("not saved yet") : "")
-                    color: Ui.muted
+                    color: Ui.secondary
                     font.pixelSize: Ui.fontSmall + 1
                 }
             }
@@ -95,7 +95,7 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     textFormat: Text.PlainText
                     text: (br.isNew ? ed.d.enabled : ed.live.enabled) ? qsTr("On") : qsTr("Paused")
-                    color: (br.isNew ? ed.d.enabled : ed.live.enabled) ? Ui.text : Ui.muted
+                    color: (br.isNew ? ed.d.enabled : ed.live.enabled) ? Ui.text : Ui.secondary
                     font.pixelSize: Ui.fontSmall + 1
                 }
                 MiniSwitch {
@@ -109,6 +109,7 @@ Item {
                 id: runBtn
                 property string phase: "" // "" | "starting" | "started"
                 property string thread: ""
+                quiet: br.dirty // (Save is the one to press then)
                 text: phase === "started" ? qsTr("Started · Open chat") : qsTr("Run now")
                 icon: phase === "started" ? "" : "play"
                 trailingIcon: phase === "started" ? "chevron-right" : ""
@@ -140,9 +141,12 @@ Item {
                     objectName: "automationMoreMenu"
                     y: more.height + 4
                     x: more.width - width
-                    width: 260
+                    width: 290
                     padding: 5
                     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+                    focus: true
+                    // (on Delete when that key opened it)
+                    onOpened: (ed.delArmed ? menuRows.itemAt(menuRows.count - 1) : contentItem).nextItemInFocusChain().forceActiveFocus(Qt.TabFocusReason)
                     onClosed: ed.delArmed = false
                     enter: Transition {
                         NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast }
@@ -152,7 +156,9 @@ Item {
                     background: Rectangle { radius: Math.max(Ui.radius, 8); color: Ui.raised; border.color: Ui.line }
                     contentItem: Column {
                         spacing: 1
+                        Keys.onDeletePressed: (e) => { if (!e.isAutoRepeat) ed.confirmDelete() }
                         Repeater {
+                            id: menuRows
                             model: [
                                 { key: "dup", icon: "copy", label: qsTr("Duplicate"), keys: "" },
                                 { key: "pause", icon: (br.isNew ? ed.d.enabled : ed.live.enabled) ? "pause" : "play",
@@ -164,7 +170,7 @@ Item {
                                 required property var modelData
                                 readonly property bool danger: modelData.key === "del"
                                 readonly property bool armed: danger && ed.delArmed
-                                width: 250
+                                width: 280
                                 height: 32
                                 radius: Math.max(Ui.smallRadius, 5)
                                 color: armed ? Ui.bad : mh.hovered ? (danger ? Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.14) : Ui.selection) : "transparent"
@@ -187,18 +193,17 @@ Item {
                                     KeyCap { visible: modelData.keys !== "" && !parent.parent.armed; text: modelData.keys }
                                 }
                                 HoverHandler { id: mh; cursorShape: Qt.PointingHandCursor }
-                                TapHandler {
-                                    gesturePolicy: TapHandler.ReleaseWithinBounds
-                                    onTapped: {
-                                        const k = modelData.key
-                                        if (k === "del") { ed.confirmDelete(); return }
-                                        menu.close()
-                                        if (k === "dup") br.duplicate()
-                                        else if (k === "runs") ed.tab = "runs"
-                                        else if (br.isNew) br.setField("enabled", !ed.d.enabled)
-                                        else br.setEnabled(br.selectedId, !ed.live.enabled)
-                                    }
+                                function act() {
+                                    const k = modelData.key
+                                    if (k === "del") { ed.confirmDelete(); return }
+                                    menu.close()
+                                    if (k === "dup") br.duplicate()
+                                    else if (k === "runs") ed.tab = "runs"
+                                    else if (br.isNew) br.setField("enabled", !ed.d.enabled)
+                                    else br.setEnabled(br.selectedId, !ed.live.enabled)
                                 }
+                                TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: parent.act() }
+                                KeyPress { onPressed: parent.act() }
                             }
                         }
                     }
@@ -227,7 +232,7 @@ Item {
                             anchors.verticalCenter: parent.verticalCenter
                             textFormat: Text.PlainText
                             text: modelData.label
-                            color: parent.parent.on ? Ui.strong : tabHover.hovered ? Ui.text : Ui.muted
+                            color: parent.parent.on ? Ui.strong : tabHover.hovered ? Ui.text : Ui.secondary
                             font.pixelSize: Ui.fontBody
                             font.weight: parent.parent.on ? Font.DemiBold : Font.Normal
                         }
@@ -250,6 +255,7 @@ Item {
                     }
                     HoverHandler { id: tabHover; cursorShape: Qt.PointingHandCursor }
                     TapHandler { onTapped: ed.tab = modelData.key }
+                    KeyPress { onPressed: ed.tab = modelData.key }
                 }
             }
         }
@@ -282,8 +288,8 @@ Item {
                 Behavior on opacity { NumberAnimation { duration: Ui.normal } }
                 ColumnLayout {
                     id: form
-                    x: 24
-                    width: setupScroll.availableWidth - 48
+                    x: 20
+                    width: setupScroll.availableWidth - 40
                     spacing: 10
 
                     Item { implicitHeight: 6 }
@@ -359,8 +365,9 @@ Item {
                                     if (taskFlick.contentY >= r.y) taskFlick.contentY = r.y
                                     else if (taskFlick.contentY + taskFlick.height <= r.y + r.height) taskFlick.contentY = r.y + r.height - taskFlick.height
                                 }
-                                KeyNavigation.priority: KeyNavigation.BeforeItem
-                                Keys.onTabPressed: (e) => { e.accepted = true; nextItemInFocusChain(true).forceActiveFocus() }
+                                activeFocusOnTab: true
+                                Keys.onTabPressed: (e) => Ui.tabOn(taskEdit, true, e)
+                                Keys.onBacktabPressed: (e) => Ui.tabOn(taskEdit, false, e)
                             }
                             Text {
                                 visible: taskEdit.text === "" && !taskEdit.activeFocus
@@ -379,7 +386,7 @@ Item {
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
                         text: qsTr("The agent starts fresh each run and sees only this text plus the project's memory and skills.")
-                        color: Ui.muted
+                        color: Ui.secondary
                         font.pixelSize: Ui.fontSmall
                     }
                     Note {
@@ -465,7 +472,7 @@ Item {
                         wrapMode: Text.Wrap
                         text: (ed.d.repos || []).length === 0 ? qsTr("All of them, and any added to the project later. A run's container checks out only the repositories chosen here.")
                                                              : qsTr("A run's container checks out only these. At least one.")
-                        color: Ui.muted
+                        color: Ui.secondary
                         font.pixelSize: Ui.fontSmall
                     }
 
@@ -496,9 +503,7 @@ Item {
                                 implicitHeight: rc.implicitHeight + 22
                                 radius: Math.max(Ui.smallRadius, 8)
                                 color: on ? Ui.accentSoft : rh.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
-                                border.color: on ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.6) : activeFocus ? Ui.accent : Ui.line
-                                activeFocusOnTab: true
-                                Keys.onSpacePressed: br.setField("mode", modelData.key)
+                                border.color: on ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.6)  : Ui.line
                                 Behavior on color { ColorAnimation { duration: Ui.fast } }
                                 Behavior on border.color { ColorAnimation { duration: Ui.fast } }
                                 RowLayout {
@@ -524,15 +529,17 @@ Item {
                                         Layout.fillWidth: true
                                         spacing: 3
                                         RowLayout {
+                                            Layout.fillWidth: true
                                             spacing: 6
-                                            Icon { name: modelData.icon; size: 14; color: Ui.text }
-                                            Text { textFormat: Text.PlainText; text: modelData.title; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
+                                            Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 1; name: modelData.icon; size: 14; color: Ui.text }
+                                            Text { Layout.fillWidth: true; textFormat: Text.PlainText; wrapMode: Text.Wrap; text: modelData.title; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
                                         }
-                                        Text { Layout.fillWidth: true; textFormat: Text.PlainText; wrapMode: Text.Wrap; text: modelData.text; color: Ui.muted; font.pixelSize: Ui.fontSmall }
+                                        Text { Layout.fillWidth: true; textFormat: Text.PlainText; wrapMode: Text.Wrap; text: modelData.text; color: Ui.secondary; font.pixelSize: Ui.fontSmall }
                                     }
                                 }
                                 HoverHandler { id: rh; cursorShape: Qt.PointingHandCursor }
                                 TapHandler { onTapped: br.setField("mode", modelData.key) }
+                                KeyPress { inset: false; corner: parent.radius; onPressed: br.setField("mode", modelData.key) }
                             }
                         }
                     }
@@ -563,7 +570,7 @@ Item {
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
                         text: qsTr("“Needs me”: it couldn't start, it failed or was stopped, or it asked you something. A run that needs you is never archived.")
-                        color: Ui.muted
+                        color: Ui.secondary
                         font.pixelSize: Ui.fontSmall
                     }
 
@@ -583,7 +590,7 @@ Item {
                                 Layout.fillWidth: true
                                 spacing: 1
                                 Text { Layout.fillWidth: true; textFormat: Text.PlainText; text: modelData.title; color: Ui.strong; font.pixelSize: Ui.fontBody }
-                                Text { Layout.fillWidth: true; textFormat: Text.PlainText; text: modelData.text; color: Ui.muted; font.pixelSize: Ui.fontSmall }
+                                Text { Layout.fillWidth: true; textFormat: Text.PlainText; text: modelData.text; color: Ui.secondary; font.pixelSize: Ui.fontSmall }
                             }
                             MiniSwitch {
                                 checked: !!ed.d[modelData.key]
@@ -606,7 +613,7 @@ Item {
                                 textFormat: Text.PlainText
                                 wrapMode: Text.Wrap
                                 text: qsTr("Connected tools set to Ask (creating or changing things in Jira, for example) run without waiting for you, only while this automation is running. Tools set to Off stay off.")
-                                color: Ui.muted; font.pixelSize: Ui.fontSmall
+                                color: Ui.secondary; font.pixelSize: Ui.fontSmall
                             }
                         }
                         MiniSwitch {
@@ -620,7 +627,7 @@ Item {
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
                         text: qsTr("Only you can turn these on: an automation an agent proposes always starts with them off. Without them a run asks you before it pushes, or before it uses a connected tool set to Ask.")
-                        color: Ui.muted
+                        color: Ui.secondary
                         font.pixelSize: Ui.fontSmall
                     }
                     Item { implicitHeight: 24 }
@@ -640,8 +647,6 @@ Item {
             color: Ui.strong
             font.pixelSize: Ui.fontBody
             font.weight: Font.DemiBold
-            font.capitalization: Font.AllUppercase
-            font.letterSpacing: 0.6
         }
         Rectangle { Layout.fillWidth: true; height: 1; color: Ui.line }
     }

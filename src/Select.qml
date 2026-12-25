@@ -32,6 +32,7 @@ B.ComboBox {
     rightPadding: 28
     font.pixelSize: Ui.fontBody
     opacity: enabled ? 1 : 0.5
+    Keys.onReturnPressed: (e) => { if (popup.visible) e.accepted = false; else popup.open() } // (as Space does)
     contentItem: Row {
         spacing: 8
         EffortMeter {

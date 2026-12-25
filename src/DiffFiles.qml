@@ -171,6 +171,7 @@ Item {
         anchors.bottom: parent.bottom
         enabled: df.drafts
         shown: df.drafts && count > 0
+        onShownChanged: if (!shown && Ui.within(this, Window.activeFocusItem)) diff.takeKeys() // (sent or discarded)
         onJumpTo: (c) => { if (c.repo !== df.repo || !df.reveal(c.path, c.side, c.line_end, c.id)) backend.toast(qsTr("That comment is on %1: %2").arg(c.repo).arg(c.path)) }
     }
 }

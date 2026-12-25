@@ -11,26 +11,21 @@ import QtQuick.Layouts
 // room of a canvas. Picking another row waits while an edit or canvas notes are unsaved. It
 // closes on Esc, a click outside or its close button (never while an edit is unsaved), and
 // takes the open artifact with it. Search across contents and delete: the browser (its search button).
-Popup {
+ModalFrame {
     id: viewer
+    size: reading ? "viewer" : "large" // (the list alone needs no more)
+    bare: true // (the list and the artifact each have a header)
     readonly property bool artifactOpen: backend.artifact.id !== undefined
     readonly property alias panel: big
     property bool fullWindow: false
     signal browseRequested() // the search-and-delete browser
-    parent: Overlay.overlay
-    anchors.centerIn: parent
-    width: fullWindow ? (parent ? parent.width : 1200) : Math.min(1600, (parent ? parent.width : 1200) - 80)
-    height: fullWindow ? (parent ? parent.height : 800) : (parent ? parent.height : 800) - 80
-    modal: true
-    focus: true // (Esc reaches it at once)
-    padding: 0
+    full: fullWindow
     readonly property bool busy: big.editing || big.feedbackDirty
+    holdOpen: busy
     // (Esc is the canvas's first while its comment pop-up is open or its comment tool is on)
-    closePolicy: busy ? Popup.NoAutoClose : big.escTaken ? Popup.CloseOnPressOutside : Popup.CloseOnEscape | Popup.CloseOnPressOutside
-    Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.55) }
-    background: Rectangle { color: Ui.sidebar; radius: viewer.fullWindow ? 0 : Ui.radius; border.color: Ui.line }
-    enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast } }
-    exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Ui.fast } }
+    escapes: !big.escTaken
+    function pressEscape() { if (!busy) close() }
+    initialFocus: filter.visible ? filter : null
     onArtifactOpenChanged: if (!artifactOpen) fullWindow = false // (deleted or closed: back to the list)
     onAboutToHide: backend.dropArtifactOpens() // (a row clicked just before doesn't bring it back)
     // The artifact a click asked for, while it comes (Main.qml opens the view at the click):
@@ -96,7 +91,10 @@ Popup {
     readonly property var rows: pool.slice().sort((a, b) => (b.updated || 0) - (a.updated || 0))
                                    .filter(a => query === "" || (a.title || "").toLowerCase().indexOf(query) >= 0)
 
-    contentItem: RowLayout {
+    fillHeight: listCol.implicitHeight + (rows.length > 0 ? rows.length * 52 + 12 : 200)
+    holdHeight: !reading
+    fill: RowLayout {
+        anchors.fill: parent
         spacing: 0
         // ---- the list ----
         Rectangle {
@@ -106,30 +104,32 @@ Popup {
             Layout.preferredWidth: viewer.reading ? Math.min(320, viewer.width * 0.28) : -1
             Layout.fillWidth: !viewer.reading
             Layout.fillHeight: true
-            color: "transparent"
-            radius: Ui.radius
+            color: viewer.reading ? Qt.tint(Ui.raised, Qt.rgba(Ui.bg.r, Ui.bg.g, Ui.bg.b, 0.4)) : Ui.raised // (as PanelNav's)
+            radius: Ui.modalRadius
+            topRightRadius: viewer.reading ? 0 : radius
+            bottomRightRadius: topRightRadius
             ColumnLayout {
+                id: listCol
                 anchors.fill: parent
                 spacing: 0
                 RowLayout {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 52
-                    Layout.leftMargin: 16
-                    Layout.rightMargin: 8
+                    Layout.preferredHeight: viewer.reading ? 52 : 56 // (the artifact's own header beside it)
+                    Layout.leftMargin: 20
+                    Layout.rightMargin: 12
                     spacing: 8
-                    Icon { name: "layers"; size: 16; color: Ui.muted }
                     Text {
-                        Layout.fillWidth: true
                         textFormat: Text.PlainText
                         text: qsTr("Artifacts")
                         color: Ui.strong
-                        font.pixelSize: Ui.fontBody + 1
-                        font.weight: Font.DemiBold
+                        font.pixelSize: Ui.fontLarge
+                        font.weight: Font.Bold
                     }
-                    Text { textFormat: Text.PlainText; text: String(viewer.narrowed ? viewer.chatCount : backend.artifactsTotal); color: Ui.muted; font.pixelSize: Ui.fontSmall + 1 }
+                    Text { Layout.fillWidth: true; textFormat: Text.PlainText; text: String(viewer.narrowed ? viewer.chatCount : backend.artifactsTotal); color: Ui.secondary; font.pixelSize: Ui.fontBody }
                     IconButton {
                         objectName: "artifactsBrowse"
-                        icon: "search"; iconSize: 14
+                        implicitWidth: 32; implicitHeight: 32
+                        icon: "search"
                         tip: qsTr("Search contents and delete artifacts")
                         onClicked: viewer.browseRequested()
                     }
@@ -143,7 +143,7 @@ Popup {
                 Row {
                     objectName: "artifactScope"
                     visible: viewer.scoped
-                    Layout.leftMargin: 16
+                    Layout.leftMargin: 20
                     Layout.rightMargin: 12
                     Layout.bottomMargin: 8
                     spacing: 6
@@ -151,7 +151,7 @@ Popup {
                         anchors.verticalCenter: parent.verticalCenter
                         textFormat: Text.PlainText
                         text: viewer.narrowed ? qsTr("Made in this chat") : qsTr("All in the project")
-                        color: Ui.muted
+                        color: Ui.secondary
                         font.pixelSize: Ui.fontSmall
                     }
                     Text {
@@ -186,9 +186,9 @@ Popup {
                     objectName: "artifactFilter"
                     visible: viewer.pool.length > 6
                     Layout.fillWidth: true
-                    Layout.leftMargin: 12
-                    Layout.rightMargin: 12
-                    Layout.bottomMargin: 6
+                    Layout.leftMargin: 20
+                    Layout.rightMargin: 20
+                    Layout.bottomMargin: 12
                     placeholderText: qsTr("Filter by title")
                 }
                 Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Ui.line }
@@ -211,11 +211,11 @@ Popup {
                         x: 6
                         height: 52
                         radius: Math.max(Ui.smallRadius, 8)
-                        color: on ? Ui.selection : rh.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
+                        color: on ? Qt.rgba(Ui.text.r, Ui.text.g, Ui.text.b, 0.12) : rh.hovered ? Ui.lit : "transparent"
                         Behavior on color { ColorAnimation { duration: Ui.fast } }
                         RowLayout {
                             anchors.fill: parent
-                            anchors.leftMargin: 10
+                            anchors.leftMargin: 14
                             anchors.rightMargin: 10
                             spacing: 10
                             Rectangle {
@@ -239,12 +239,13 @@ Popup {
                                 Text {
                                     textFormat: Text.PlainText
                                     text: qsTr("%1 · v%2").arg(row.modelData.kind).arg(row.modelData.version)
-                                    color: Ui.muted; font.pixelSize: Ui.fontSmall
+                                    color: Ui.secondary; font.pixelSize: Ui.fontSmall
                                 }
                             }
                         }
                         HoverHandler { id: rh; cursorShape: Qt.PointingHandCursor }
                         TapHandler { onTapped: viewer.pick(row.modelData.id) }
+                        KeyPress { corner: row.radius; onPressed: viewer.pick(row.modelData.id) }
                         Accessible.role: Accessible.Button
                         Accessible.name: row.modelData.title
                         Accessible.onPressAction: viewer.pick(row.modelData.id)
@@ -259,7 +260,7 @@ Popup {
                         text: viewer.pool.length > 0 ? qsTr("No artifact's title has “%1”.").arg(filter.text.trim())
                             : viewer.narrowed ? qsTr("This chat hasn't made any artifacts yet. Ask for one, e.g. “write the plan as an artifact”.")
                             : qsTr("No artifacts yet. Agents create them for plans, docs and diagrams; ask for one, e.g. “write the plan as an artifact”.")
-                        color: Ui.muted
+                        color: Ui.secondary
                         font.pixelSize: Ui.fontBody
                     }
                 }
@@ -278,7 +279,9 @@ Popup {
                 fullWindow: viewer.fullWindow
                 visible: viewer.visible && viewer.artifactOpen
                 showing: viewer.opened && viewer.artifactOpen
-                radius: Ui.radius
+                radius: viewer.fullWindow ? 0 : Ui.modalRadius
+                topLeftRadius: viewer.pool.length > 0 ? 0 : radius
+                bottomLeftRadius: topLeftRadius
                 onDismissRequested: viewer.close()
                 onFullWindowRequested: viewer.fullWindow = !viewer.fullWindow
             }
@@ -304,7 +307,7 @@ Popup {
                     textFormat: Text.PlainText
                     text: viewer.opening !== "" ? (viewer.openingRow && viewer.openingRow.title ? qsTr("Opening “%1”…").arg(viewer.openingRow.title) : qsTr("Opening…"))
                         : qsTr("Nothing to show yet.")
-                    color: Ui.muted
+                    color: Ui.secondary
                     font.pixelSize: Ui.fontBody
                 }
             }

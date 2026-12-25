@@ -248,7 +248,7 @@ ColumnLayout {
                         width: Math.max(40, Math.min(implicitWidth, parent.width - (chipRow.width > 0 ? chipRow.width + 6 : 0)))
                         textFormat: Text.PlainText
                         text: row.name
-                        color: row.muted ? Ui.muted : Ui.strong
+                        color: row.muted ? Ui.secondary : Ui.strong
                         font.pixelSize: Ui.fontSmall + 2
                         font.family: row.nameMono ? Ui.mono : Qt.application.font.family
                         elide: Text.ElideRight
@@ -269,7 +269,7 @@ ColumnLayout {
                     Layout.fillWidth: true
                     visible: text !== ""
                     text: row.detail
-                    color: Ui.muted
+                    color: Ui.secondary
                     font.pixelSize: Ui.fontSmall
                     elide: Text.ElideMiddle
                 }
@@ -278,7 +278,7 @@ ColumnLayout {
                     Layout.fillWidth: true
                     visible: text !== ""
                     text: row.detail2
-                    color: Ui.muted
+                    color: Ui.secondary
                     font.pixelSize: Ui.fontSmall
                     elide: Text.ElideRight
                 }
@@ -290,7 +290,7 @@ ColumnLayout {
                 Layout.minimumWidth: view.sizeW // (a long detail shrinks its column, not this one: the sizes line up)
                 horizontalAlignment: Text.AlignRight
                 text: view.bytes(row.size)
-                color: row.muted ? Ui.muted : Ui.strong
+                color: row.muted ? Ui.secondary : Ui.strong
                 font.pixelSize: Ui.fontSmall + 1
                 font.family: Ui.mono
                 HoverHandler { id: sh }
@@ -325,7 +325,7 @@ ColumnLayout {
             FieldLabel { text: sec.title }
             InfoTip { visible: sec.hint !== ""; text: sec.hint; Layout.topMargin: 7 }
             Item { Layout.fillWidth: true }
-            Text { textFormat: Text.PlainText; topPadding: 8; text: view.bytes(sec.total); color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono }
+            Text { textFormat: Text.PlainText; topPadding: 8; text: view.bytes(sec.total); color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono }
         }
         Rectangle {
             Layout.fillWidth: true
@@ -367,7 +367,7 @@ ColumnLayout {
                     textFormat: Text.PlainText
                     Layout.fillWidth: true
                     text: qsTr("Tidy now still frees what this machine no longer needs.")
-                    color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+                    color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
                 }
                 CleanButton {
                     kind: "tidy"
@@ -395,7 +395,7 @@ ColumnLayout {
         spacing: 10
         Item { Layout.fillWidth: true }
         Spinner { running: parent.visible; size: 16 }
-        Text { textFormat: Text.PlainText; text: qsTr("Measuring what Switchboard keeps here… (up to a minute on a big machine)"); color: Ui.muted; font.pixelSize: Ui.fontSmall + 1 }
+        Text { textFormat: Text.PlainText; text: qsTr("Measuring what Switchboard keeps here… (up to a minute on a big machine)"); color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1 }
         Item { Layout.fillWidth: true }
     }
 
@@ -427,7 +427,7 @@ ColumnLayout {
                         textFormat: Text.PlainText
                         Layout.fillWidth: true
                         text: view.r.disk.total ? qsTr("%1 free of %2 on %3").arg(view.bytes(view.r.disk.free)).arg(view.bytes(view.r.disk.total)).arg(view.r.disk.path) : ""
-                        color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+                        color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1
                         elide: Text.ElideRight
                     }
                 }
@@ -494,7 +494,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 visible: view.report !== null
                 text: view.freeText(view.r.totals)
-                color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+                color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1
                 wrapMode: Text.Wrap
             }
             RowLayout { // low on disk
@@ -518,7 +518,7 @@ ColumnLayout {
                     textFormat: Text.PlainText
                     Layout.fillWidth: true
                     text: qsTr("Some folders couldn't be measured in time or read: their sizes are at least these.")
-                    color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+                    color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
                 }
             }
             RowLayout { // what the last clean-up did

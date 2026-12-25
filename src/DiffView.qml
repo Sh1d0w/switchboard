@@ -65,8 +65,23 @@ FocusScope {
             byRow[row].push(c.id)
         }
         const key = JSON.stringify([byRow, rest])
-        if (key !== placedKey) { placedKey = key; placed = { byRow: byRow, rest: rest } }
+        if (key === placedKey) return
+        // the comment the keyboard is in goes or moves: the keyboard stays with the diff, there
+        let id
+        for (let p = Window.activeFocusItem; p && p !== dv && id === undefined; p = p.parent) id = p.commentId
+        if (id !== undefined && Ui.within(list, Window.activeFocusItem)) {
+            const rowOf = (at) => at.rest.includes(id) ? rows.length : Number(Object.keys(at.byRow).find(r => at.byRow[r].includes(id)) ?? -1)
+            const was = rowOf(placed), now = rowOf({ byRow: byRow, rest: rest })
+            if (was !== now) {
+                takeKeys()
+                jumpRow = now >= 0 ? now : was
+                cursor = Math.min(jumpRow, rows.length - 1)
+            }
+        }
+        placedKey = key
+        placed = { byRow: byRow, rest: rest }
     }
+    function takeKeys() { keys.forceActiveFocus() }
     onFileCommentsChanged: place()
     // This file's comment box, and the row it sits under. When the branch moved since the box
     // opened, it stays on its lines only if their code is still there; otherwise it's stale
@@ -93,7 +108,7 @@ FocusScope {
     property bool hadComposer: false
     onComposerChanged: {
         placeComposer()
-        if (!composer && hadComposer && visible) Qt.callLater(() => list.forceActiveFocus()) // (after the box is gone)
+        if (!composer && hadComposer && visible) Qt.callLater(() => keys.forceActiveFocus()) // (after the box is gone)
         hadComposer = composer !== null
     }
 
@@ -105,9 +120,7 @@ FocusScope {
     readonly property int hoverRow: gutter.pressed ? gutterRow : codeRow
     // the diff's own keys and its cursor work only while the diff itself has the focus (not
     // a box or thread in it), and leave Ctrl/Alt/Meta shortcuts alone
-    // (the list hands its focus to its current row, a delegate: that's still the diff's, unlike a
-    // comment box further down)
-    readonly property bool keysHere: Window.activeFocusItem !== null && (Window.activeFocusItem === list || Window.activeFocusItem === list.currentItem)
+    readonly property bool keysHere: keys.activeFocus
     property int cursor: -1
     property int selFrom: -1
     property int selTo: -1
@@ -139,6 +152,7 @@ FocusScope {
         return from
     }
     function moveCursor(dir, extend) {
+        jumpRow = -1
         const start = cursor < 0 ? (dir > 0 ? step(-1, 1) : step(rows.length, -1)) : step(cursor, dir)
         if (extend) {
             if (selFrom < 0) selFrom = cursor < 0 ? start : cursor
@@ -150,12 +164,40 @@ FocusScope {
         list.positionViewAtIndex(cursor, ListView.Contain)
     }
     function jumpThread(dir) {
-        const keys = Object.keys(placed.byRow).map(Number).sort((a, b) => a - b)
-        if (!keys.length) return
-        let next = dir > 0 ? keys.find(k => k > cursor) : keys.slice().reverse().find(k => k < cursor)
-        if (next === undefined) next = dir > 0 ? keys[0] : keys[keys.length - 1]
-        cursor = next
+        const at = Object.keys(placed.byRow).map(Number).sort((a, b) => a - b)
+        if (!at.length) return
+        let next = dir > 0 ? at.find(k => k > cursor) : at.slice().reverse().find(k => k < cursor)
+        if (next === undefined) next = dir > 0 ? at[0] : at[at.length - 1]
+        cursor = jumpRow = next
         list.positionViewAtIndex(next, ListView.Center)
+    }
+    property int jumpRow: -1 // the comment last gone to (N, P, the review bar): Tab goes into it
+
+    // Tab between the rows with comments or a box, by line: the list makes its rows as it
+    // scrolls, so their order in the focus chain isn't the one on screen, and far ones aren't
+    // made. Gates at both ends of what's in a row lead on from it (the footer: after the last row).
+    function goBoxes(from, forward) {
+        const at = new Set(Object.keys(placed.byRow).map(Number))
+        if (composer && composerRow >= 0) at.add(composerRow)
+        if (placed.rest.length > 0 || composer && composerRow < 0) at.add(rows.length)
+        const order = [...at].sort((a, b) => forward ? a - b : b - a)
+        const to = order.find(r => forward ? r > from : r < from)
+        if (to === undefined) {
+            if (forward) end.nextItemInFocusChain(true).forceActiveFocus(Qt.TabFocusReason)
+            else keys.forceActiveFocus(Qt.BacktabFocusReason)
+            return
+        }
+        if (to === rows.length) list.positionViewAtEnd()
+        else list.positionViewAtIndex(to, ListView.Contain)
+        const row = to === rows.length ? list.footerItem : list.itemAtIndex(to)
+        if (row) (forward ? row.before : row.after).nextItemInFocusChain(forward).forceActiveFocus(forward ? Qt.TabFocusReason : Qt.BacktabFocusReason)
+        else takeKeys()
+    }
+    component Gate: Item {
+        property int row: 0
+        property bool forward: false
+        activeFocusOnTab: activeFocus || Ui.modals > 0
+        onActiveFocusChanged: if (activeFocus) dv.goBoxes(row, forward)
     }
 
     // Opened from a file:line chip in the chat: scroll there and flash it.
@@ -166,6 +208,8 @@ FocusScope {
             if (c) {
                 Review.setOutdatedOpen(fileKey, true)
                 Qt.callLater(() => list.positionViewAtEnd())
+                takeKeys()
+                jumpRow = rows.length
             }
             return
         }
@@ -173,7 +217,8 @@ FocusScope {
         flashRow = row
         flash.restart()
         Qt.callLater(() => list.positionViewAtIndex(row, ListView.Center))
-        list.forceActiveFocus()
+        takeKeys()
+        if (c) jumpRow = row
     }
     Timer { id: flash; interval: 1400; onTriggered: dv.flashRow = -1 }
 
@@ -181,7 +226,11 @@ FocusScope {
     property bool restoring: false
     Connections {
         target: dm
-        function onAboutToReset() { dv.restoring = true; dv.gutterRow = -1; dv.codeRow = -1; dv.clearSelection() }
+        function onAboutToReset() {
+            if (Ui.within(list, list.Window.activeFocusItem)) dv.takeKeys() // (its rows are made anew)
+            dv.jumpRow = -1
+            dv.restoring = true; dv.gutterRow = -1; dv.codeRow = -1; dv.clearSelection()
+        }
         function onRowsChanged() { dv.placedKey = ""; dv.place(); Qt.callLater(dv.placeComposer); Qt.callLater(dv.restoreScroll) } // (the box: once the tip has changed too)
     }
     function saveScroll() {
@@ -217,11 +266,25 @@ FocusScope {
         restoring = false
     }
 
+    // What has the keyboard for the diff: in front of the list, which would hand it on to whatever
+    // in it had it last
+    Item {
+        id: keys
+        objectName: "diffKeys"
+        anchors.fill: parent
+        focus: true
+        activeFocusOnTab: activeFocus || Ui.modals > 0 && dv.rows.length > 0
+        Keys.forwardTo: [list]
+        Keys.onTabPressed: (e) => {
+            e.accepted = Ui.modals > 0 && !(e.modifiers & ~Qt.KeypadModifier)
+            if (e.accepted) dv.goBoxes(dv.jumpRow - 1, true)
+        }
+        onActiveFocusChanged: if (!activeFocus) dv.jumpRow = -1
+    }
     ListView {
         id: list
         anchors.fill: parent
         clip: true
-        focus: true
         model: dv.rows
         boundsBehavior: Flickable.StopAtBounds
         interactive: !dv.dragging
@@ -243,7 +306,7 @@ FocusScope {
             }
             else if (e.key === Qt.Key_N) { dv.jumpThread(1); e.accepted = true }
             else if (e.key === Qt.Key_P) { dv.jumpThread(-1); e.accepted = true }
-            else if (e.key === Qt.Key_Escape && (dv.selFrom >= 0 || dv.cursor >= 0)) { dv.clearSelection(); dv.cursor = -1; e.accepted = true }
+            else if (e.key === Qt.Key_Escape && (dv.selFrom >= 0 || dv.cursor >= 0)) { dv.clearSelection(); dv.cursor = dv.jumpRow = -1; e.accepted = true }
         }
 
         delegate: Column {
@@ -257,10 +320,14 @@ FocusScope {
             readonly property bool cursorHere: dv.cursor === index && dv.keysHere
             readonly property var threads: dv.placed.byRow[index] || []
             readonly property alias lineHeight: line.height
+            readonly property bool boxed: threads.length > 0 || dv.composerOpenHere(index)
+            readonly property alias before: rowBefore
+            readonly property alias after: rowAfter
             width: list.width
 
             Rectangle {
                 id: line
+                objectName: "diffLine"
                 width: parent.width
                 height: rowItem.kind === "hunk" ? dv.lineH + 10 : Math.max(dv.lineH, code.implicitHeight)
                 color: rowItem.kind === "add" ? Qt.rgba(Ui.ok.r, Ui.ok.g, Ui.ok.b, 0.10)
@@ -373,12 +440,13 @@ FocusScope {
                     HoverHandler { cursorShape: rowItem.isLine ? Qt.PointingHandCursor : Qt.ArrowCursor }
                 }
                 TapHandler {
-                    onTapped: { list.forceActiveFocus(); if (rowItem.isLine) dv.cursor = rowItem.index }
+                    onTapped: { dv.takeKeys(); dv.jumpRow = -1; if (rowItem.isLine) dv.cursor = rowItem.index }
                 }
             }
 
+            Gate { id: rowBefore; visible: rowItem.boxed; row: rowItem.index }
             Repeater { // this line's threads
-                model: rowItem.threads
+                model: KeyedModel { rows: rowItem.threads } // (keyed: a reply being written stays when another comment comes or goes)
                 ReviewThread {
                     required property var modelData
                     width: rowItem.width
@@ -396,10 +464,15 @@ FocusScope {
                     onCancelled: Review.closeComposer(dv.repo, dv.path)
                 }
             }
+            Gate { id: rowAfter; visible: rowItem.boxed; row: rowItem.index; forward: true }
         }
 
         footer: Column {
             width: list.width
+            readonly property bool boxed: dv.placed.rest.length > 0 || dv.composer !== null && dv.composerRow < 0
+            readonly property alias before: footBefore
+            readonly property alias after: footAfter
+            Gate { id: footBefore; visible: parent.boxed; row: dv.rows.length }
             Text {
                 textFormat: Text.PlainText
                 visible: dv.truncated
@@ -426,7 +499,13 @@ FocusScope {
                 comments: dv.placed.rest
                 fileKey: dv.fileKey
             }
+            Gate { id: footAfter; visible: parent.boxed; row: dv.rows.length; forward: true }
         }
+    }
+    Item { // (Shift+Tab into the diff from what follows it)
+        id: end
+        activeFocusOnTab: activeFocus || Ui.modals > 0 && dv.rows.length > 0
+        onActiveFocusChanged: if (activeFocus) dv.goBoxes(Infinity, false)
     }
     function composerOpenHere(i) { return composer !== null && composerRow === i }
 
@@ -439,6 +518,8 @@ FocusScope {
         color: Ui.muted
         font.pixelSize: Ui.fontBody
     }
+
+    FocusRing { target: keys; inset: true; visible: keys.activeFocus && Ui.keyFocus } // (in the chat its line shows it)
 
     // One handler over the gutter for presses: press starts a comment, a drag across line
     // numbers selects a range (Shift+click extends one), release opens the box. It takes no
@@ -471,7 +552,7 @@ FocusScope {
         onPressed: (m) => {
             const r = rowAt(m.y)
             if (r < 0) { m.accepted = false; return }
-            list.forceActiveFocus()
+            keys.forceActiveFocus()
             if ((m.modifiers & Qt.ShiftModifier) && dv.cursor >= 0) dv.selFrom = dv.cursor
             else dv.selFrom = r
             dv.selTo = r

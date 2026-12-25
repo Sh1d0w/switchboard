@@ -634,70 +634,51 @@ Rectangle {
     }
 
     // ---- "Delete archived…": all of a project's archive, or what's been there a while ----
-    Popup {
+    ModalFrame {
         id: archiveDelete
         objectName: "archiveDelete"
+        size: "small"
+        title: qsTr("Delete archived chats")
+        initialFocus: keepArchived
         property string projectId: ""
         property int count: 0
         readonly property var ages: [0, 7, 30, 90]
         // (the least it can take first: archived more than 90 days ago)
-        function ask(pid, n) { projectId = pid; count = n; age.currentIndex = ages.length - 1; confirm.armed = false; open() }
-        parent: Overlay.overlay
-        anchors.centerIn: Overlay.overlay
-        width: 400
-        modal: true
-        focus: true // (Esc reaches it at once: it cancels, the deletion needs its button)
-        padding: 20
-        Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.45); Behavior on opacity { NumberAnimation { duration: Ui.normal } } }
-        enter: Transition {
-            NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast }
-            NumberAnimation { property: "scale"; from: 0.96; to: 1; duration: Ui.normal; easing.type: Easing.OutCubic }
-        }
-        exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Ui.fast } }
-        background: Rectangle { color: Ui.raised; radius: Math.max(Ui.radius, 8); border.color: Ui.line }
-        contentItem: ColumnLayout {
-            spacing: 12
-            RowLayout {
-                spacing: 10
-                Rectangle {
-                    implicitWidth: 30; implicitHeight: 30; radius: 15
-                    color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.16)
-                    Icon { anchors.centerIn: parent; name: "archive"; size: 16; color: Ui.bad }
-                }
-                Text { textFormat: Text.PlainText; text: qsTr("Delete archived chats"); color: Ui.strong; font.pixelSize: Ui.fontLarge; font.weight: Font.DemiBold; Layout.fillWidth: true }
-            }
+        function ask(pid, n) { projectId = pid; count = n; age.currentIndex = ages.length - 1; open() }
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.topMargin: 4
+            spacing: 6
+            FieldLabel { topPadding: 0; text: qsTr("Which ones") }
             Select {
                 id: age
                 Layout.fillWidth: true
+                Accessible.name: qsTr("Which ones")
                 model: [qsTr("All archived chats (%1)").arg(archiveDelete.count), qsTr("Archived more than 7 days ago"),
                         qsTr("Archived more than 30 days ago"), qsTr("Archived more than 90 days ago")]
-                onCurrentIndexChanged: confirm.armed = false
-            }
-            Text {
-                Layout.fillWidth: true
-                textFormat: Text.PlainText
-                wrapMode: Text.Wrap
-                text: qsTr("They go with their agents, branches, transcripts, workspaces and the attachments only they used. What was pushed or opened as a pull request stays, and so does project memory. Chats that are working are left alone.")
-                color: Ui.muted
-                font.pixelSize: Ui.fontSmall + 1
-            }
-            RowLayout {
-                Layout.topMargin: 4
-                spacing: 8
-                Item { Layout.fillWidth: true }
-                PrimaryButton { text: qsTr("Cancel"); quiet: true; onClicked: archiveDelete.close() }
-                ConfirmButton {
-                    id: confirm
-                    icon: "trash-2"
-                    text: qsTr("Delete")
-                    confirmText: qsTr("Click again to delete")
-                    onConfirmed: {
-                        backend.deleteArchived(archiveDelete.projectId, archiveDelete.ages[age.currentIndex])
-                        archiveDelete.close()
-                    }
-                }
             }
         }
+        Text {
+            Layout.fillWidth: true
+            Layout.topMargin: 4
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            text: qsTr("Their agents, branches, transcripts, workspaces and the attachments only they used go too. Pull requests, pushed branches and project memory stay. Chats that are working are left alone.")
+            color: Ui.secondary
+            font.pixelSize: Ui.fontBody
+        }
+        footer: [
+            PrimaryButton { id: keepArchived; objectName: "archiveKeep"; text: qsTr("Cancel"); quiet: true; onClicked: archiveDelete.close() },
+            PrimaryButton {
+                objectName: "archiveDeleteGo"
+                text: qsTr("Delete chats")
+                tone: Ui.bad
+                onClicked: {
+                    backend.deleteArchived(archiveDelete.projectId, archiveDelete.ages[age.currentIndex])
+                    archiveDelete.close()
+                }
+            }
+        ]
     }
 
     // ---- search inside the archive ----

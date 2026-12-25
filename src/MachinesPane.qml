@@ -106,10 +106,10 @@ ColumnLayout {
                 title: qsTr("Machine")
                 leadingWidth: 34
                 metaWidth: pane.loadW
-                meta: Text { Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; textFormat: Text.PlainText; text: qsTr("Chats"); color: Ui.muted; font.pixelSize: Ui.fontSmall; font.weight: Font.Medium }
+                meta: Text { Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; textFormat: Text.PlainText; text: qsTr("Chats"); color: Ui.secondary; font.pixelSize: Ui.fontSmall; font.weight: Font.Medium }
                 actionsWidth: pane.actW
                 trailingWidth: pane.runsW
-                trailing: Text { textFormat: Text.PlainText; text: qsTr("Runs chats"); color: Ui.muted; font.pixelSize: Ui.fontSmall; font.weight: Font.Medium }
+                trailing: Text { textFormat: Text.PlainText; text: qsTr("Runs chats"); color: Ui.secondary; font.pixelSize: Ui.fontSmall; font.weight: Font.Medium }
             }
             Repeater {
                 model: backend.machines
@@ -136,11 +136,12 @@ ColumnLayout {
                             Layout.fillWidth: true
                             textFormat: Text.PlainText
                             text: (backend.resources, backend.machines, pane.resLine(row.m))
-                            color: resHover.hovered ? Ui.accent : Ui.muted
+                            color: resHover.hovered ? Ui.accent : Ui.secondary
                             font.pixelSize: Ui.fontSmall
                             elide: Text.ElideRight
                             HoverHandler { id: resHover; cursorShape: Qt.PointingHandCursor }
                             TapHandler { onTapped: usageSheet.show(row.m, "resources") }
+                            KeyPress { inset: false; onPressed: usageSheet.show(row.m, "resources") }
                         }
                     }
                     ColumnLayout { // (a bare Repeater would count as a visible child and pad the row)
@@ -170,7 +171,7 @@ ColumnLayout {
                                         ToolTip.text: text
                                         HoverHandler { id: noticeTip }
                                         text: notice.modelData.text
-                                        color: Ui.muted
+                                        color: Ui.secondary
                                         font.pixelSize: Ui.fontSmall
                                     }
                                 }
@@ -345,7 +346,7 @@ ColumnLayout {
                                         textFormat: Text.PlainText
                                         wrapMode: Text.Wrap
                                         text: qsTr("How many may run here at once; 0 means no limit.")
-                                        color: Ui.muted
+                                        color: Ui.secondary
                                         font.pixelSize: Ui.fontSmall
                                     }
                                 }
@@ -394,7 +395,7 @@ ColumnLayout {
                                         textFormat: Text.PlainText
                                         wrapMode: Text.Wrap
                                         text: qsTr("How many may run here at once; 0 means no limit.")
-                                        color: Ui.muted
+                                        color: Ui.secondary
                                         font.pixelSize: Ui.fontSmall
                                     }
                                 }
@@ -486,7 +487,7 @@ ColumnLayout {
                     textFormat: Text.PlainText
                     Layout.fillWidth: true
                     text: qsTr("Installs what's missing there over SSH, with your keys, and joins the pool.")
-                    color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+                    color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1
                     elide: Text.ElideRight
                 }
                 Text {
@@ -497,6 +498,7 @@ ColumnLayout {
                     font.pixelSize: Ui.fontSmall + 1
                     HoverHandler { id: byHand; cursorShape: Qt.PointingHandCursor }
                     TapHandler { enabled: mname.text.trim() !== ""; onTapped: pane.create((r) => { pane.added = r }) }
+                    KeyPress { inset: false; enabled: mname.text.trim() !== ""; onPressed: pane.create((r) => { pane.added = r }) }
                     ToolTip.visible: byHand.hovered && mname.text.trim() === ""
                     ToolTip.text: qsTr("Name the machine first")
                 }
@@ -525,7 +527,7 @@ ColumnLayout {
             RowLayout {
                 required property var modelData
                 Layout.fillWidth: true
-                Text { textFormat: Text.PlainText; Layout.preferredWidth: 70; text: modelData[0]; color: Ui.muted; font.pixelSize: Ui.fontSmall + 1 }
+                Text { textFormat: Text.PlainText; Layout.preferredWidth: 70; text: modelData[0]; color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1 }
                 Field { Layout.fillWidth: true; text: modelData[1]; readOnly: true; selectByMouse: true; font.family: Ui.mono; font.pixelSize: Ui.fontSmall }
                 IconButton { icon: "copy"; tip: qsTr("Copy"); onClicked: { clip.text = modelData[1]; clip.selectAll(); clip.copy() } }
             }
@@ -539,7 +541,7 @@ ColumnLayout {
         }
         RowLayout {
             Layout.fillWidth: true
-            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: qsTr("The token is shown only now. The machine appears above as soon as it connects."); color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap }
+            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: qsTr("The token is shown only now. The machine appears above as soon as it connects."); color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap }
             PrimaryButton { quiet: true; text: qsTr("Done"); onClicked: pane.added = null }
         }
     }

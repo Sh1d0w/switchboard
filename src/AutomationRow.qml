@@ -36,7 +36,7 @@ Item {
         anchors.topMargin: 2
         anchors.bottomMargin: 2
         radius: Math.max(Ui.smallRadius, 7)
-        color: row.selected ? Ui.selection : hover.hovered || row.current ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
+        color: row.selected ? Qt.rgba(Ui.text.r, Ui.text.g, Ui.text.b, 0.12) : hover.hovered || row.current ? Ui.lit : "transparent"
         border.color: row.current && !row.selected ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.4) : "transparent"
         Behavior on color { ColorAnimation { duration: Ui.fast } }
         Rectangle { // the selected row's mark
@@ -57,6 +57,7 @@ Item {
         spacing: 11
         MiniSwitch {
             small: true
+            activeFocusOnTab: false // (Space on the row)
             checked: !!row.a.enabled
             tip: checked ? qsTr("On: pause it") : qsTr("Paused: turn it on")
             onToggled: (on) => row.toggled(on)
@@ -122,7 +123,7 @@ Item {
                         : !row.a.enabled ? qsTr("Paused")
                         : row.a.next && row.a.next.length ? schedule.nextText(row.a.next[0], row.now)
                         : qsTr("Not scheduled")
-                    color: row.running ? Ui.accent : Ui.muted
+                    color: row.running ? Ui.accent : Ui.secondary
                     font.pixelSize: Ui.fontSmall
                     font.weight: row.running ? Font.DemiBold : Font.Normal
                 }
@@ -134,7 +135,7 @@ Item {
                     Layout.fillWidth: true
                     textFormat: Text.PlainText
                     text: row.a.once_at > 0 || row.a.cron ? schedule.describe(row.a.cron || "", row.a.once_at || 0, row.a.tz || backend.serverTz) : (row.a.describe || "")
-                    color: Ui.muted
+                    color: Ui.secondary
                     font.pixelSize: Ui.fontSmall
                     elide: Text.ElideRight
                 }
@@ -143,7 +144,7 @@ Item {
                     visible: !!row.lastLook && !row.running
                     textFormat: Text.PlainText
                     text: row.lastLook ? row.lastLook.text : ""
-                    color: row.lastLook ? row.lastLook.color : Ui.muted
+                    color: row.lastLook ? row.lastLook.color : Ui.secondary
                     font.pixelSize: Ui.fontSmall
                     // under the hovered Run now button
                     opacity: hover.hovered && !row.running ? 0 : 1

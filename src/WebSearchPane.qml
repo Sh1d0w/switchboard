@@ -194,11 +194,12 @@ ColumnLayout {
                             Layout.fillWidth: true
                             Layout.topMargin: -6
                             text: card.modelData.hint
-                            color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+                            color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
                         }
                     }
                     HoverHandler { id: cardHover; cursorShape: Qt.PointingHandCursor }
                     TapHandler { id: cardTap; enabled: !pane.saving; onTapped: if (!card.on || card.modelData.id === "custom") pane.pick(card.modelData.id) }
+                    KeyPress { inset: false; corner: card.radius; enabled: !pane.saving; onPressed: if (!card.on || card.modelData.id === "custom") pane.pick(card.modelData.id) }
                 }
             }
         }
@@ -249,7 +250,7 @@ ColumnLayout {
                     textFormat: Text.PlainText
                     Layout.fillWidth: true
                     text: qsTr("The password or token is kept encrypted on the server and never shown again.")
-                    color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+                    color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
                 }
                 PrimaryButton {
                     id: saveCustom
@@ -361,7 +362,7 @@ ColumnLayout {
                     textFormat: Text.PlainText
                     Layout.fillWidth: true
                     text: qsTr("Private: no port is published. At most 512 MB of memory and one CPU.")
-                    color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+                    color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1
                     elide: Text.ElideRight
                 }
                 InfoTip { text: qsTr("The server reaches it over a private socket. It uses Docker's default network.") }
@@ -426,7 +427,7 @@ ColumnLayout {
                 visible: pane.found !== null
                 text: pane.found ? qsTr("%n result(s) in %1 s", "", (pane.found.results || []).length).arg(((pane.found.took_ms || 0) / 1000).toLocaleString(Qt.locale(), 'f', 1))
                                    + ((pane.found.unresponsive || []).length ? "  ·  " + qsTr("didn't answer: %1").arg(pane.found.unresponsive.join(", ")) : "") : ""
-                color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+                color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
             }
             Repeater {
                 model: pane.found ? pane.found.results : []
@@ -497,6 +498,7 @@ ColumnLayout {
                     }
                     HoverHandler { id: hitHover; cursorShape: Qt.PointingHandCursor }
                     TapHandler { onTapped: backend.openLink(hit.modelData.url) }
+                    KeyPress { inset: false; onPressed: backend.openLink(hit.modelData.url) }
                 }
             }
         }

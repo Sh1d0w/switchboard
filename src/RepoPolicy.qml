@@ -62,13 +62,13 @@ ColumnLayout {
                 Icon { name: list.iconName; size: 15; color: Ui.accent }
                 Text { textFormat: Text.PlainText; text: list.title; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
             }
-            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: list.hint; color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap }
+            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: list.hint; color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap }
             Text {
                 visible: list.items.length === 0
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
                 text: list.empty
-                color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; font.italic: true; wrapMode: Text.Wrap
+                color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1; font.italic: true; wrapMode: Text.Wrap
             }
             Repeater {
                 model: list.items

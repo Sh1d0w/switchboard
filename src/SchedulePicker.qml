@@ -142,6 +142,10 @@ ColumnLayout {
                     height: seg.height - 6
                     Text {
                         anchors.centerIn: parent
+                        width: parent.width - 4
+                        horizontalAlignment: Text.AlignHCenter
+                        fontSizeMode: Text.HorizontalFit // (a narrow window: "Weekdays" stays in its segment)
+                        minimumPixelSize: 9
                         textFormat: Text.PlainText
                         text: modelData.label
                         color: index === seg.current ? Ui.accentText : segHover.hovered ? Ui.strong : Ui.text
@@ -296,7 +300,7 @@ ColumnLayout {
                     leftPadding: 11
                     Repeater {
                         model: [qsTr("minute"), qsTr("hour"), qsTr("day"), qsTr("month"), qsTr("weekday")]
-                        Text { required property string modelData; textFormat: Text.PlainText; text: modelData; color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
+                        Text { required property string modelData; textFormat: Text.PlainText; text: modelData; color: Ui.secondary; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
                     }
                 }
             }
@@ -378,7 +382,7 @@ ColumnLayout {
                 textFormat: Text.PlainText
                 elide: Text.ElideRight
                 text: qsTr("%1 · your time: %2").arg(sp.effectiveZone).arg(sp.next.map(ms => schedule.when(ms, sp.localZone, true)).join(", "))
-                color: Ui.muted
+                color: Ui.secondary
                 font.pixelSize: Ui.fontSmall
             }
         }

@@ -74,18 +74,17 @@ Rectangle {
     // colour and icon say nothing there). With tabStop, Tab reaches it too (a ring shows
     // where) and Enter or Space clicks.
     property bool tabStop: false
-    activeFocusOnTab: clickable && tabStop
+    activeFocusOnTab: clickable && (tabStop || Ui.modals > 0 || activeFocus)
     Keys.onReturnPressed: (e) => { if (clickable) clicked(); else e.accepted = false }
     Keys.onEnterPressed: (e) => { if (clickable) clicked(); else e.accepted = false }
     Keys.onSpacePressed: (e) => { if (clickable) clicked(); else e.accepted = false }
-    Rectangle {
-        visible: chip.activeFocus && chip.clickable
+    Rectangle { // (inside: the chip clips)
+        visible: chip.activeFocus && chip.clickable && Ui.showsFocus
         anchors.fill: parent
-        anchors.margins: -2
-        radius: chip.radius + 2
+        radius: chip.radius
         color: "transparent"
-        border.color: Ui.accent
-        border.width: 1
+        border.color: Ui.strong
+        border.width: 2
     }
     Accessible.role: clickable ? Accessible.Button : Accessible.StaticText
     Accessible.name: chip.ariaName !== "" ? chip.ariaName : label.text
