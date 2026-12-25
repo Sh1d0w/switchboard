@@ -141,8 +141,8 @@ Item {
                     ScrollBar.vertical: ScrollBar {}
                     TextArea.flickable: TextArea {
                         id: msg
-                        Keys.onTabPressed: Ui.tabOn(this, true)
-                        Keys.onBacktabPressed: Ui.tabOn(this, false)
+                        Keys.onTabPressed: (e) => Ui.tabOn(msg, true, e)
+                        Keys.onBacktabPressed: (e) => Ui.tabOn(msg, false, e)
                         text: Review.overall
                         onTextChanged: if (Review.overall !== text) Review.overall = text
                         color: Ui.strong

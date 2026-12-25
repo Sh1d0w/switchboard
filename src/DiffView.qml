@@ -164,10 +164,10 @@ FocusScope {
         list.positionViewAtIndex(cursor, ListView.Contain)
     }
     function jumpThread(dir) {
-        const keys = Object.keys(placed.byRow).map(Number).sort((a, b) => a - b)
-        if (!keys.length) return
-        let next = dir > 0 ? keys.find(k => k > cursor) : keys.slice().reverse().find(k => k < cursor)
-        if (next === undefined) next = dir > 0 ? keys[0] : keys[keys.length - 1]
+        const at = Object.keys(placed.byRow).map(Number).sort((a, b) => a - b)
+        if (!at.length) return
+        let next = dir > 0 ? at.find(k => k > cursor) : at.slice().reverse().find(k => k < cursor)
+        if (next === undefined) next = dir > 0 ? at[0] : at[at.length - 1]
         cursor = jumpRow = next
         list.positionViewAtIndex(next, ListView.Center)
     }
@@ -191,6 +191,7 @@ FocusScope {
         else list.positionViewAtIndex(to, ListView.Contain)
         const row = to === rows.length ? list.footerItem : list.itemAtIndex(to)
         if (row) (forward ? row.before : row.after).nextItemInFocusChain(forward).forceActiveFocus(forward ? Qt.TabFocusReason : Qt.BacktabFocusReason)
+        else takeKeys()
     }
     component Gate: Item {
         property int row: 0
@@ -518,7 +519,7 @@ FocusScope {
         font.pixelSize: Ui.fontBody
     }
 
-    FocusRing { target: keys; inset: true }
+    FocusRing { target: keys; inset: true; visible: keys.activeFocus && Ui.keyFocus } // (in the chat its line shows it)
 
     // One handler over the gutter for presses: press starts a comment, a drag across line
     // numbers selects a range (Shift+click extends one), release opens the box. It takes no

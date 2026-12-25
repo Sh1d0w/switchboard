@@ -7,7 +7,7 @@ Rectangle {
     property Item target: parent
     property bool inset: false
     property real corner: Ui.smallRadius
-    visible: target.activeFocus && Ui.keyFocus
+    visible: target.activeFocus && Ui.showsFocus
     anchors.fill: parent
     anchors.margins: inset ? 2 : -4
     radius: inset ? corner : corner + 4

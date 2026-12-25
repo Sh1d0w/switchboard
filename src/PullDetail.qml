@@ -538,7 +538,7 @@ Item {
                                 source: parent.has ? pd.page(pd.pv.description_html) : ""
                                 onLinkRequested: (url) => pd.pendingLink = url
                             }
-                            FocusRing { target: desc; visible: Ui.showsFocus && Ui.keyedIn(desc, desc.Window.activeFocusItem) }
+                            FocusRing { target: desc; visible: Ui.keyedIn(desc, desc.Window.activeFocusItem) }
                             Item { // the wheel scrolls the page while it can, then the request
                                 anchors.fill: parent
                                 WheelHandler {

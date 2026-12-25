@@ -109,12 +109,12 @@ Popup {
     exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Ui.modalOut } }
 
     property bool counted: false
-    property int level: 0           // how many were open with it
+    readonly property bool topmost: Ui.openModals[Ui.openModals.length - 1] === frame
+    onTopmostChanged: if (topmost) Qt.callLater(keepFocus)
     property bool keyBefore: false  // the keyboard led where it was opened from
-    function tally(on) { if (on !== counted) { counted = on; Ui.modals += on ? 1 : -1 } }
+    function tally(on) { if (on !== counted) { counted = on; Ui.openModals = on ? [...Ui.openModals, frame] : Ui.openModals.filter(m => m !== frame) } }
     onAboutToShow: {
         tally(true)
-        level = Ui.modals
         keyBefore = Ui.keyFocus
         Ui.keyFocus = false
         watch.touched = false
@@ -127,7 +127,7 @@ Popup {
     onInitialFocusChanged: if (visible && initialFocus && focused === start) takeFocus()
     // Another modal or menu that closes hands the focus to the window: it comes back here
     function keepFocus() {
-        if (!opened || !focused) return
+        if (!opened || !topmost || !focused) return
         if (containsItem(focused) && !focused.visible) { // (its page went; a list it was in mustn't hand it the focus again)
             focused.focus = false
             start.forceActiveFocus()
@@ -139,7 +139,7 @@ Popup {
     }
     onOpened: { settle(); keepFocus() }
     onClosed: {
-        if (level > 1 && Ui.modals === level && keyBefore) Ui.keyFocus = true // (back on what opened it, its ring too)
+        if (topmost) Ui.keyFocus = Ui.modals > 1 && (keyBefore || Ui.keyFocus) // (back on what opened it, its ring too)
         tally(false)
         placed = false
     }

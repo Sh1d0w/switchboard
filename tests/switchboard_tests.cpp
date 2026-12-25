@@ -245,6 +245,35 @@ static bool settledOn(QQuickWindow &view, QQuickItem *item, int timeoutMs = 1000
     return false;
 }
 
+// Everything in it where it was for 150 ms of drawn frames: its page is made and nothing moves.
+static bool still(QQuickWindow *w, QQuickItem *root, int timeoutMs = 10000) {
+    std::function<void(QQuickItem *, QList<QRectF> &)> look = [&](QQuickItem *item, QList<QRectF> &out) {
+        for (QQuickItem *c : item->childItems())
+            if (c->isVisible()) {
+                out << QRectF(c->x(), c->y(), c->width(), c->height());
+                look(c, out);
+            }
+    };
+    QList<QRectF> last;
+    QElapsedTimer all, since;
+    all.start();
+    since.start();
+    while (all.elapsed() < timeoutMs) {
+        QSignalSpy frame(w, &QQuickWindow::frameSwapped);
+        w->update();
+        if (!frame.wait(1000))
+            continue;
+        QList<QRectF> now;
+        look(root, now);
+        if (now != last)
+            since.restart();
+        else if (since.elapsed() >= 150)
+            return true;
+        last = now;
+    }
+    return false;
+}
+
 struct QmlHarness {
     Theme theme;
     Backend backend;
@@ -8091,6 +8120,8 @@ private slots:
         type("second");
         QCOMPARE(js("Review.note('reply:rc_1') || Review.note('reply:rc_2')").toString(), QString("first second"));
         QVERIFY(view.activeFocusItem() && view.activeFocusItem()->inherits("QQuickTextArea"));
+        QTest::keyClick(&view, Qt::Key_Tab); // (no modal here, whose buttons Tab would go on to)
+        QCOMPARE(js("Review.note('reply:rc_1') || Review.note('reply:rc_2')").toString(), QString("first second\t"));
     }
 
     // A reload (the branch moved) keeps the diff at the same line of code, not the same pixels.
@@ -20993,6 +21024,7 @@ private slots:
     static QObject *openModal(MainWindowHarness &mw, QQuickWindow *w, const QString &key) {
         Backend &b = mw.backend;
         const char *name = nullptr;
+        auto up = [&](const char *under) { QTest::qWaitFor([&] { return w->findChild<QObject *>(under)->property("opened").toBool(); }); };
         if (key.startsWith("settings")) {
             winDo(w, qPrintable("settings.openTab(" + key.mid(9) + ")"));
             name = "settings";
@@ -21007,7 +21039,7 @@ private slots:
             name = "help";
         } else if (key == "skill-file") {
             winDo(w, "skillsDialog.open()");
-            QTest::qWait(300);
+            up("skillsDialog");
             QMetaObject::invokeMethod(w->findChild<QObject *>("skillsDialog")->findChild<QObject *>("skillFileViewer"), "showText",
                                       Q_ARG(QVariant, "release-notes/scripts/collect.sh"), Q_ARG(QVariant, "#!/bin/sh\nset -eu\ngh pr list --state merged --limit 50\n"));
             name = "skillFileViewer";
@@ -21035,24 +21067,24 @@ private slots:
             name = "archiveDelete";
         } else if (key == "machine-usage") {
             winDo(w, "settings.openTab(4)");
-            QTest::qWait(300);
+            up("settings");
             QMetaObject::invokeMethod(w->findChild<QObject *>("machineSheet"), "show",
                                       Q_ARG(QVariant, (QVariantMap{{"id", "m_2"}, {"name", "gpu-box"}, {"online", true}, {"info", QVariantMap{{"hostname", "atlas"}}}})),
                                       Q_ARG(QVariant, "usage"));
             name = "machineSheet";
         } else if (key == "or-models") {
             winDo(w, "settings.openTab(0)");
-            QTest::qWait(300);
+            up("settings");
             QMetaObject::invokeMethod(w->findChild<QObject *>("orModels"), "show", Q_ARG(QVariant, "pv"));
             name = "orModels";
         } else if (key == "mcp-connect") {
             winDo(w, "settings.openTab(1)");
-            QTest::qWait(300);
+            up("settings");
             QMetaObject::invokeMethod(w->findChild<QObject *>("mcpConnect"), "openNew", Q_ARG(QVariant, ""));
             name = "mcpConnect";
         } else if (key == "mcp-tools") {
             winDo(w, "projectDlg.openFor(true); projectDlg.section = 'network'");
-            QTest::qWait(300);
+            up("projectDlg");
             QMetaObject::invokeMethod(w->findChild<QObject *>("mcpTools"), "openFor", Q_ARG(QVariant, mw.pid), Q_ARG(QVariant, "ms_1"));
             name = "mcpTools";
         } else if (key == "repo-picker") {
@@ -21235,8 +21267,8 @@ private slots:
             QVERIFY(m->property("opened").toBool());
             m->setProperty("armed", true);
         }
-        QTest::qWait(300);
-        QVERIFY2(body->isAncestorOf(w->activeFocusItem()), "the modal didn't take the keyboard");
+        QTRY_VERIFY2(w->activeFocusItem() && body->isAncestorOf(w->activeFocusItem()), "the modal didn't take the keyboard");
+        QVERIFY(still(w, body));
         QCOMPARE(tabMisses(w, body), QString());
 
         // a click outside: nothing on a small one; the others hold nothing here, so they close
@@ -21273,9 +21305,10 @@ private slots:
         QStringList wrong;
         auto check = [&](const char *dialog, const QString &open, const QString &what) {
             winDo(w, open.toUtf8().constData());
-            QTest::qWait(400);
+            QTest::qWaitFor([&] { QObject *o = w->findChild<QObject *>(dialog); return o && o->property("opened").toBool(); });
             QObject *m = w->findChild<QObject *>(dialog);
             if (!m || !m->property("opened").toBool()) { wrong << what + ": didn't open"; return; }
+            still(w, m->property("contentItem").value<QQuickItem *>());
             if (const QString miss = tabMisses(w, m->property("contentItem").value<QQuickItem *>()); miss != "")
                 wrong << what + ": " + miss;
         };
@@ -21301,7 +21334,7 @@ private slots:
         };
         for (const char *section : {"general", "image", "environment", "network", "machines", "automations"}) {
             winDo(w, QString("projectDlg.section = '%1'").arg(section).toUtf8().constData());
-            QTest::qWait(400);
+            QVERIFY(still(w, w->findChild<QObject *>("projectDlg")->property("contentItem").value<QQuickItem *>()));
             mw.shot(w, QString("narrow-") + section);
             int rows = 0;
             QList<QQuickItem *> all;
@@ -21326,7 +21359,7 @@ private slots:
         check("skillsDialog", "skillsDialog.open(); skillsEditor.create()", "New skill");
         // (typed straight through with Tab: a space in the instructions presses nothing)
         winDo(w, "skillsEditor.create()");
-        QTest::qWait(200);
+        QVERIFY(still(w, w->findChild<QObject *>("skillsDialog")->property("contentItem").value<QQuickItem *>()));
         for (const char *text : {"notes", "Writes notes", "version", "First run"}) {
             for (const char *c = text; *c; ++c)
                 QTest::keyClick(w, *c);
@@ -21362,7 +21395,8 @@ private slots:
         QTest::keyClick(w, Qt::Key_End);
         QTRY_COMPARE(scroller->property("contentY").toReal(), scroller->property("contentHeight").toReal() - scroller->height());
         winDo(w, "help.close(); settings.openTab(0)"); // (its panes scroll themselves)
-        QTest::qWait(400);
+        QTRY_VERIFY(w->findChild<QObject *>("settings")->property("opened").toBool());
+        QVERIFY(still(w, w->findChild<QObject *>("settings")->property("contentItem").value<QQuickItem *>()));
         QMetaObject::invokeMethod(w->findChild<QObject *>("settings"), "scroller", Q_RETURN_ARG(QVariant, view));
         scroller = view.value<QQuickItem *>();
         QVERIFY(scroller);
@@ -21396,7 +21430,7 @@ private slots:
         winDo(w, "projectDlg.openFor(true)");
         QTRY_VERIFY(isOpen("projectDlg"));
         winDo(w, "projectDlg.section = 'danger'");
-        QTest::qWait(300);
+        QVERIFY(still(w, w->findChild<QObject *>("projectDlg")->property("contentItem").value<QQuickItem *>()));
         QQuickItem *opener = tabTo([](QQuickItem *i) { return i->objectName() == "projectDelete"; });
         QVERIFY(opener);
         QTest::keyClick(w, Qt::Key_Return);
@@ -21408,6 +21442,23 @@ private slots:
         QVERIFY(std::any_of(rings.begin(), rings.end(), [](QQuickItem *i) { return i->isVisible() && QString(i->metaObject()->className()).startsWith("FocusRing"); }));
         winDo(w, "projectDlg.close()");
         QTRY_VERIFY(shut("projectDlg"));
+
+        // the keyboard lost to the window goes to the modal on top, not to the one under it
+        for (auto [key, top, under] : std::initializer_list<std::tuple<const char *, const char *, const char *>>{{"mcp-connect", "mcpConnect", "settings"}, {"mcp-tools", "mcpTools", "projectDlg"}}) {
+            QVERIFY2(openModal(mw, w, key), key);
+            QTRY_VERIFY2(isOpen(top) && isOpen(under), key);
+            auto *in = w->findChild<QObject *>(top)->property("contentItem").value<QQuickItem *>();
+            QTRY_VERIFY2(in->isAncestorOf(w->activeFocusItem()), key);
+            QVERIFY2(still(w, in), key);
+            winDo(w, "win.contentItem.forceActiveFocus()");
+            QVERIFY2(!in->isAncestorOf(w->activeFocusItem()), key);
+            QTRY_VERIFY2(in == w->activeFocusItem() || in->isAncestorOf(w->activeFocusItem()), key);
+            QTest::keyClick(w, Qt::Key_Escape);
+            QTRY_VERIFY2(shut(top), key);
+            QVERIFY2(isOpen(under), key);
+            winDo(w, QString("%1.close()").arg(under).toUtf8().constData());
+            QTRY_VERIFY2(shut(under), key);
+        }
 
         // a note over Memory
         winDo(w, "memoryDialog.open()");
@@ -21522,7 +21573,7 @@ private slots:
         for (const char *form : {"skillsEditor.create()", "skillsEditor.startImport()",
                                  "skillsEditor.open = { name: 'skill-00', description: 'x', source: 'project', body: '' }; skillsEditor.edit(false)"}) {
             winDo(w, "skillsEditor.mode = 'list'");
-            QTest::qWait(400);
+            QVERIFY(still(w, skills->property("contentItem").value<QQuickItem *>()));
             winDo(w, form);
             for (int k = 0; k < 5; ++k) { // (while it fades in, and after)
                 QTest::keyClick(w, Qt::Key_A);
@@ -21628,7 +21679,7 @@ private slots:
             pd->setProperty("tab", tab);
             if (!strcmp(tab, "changes"))
                 QTRY_COMPARE(pd->property("diffFiles").toList().size(), 24);
-            QTest::qWait(300);
+            QVERIFY(still(w, body));
             if (const QString miss = tabMisses(w, body); miss != "")
                 wrong << QString(tab) + ": " + miss;
         }
@@ -21636,7 +21687,7 @@ private slots:
         QVERIFY(pd->property("reviewable").toBool());
         // the diff takes the arrows
         pd->setProperty("tab", "changes");
-        QTest::qWait(200);
+        QVERIFY(still(w, body));
         QQuickItem *diff = nullptr;
         for (int i = 0; i < 40 && !diff; ++i) {
             QTest::keyClick(w, Qt::Key_Tab);
@@ -21673,7 +21724,7 @@ private slots:
         // a long diff's comments go by line, also once it has scrolled and made its rows anew
         w->findChild<QObject *>("pullChanges")->setProperty("path", "src/file-01.ts");
         QTRY_COMPARE(diff->property("rows").toList().size(), 121);
-        QTest::qWait(200);
+        QVERIFY(still(w, diff));
         QQuickItem *lines = nullptr;
         for (QQuickItem *i : diff->childItems())
             lines = i->inherits("QQuickListView") ? i : lines;
@@ -21682,7 +21733,7 @@ private slots:
             QStringList went;
             for (int i = 0; i < 80; ++i) {
                 QTest::keyClick(w, key, with);
-                QTest::qWait(5);
+                QCoreApplication::processEvents(); // (what scrolls it into view)
                 QQuickItem *at = w->activeFocusItem();
                 QString where = at->objectName() == "diffKeys" ? "diff" : "";
                 for (QQuickItem *p = at; p && where.isEmpty() && diff->isAncestorOf(p); p = p->parentItem())
@@ -21702,7 +21753,7 @@ private slots:
             for (qreal y : {1e6, 0.0}) {
                 const qreal most = lines->property("originY").toReal() + lines->property("contentHeight").toReal() - lines->height();
                 lines->setProperty("contentY", std::min(most, y));
-                QTest::qWait(100);
+                QVERIFY(still(w, diff));
             }
             QCOMPARE(walk(Qt::Key_Tab, {}), QString("diff rc_l3 rc_l60 rc_l118 rc_l900"));
             QCOMPARE(walk(Qt::Key_Backtab, Qt::ShiftModifier), QString("rc_l900 rc_l118 rc_l60 rc_l3 diff"));
@@ -21716,14 +21767,14 @@ private slots:
         // the review bar's count leads to its draft, from another file too: Tab goes into it
         for (const char *from : {"src/file-01.ts", "src/file-00.ts"}) {
             w->findChild<QObject *>("pullChanges")->setProperty("path", from);
-            QTest::qWait(300);
+            QVERIFY(still(w, body));
             auto count = [&] { return textsIn(w->activeFocusItem()->parentItem()) == "1 comment"; };
             for (int i = 0; i < 80 && !count(); ++i)
                 QTest::keyClick(w, Qt::Key_Tab);
             QVERIFY2(count(), from);
             QTest::keyClick(w, Qt::Key_Return);
             QTRY_COMPARE(w->activeFocusItem()->objectName(), QString("diffKeys"));
-            QTest::qWait(200);
+            QTRY_COMPARE(diff->property("jumpRow").toInt(), 2);
             QTest::keyClick(w, Qt::Key_Tab);
             QCOMPARE(commentHere(), QString("rc_2"));
         }
@@ -21733,10 +21784,10 @@ private slots:
             for (int i = 0; i < 2 && diff->property("jumpRow").toInt() != 2; ++i)
                 QTest::keyClick(w, Qt::Key_N);
             QCOMPARE(diff->property("jumpRow").toInt(), 2);
-            QTest::qWait(200);
+            QVERIFY(still(w, diff));
             if (!strcmp(way, "click")) {
                 lines->setProperty("contentY", lines->property("originY"));
-                QTest::qWait(100);
+                QVERIFY(still(w, diff));
                 QQuickItem *line = itemsNamed(diff, "diffLine").value(1);
                 QVERIFY(line);
                 QTest::mouseClick(w, Qt::LeftButton, {}, line->mapToScene({200, line->height() / 2}).toPoint());
@@ -21753,7 +21804,7 @@ private slots:
             drafts = true;
             winDo(w, "Review.load()");
             QTRY_VERIFY2(textsIn(body).contains("1 comment"), way);
-            QTest::qWait(300);
+            QVERIFY2(still(w, body), way);
             auto here = [&] { return w->activeFocusItem()->property("icon").toString() == way || w->activeFocusItem()->property("text").toString() == way; };
             for (int i = 0; i < 60 && !here(); ++i)
                 QTest::keyClick(w, Qt::Key_Tab);
@@ -21775,7 +21826,7 @@ private slots:
         }
         // the third file, opened with the arrows
         pd->setProperty("tab", "changes");
-        QTest::qWait(200);
+        QVERIFY(still(w, body));
         auto file = [&] { return textsIn(w->activeFocusItem()->parentItem()).section('\n', 0, 0); };
         for (int i = 0; i < 40 && file() != "src/file-00.ts"; ++i)
             QTest::keyClick(w, Qt::Key_Tab);
@@ -21821,8 +21872,7 @@ private slots:
         winDo(w, "memoryView.searchField.selectAll()");
         look("step");
         QTRY_COMPARE(hits->property("count").toInt(), 18);
-        QTest::qWait(300);
-        QCOMPARE(first(), 0.0);
+        QTRY_COMPARE(first(), 0.0);
         QCOMPARE(hits->property("currentIndex").toInt(), 0);
         hits->setProperty("contentY", hits->property("originY").toReal() + 120);
         const qreal at = first();
@@ -21866,7 +21916,7 @@ private slots:
         // Delete asks in a small one, which starts on Cancel
         winDo(w, "projectDlg.section = 'danger'");
         QTRY_VERIFY(shows("projectDelete"));
-        QTest::qWait(250);
+        QVERIFY(still(w, pd->property("contentItem").value<QQuickItem *>()));
         QTest::mouseClick(w, Qt::LeftButton, {}, item("projectDelete")->mapToScene(QPointF(20, 10)).toPoint());
         QObject *ask = w->findChild<QObject *>("projectDeleteAsk");
         QVERIFY(ask);
