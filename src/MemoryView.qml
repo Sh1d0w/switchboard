@@ -39,21 +39,26 @@ Item {
             files = err ? [] : data.sort(Ui.memoryOrder)
         })
     }
+    property string shownQuery: "" // what the hits are for
     function search() {
         const q = msearch.text.trim()
         const g = ++searchGen
-        if (!q) { hits = []; return }
+        if (!q) { hits = []; shownQuery = ""; return }
         backend.request("GET", "/projects/" + backend.projectId + "/memory-search?q=" + encodeURIComponent(q), null, (e, r) => {
             if (g !== searchGen) return
             hits = e ? [] : r
             searched = true
+            if (q === shownQuery) return // (memory changed: the place in the list stays)
+            shownQuery = q
+            hitList.currentIndex = hits.length ? 0 : -1
+            hitList.positionViewAtBeginning()
         })
     }
 
     readonly property string pid: backend.projectId
     onPidChanged: {
         ++listGen; ++searchGen
-        files = []; hits = []; searched = false
+        files = []; hits = []; searched = false; shownQuery = ""
         msearch.text = ""
         if (visible) load()
     }

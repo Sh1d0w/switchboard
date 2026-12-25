@@ -93,7 +93,7 @@ FocusScope {
     property bool hadComposer: false
     onComposerChanged: {
         placeComposer()
-        if (!composer && hadComposer && visible) Qt.callLater(() => list.forceActiveFocus()) // (after the box is gone)
+        if (!composer && hadComposer && visible) Qt.callLater(() => keys.forceActiveFocus()) // (after the box is gone)
         hadComposer = composer !== null
     }
 
@@ -105,9 +105,7 @@ FocusScope {
     readonly property int hoverRow: gutter.pressed ? gutterRow : codeRow
     // the diff's own keys and its cursor work only while the diff itself has the focus (not
     // a box or thread in it), and leave Ctrl/Alt/Meta shortcuts alone
-    // (the list hands its focus to its current row, a delegate: that's still the diff's, unlike a
-    // comment box further down)
-    readonly property bool keysHere: Window.activeFocusItem !== null && (Window.activeFocusItem === list || Window.activeFocusItem === list.currentItem)
+    readonly property bool keysHere: keys.activeFocus
     property int cursor: -1
     property int selFrom: -1
     property int selTo: -1
@@ -173,7 +171,7 @@ FocusScope {
         flashRow = row
         flash.restart()
         Qt.callLater(() => list.positionViewAtIndex(row, ListView.Center))
-        list.forceActiveFocus()
+        keys.forceActiveFocus()
     }
     Timer { id: flash; interval: 1400; onTriggered: dv.flashRow = -1 }
 
@@ -217,12 +215,20 @@ FocusScope {
         restoring = false
     }
 
+    // What has the keyboard for the diff: in front of the list, which would hand it on to whatever
+    // in it had it last
+    Item {
+        id: keys
+        objectName: "diffKeys"
+        anchors.fill: parent
+        focus: true
+        activeFocusOnTab: activeFocus || Ui.modals > 0 && dv.rows.length > 0
+        Keys.forwardTo: [list]
+    }
     ListView {
         id: list
         anchors.fill: parent
         clip: true
-        focus: true
-        activeFocusOnTab: activeFocus || Ui.modals > 0 && dv.rows.length > 0 // (the arrows go on from here)
         model: dv.rows
         boundsBehavior: Flickable.StopAtBounds
         interactive: !dv.dragging
@@ -262,6 +268,7 @@ FocusScope {
 
             Rectangle {
                 id: line
+                objectName: "diffLine"
                 width: parent.width
                 height: rowItem.kind === "hunk" ? dv.lineH + 10 : Math.max(dv.lineH, code.implicitHeight)
                 color: rowItem.kind === "add" ? Qt.rgba(Ui.ok.r, Ui.ok.g, Ui.ok.b, 0.10)
@@ -374,7 +381,7 @@ FocusScope {
                     HoverHandler { cursorShape: rowItem.isLine ? Qt.PointingHandCursor : Qt.ArrowCursor }
                 }
                 TapHandler {
-                    onTapped: { list.forceActiveFocus(); if (rowItem.isLine) dv.cursor = rowItem.index }
+                    onTapped: { keys.forceActiveFocus(); if (rowItem.isLine) dv.cursor = rowItem.index }
                 }
             }
 
@@ -441,7 +448,7 @@ FocusScope {
         font.pixelSize: Ui.fontBody
     }
 
-    FocusRing { inset: true; visible: dv.keysHere && Ui.keyFocus } // (the list, or the row it hands the focus to)
+    FocusRing { target: keys; inset: true }
 
     // One handler over the gutter for presses: press starts a comment, a drag across line
     // numbers selects a range (Shift+click extends one), release opens the box. It takes no
@@ -474,7 +481,7 @@ FocusScope {
         onPressed: (m) => {
             const r = rowAt(m.y)
             if (r < 0) { m.accepted = false; return }
-            list.forceActiveFocus()
+            keys.forceActiveFocus()
             if ((m.modifiers & Qt.ShiftModifier) && dv.cursor >= 0) dv.selFrom = dv.cursor
             else dv.selFrom = r
             dv.selTo = r

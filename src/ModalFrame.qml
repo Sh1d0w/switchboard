@@ -128,7 +128,11 @@ Popup {
     // Another modal or menu that closes hands the focus to the window: it comes back here
     function keepFocus() {
         if (!opened || !focused) return
-        if (containsItem(focused) && !focused.visible) { start.forceActiveFocus(); return } // (its page went)
+        if (containsItem(focused) && !focused.visible) { // (its page went; a list it was in mustn't hand it the focus again)
+            focused.focus = false
+            start.forceActiveFocus()
+            return
+        }
         for (let p = focused; p; p = p.parent) if (p === parent) return // (in this or another popup)
         scope.forceActiveFocus() // (to the control that had it, when that's still there)
         if (focused === scope || !focused.visible) takeFocus()

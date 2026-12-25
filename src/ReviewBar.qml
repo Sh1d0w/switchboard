@@ -86,14 +86,14 @@ Item {
                         }
                     }
                     HoverHandler { id: ch; cursorShape: Qt.PointingHandCursor }
-                    TapHandler {
-                        onTapped: {
-                            const d = Review.drafts
-                            if (!d.length) return
-                            bar.jumpTo(d[bar.nextDraft % d.length])
-                            bar.nextDraft++
-                        }
+                    function jump() {
+                        const d = Review.drafts
+                        if (!d.length) return
+                        bar.jumpTo(d[bar.nextDraft % d.length])
+                        bar.nextDraft++
                     }
+                    TapHandler { onTapped: parent.jump() }
+                    KeyPress { corner: 13; onPressed: parent.jump() }
                     ToolTip.visible: ch.hovered
                     ToolTip.delay: 600
                     ToolTip.text: qsTr("Your review's comments, not sent yet. Click to go to each.")

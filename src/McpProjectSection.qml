@@ -20,6 +20,7 @@ SettingsSection {
     readonly property var everywhere: servers.filter(s => !s.project_id && s.global_on)
     readonly property var own: servers.filter(s => !!s.project_id)
     readonly property var offEverywhere: servers.filter(s => !s.project_id && !s.global_on)
+    readonly property bool narrow: width < 680 // (the scope goes under the name: it needs the room)
     readonly property var listed: everywhere.concat(own, offEverywhere)
     function scope(s) { return s.project_id ? qsTr("This project") : s.global_on ? qsTr("Everywhere") : qsTr("Off everywhere") }
     // what the Network section lists: "mcp.atlassian.com (Jira)"
@@ -143,11 +144,11 @@ SettingsSection {
             divider: true
             inset: 14
             title: modelData.name
-            subtitle: sec.subtitle(modelData)
+            subtitle: sec.subtitle(modelData) + (sec.narrow ? " · " + sec.scope(modelData) : "")
             leadingWidth: 34
             leading: IconTile { icon: srow.own ? "folder-git-2" : "globe"; tint: srow.on ? Ui.accent : Ui.muted }
             badges: Chip { icon: srow.lk.icon; text: srow.lk.word; tint: srow.lk.tint }
-            metaWidth: 104
+            metaWidth: sec.narrow ? 0 : 104
             meta: Text {
                 objectName: "mcpScope"
                 Layout.fillWidth: true
@@ -241,7 +242,7 @@ SettingsSection {
             inset: 14
             title: qsTr("Server")
             leadingWidth: 34
-            metaWidth: 104
+            metaWidth: sec.narrow ? 0 : 104
             meta: Text { textFormat: Text.PlainText; text: qsTr("Scope"); color: Ui.secondary; font.pixelSize: Ui.fontSmall; font.weight: Font.Medium }
             actionsWidth: 260
             actions: PrimaryButton {

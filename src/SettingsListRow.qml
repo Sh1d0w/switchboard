@@ -56,14 +56,15 @@ ColumnLayout {
             Layout.fillWidth: true
             Layout.alignment: Qt.AlignVCenter
             spacing: 3
-            Item { // the title, then its badges; the title gives way first (no layout: it sizes from the row's width)
+            Item { // the title, then its badges, which go under it when they leave it no room (no layout: it sizes from the row's width)
                 id: titleRow
                 Layout.fillWidth: true
-                implicitHeight: Math.max(titleText.implicitHeight, badgeRow.implicitHeight)
+                readonly property bool stacked: !lr.compact && width > 0 && badgeRow.implicitWidth > 0 && width < Math.min(titleText.implicitWidth, 96) + 8 + badgeRow.implicitWidth
+                implicitHeight: stacked ? titleText.implicitHeight + 4 + badgeRow.implicitHeight : Math.max(titleText.implicitHeight, badgeRow.implicitHeight)
                 Text {
                     id: titleText
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: Math.min(implicitWidth, titleRow.width - (badgeRow.implicitWidth > 0 ? badgeRow.implicitWidth + 8 : 0) - (inlineSub.visible ? Math.min(inlineSub.implicitWidth, 80) + 8 : 0))
+                    y: titleRow.stacked ? 0 : (parent.height - height) / 2
+                    width: Math.min(implicitWidth, titleRow.width - (badgeRow.implicitWidth > 0 && !titleRow.stacked ? badgeRow.implicitWidth + 8 : 0) - (inlineSub.visible ? Math.min(inlineSub.implicitWidth, 80) + 8 : 0))
                     textFormat: Text.PlainText
                     text: lr.title
                     elide: Text.ElideRight
@@ -90,7 +91,7 @@ ColumnLayout {
                 }
                 Rectangle { // a clickable row's focus ring, round its words (the layouts leave no room for one round the row)
                     x: -4; y: -3
-                    width: (badgeRow.implicitWidth > 0 ? badgeRow.x + badgeRow.implicitWidth : inlineSub.visible ? inlineSub.x + inlineSub.width : titleText.width) + 8
+                    width: (badgeRow.implicitWidth > 0 ? Math.max(titleText.width, badgeRow.x + badgeRow.implicitWidth) : inlineSub.visible ? inlineSub.x + inlineSub.width : titleText.width) + 8
                     height: parent.height + 6
                     radius: Ui.smallRadius
                     color: "transparent"; border.width: 2; border.color: Ui.accent
@@ -98,8 +99,8 @@ ColumnLayout {
                 }
                 Row {
                     id: badgeRow
-                    x: inlineSub.visible ? inlineSub.x + inlineSub.width + 8 : titleText.width + 8
-                    anchors.verticalCenter: parent.verticalCenter
+                    x: titleRow.stacked ? 0 : inlineSub.visible ? inlineSub.x + inlineSub.width + 8 : titleText.width + 8
+                    y: titleRow.stacked ? titleText.implicitHeight + 4 : (parent.height - height) / 2
                     spacing: 6
                 }
             }

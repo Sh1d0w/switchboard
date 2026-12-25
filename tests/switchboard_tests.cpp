@@ -20921,7 +20921,8 @@ private slots:
             } else if (r.path == p + "/mcp") {
                 out = R"({"servers":[{"id":"ms_1","name":"Jira","host":"mcp.atlassian.com","auth":"oauth","status":"connected","global_on":true,"project_id":"","enabled":true,"choice":"","allowed":2,"asked":2,"off":0,"tools":[
                           {"name":"getJiraIssue","title":"Get one issue","description":"","read_only":true,"policy":"allow"},{"name":"searchJiraIssuesUsingJql","title":"Search with JQL","description":"","read_only":true,"policy":"allow"},
-                          {"name":"createJiraIssue","title":"Create an issue","description":"","read_only":false,"policy":"ask"},{"name":"transitionJiraIssue","title":"Move an issue","description":"","read_only":false,"destructive":true,"policy":"ask"}]}]})";
+                          {"name":"createJiraIssue","title":"Create an issue","description":"","read_only":false,"policy":"ask"},{"name":"transitionJiraIssue","title":"Move an issue","description":"","read_only":false,"destructive":true,"policy":"ask"}]},
+                          {"id":"ms_2","name":"Sentry","host":"mcp.sentry.dev","auth":"oauth","status":"needs_auth","global_on":false,"project_id":"pj_one","enabled":true,"choice":"","allowed":0,"asked":0,"off":0,"tools":[]}]})";
             } else if (r.path == "/providers/pv/catalog") {
                 QJsonArray ms;
                 for (auto [id, name, ctx, in, ex, on] : std::initializer_list<std::tuple<const char *, const char *, int, double, double, bool>>{
@@ -21090,8 +21091,6 @@ private slots:
                 nearby += at->parentItem()->childItems();
             if (!qmlContext(at)) // (a web page's view is made in C++, one level down)
                 nearby += at->parentItem()->parentItem()->childItems();
-            if (QQuickItem *list = at->parentItem() ? at->parentItem()->parentItem() : nullptr; list && list->inherits("QQuickListView")) // (a ring round the whole list)
-                nearby += list->parentItem()->childItems();
             for (QQuickItem *near : std::as_const(nearby)) {
                 const QColor line = QQmlProperty(near, "border.color").read().value<QColor>();
                 const bool bordered = line.isValid() && QQmlProperty(near, "border.width").read().toReal() > 0 && line.alphaF() > 0.5
@@ -21117,8 +21116,8 @@ private slots:
                     uses |= o->inherits("QQuickTapHandler") && o->property("enabled").toBool();
                 if (uses) {
                     ++found;
-                    // (itself, a part of it, or the control it's a part of)
-                    if (std::none_of(reached.begin(), reached.end(), [&](QQuickItem *r) { return r == c || c->isAncestorOf(r) || r->isAncestorOf(c); }))
+                    // (itself, a part of it, or the control it's a part of; a diff's lines go by its cursor)
+                    if (std::none_of(reached.begin(), reached.end(), [&](QQuickItem *r) { return r == c || (c->objectName() == "diffLine" && r->objectName() == "diffKeys") || c->isAncestorOf(r) || r->isAncestorOf(c); }))
                         missed << QString("%1 \"%2\" %3 [%4]").arg(c->metaObject()->className(), textsIn(c).simplified().left(40), c->objectName(), qmlContext(c) ? qmlContext(c)->baseUrl().fileName() : QString());
                 }
                 go(c);
@@ -21220,6 +21219,7 @@ private slots:
         MainWindowHarness mw;
         QVERIFY(mw.ready);
         seedModals(mw);
+        const auto machines = mw.backend.m_machines;
         std::unique_ptr<QQmlApplicationEngine> engine;
         QQuickWindow *w = mw.open(engine);
         QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
@@ -21238,6 +21238,42 @@ private slots:
         winDo(w, "settings.close(); projectDlg.openFor(true)"); // (one closes as the next opens: it keeps the keyboard)
         for (const char *section : {"general", "image", "environment", "models", "permissions", "network", "machines", "automations", "resources"})
             check("projectDlg", QString("projectDlg.section = '%1'").arg(section), QString("Project ") + section);
+        // in a narrow window every row still says what it is
+        w->resize(900, 560);
+        mw.backend.m_project["repo_problems"] = QVariantMap{{"shop-web", "Not on the list"}};
+        mw.backend.m_project["repo_mirrors"] = QVariantMap{{"shop-web", QVariantMap{{"state", "missing"}, {"message", "gone"}}}};
+        mw.backend.m_project["secrets"] = QVariantList{QVariantMap{{"name", "NPM_REGISTRY_TOKEN"}, {"scope", "runtime"}}};
+        emit mw.backend.projectChanged();
+        mw.backend.m_machines = machines; // (Settings asked the server for them)
+        emit mw.backend.machinesChanged();
+        std::function<void(QQuickItem *, QList<QQuickItem *> &)> under = [&](QQuickItem *item, QList<QQuickItem *> &out) {
+            for (QQuickItem *c : item->childItems())
+                if (c->isVisible()) {
+                    out << c;
+                    under(c, out);
+                }
+        };
+        for (const char *section : {"general", "image", "environment", "network", "machines", "automations"}) {
+            winDo(w, QString("projectDlg.section = '%1'").arg(section).toUtf8().constData());
+            QTest::qWait(400);
+            mw.shot(w, QString("narrow-") + section);
+            int rows = 0;
+            QList<QQuickItem *> all;
+            under(w->findChild<QObject *>("projectDlg")->property("contentItem").value<QQuickItem *>(), all);
+            for (QQuickItem *row : std::as_const(all)) {
+                if (!row->property("subtitleWraps").isValid() || row->property("title").toString().isEmpty())
+                    continue;
+                ++rows;
+                QList<QQuickItem *> parts;
+                under(row, parts);
+                for (QQuickItem *t : std::as_const(parts))
+                    if (t->property("text") == row->property("title") && t->width() < std::min(t->implicitWidth(), 90.0))
+                        wrong << QString("%1: no room for \"%2\" (%3 px)").arg(section, row->property("title").toString()).arg(t->width());
+            }
+            if (!rows)
+                wrong << QString(section) + ": no rows";
+        }
+        w->resize(1440, 900);
         winDo(w, "projectDlg.close()");
         check("automations", "automations.open()", "Automations");
         winDo(w, "automations.close()");
@@ -21481,6 +21517,26 @@ private slots:
                 out = QJsonDocument(QJsonObject{{"head_sha", head}, {"files_truncated", false}, {"files", files}}).toJson();
                 return true;
             }
+            if (r.path == "/threads/h1/changes") { // (at the request's commit: its lines take comments)
+                out = QJsonDocument(QJsonArray{QJsonObject{{"repo", "shop-web"}, {"branch", "sb/retry"}, {"base", "main"}, {"head", head}, {"commits", QJsonArray{"a b"}},
+                          {"files", QJsonArray{QJsonObject{{"path", "src/file-00.ts"}, {"added", 1}, {"removed", 0}, {"patch", "@@ -1 +1,2 @@\n x\n+y"}}}}}}).toJson();
+                return true;
+            }
+            if (r.method == "GET" && r.path.endsWith("/review")) {
+                QJsonArray said;
+                for (auto [id, line, state] : std::initializer_list<std::tuple<const char *, int, const char *>>{{"rc_1", 1, "open"}, {"rc_2", 2, "draft"}})
+                    said << QJsonObject{{"id", id}, {"repo", "shop-web"}, {"path", "src/file-00.ts"}, {"side", "new"}, {"line_start", line}, {"line_end", line},
+                                        {"commit", head}, {"state", state}, {"body", "Why twice?"}, {"replies", QJsonArray{}}, {"created", QDateTime::currentMSecsSinceEpoch()}};
+                out = QJsonDocument(QJsonObject{{"comments", said}}).toJson();
+                return true;
+            }
+            if (r.path.contains("/memory-search")) { // ("step": eight others before the ones "gateway" has)
+                QJsonArray hits;
+                for (int i = r.query.contains("step") ? 0 : 8; i < 18; ++i)
+                    hits << QJsonObject{{"path", QString("notes/topic-%1.md").arg(i, 2, 10, QChar('0'))}, {"heading", "Steps"}, {"text", "One line of it."}};
+                out = QJsonDocument(hits).toJson();
+                return true;
+            }
             if (r.path.endsWith("/skills")) {
                 QJsonArray list;
                 for (int i = 0; i < 12; ++i)
@@ -21517,6 +21573,7 @@ private slots:
                 wrong << QString(tab) + ": " + miss;
         }
         QVERIFY2(wrong.isEmpty(), qPrintable(wrong.join("\n")));
+        QVERIFY(pd->property("reviewable").toBool());
         // the diff takes the arrows
         pd->setProperty("tab", "changes");
         QTest::qWait(200);
@@ -21530,6 +21587,29 @@ private slots:
         QVERIFY(diff);
         QTest::keyClick(w, Qt::Key_Down);
         QCOMPARE(diff->property("cursor").toInt(), 1);
+        // a box in a thread gives the keyboard back to what opened it, and Tab goes on from there
+        for (const char *box : {"reply", "edit"}) {
+            QQuickItem *opener = nullptr;
+            auto opens = [&](QQuickItem *at) {
+                return !strcmp(box, "edit") ? at->property("icon").toString() == "pencil"
+                                            : QString(at->metaObject()->className()).startsWith("KeyPress") && textsIn(at->parentItem()).startsWith("Reply");
+            };
+            for (int i = 0; i < 60 && !opener; ++i) {
+                QTest::keyClick(w, Qt::Key_Tab);
+                opener = opens(w->activeFocusItem()) ? w->activeFocusItem() : nullptr;
+            }
+            QVERIFY2(opener, box);
+            QTest::keyClick(w, Qt::Key_Return);
+            QTRY_VERIFY2(w->activeFocusItem()->property("cursorPosition").isValid(), box);
+            QTest::keyClick(w, Qt::Key_X);
+            QTest::keyClick(w, Qt::Key_Escape);
+            QTRY_COMPARE(w->activeFocusItem(), opener);
+            QTest::qWait(100);
+            QCOMPARE(w->activeFocusItem(), opener);
+            if (const QString miss = tabMisses(w, body); miss != "")
+                wrong << QString(box) + ": " + miss;
+        }
+        QVERIFY2(wrong.isEmpty(), qPrintable(wrong.join("\n")));
         // the third file, opened with the arrows
         pd->setProperty("tab", "changes");
         QTest::qWait(200);
@@ -21551,6 +21631,42 @@ private slots:
         QTRY_VERIFY(w->activeFocusItem() && w->activeFocusItem()->objectName() == "skillsSearch");
         QTest::keyClick(w, Qt::Key_1);
         QCOMPARE(w->activeFocusItem()->property("text").toString(), QString("1"));
+        winDo(w, "skillsDialog.close()");
+        QTRY_VERIFY(!w->findChild<QObject *>("skillsDialog")->property("visible").toBool());
+        winDo(w, "skillsDialog.open()"); // (what was typed is selected: typing starts over)
+        QTRY_VERIFY(w->activeFocusItem() && w->activeFocusItem()->objectName() == "skillsSearch");
+        QTest::keyClick(w, Qt::Key_2);
+        QCOMPARE(w->activeFocusItem()->property("text").toString(), QString("2"));
+        winDo(w, "skillsDialog.close()");
+
+        // new results in Memory start at the top; the same ones read again stay where they are
+        winDo(w, "memoryDialog.open()");
+        auto *mv = w->findChild<QObject *>("memoryDialog");
+        QTRY_VERIFY(mv->property("opened").toBool());
+        auto look = [&](const char *word) {
+            for (const char *c = word; *c; ++c)
+                QTest::keyClick(w, *c);
+        };
+        QQuickItem *hits = nullptr;
+        auto first = [&] { return hits ? hits->property("contentY").toReal() - hits->property("originY").toReal() : -1; };
+        look("gateway");
+        QTRY_VERIFY(textsIn(mv->property("contentItem").value<QQuickItem *>()).contains("topic-08"));
+        for (QQuickItem *i : mv->findChildren<QQuickItem *>())
+            if (i->inherits("QQuickListView") && i->isVisible() && i->property("count").toInt() == 10)
+                hits = i;
+        QVERIFY(hits);
+        winDo(w, "memoryView.searchField.selectAll()");
+        look("step");
+        QTRY_COMPARE(hits->property("count").toInt(), 18);
+        QTest::qWait(300);
+        QCOMPARE(first(), 0.0);
+        QCOMPARE(hits->property("currentIndex").toInt(), 0);
+        hits->setProperty("contentY", hits->property("originY").toReal() + 120);
+        const qreal at = first();
+        QVERIFY(at > 0);
+        winDo(w, "memoryView.search()");
+        QTest::qWait(300);
+        QCOMPARE(first(), at);
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     }
 

@@ -628,6 +628,7 @@ ApplicationWindow {
         help: qsTr("Rules, facts and notes every agent of the project reads. Every agent follows RULES.md. Facts, notes and past work come up when a message is about them. Ask an agent to “remember …” or edit here.")
         holdHeight: true
         initialFocus: memoryView.searchField
+        onAboutToShow: memoryView.searchField.selectAll() // (typing starts a new search)
         fillHeight: memoryView.implicitHeight
         fill: MemoryView { id: memoryView; anchors.fill: parent; visible: memoryDialog.visible; onOpenFile: (path) => memoryViewer.openFile(path) }
         footer: PrimaryButton { text: qsTr("New note"); icon: "plus"; onClicked: memoryViewer.newNote() }
@@ -644,6 +645,7 @@ ApplicationWindow {
         holdOpen: skillsEditor.mode === "edit" || skillsEditor.saving
         function pressEscape() { if (!holdOpen) close() }
         initialFocus: skillsEditor.mode === "list" && skillsEditor.ownCount > 8 ? skillsSearch : null
+        onAboutToShow: skillsSearch.selectAll() // (typing starts a new search)
         headerActions: Field {
             id: skillsSearch
             objectName: "skillsSearch"
