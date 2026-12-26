@@ -2646,6 +2646,8 @@ public slots:
 private slots:
     // The QML types the app registers (main.cpp): once, for every test.
     void initTestCase() {
+        // (as the app does; once for all: WebEngine keeps the first value it reads)
+        QGuiApplication::styleHints()->setWheelScrollLines(Scrolling::WheelLines);
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
         qmlRegisterType<Mentions>("Switchboard", 1, 0, "Mentions");
         qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel");
@@ -31290,11 +31292,6 @@ Rectangle {
     // Flickable handles with movementStarting() plus a one-step timeline.
     void wheelNotchLeavesTheEndAtOnce() {
         QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
-        struct LinesGuard { // (the app sets 5 lines before any view is made; restore even on failure)
-            int old = QGuiApplication::styleHints()->wheelScrollLines();
-            ~LinesGuard() { QGuiApplication::styleHints()->setWheelScrollLines(old); }
-        } lines;
-        QGuiApplication::styleHints()->setWheelScrollLines(Scrolling::WheelLines);
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
         qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel");
         Theme theme(QDir::tempPath() + "/sb-no-theme");
@@ -32007,10 +32004,14 @@ Rectangle {
             QCoreApplication::sendEvent(&h.view, &e);
         };
         auto pageY = [&] { return desc->property("scrollPosition").toPointF().y(); };
-        // down: the page first, the request stays
+        // down: the page first, 120 px a notch as in the chat, fast ones too; the request stays
+        wheel(-120);
+        QTRY_COMPARE(pageY(), 120.0);
         for (int i = 0; i < 5; ++i)
             wheel(-120);
-        QTRY_VERIFY(pageY() > 300);
+        QTRY_COMPARE(pageY(), 720.0);
+        wheel(120);
+        QTRY_COMPARE(pageY(), 600.0);
         QCOMPARE(flick->property("contentY").toDouble(), 0.0);
         auto hint = qobject_cast<QQuickItem *>(h.find("descContinues"));
         QVERIFY(hint && hint->isVisible());
@@ -32033,7 +32034,7 @@ Rectangle {
         QTRY_VERIFY(!flick->property("moving").toBool());
         const double flickY = flick->property("contentY").toDouble();
         wheel(120);
-        QTRY_VERIFY(pageY() < over - 1);
+        QTRY_VERIFY2(qAbs(pageY() - (over - 120)) <= 1, qPrintable(QString::number(pageY())));
         QCOMPARE(flick->property("contentY").toDouble(), flickY);
     }
 
@@ -32114,10 +32115,14 @@ Rectangle {
         qint64 stamp = 1000;
         double last = 0;
         QString back; // the first step that went up
-        auto send = [&](Qt::ScrollPhase phase, QPoint px, QPoint angle) {
+        auto post = [&](QPointF at, Qt::ScrollPhase phase, QPoint px, QPoint angle) {
             QWheelEvent e(at, w->mapToGlobal(at), px, angle, Qt::NoButton, Qt::NoModifier, phase, false, phase == Qt::NoScrollPhase ? Qt::MouseEventNotSynthesized : Qt::MouseEventSynthesizedBySystem, &pad);
             e.setTimestamp(stamp += 8);
             QCoreApplication::sendEvent(w, &e);
+        };
+        auto notch = [&](QPointF at, int dir) { post(at, Qt::NoScrollPhase, {0, 15 * dir}, {0, 120 * dir}); };
+        auto send = [&](Qt::ScrollPhase phase, QPoint px, QPoint angle) {
+            post(at, phase, px, angle);
             QTest::qWait(8);
             if (y() < last - 0.5 && back.isEmpty())
                 back = QString("%1 → %2").arg(last).arg(y());
@@ -32142,12 +32147,18 @@ Rectangle {
                 }
             }
         } else {
-            send(Qt::NoScrollPhase, {0, -15}, {0, -120});
-            QTRY_VERIFY(!flick->property("moving").toBool());
-            QVERIFY2(y() > 60, qPrintable(QString("a notch over the description moved %1 px").arg(y())));
+            // 120 px a notch as in the chat, there when the event returns, and fast ones don't add up
+            for (int i = 1; i <= 3; ++i) {
+                notch(at, -1);
+                QCOMPARE(y(), 120.0 * i);
+            }
+            QVERIFY(QQmlExpression(qmlContext(flick), flick, "ScrollBar.vertical.active").evaluate().toBool());
+            QTest::qWait(100);
+            QCOMPARE(y(), 360.0); // (nothing goes on after the last one)
             for (int i = 0; i < 80 && y() < end; ++i) {
+                const double from = y();
                 send(Qt::NoScrollPhase, {0, -15}, {0, -120});
-                QTRY_VERIFY(!flick->property("moving").toBool());
+                QCOMPARE(y(), qMin(from + 120, end));
             }
         }
         QVERIFY2(back.isEmpty(), qPrintable("the page went back up: " + back));
@@ -32170,6 +32181,20 @@ Rectangle {
             }
             QCOMPARE(y(), 0.0);
             QVERIFY(named("pullCheckLog")->property("atYBeginning").toBool());
+        } else { // up over the log: the same step, and the page stays
+            QQuickItem *log = named("pullCheckLog");
+            flick->setProperty("contentY", qMin(end, y() + log->mapToItem(flick, QPointF()).y()));
+            QVERIFY(settledOn(*w, log));
+            const double pageY = y(), logY = log->property("contentY").toDouble();
+            QVERIFY(logY > 240);
+            const QPointF over = log->mapToScene(QPointF(log->width() / 2, log->height() / 2));
+            for (int i = 1; i <= 2; ++i) {
+                notch(over, 1);
+                QCOMPARE(log->property("contentY").toDouble(), logY - 120 * i);
+            }
+            QTest::qWait(100);
+            QCOMPARE(log->property("contentY").toDouble(), logY - 240);
+            QCOMPARE(y(), pageY);
         }
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     }
@@ -32236,11 +32261,6 @@ Rectangle {
     // (wheelStep) so the up-branch clears the pin for steps of any size.
     void smallWheelStepAtEndLands() {
         QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
-        struct LinesGuard { // (the app sets 5 lines before any view is made; restore even on failure)
-            int old = QGuiApplication::styleHints()->wheelScrollLines();
-            ~LinesGuard() { QGuiApplication::styleHints()->setWheelScrollLines(old); }
-        } lines;
-        QGuiApplication::styleHints()->setWheelScrollLines(Scrolling::WheelLines);
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
         qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel");
         Theme theme(QDir::tempPath() + "/sb-no-theme");

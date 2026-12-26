@@ -459,8 +459,8 @@ Item {
                 contentWidth: width
                 contentHeight: body.implicitHeight + 24
                 boundsBehavior: Flickable.StopAtBounds
-                ScrollBar.vertical: ScrollBar { active: swiping.running || hovered || pressed || flick.moving }
-                Timer { id: swiping; interval: 400 } // (a swipe isn't "moving", which shows the bar)
+                ScrollBar.vertical: ScrollBar { active: wheeling.running || hovered || pressed || flick.moving }
+                Timer { id: wheeling; interval: 400 } // (the wheel isn't "moving", which shows the bar)
                 // The wheel anywhere on the page. Never Flickable's own: it drags a swipe it didn't
                 // see begin (one the description or a log had) from where its last one was.
                 WheelHandler {
@@ -468,21 +468,20 @@ Item {
                     onWheel: (e) => flick.wheelBy(e, flick)
                 }
                 // (a swipe by its pixels; a notch by its angle: on Wayland it has a few pixels too)
-                function swiped(e) { return e.phase !== Qt.NoScrollPhase && e.pixelDelta.y !== 0 }
+                function travel(e) {
+                    if (e.phase !== Qt.NoScrollPhase && e.pixelDelta.y !== 0)
+                        return e.pixelDelta.y
+                    return e.angleDelta.y / 120 * Application.styleHints.wheelScrollLines * 24
+                }
+                // Written at once, as in the chat (TranscriptWheel): a flick lags and adds up.
                 function wheelBy(e, view) {
-                    const end = Math.max(0, view.contentHeight - view.height)
-                    if (swiped(e)) {
-                        view.cancelFlick()
-                        if (view === flick)
-                            swiping.restart()
-                        view.contentY = Math.max(0, Math.min(view.contentY - e.pixelDelta.y, end))
+                    const dy = travel(e)
+                    if (dy === 0) // (a swipe's end, a sideways step)
                         return
-                    }
-                    if (e.angleDelta.y === 0) // (a swipe's end, a sideways step)
-                        return
-                    const dir = e.angleDelta.y < 0 ? 1 : -1, v = view.verticalVelocity * dir
-                    const step = Math.abs(e.angleDelta.y) / 120 * Application.styleHints.wheelScrollLines * 24
-                    view.flick(0, -dir * Math.sqrt((v > 0 ? v * v : 0) + 2 * view.flickDeceleration * step))
+                    view.cancelFlick()
+                    if (view === flick)
+                        wheeling.restart()
+                    view.contentY = Math.max(0, Math.min(view.contentY - dy, view.contentHeight - view.height))
                 }
 
                 ColumnLayout {
@@ -545,7 +544,7 @@ Item {
                                     id: wheel
                                     acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
                                     onWheel: (e) => {
-                                        const dy = -(flick.swiped(e) ? e.pixelDelta.y : e.angleDelta.y * 0.8)
+                                        const dy = -flick.travel(e)
                                         const y = desc.scrollPosition.y, over = descBox.overflow
                                         if (over > 0 && ((dy > 0 && y < over - 0.5) || (dy < 0 && y > 0.5))) {
                                             flick.cancelFlick()
