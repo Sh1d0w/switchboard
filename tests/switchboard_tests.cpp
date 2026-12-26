@@ -19574,6 +19574,14 @@ private slots:
             QVERIFY2(toast.last().at(0).toString().startsWith("3 archived"), qPrintable(toast.last().at(0).toString()));
         }
         alone();
+        // ... both events before either answer
+        toast.clear();
+        b.deleteArchived("pj", 30);
+        b.deleteArchived("pj", 30);
+        b.handleEvent(after);
+        b.handleEvent(after);
+        QTRY_COMPARE(toast.size(), 2);
+        alone();
         // ... and not one the first kept and the second deleted
         toast.clear();
         b.deleteArchived("pj", 30);

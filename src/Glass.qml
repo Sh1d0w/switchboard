@@ -37,7 +37,7 @@ Item {
                     const catchUp = late.drew // (this frame is the timer's own)
                     late.drew = false
                     // (blurred, what goes on behind needn't be drawn for every frame)
-                    if (moved || !catchUp && now - behind.drawn >= 200) {
+                    if (moved || !catchUp && now - behind.drawn >= late.interval) {
                         behind.sourceRect = Qt.rect(at.x, at.y, pane.width, pane.height)
                         behind.draw(now)
                     } else if (!catchUp && !late.running) {

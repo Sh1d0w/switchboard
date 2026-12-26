@@ -3811,7 +3811,7 @@ void Backend::deleteArchived(const QString &projectId, int olderThanDays) {
                  emit toast(err);
                  return;
              }
-             const QVariantMap ended = std::exchange(mine.ended, {});
+             const QVariantMap ended = mine.ended.isEmpty() ? QVariantMap() : mine.ended.takeFirst().toMap();
              const QVariantMap r = res.toMap();
              const int planned = r.value("deleted").toList().size(), deleted = ended.value("deleted", planned).toInt();
              const QVariantList skipped = r.value("skipped").toList() + ended.value("skipped").toList();
@@ -6260,7 +6260,7 @@ void Backend::handleEvent(const QVariantMap &ev) {
         const QString pid = ev.value("project_id").toString();
         if (const auto mine = m_bulkDeletes.find(pid); mine != m_bulkDeletes.end()) {
             if (mine->running == 0) {
-                mine->ended = p;
+                mine->ended.append(QVariant(p));
                 return;
             }
             --mine->running;

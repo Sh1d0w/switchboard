@@ -1591,7 +1591,7 @@ private:
     struct BulkDelete {
         int asked = 0, running = 0; // not answered yet; answered, their event to come
         QVariantList kept;
-        QVariantMap ended; // the event, when it beat the answer
+        QVariantList ended; // the events that beat their answers
     };
     QHash<QString, BulkDelete> m_bulkDeletes;
     void forgetBulkDelete(const QString &projectId); // (once nothing of it is to come)
