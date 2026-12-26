@@ -28,7 +28,7 @@ Popup {
     Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.45); Behavior on opacity { NumberAnimation { duration: Ui.normal } } }
     enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast } }
     exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Ui.fast } }
-    background: Rectangle { color: Ui.raised; radius: Math.max(Ui.radius, 8); border.color: Ui.line }
+    background: Glass {}
 
     readonly property string current: backend.thread.model_id || ""
     onAboutToShow: {
@@ -96,8 +96,8 @@ Popup {
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 6
-                    Icon { name: "gauge"; size: 13; color: Ui.accent }
-                    Text { textFormat: Text.PlainText; text: qsTr("Reasoning effort"); color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.DemiBold }
+                    Icon { name: "gauge"; size: 13; color: Ui.accentInk }
+                    Text { textFormat: Text.PlainText; text: qsTr("Reasoning effort"); color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
                     Text {
                         Layout.fillWidth: true
                         textFormat: Text.PlainText

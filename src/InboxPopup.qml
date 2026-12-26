@@ -76,14 +76,14 @@ ModalFrame {
                         Layout.fillWidth: true
                         text: modelData.device_name
                         elide: Text.ElideRight
-                        color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1
+                        color: Ui.muted; font.pixelSize: Ui.fontBody
                     }
                     Text {
                         objectName: "inboxApprovalLeft"
                         textFormat: Text.PlainText
                         readonly property int s: Math.max(0, Math.ceil((modelData.expires_at - dlg.nowMs) / 1000))
                         text: qsTr("%1 left").arg(Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"))
-                        color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1
+                        color: Ui.muted; font.pixelSize: Ui.fontBody
                     }
                 }
                 Text {
@@ -127,7 +127,7 @@ ModalFrame {
                     Text {
                         textFormat: Text.PlainText
                         text: col.auto ? qsTr("Automation") : col.signIn ? qsTr("Sign-in") : col.res ? qsTr("Machine") : modelData.kind === "approval" ? (from.text !== "" ? qsTr("Approval for") : qsTr("Approval")) : (from.text !== "" ? qsTr("Question from") : qsTr("Question"))
-                        color: Ui.secondary; font.pixelSize: Ui.fontBody
+                        color: Ui.muted; font.pixelSize: Ui.fontBody
                     }
                     Text {
                         id: from
@@ -199,7 +199,7 @@ ModalFrame {
                     Layout.fillWidth: true
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
-                    color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1
+                    color: Ui.muted; font.pixelSize: Ui.fontBody
                     text: col.signIn ? (col.req.reason || "") + qsTr(". Its tools fail until then; chats carry on without them.") : ""
                 }
                 RowLayout {
@@ -218,11 +218,11 @@ ModalFrame {
                     Row {
                         id: det
                         spacing: 4
-                        Icon { anchors.verticalCenter: parent.verticalCenter; name: card.details ? "chevron-down" : "chevron-right"; size: 13; color: Ui.secondary }
+                        Icon { anchors.verticalCenter: parent.verticalCenter; name: card.details ? "chevron-down" : "chevron-right"; size: 13; color: Ui.muted }
                         Text {
                             textFormat: Text.PlainText
                             text: qsTr("Details")
-                            color: detHover.hovered ? Ui.strong : Ui.secondary
+                            color: detHover.hovered ? Ui.strong : Ui.muted
                             font.pixelSize: Ui.fontBody
                         }
                     }
@@ -236,7 +236,7 @@ ModalFrame {
                     wrapMode: Text.Wrap
                     textFormat: Text.PlainText
                     text: qsTr("Commit %1 — exactly this commit is published if you approve").arg((col.req && col.req.commit || "").slice(0, 12))
-                    color: Ui.secondary
+                    color: Ui.muted
                     font.pixelSize: Ui.fontSmall
                     font.family: Ui.mono
                 }
@@ -273,8 +273,8 @@ ModalFrame {
                     Layout.fillWidth: true
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
-                    color: col.req && col.req.error ? Ui.bad : Ui.secondary
-                    font.pixelSize: Ui.fontSmall + 1
+                    color: col.req && col.req.error ? Ui.bad : Ui.muted
+                    font.pixelSize: Ui.fontBody
                     text: !col.auto ? "" : col.req.error ? col.req.error : qsTr("Why: %1").arg(col.req.reason || "")
                 }
                 RowLayout {
@@ -318,7 +318,7 @@ ModalFrame {
                     Layout.fillWidth: true
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
-                    color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1
+                    color: Ui.muted; font.pixelSize: Ui.fontBody
                     text: col.boot ? qsTr("Why: %1").arg(col.req.reason || "") : ""
                 }
                 RowLayout {
@@ -352,7 +352,7 @@ ModalFrame {
                             Layout.fillWidth: true
                             textFormat: Text.PlainText
                             wrapMode: Text.Wrap
-                            color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1
+                            color: Ui.muted; font.pixelSize: Ui.fontBody
                             text: col.res ? (col.req.text || "") : "" // (the server's words, as they are: "qemu isn't installed")
                         }
                     }

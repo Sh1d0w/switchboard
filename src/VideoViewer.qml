@@ -31,7 +31,7 @@ Popup {
     padding: 0
     closePolicy: Popup.CloseOnPressOutside // (Esc goes through pressEscape(): a mark, a range, fullscreen first)
     Overlay.modal: ModalBackdrop { color: Qt.rgba(0, 0, 0, vv.fullscreen ? 1 : 0.5) }
-    background: Rectangle { color: vv.fullscreen ? "black" : Ui.raised; radius: vv.fullscreen || vv.fullWindow ? 0 : Ui.modalRadius; border.color: vv.fullscreen ? "transparent" : Ui.line }
+    background: Glass { color: vv.fullscreen ? "black" : Ui.raised; radius: floats ? Ui.windowCorner : 0; floats: !vv.fullscreen && !vv.fullWindow }
     enter: Transition {
         NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.modalIn }
         NumberAnimation { property: "scale"; from: 0.98; to: 1; duration: Ui.modalIn; easing.type: Easing.OutCubic }
@@ -723,9 +723,9 @@ Popup {
                     spacing: 6
                     Rectangle {
                         implicitWidth: 28; implicitHeight: 28
-                        radius: Ui.smallRadius
+                        radius: Ui.rowCorner
                         color: Ui.accentSoft
-                        Icon { anchors.centerIn: parent; name: "film"; size: 15; color: Ui.accent }
+                        Icon { anchors.centerIn: parent; name: "film"; size: 15; color: Ui.accentInk }
                     }
                     Column {
                         Layout.fillWidth: true
@@ -932,15 +932,15 @@ Popup {
                             Item {
                                 anchors.horizontalCenter: parent.horizontalCenter
                                 width: 56; height: 56
-                                Rectangle { anchors.fill: parent; radius: 28; color: Qt.rgba(0, 0, 0, 0.45) }
+                                Rectangle { anchors.fill: parent; radius: height / 2; color: Qt.rgba(0, 0, 0, 0.45) }
                                 ProgressRing { anchors.fill: parent; value: vv.total > 0 ? vv.received / vv.total : -1 }
                             }
                             Rectangle {
                                 anchors.horizontalCenter: parent.horizontalCenter
                                 width: loadText.implicitWidth + 20; height: loadText.implicitHeight + 10
-                                radius: 6
+                                radius: Ui.thumbCorner
                                 color: Qt.rgba(0, 0, 0, 0.55)
-                                Text { id: loadText; anchors.centerIn: parent; textFormat: Text.PlainText; text: vv.loadLine; color: "white"; font.pixelSize: Ui.fontSmall + 1 }
+                                Text { id: loadText; anchors.centerIn: parent; textFormat: Text.PlainText; text: vv.loadLine; color: "white"; font.pixelSize: Ui.fontBody }
                             }
                         }
                         Rectangle { // failed
@@ -949,7 +949,7 @@ Popup {
                             visible: vv.loadError !== ""
                             width: Math.min(parent.width - 48, 420)
                             height: errCol.implicitHeight + 32
-                            radius: Ui.radius
+                            radius: Ui.cardCorner
                             color: Ui.surface
                             border.color: Ui.line
                             Column {
@@ -962,7 +962,7 @@ Popup {
                                     Icon { name: "circle-alert"; size: 16; color: Ui.bad; anchors.verticalCenter: parent.verticalCenter }
                                     Text { textFormat: Text.PlainText; text: qsTr("Couldn't load the video"); color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
                                 }
-                                Text { width: parent.width; textFormat: Text.PlainText; text: vv.loadError; color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap }
+                                Text { width: parent.width; textFormat: Text.PlainText; text: vv.loadError; color: Ui.muted; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap }
                                 Row {
                                     spacing: 8
                                     PrimaryButton { text: qsTr("Try again"); quiet: true; implicitHeight: 28; onClicked: vv.loadPreview() }
@@ -1043,8 +1043,8 @@ Popup {
                             Layout.preferredHeight: 44
                             Layout.leftMargin: 14
                             Layout.rightMargin: 12
-                            Text { Layout.fillWidth: true; textFormat: Text.PlainText; text: qsTr("Changes"); color: Ui.strong; font.pixelSize: Ui.fontBody + 1; font.weight: Font.DemiBold }
-                            Chip { objectName: "videoChangesCount"; text: String(vv.drafts.length); tint: vv.drafts.length ? Ui.accent : Ui.muted; filled: vv.drafts.length > 0 }
+                            Text { Layout.fillWidth: true; textFormat: Text.PlainText; text: qsTr("Changes"); color: Ui.strong; font.pixelSize: Ui.fontLarge; font.weight: Font.DemiBold }
+                            Chip { objectName: "videoChangesCount"; text: String(vv.drafts.length); tint: vv.drafts.length ? Ui.accentInk : Ui.muted; filled: vv.drafts.length > 0 }
                         }
                         Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Ui.line }
                         ListView {
@@ -1106,7 +1106,7 @@ Popup {
                                 text: vv.newest ? qsTr("Pause where something should change, type what, press Enter. Click the video to point at a spot, or drag to mark an area.")
                                                 : qsTr("Notes go on the newest version.")
                                 color: Ui.muted
-                                font.pixelSize: Ui.fontSmall + 1
+                                font.pixelSize: Ui.fontBody
                                 lineHeight: 1.2
                             }
                         }
@@ -1127,14 +1127,14 @@ Popup {
                                     visible: vv.newest
                                     implicitWidth: posText.implicitWidth + 14
                                     implicitHeight: 20
-                                    radius: 4
+                                    radius: Ui.thumbCorner
                                     color: Ui.accentSoft
                                     Text { id: posText; anchors.centerIn: parent; textFormat: Text.PlainText; text: vv.position; color: Ui.accentInk; font.family: Ui.mono; font.pixelSize: Ui.fontSmall }
                                 }
                                 Rectangle {
                                     Layout.fillWidth: true
                                     implicitHeight: Math.min(160, Math.max(64, field.implicitHeight + 4))
-                                    radius: Math.max(Ui.smallRadius, 6)
+                                    radius: Ui.rowCorner
                                     color: Ui.bg
                                     border.color: field.activeFocus ? Ui.accent : Ui.line
                                     opacity: vv.newest ? 1 : 0.6
@@ -1177,7 +1177,7 @@ Popup {
                                                 document: field.textDocument
                                                 known: backend.models.map(m => m.id)
                                                 checkKnown: backend.modelsLoaded
-                                                tint: Ui.accent
+                                                tint: Ui.accentInk
                                                 fill: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.18)
                                                 goneTint: Ui.bad
                                                 goneUnderline: Ui.bad
@@ -1302,8 +1302,8 @@ Popup {
             anchors.leftMargin: 14
             anchors.rightMargin: 10
             spacing: 10
-            Icon { name: bn.warn ? "circle-help" : "info"; size: 14; color: bn.warn ? Ui.ink(Ui.warn) : Ui.accentInk }
-            Text { Layout.fillWidth: true; textFormat: Text.PlainText; text: bn.text; elide: Text.ElideRight; color: Ui.strong; font.pixelSize: Ui.fontSmall + 1 }
+            Icon { name: bn.warn ? "circle-help" : "info"; size: 14; color: bn.warn ? Ui.warn : Ui.accentInk }
+            Text { Layout.fillWidth: true; textFormat: Text.PlainText; text: bn.text; elide: Text.ElideRight; color: Ui.strong; font.pixelSize: Ui.fontBody }
             PrimaryButton { implicitHeight: 24; quiet: true; text: bn.action; onClicked: bn.acted() }
         }
     }

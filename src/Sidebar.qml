@@ -9,7 +9,7 @@ import Switchboard
 // which is collapsed by default and searchable.
 Rectangle {
     id: side
-    color: Ui.sidebar
+    color: Ui.sidebarGlass
     signal newProject()
     signal openSettings()
     signal openServer() // the server's version and connection
@@ -35,7 +35,7 @@ Rectangle {
             AppIcon { size: 26 }
             Text { textFormat: Text.PlainText; text: "Switchboard"; color: Ui.strong; font.pixelSize: Ui.fontLarge; font.weight: Font.DemiBold; Layout.fillWidth: true }
             Rectangle {
-                width: 8; height: 8; radius: 4
+                width: 8; height: 8; radius: height / 2
                 color: backend.connected ? Ui.ok : Ui.bad
                 Behavior on color { ColorAnimation { duration: Ui.normal } }
                 HoverHandler { id: connHover }
@@ -59,7 +59,7 @@ Rectangle {
             textFormat: Text.PlainText
             text: qsTr("Projects")
             color: Ui.muted
-            font.pixelSize: Ui.fontSmall + 1
+            font.pixelSize: Ui.fontBody
             font.weight: Font.Medium
             Layout.leftMargin: 8
             Layout.bottomMargin: 4
@@ -116,7 +116,7 @@ Rectangle {
             Layout.fillWidth: true
             Layout.topMargin: 6
             implicitHeight: 30
-            radius: Math.max(Ui.smallRadius, 6)
+            radius: Ui.rowCorner
             color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, updHover.hovered ? 0.24 : 0.14)
             Behavior on color { ColorAnimation { duration: Ui.fast } }
             Text {
@@ -125,8 +125,8 @@ Rectangle {
                 x: 10; width: parent.width - 20
                 elide: Text.ElideRight
                 text: qsTr("Update the server to Switchboard %1").arg(swbctl.version)
-                color: Ui.accent
-                font.pixelSize: Ui.fontSmall + 1
+                color: Ui.accentInk
+                font.pixelSize: Ui.fontBody
                 font.weight: Font.DemiBold
             }
             HoverHandler { id: updHover; cursorShape: Qt.PointingHandCursor }
@@ -141,7 +141,7 @@ Rectangle {
             Layout.fillWidth: true
             Layout.topMargin: 6
             implicitHeight: 30
-            radius: Math.max(Ui.smallRadius, 6)
+            radius: Ui.rowCorner
             color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, bwHover.hovered ? 0.24 : 0.13)
             Behavior on color { ColorAnimation { duration: Ui.fast } }
             Row {
@@ -155,7 +155,7 @@ Rectangle {
                     elide: Text.ElideRight
                     text: backend.backup.settings && backend.backup.settings.paused ? qsTr("Backups are paused") : qsTr("Backups need attention")
                     color: Ui.warn
-                    font.pixelSize: Ui.fontSmall + 1
+                    font.pixelSize: Ui.fontBody
                     font.weight: Font.DemiBold
                 }
             }
@@ -172,7 +172,7 @@ Rectangle {
             Rectangle {
                 Layout.fillWidth: true
                 implicitHeight: 32
-                radius: Math.max(Ui.smallRadius, 6)
+                radius: Ui.rowCorner
                 color: npHover.hovered ? Ui.selection : "transparent"
                 Behavior on color { ColorAnimation { duration: Ui.fast } }
                 Icon { id: npIcon; x: 10; anchors.verticalCenter: parent.verticalCenter; name: "plus"; size: 16; color: Ui.text }
@@ -193,11 +193,11 @@ Rectangle {
             // (a page of its own, such as the Dashboard: while it shows, no chat is the selected one)
             readonly property bool onMain: side.view === "chat" && current && r.threadId === backend.threadId
             implicitHeight: 40
-            radius: Math.max(Ui.smallRadius, 6)
+            radius: Ui.rowCorner
             color: onMain ? Ui.selection : pHover.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
             Behavior on color { ColorAnimation { duration: Ui.fast } }
             Rectangle {
-                width: 3; radius: 1.5; x: 1
+                width: 3; radius: width / 2; x: 1
                 height: onMain ? 20 : 0
                 anchors.verticalCenter: parent.verticalCenter
                 color: Ui.accent
@@ -224,15 +224,15 @@ Rectangle {
                 }
                 Rectangle { // monogram
                     implicitWidth: 22; implicitHeight: 22
-                    radius: Math.max(Ui.smallRadius, 6)
+                    radius: Ui.thumbCorner
                     color: current ? Ui.accentSoft : Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.18)
                     Behavior on color { ColorAnimation { duration: Ui.normal } }
                     Text {
                         textFormat: Text.PlainText
                         anchors.centerIn: parent
                         text: (r.title || "?").charAt(0).toUpperCase()
-                        color: current ? Ui.accent : Ui.text
-                        font.pixelSize: 11; font.weight: Font.Bold
+                        color: current ? Ui.accentInk : Ui.text
+                        font.pixelSize: Ui.fontSmall; font.weight: Font.Bold
                     }
                 }
                 Item { // the name, and an unread one's dot just after it
@@ -258,29 +258,29 @@ Rectangle {
                         visible: !!r.unread
                         x: pName.width + 6
                         anchors.verticalCenter: parent.verticalCenter
-                        width: 7; height: 7; radius: 3.5
+                        width: 7; height: 7; radius: height / 2
                         color: Ui.accent
                         Accessible.name: qsTr("Unread")
                     }
                 }
                 Rectangle { // needs you
                     visible: r.attention > 0
-                    implicitWidth: na.implicitWidth + 12; implicitHeight: 18; radius: 9
+                    implicitWidth: na.implicitWidth + 12; implicitHeight: 18; radius: height / 2
                     color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.18)
                     Row {
                         id: na
                         anchors.centerIn: parent
                         spacing: 3
                         Icon { anchors.verticalCenter: parent.verticalCenter; name: "circle-alert"; size: 12; color: Ui.bad }
-                        Text { textFormat: Text.PlainText; anchors.verticalCenter: parent.verticalCenter; text: r.attention; color: Ui.bad; font.pixelSize: Ui.fontSmall - 1; font.bold: true }
+                        Text { textFormat: Text.PlainText; anchors.verticalCenter: parent.verticalCenter; text: r.attention; color: Ui.bad; font.pixelSize: Ui.fontSmall; font.bold: true }
                     }
                 }
                 Rectangle { // working
                     visible: r.working > 0
-                    implicitWidth: wk.implicitWidth + 22; implicitHeight: 18; radius: 9
+                    implicitWidth: wk.implicitWidth + 22; implicitHeight: 18; radius: height / 2
                     color: Ui.accentSoft
                     StatusLamp { x: 6; anchors.verticalCenter: parent.verticalCenter; status: "running" }
-                    Text { textFormat: Text.PlainText; id: wk; x: 18; anchors.verticalCenter: parent.verticalCenter; text: r.working; color: Ui.accent; font.pixelSize: Ui.fontSmall - 1; font.bold: true }
+                    Text { textFormat: Text.PlainText; id: wk; x: 18; anchors.verticalCenter: parent.verticalCenter; text: r.working; color: Ui.accentInk; font.pixelSize: Ui.fontSmall; font.bold: true }
                 }
                 AgentState { visible: r.working === 0 && r.attention === 0; agentState: r.agentState; compact: true }
             }
@@ -315,7 +315,7 @@ Rectangle {
             Rectangle {
                 anchors.fill: parent
                 anchors.leftMargin: 22
-                radius: Math.max(Ui.smallRadius, 6)
+                radius: Ui.rowCorner
                 color: row.armed ? Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.14)
                      : selected ? Ui.selection : aHover.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
                 Behavior on color { ColorAnimation { duration: Ui.fast } }
@@ -345,7 +345,7 @@ Rectangle {
                     text: r.title
                     // (muted too: another top-level chat, outside the main chat's team)
                     color: isArchived ? Ui.muted : selected ? Ui.strong : r.kind !== "sub" ? Ui.muted : Ui.text
-                    font.pixelSize: Ui.fontSmall + 1
+                    font.pixelSize: Ui.fontBody
                     font.weight: r.unread ? Font.DemiBold : Font.Normal
                     elide: Text.ElideRight
                     textFormat: Text.PlainText
@@ -364,7 +364,7 @@ Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
                 width: actionRow.implicitWidth + 6
                 height: 26
-                radius: 13
+                radius: height / 2
                 color: Ui.raised
                 border.color: row.armed ? Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.45) : Ui.line
                 opacity: row.showActions ? 1 : 0
@@ -401,7 +401,7 @@ Rectangle {
                         visible: row.armed
                         height: 22
                         width: pill.implicitWidth + 18
-                        radius: 11
+                        radius: height / 2
                         color: pillHover.hovered ? Qt.lighter(Ui.bad, 1.08) : Ui.bad
                         Behavior on color { ColorAnimation { duration: Ui.fast } }
                         Row {
@@ -461,7 +461,7 @@ Rectangle {
             Rectangle {
                 anchors.fill: parent
                 anchors.leftMargin: 22
-                radius: Math.max(Ui.smallRadius, 6)
+                radius: Ui.rowCorner
                 color: prow.armed ? Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.14)
                      : pwHover.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
                 Behavior on color { ColorAnimation { duration: Ui.fast } }
@@ -487,7 +487,7 @@ Rectangle {
                         width: parent.width - waitedWord.implicitWidth - 8
                         text: prow.r.title
                         color: Ui.muted
-                        font.pixelSize: Ui.fontSmall + 1
+                        font.pixelSize: Ui.fontBody
                         elide: Text.ElideRight
                         textFormat: Text.PlainText
                     }
@@ -497,7 +497,7 @@ Rectangle {
                         anchors.verticalCenter: parent.verticalCenter
                         text: prow.waited < 60000 ? qsTr("waiting") : qsTr("waiting · %1").arg(schedule.ago(prow.r.since, prow.now))
                         color: Ui.muted
-                        font.pixelSize: Ui.fontSmall - 1
+                        font.pixelSize: Ui.fontSmall
                         textFormat: Text.PlainText
                         opacity: prow.showActions ? 0 : 1
                         Behavior on opacity { NumberAnimation { duration: Ui.fast } }
@@ -520,7 +520,7 @@ Rectangle {
                 y: 4
                 width: dropRow.implicitWidth + 6
                 height: 26
-                radius: 13
+                radius: height / 2
                 color: Ui.raised
                 border.color: prow.armed ? Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.45) : Ui.line
                 opacity: prow.showActions ? 1 : 0
@@ -549,7 +549,7 @@ Rectangle {
                         visible: prow.armed
                         height: 22
                         width: dropPill.implicitWidth + 18
-                        radius: 11
+                        radius: height / 2
                         color: dropHover.hovered ? Qt.lighter(Ui.bad, 1.08) : Ui.bad
                         Behavior on color { ColorAnimation { duration: Ui.fast } }
                         Row {
@@ -654,7 +654,7 @@ Rectangle {
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
             text: qsTr("Their agents, branches, transcripts, workspaces and the attachments only they used go too. Pull requests, pushed branches and project memory stay. Chats that are working are left alone.")
-            color: Ui.secondary
+            color: Ui.muted
             font.pixelSize: Ui.fontBody
         }
         footer: [
@@ -683,7 +683,7 @@ Rectangle {
                 anchors.rightMargin: 6
                 anchors.topMargin: 3
                 anchors.bottomMargin: 3
-                radius: Math.max(Ui.smallRadius, 6)
+                radius: Ui.rowCorner
                 color: Ui.surface
                 border.color: q.activeFocus ? Ui.accent : Ui.line
                 Behavior on border.color { ColorAnimation { duration: Ui.fast } }
@@ -695,7 +695,7 @@ Rectangle {
                     anchors.rightMargin: 8
                     verticalAlignment: TextInput.AlignVCenter
                     color: Ui.strong
-                    font.pixelSize: Ui.fontSmall + 1
+                    font.pixelSize: Ui.fontBody
                     selectByMouse: true
                     clip: true
                     text: r.title

@@ -43,7 +43,7 @@ ColumnLayout {
             readonly property bool openable: fl.canOpen && !!modelData.text && !modelData.removed
             Layout.fillWidth: true
             implicitHeight: 26
-            radius: Math.max(Ui.smallRadius, 5)
+            radius: Ui.rowCorner
             color: rh.hovered && openable ? Ui.lit : "transparent"
             Behavior on color { ColorAnimation { duration: Ui.fast } }
             RowLayout {
@@ -69,7 +69,7 @@ ColumnLayout {
                 }
                 Chip { implicitHeight: 16; visible: !!row.modelData.exec && !row.modelData.removed; text: qsTr("script"); tint: Ui.warn }
                 Chip { implicitHeight: 16; visible: !row.modelData.text && !row.modelData.removed && row.modelData.text !== undefined; text: qsTr("data"); tint: Ui.muted }
-                Chip { implicitHeight: 16; visible: !!row.modelData.changed && !row.modelData.removed; text: qsTr("changed by the agent"); tint: Ui.accent }
+                Chip { implicitHeight: 16; visible: !!row.modelData.changed && !row.modelData.removed; text: qsTr("changed by the agent"); tint: Ui.accentInk }
                 Chip { implicitHeight: 16; visible: !!row.modelData.removed; text: qsTr("removed"); tint: Ui.bad }
                 Text {
                     visible: !row.modelData.removed
@@ -93,7 +93,7 @@ ColumnLayout {
         Layout.topMargin: 2
         textFormat: Text.PlainText
         text: fl.all ? qsTr("Show fewer") : qsTr("Show all %1").arg(fl.files.length)
-        color: moreH.hovered ? Ui.strong : Ui.accent
+        color: moreH.hovered ? Ui.strong : Ui.accentInk
         font.pixelSize: Ui.fontSmall
         HoverHandler { id: moreH; cursorShape: Qt.PointingHandCursor }
         TapHandler { onTapped: fl.all = !fl.all }

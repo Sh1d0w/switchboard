@@ -151,7 +151,7 @@ ModalFrame {
         visible: !dlg.ending
         wrapMode: Text.Wrap
         text: dlg.card ? qsTr("The server runs it only once an Owner device approves. %1 left to answer.").arg(dlg.left(dlg.card.expires_at - dlg.nowMs)) : ""
-        color: Ui.secondary
+        color: Ui.muted
         font.pixelSize: Ui.fontBody
     }
     Text {
@@ -203,7 +203,7 @@ ModalFrame {
                 objectName: "approvalQueue"
                 textFormat: Text.PlainText
                 text: qsTr("%1 of %2").arg(dlg.pos + 1).arg(dlg.queue.length)
-                color: Ui.secondary
+                color: Ui.muted
                 font.pixelSize: Ui.fontBody
             }
             IconButton { icon: "chevron-right"; tip: qsTr("Next request"); enabled: dlg.pos < dlg.queue.length - 1; opacity: enabled ? 1 : 0.45; onClicked: dlg.pos++ }

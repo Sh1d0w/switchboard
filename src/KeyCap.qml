@@ -10,7 +10,7 @@ Rectangle {
     property int pixelSize: Ui.fontSmall
     implicitWidth: row.implicitWidth + 10
     implicitHeight: Math.max(18, label.implicitHeight + 4)
-    radius: Math.max(Ui.smallRadius, 4)
+    radius: Ui.thumbCorner
     color: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.12)
     border.color: Ui.line
     border.width: 1

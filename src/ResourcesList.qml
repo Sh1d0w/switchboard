@@ -38,7 +38,7 @@ Popup {
         NumberAnimation { property: "scale"; from: 0.95; to: 1; duration: Ui.normal; easing.type: Easing.OutCubic }
     }
     exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Ui.fast } }
-    background: Rectangle { radius: Math.max(Ui.radius, 8); color: Ui.raised; border.color: Ui.line }
+    background: Glass {}
 
     Timer { interval: 1000; repeat: true; running: list.visible; triggeredOnStart: true; onTriggered: list.now = Date.now() }
     onRowsChanged: if (rows.length === 0) close()
@@ -79,7 +79,7 @@ Popup {
                     textFormat: Text.PlainText
                     text: list.tree ? qsTr("Running beside this chat's agents") : qsTr("Running beside this chat")
                     font.capitalization: Font.AllUppercase
-                    font.pixelSize: Ui.fontSmall - 1
+                    font.pixelSize: Ui.fontSmall
                     font.bold: true
                     color: Ui.muted
                     elide: Text.ElideRight
@@ -144,7 +144,7 @@ Popup {
                             Layout.topMargin: 8
                             textFormat: Text.PlainText
                             text: group.modelData.thread === list.threadId ? qsTr("This chat") : (backend.chatTitle(group.modelData.thread) || qsTr("An agent"))
-                            color: gHover.hovered ? Ui.accent : Ui.text
+                            color: gHover.hovered ? Ui.accentInk : Ui.text
                             font.pixelSize: Ui.fontSmall
                             font.weight: Font.DemiBold
                             elide: Text.ElideRight
@@ -195,10 +195,10 @@ Popup {
                 anchors.verticalCenter: parent.verticalCenter
                 textFormat: Text.PlainText
                 text: qsTr("All in this project")
-                color: allHover.hovered ? Ui.accent : Ui.link
+                color: allHover.hovered ? Ui.accentInk : Ui.link
                 font.pixelSize: Ui.fontSmall
             }
-            Icon { anchors.verticalCenter: parent.verticalCenter; name: "arrow-right"; size: 12; color: allHover.hovered ? Ui.accent : Ui.link }
+            Icon { anchors.verticalCenter: parent.verticalCenter; name: "arrow-right"; size: 12; color: allHover.hovered ? Ui.accentInk : Ui.link }
             HoverHandler { id: allHover; cursorShape: Qt.PointingHandCursor }
             TapHandler { onTapped: { list.close(); backend.openProjectSettings(backend.projectId, "resources") } }
         }

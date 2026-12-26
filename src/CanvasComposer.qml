@@ -159,7 +159,7 @@ Item {
         y: Math.round(cc.spot.y)
         width: Math.min(340, Math.max(220, cc.width - 16))
         height: body.implicitHeight + 24
-        radius: Math.max(Ui.radius, 10)
+        radius: Ui.cardCorner
         color: Ui.raised
         border.color: input.activeFocus ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.6) : Ui.line
         Behavior on border.color { ColorAnimation { duration: Ui.fast } }
@@ -184,14 +184,14 @@ Item {
                 Rectangle {
                     implicitWidth: idText.implicitWidth + 10
                     implicitHeight: idText.implicitHeight + 4
-                    radius: Math.min(4, Ui.radius)
+                    radius: Ui.thumbCorner
                     color: Ui.accentSoft
                     Text {
                         id: idText
                         anchors.centerIn: parent
                         textFormat: Text.PlainText
                         text: cc.badge
-                        color: Ui.accent
+                        color: Ui.accentInk
                         font.family: Ui.mono
                         font.pixelSize: Ui.fontSmall
                         font.weight: Font.Bold
@@ -262,7 +262,7 @@ Item {
                                 textFormat: Text.PlainText
                                 text: hrow.modelData.text
                                 color: Ui.text
-                                font.pixelSize: Ui.fontSmall + 1
+                                font.pixelSize: Ui.fontBody
                                 wrapMode: Text.Wrap
                                 maximumLineCount: 4
                                 elide: Text.ElideRight
@@ -291,7 +291,7 @@ Item {
                     textFormat: Text.PlainText
                     text: cc.missing
                     color: Ui.muted
-                    font.pixelSize: Ui.fontSmall + 1
+                    font.pixelSize: Ui.fontBody
                     wrapMode: Text.Wrap
                 }
             }
@@ -322,7 +322,7 @@ Item {
                         document: input.textDocument
                         known: backend.models.map(m => m.id)
                         checkKnown: backend.modelsLoaded // (not before they're loaded)
-                        tint: Ui.accent
+                        tint: Ui.accentInk
                         fill: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.18)
                         goneTint: Ui.bad
                         goneUnderline: Ui.bad // its model is gone: the comment won't go until it's replaced (goneMention)
@@ -368,7 +368,7 @@ Item {
                     textFormat: Text.PlainText
                     text: cc.error
                     color: Ui.bad
-                    font.pixelSize: Ui.fontSmall + 1
+                    font.pixelSize: Ui.fontBody
                     wrapMode: Text.Wrap
                     maximumLineCount: 3
                     elide: Text.ElideRight
@@ -386,7 +386,7 @@ Item {
                     // (a gone model's token: why it can't go, in place of "to …", as the composer says it)
                     text: cc.goneMention ? qsTr("A mentioned model is gone: replace it to send") : cc.toTitle !== "" ? qsTr("to %1").arg(cc.toTitle) : qsTr("No chat to send to")
                     color: cc.goneMention ? Ui.bad : Ui.muted
-                    font.pixelSize: Ui.fontSmall + 1
+                    font.pixelSize: Ui.fontBody
                     wrapMode: cc.goneMention ? Text.Wrap : Text.NoWrap
                     elide: Text.ElideRight
                     maximumLineCount: 2
@@ -398,7 +398,7 @@ Item {
                     readonly property bool retry: cc.error !== "" && !cc.busy
                     implicitWidth: cc.sent ? sentRow.implicitWidth + 20 : retry ? retryRow.implicitWidth + 20 : 30
                     implicitHeight: 30
-                    radius: 15
+                    radius: height / 2
                     color: cc.sent ? Ui.ok : can || cc.busy || retry ? (sendHover.hovered && !cc.busy ? Qt.lighter(Ui.accent, 1.08) : Ui.accent) : Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.16)
                     Behavior on color { ColorAnimation { duration: Ui.fast } }
                     Behavior on implicitWidth { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
@@ -430,7 +430,7 @@ Item {
                         visible: send.retry && !cc.sent
                         spacing: 5
                         Icon { name: "rotate-ccw"; size: 13; color: Ui.accentText; anchors.verticalCenter: parent.verticalCenter }
-                        Text { textFormat: Text.PlainText; text: qsTr("Retry"); color: Ui.accentText; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
+                        Text { textFormat: Text.PlainText; text: qsTr("Retry"); color: Ui.accentText; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
                     }
                     Row {
                         id: sentRow
@@ -438,7 +438,7 @@ Item {
                         visible: cc.sent
                         spacing: 5
                         Icon { name: "check"; size: 14; color: Ui.bg; anchors.verticalCenter: parent.verticalCenter }
-                        Text { textFormat: Text.PlainText; text: qsTr("Sent"); color: Ui.bg; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
+                        Text { textFormat: Text.PlainText; text: qsTr("Sent"); color: Ui.bg; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
                     }
                     HoverHandler { id: sendHover; cursorShape: send.can ? Qt.PointingHandCursor : Qt.ArrowCursor }
                     TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: { cc.userActed(); cc.trySend() } }

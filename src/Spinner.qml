@@ -5,7 +5,7 @@ Item {
     id: sp
     property bool running: true
     property int size: 12
-    property color tint: Ui.accent
+    property color tint: Ui.accentInk
     width: size
     height: size
     visible: running

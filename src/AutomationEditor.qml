@@ -75,7 +75,7 @@ Item {
                     textFormat: Text.PlainText
                     text: (ed.d.name || "").trim() !== "" ? ed.d.name : br.isNew ? qsTr("New automation") : qsTr("Untitled")
                     color: Ui.strong
-                    font.pixelSize: 15
+                    font.pixelSize: Ui.fontLarge
                     font.weight: Font.DemiBold
                     elide: Text.ElideRight
                 }
@@ -86,8 +86,8 @@ Item {
                     text: (ed.project.name || "")
                           + ((ed.live.created_by || "user") !== "user" ? "  ·  " + qsTr("made by the coordinator") : "")
                           + (br.isNew ? "  ·  " + qsTr("not saved yet") : "")
-                    color: Ui.secondary
-                    font.pixelSize: Ui.fontSmall + 1
+                    color: Ui.muted
+                    font.pixelSize: Ui.fontBody
                 }
             }
             Row { // on / paused
@@ -96,8 +96,8 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     textFormat: Text.PlainText
                     text: (br.isNew ? ed.d.enabled : ed.live.enabled) ? qsTr("On") : qsTr("Paused")
-                    color: (br.isNew ? ed.d.enabled : ed.live.enabled) ? Ui.text : Ui.secondary
-                    font.pixelSize: Ui.fontSmall + 1
+                    color: (br.isNew ? ed.d.enabled : ed.live.enabled) ? Ui.text : Ui.muted
+                    font.pixelSize: Ui.fontBody
                 }
                 MiniSwitch {
                     anchors.verticalCenter: parent.verticalCenter
@@ -153,7 +153,7 @@ Item {
                         NumberAnimation { property: "scale"; from: 0.95; to: 1; duration: Ui.normal; easing.type: Easing.OutCubic }
                     }
                     exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Ui.fast } }
-                    background: Rectangle { radius: Math.max(Ui.radius, 8); color: Ui.raised; border.color: Ui.line }
+                    background: Glass {}
                     contentItem: Column {
                         spacing: 1
                         Keys.onDeletePressed: (e) => { if (!e.isAutoRepeat) ed.confirmDelete() }
@@ -172,7 +172,7 @@ Item {
                                 readonly property bool armed: danger && ed.delArmed
                                 width: 280
                                 height: 32
-                                radius: Math.max(Ui.smallRadius, 5)
+                                radius: Ui.rowCorner
                                 color: armed ? Ui.bad : mh.hovered ? (danger ? Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.14) : Ui.selection) : "transparent"
                                 Behavior on color { ColorAnimation { duration: Ui.fast } }
                                 RowLayout {
@@ -232,23 +232,23 @@ Item {
                             anchors.verticalCenter: parent.verticalCenter
                             textFormat: Text.PlainText
                             text: modelData.label
-                            color: parent.parent.on ? Ui.strong : tabHover.hovered ? Ui.text : Ui.secondary
+                            color: parent.parent.on ? Ui.strong : tabHover.hovered ? Ui.text : Ui.muted
                             font.pixelSize: Ui.fontBody
                             font.weight: parent.parent.on ? Font.DemiBold : Font.Normal
                         }
                         Rectangle {
                             visible: modelData.key === "runs" && runs.count > 0
                             anchors.verticalCenter: parent.verticalCenter
-                            width: cnt.implicitWidth + 10; height: 16; radius: 8
+                            width: cnt.implicitWidth + 10; height: 16; radius: height / 2
                             color: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.2)
-                            Text { id: cnt; anchors.centerIn: parent; textFormat: Text.PlainText; text: runs.count; color: Ui.text; font.pixelSize: Ui.fontSmall - 1; font.weight: Font.DemiBold }
+                            Text { id: cnt; anchors.centerIn: parent; textFormat: Text.PlainText; text: runs.count; color: Ui.text; font.pixelSize: Ui.fontSmall; font.weight: Font.DemiBold }
                         }
                     }
                     Rectangle {
                         anchors.bottom: parent.bottom
                         anchors.horizontalCenter: parent.horizontalCenter
                         height: 2
-                        radius: 1
+                        radius: height / 2
                         width: parent.on ? parent.width - 12 : 0
                         color: Ui.accent
                         Behavior on width { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
@@ -299,7 +299,7 @@ Item {
                         visible: br.resolves !== ""
                         Layout.fillWidth: true
                         implicitHeight: revRow.implicitHeight + 18
-                        radius: Math.max(Ui.smallRadius, 8)
+                        radius: Ui.rowCorner
                         color: Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.1)
                         border.color: Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.35)
                         RowLayout {
@@ -314,7 +314,7 @@ Item {
                                 wrapMode: Text.Wrap
                                 text: qsTr("The coordinator's proposal, as a draft. Saving it here declines its request: you saved your own version.")
                                 color: Ui.text
-                                font.pixelSize: Ui.fontSmall + 1
+                                font.pixelSize: Ui.fontBody
                             }
                         }
                     }
@@ -336,7 +336,7 @@ Item {
                         Layout.fillWidth: true
                         readonly property real line: 19
                         implicitHeight: Math.min(Math.max(5, taskEdit.lineCount) , 12) * line + 20
-                        radius: Math.max(Ui.smallRadius, 3)
+                        radius: Ui.rowCorner
                         color: Qt.rgba(Ui.bg.r, Ui.bg.g, Ui.bg.b, 0.55)
                         border.color: taskEdit.activeFocus ? Ui.accent : Ui.line
                         Behavior on border.color { ColorAnimation { duration: Ui.fast } }
@@ -386,7 +386,7 @@ Item {
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
                         text: qsTr("The agent starts fresh each run and sees only this text plus the project's memory and skills.")
-                        color: Ui.secondary
+                        color: Ui.muted
                         font.pixelSize: Ui.fontSmall
                     }
                     Note {
@@ -445,7 +445,7 @@ Item {
                                     icon: "folder-git-2"
                                     clickable: true
                                     filled: on
-                                    tint: on ? Ui.accent : Ui.muted
+                                    tint: on ? Ui.accentInk : Ui.muted
                                     implicitHeight: 26
                                     onClicked: if (!br.toggleRepo(modelData, ed.repos)) repoNudge.restart()
                                 }
@@ -471,7 +471,7 @@ Item {
                         wrapMode: Text.Wrap
                         text: (ed.d.repos || []).length === 0 ? qsTr("All of them, and any added to the project later. A run's container checks out only the repositories chosen here.")
                                                              : qsTr("A run's container checks out only these. At least one.")
-                        color: Ui.secondary
+                        color: Ui.muted
                         font.pixelSize: Ui.fontSmall
                     }
 
@@ -500,7 +500,7 @@ Item {
                                 Layout.fillWidth: true
                                 Layout.preferredWidth: 1
                                 implicitHeight: rc.implicitHeight + 22
-                                radius: Math.max(Ui.smallRadius, 8)
+                                radius: Ui.rowCorner
                                 color: on ? Ui.accentSoft : rh.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
                                 border.color: on ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.6)  : Ui.line
                                 Behavior on color { ColorAnimation { duration: Ui.fast } }
@@ -513,7 +513,7 @@ Item {
                                     Rectangle { // the radio
                                         Layout.alignment: Qt.AlignTop
                                         Layout.topMargin: 1
-                                        implicitWidth: 16; implicitHeight: 16; radius: 8
+                                        implicitWidth: 16; implicitHeight: 16; radius: height / 2
                                         color: "transparent"
                                         border.width: 1.5
                                         border.color: parent.parent.on ? Ui.accent : Ui.muted
@@ -533,7 +533,7 @@ Item {
                                             Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 1; name: modelData.icon; size: 14; color: Ui.text }
                                             Text { Layout.fillWidth: true; textFormat: Text.PlainText; wrapMode: Text.Wrap; text: modelData.title; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
                                         }
-                                        Text { Layout.fillWidth: true; textFormat: Text.PlainText; wrapMode: Text.Wrap; text: modelData.text; color: Ui.secondary; font.pixelSize: Ui.fontSmall }
+                                        Text { Layout.fillWidth: true; textFormat: Text.PlainText; wrapMode: Text.Wrap; text: modelData.text; color: Ui.muted; font.pixelSize: Ui.fontSmall }
                                     }
                                 }
                                 HoverHandler { id: rh; cursorShape: Qt.PointingHandCursor }
@@ -569,7 +569,7 @@ Item {
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
                         text: qsTr("“Needs me”: it couldn't start, it failed or was stopped, or it asked you something. A run that needs you is never archived.")
-                        color: Ui.secondary
+                        color: Ui.muted
                         font.pixelSize: Ui.fontSmall
                     }
 
@@ -584,12 +584,12 @@ Item {
                             required property var modelData
                             Layout.fillWidth: true
                             spacing: 10
-                            Icon { name: modelData.icon; size: 16; color: ed.d[modelData.key] ? Ui.accent : Ui.muted }
+                            Icon { name: modelData.icon; size: 16; color: ed.d[modelData.key] ? Ui.accentInk : Ui.muted }
                             ColumnLayout {
                                 Layout.fillWidth: true
                                 spacing: 1
                                 Text { Layout.fillWidth: true; textFormat: Text.PlainText; text: modelData.title; color: Ui.strong; font.pixelSize: Ui.fontBody }
-                                Text { Layout.fillWidth: true; textFormat: Text.PlainText; text: modelData.text; color: Ui.secondary; font.pixelSize: Ui.fontSmall }
+                                Text { Layout.fillWidth: true; textFormat: Text.PlainText; text: modelData.text; color: Ui.muted; font.pixelSize: Ui.fontSmall }
                             }
                             MiniSwitch {
                                 checked: !!ed.d[modelData.key]
@@ -602,7 +602,7 @@ Item {
                         visible: ed.hasTools || !!ed.d.allow_mcp_ask
                         Layout.fillWidth: true
                         spacing: 10
-                        Icon { Layout.alignment: Qt.AlignTop; name: "plug"; size: 16; color: ed.d.allow_mcp_ask ? Ui.accent : Ui.muted }
+                        Icon { Layout.alignment: Qt.AlignTop; name: "plug"; size: 16; color: ed.d.allow_mcp_ask ? Ui.accentInk : Ui.muted }
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 1
@@ -612,7 +612,7 @@ Item {
                                 textFormat: Text.PlainText
                                 wrapMode: Text.Wrap
                                 text: qsTr("Connected tools set to Ask (creating or changing things in Jira, for example) run without waiting for you, only while this automation is running. Tools set to Off stay off.")
-                                color: Ui.secondary; font.pixelSize: Ui.fontSmall
+                                color: Ui.muted; font.pixelSize: Ui.fontSmall
                             }
                         }
                         MiniSwitch {
@@ -626,7 +626,7 @@ Item {
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
                         text: qsTr("Only you can turn these on: an automation an agent proposes always starts with them off. Without them a run asks you before it pushes, or before it uses a connected tool set to Ask.")
-                        color: Ui.secondary
+                        color: Ui.muted
                         font.pixelSize: Ui.fontSmall
                     }
                     Item { implicitHeight: 24 }
@@ -656,7 +656,7 @@ Item {
         property string icon: "info"
         Layout.fillWidth: true
         implicitHeight: nr.implicitHeight + 16
-        radius: Math.max(Ui.smallRadius, 6)
+        radius: Ui.rowCorner
         color: Qt.rgba(tone.r, tone.g, tone.b, 0.1)
         border.color: Qt.rgba(tone.r, tone.g, tone.b, 0.35)
         RowLayout {
@@ -665,7 +665,7 @@ Item {
             width: parent.width - 20
             spacing: 8
             Icon { name: parent.parent.icon; size: 14; color: parent.parent.tone; Layout.alignment: Qt.AlignTop }
-            Text { id: nt; Layout.fillWidth: true; textFormat: Text.PlainText; wrapMode: Text.Wrap; color: Ui.text; font.pixelSize: Ui.fontSmall + 1 }
+            Text { id: nt; Layout.fillWidth: true; textFormat: Text.PlainText; wrapMode: Text.Wrap; color: Ui.text; font.pixelSize: Ui.fontBody }
         }
     }
 }

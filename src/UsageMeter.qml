@@ -27,7 +27,7 @@ ColumnLayout {
             textFormat: Text.PlainText
             text: meter.label
             color: Ui.strong
-            font.pixelSize: meter.large ? Ui.fontBody + 1 : Ui.fontBody
+            font.pixelSize: meter.large ? Ui.fontLarge : Ui.fontBody
             font.weight: Font.DemiBold
         }
         Text {
@@ -35,7 +35,7 @@ ColumnLayout {
             Layout.fillWidth: true
             visible: text !== ""
             text: meter.sublabel
-            color: Ui.secondary
+            color: Ui.muted
             font.pixelSize: Ui.fontSmall
             font.family: Ui.mono
             elide: Text.ElideMiddle
@@ -100,7 +100,7 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: text !== ""
         text: meter.known ? meter.detail : " "
-        color: Ui.secondary
+        color: Ui.muted
         font.pixelSize: Ui.fontSmall
         elide: Text.ElideRight
     }

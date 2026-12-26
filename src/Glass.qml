@@ -1,0 +1,87 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Effects
+
+// The ground of what floats over the window: menus, lists that drop down, dialogs. The window's
+// own content shows through it, blurred, while Ui.glass allows it; otherwise it's solid.
+//   Popup { background: Glass {} }
+Item {
+    id: glass
+    property real radius: Ui.cardCorner
+    property color color: Ui.raised
+    property bool floats: true // (a dialog that fills the window has no edge and no shadow)
+    property int over: 0       // the modals open that are no reason to stay solid: the dialog itself
+    // (only the page can be blurred: over another dialog it would show the page through both)
+    readonly property bool blurred: Ui.glass && floats && Ui.modals <= over && page !== null
+                                    && GraphicsInfo.api !== GraphicsInfo.Software && GraphicsInfo.api !== GraphicsInfo.Unknown
+    readonly property Item page: ApplicationWindow.contentItem
+
+    SoftShadow {
+        visible: glass.floats
+        anchors.fill: parent
+        radius: glass.radius
+        offsetY: 8
+        blur: 28
+        color: Qt.rgba(0, 0, 0, Ui.light ? 0.18 : 0.42)
+    }
+    Loader {
+        anchors.fill: parent
+        active: glass.blurred && glass.visible
+        sourceComponent: Item {
+            id: pane
+            Connections { // (what moves the popup isn't always a property here: read once a frame)
+                target: pane.Window.window
+                function onAfterAnimating() {
+                    const at = pane.mapToItem(glass.page, 0, 0)
+                    behind.sourceRect = Qt.rect(at.x, at.y, pane.width, pane.height)
+                    pace.frame()
+                }
+            }
+            ShaderEffectSource {
+                id: behind
+                anchors.fill: parent
+                visible: false
+                sourceItem: glass.page
+                textureSize: Qt.size(Math.max(1, Math.ceil(width / 2)), Math.max(1, Math.ceil(height / 2)))
+            }
+            Item {
+                id: shape
+                anchors.fill: parent
+                visible: false
+                layer.enabled: true
+                Rectangle { anchors.fill: parent; radius: glass.radius }
+            }
+            MultiEffect {
+                anchors.fill: parent
+                source: behind
+                autoPaddingEnabled: false
+                blurEnabled: true
+                blur: 1
+                blurMax: 32
+                saturation: 0.3
+                maskEnabled: true
+                maskSource: shape
+            }
+            QtObject { // the frames of its opening, timed: a computer that can't keep up gets solid ones
+                id: pace
+                property real last: 0
+                property var gaps: []
+                function frame() {
+                    const now = Date.now()
+                    if (last > 0 && gaps.length < 8) {
+                        gaps.push(now - last)
+                        if (gaps.length === 8) Ui.glassPace(gaps.sort((a, b) => a - b)[4])
+                    }
+                    last = now
+                }
+            }
+        }
+    }
+    Rectangle {
+        anchors.fill: parent
+        radius: glass.radius
+        color: Qt.alpha(glass.color, glass.blurred ? Ui.glassTint : 1)
+        border.width: glass.floats ? 1 : 0
+        border.color: Ui.line
+    }
+}

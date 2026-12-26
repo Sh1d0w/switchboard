@@ -35,6 +35,7 @@
 #include "scrolling.h"
 #include "soundchime.h"
 #include "swbctl.h"
+#include "appfont.h"
 #include "theme.h"
 #include "tip.h"
 #include "translator.h"
@@ -48,6 +49,7 @@ int main(int argc, char *argv[]) {
     }
     PreviewSandbox::registerScheme(); // for sandboxed HTML and diagram previews; both must precede the app
     QtWebEngineQuick::initialize();
+    QQuickWindow::setDefaultAlphaBuffer(true); // (the sidebar can let the desktop through: Main.qml)
     QGuiApplication app(argc, argv);
     // ~/.config/switchboard/switchboard.conf; before anything reads QSettings (Backend does)
     Prefs::setNames();
@@ -69,6 +71,7 @@ int main(int argc, char *argv[]) {
     // Material, with the app's own ToolTip over it (src/style/ToolTip.qml, for the context gauge's panel: the rest is Tip)
     QQuickStyle::setStyle("SwitchboardStyle");
     QQuickStyle::setFallbackStyle("Material");
+    useAppFont(app);
     Scrolling::apply(); // a larger mouse-wheel step (before any view is made)
 
     // Installed before anything is translated, and every qsTr() binding is

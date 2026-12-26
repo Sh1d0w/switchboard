@@ -133,7 +133,7 @@ WebEngineView {
             anchors.centerIn: parent
             width: stoppedRow.implicitWidth + 32
             height: stoppedRow.implicitHeight + 24
-            radius: Math.max(Ui.radius, 6)
+            radius: Ui.cardCorner
             color: Ui.raised
             border.color: Ui.line
             Row {

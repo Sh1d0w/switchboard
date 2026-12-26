@@ -105,7 +105,7 @@ ModalFrame {
             Layout.fillWidth: !viewer.reading
             Layout.fillHeight: true
             color: viewer.reading ? Qt.tint(Ui.raised, Qt.rgba(Ui.bg.r, Ui.bg.g, Ui.bg.b, 0.4)) : Ui.raised // (as PanelNav's)
-            radius: Ui.modalRadius
+            radius: Ui.windowCorner
             topRightRadius: viewer.reading ? 0 : radius
             bottomRightRadius: topRightRadius
             ColumnLayout {
@@ -125,7 +125,7 @@ ModalFrame {
                         font.pixelSize: Ui.fontLarge
                         font.weight: Font.Bold
                     }
-                    Text { Layout.fillWidth: true; textFormat: Text.PlainText; text: String(viewer.narrowed ? viewer.chatCount : backend.artifactsTotal); color: Ui.secondary; font.pixelSize: Ui.fontBody }
+                    Text { Layout.fillWidth: true; textFormat: Text.PlainText; text: String(viewer.narrowed ? viewer.chatCount : backend.artifactsTotal); color: Ui.muted; font.pixelSize: Ui.fontBody }
                     IconButton {
                         objectName: "artifactsBrowse"
                         implicitWidth: 32; implicitHeight: 32
@@ -151,7 +151,7 @@ ModalFrame {
                         anchors.verticalCenter: parent.verticalCenter
                         textFormat: Text.PlainText
                         text: viewer.narrowed ? qsTr("Made in this chat") : qsTr("All in the project")
-                        color: Ui.secondary
+                        color: Ui.muted
                         font.pixelSize: Ui.fontSmall
                     }
                     Text {
@@ -210,7 +210,7 @@ ModalFrame {
                         width: list.width - 12
                         x: 6
                         height: 52
-                        radius: Math.max(Ui.smallRadius, 8)
+                        radius: Ui.rowCorner
                         color: on ? Qt.rgba(Ui.text.r, Ui.text.g, Ui.text.b, 0.12) : rh.hovered ? Ui.lit : "transparent"
                         Behavior on color { ColorAnimation { duration: Ui.fast } }
                         RowLayout {
@@ -220,7 +220,7 @@ ModalFrame {
                             spacing: 10
                             Rectangle {
                                 implicitWidth: 30; implicitHeight: 30
-                                radius: Math.max(Ui.smallRadius, 7)
+                                radius: Ui.rowCorner
                                 color: Ui.accentSoft
                                 Icon {
                                     id: rowIcon
@@ -228,7 +228,7 @@ ModalFrame {
                                     readonly property bool coming: viewer.opening === row.modelData.id && !row.on
                                     name: coming ? "loader" : Ui.artifactIcon(row.modelData.kind)
                                     size: 15
-                                    color: Ui.accent
+                                    color: Ui.accentInk
                                     RotationAnimator on rotation { running: rowIcon.coming; from: 0; to: 360; duration: 900; loops: Animation.Infinite; onStopped: if (target) target.rotation = 0 }
                                 }
                             }
@@ -239,7 +239,7 @@ ModalFrame {
                                 Text {
                                     textFormat: Text.PlainText
                                     text: qsTr("%1 · v%2").arg(row.modelData.kind).arg(row.modelData.version)
-                                    color: Ui.secondary; font.pixelSize: Ui.fontSmall
+                                    color: Ui.muted; font.pixelSize: Ui.fontSmall
                                 }
                             }
                         }
@@ -260,7 +260,7 @@ ModalFrame {
                         text: viewer.pool.length > 0 ? qsTr("No artifact's title has “%1”.").arg(filter.text.trim())
                             : viewer.narrowed ? qsTr("This chat hasn't made any artifacts yet. Ask for one, e.g. “write the plan as an artifact”.")
                             : qsTr("No artifacts yet. Agents create them for plans, docs and diagrams; ask for one, e.g. “write the plan as an artifact”.")
-                        color: Ui.secondary
+                        color: Ui.muted
                         font.pixelSize: Ui.fontBody
                     }
                 }
@@ -279,7 +279,7 @@ ModalFrame {
                 fullWindow: viewer.fullWindow
                 visible: viewer.visible && viewer.artifactOpen
                 showing: viewer.opened && viewer.artifactOpen
-                radius: viewer.fullWindow ? 0 : Ui.modalRadius
+                radius: viewer.fullWindow ? 0 : Ui.windowCorner
                 topLeftRadius: viewer.pool.length > 0 ? 0 : radius
                 bottomLeftRadius: topLeftRadius
                 onDismissRequested: viewer.close()
@@ -307,7 +307,7 @@ ModalFrame {
                     textFormat: Text.PlainText
                     text: viewer.opening !== "" ? (viewer.openingRow && viewer.openingRow.title ? qsTr("Opening “%1”…").arg(viewer.openingRow.title) : qsTr("Opening…"))
                         : qsTr("Nothing to show yet.")
-                    color: Ui.secondary
+                    color: Ui.muted
                     font.pixelSize: Ui.fontBody
                 }
             }

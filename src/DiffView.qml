@@ -385,7 +385,7 @@ FocusScope {
                     textFormat: html !== "" ? Text.RichText : Text.PlainText
                     text: html !== "" ? html : rowItem.modelData.text
                     wrapMode: Text.WrapAnywhere
-                    color: rowItem.kind === "hunk" ? Ui.accent : rowItem.kind === "meta" ? Ui.muted : Ui.text
+                    color: rowItem.kind === "hunk" ? Ui.accentInk : rowItem.kind === "meta" ? Ui.muted : Ui.text
                     font.family: Ui.mono
                     font.pixelSize: Ui.fontSmall
                     font.italic: rowItem.kind === "meta"
@@ -418,7 +418,7 @@ FocusScope {
                     x: dv.gutterW + 1 // over the +/- column, clear of the line numbers
                     y: (dv.lineH - height) / 2
                     width: 18; height: 18
-                    radius: 5
+                    radius: Ui.thumbCorner
                     color: plusHover.hovered ? Qt.lighter(Ui.accent, 1.12) : Ui.accent
                     opacity: shown ? 1 : 0
                     scale: shown ? 1 : 0.6

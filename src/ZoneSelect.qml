@@ -13,7 +13,7 @@ Rectangle {
     readonly property string label: zone !== "" ? zone.replace(/_/g, " ") : qsTr("Server time (%1)").arg(serverZone || qsTr("unknown"))
     implicitHeight: 34
     implicitWidth: 240
-    radius: Math.max(Ui.smallRadius, 3)
+    radius: Ui.rowCorner
     color: zHover.hovered && !pop.visible ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : Qt.rgba(Ui.bg.r, Ui.bg.g, Ui.bg.b, 0.55)
     border.color: pop.visible || zs.activeFocus ? Ui.accent : Ui.line
     activeFocusOnTab: true
@@ -52,7 +52,7 @@ Rectangle {
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
         onOpened: { filter.text = ""; filter.forceActiveFocus(); list.currentIndex = Math.max(0, list.model.indexOf(zs.zone)) ; list.positionViewAtIndex(list.currentIndex, ListView.Center) }
         enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast } }
-        background: Rectangle { radius: Math.max(Ui.radius, 6); color: Ui.raised; border.color: Ui.line }
+        background: Glass {}
         contentItem: ColumnLayout {
             spacing: 6
             Field {
@@ -83,7 +83,7 @@ Rectangle {
                     pop.close()
                     zs.forceActiveFocus()
                 }
-                highlight: Rectangle { radius: Math.max(Ui.smallRadius, 4); color: Ui.selection }
+                highlight: Rectangle { radius: Ui.rowCorner; color: Ui.selection }
                 delegate: Item {
                     required property string modelData
                     required property int index
@@ -95,7 +95,7 @@ Rectangle {
                         anchors.verticalCenter: parent.verticalCenter
                         textFormat: Text.PlainText
                         text: modelData === "" ? qsTr("Server time (%1)").arg(zs.serverZone || qsTr("unknown")) : modelData.replace(/_/g, " ")
-                        color: modelData === zs.zone ? Ui.accent : Ui.strong
+                        color: modelData === zs.zone ? Ui.accentInk : Ui.strong
                         font.pixelSize: Ui.fontBody
                         elide: Text.ElideRight
                     }

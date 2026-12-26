@@ -69,7 +69,7 @@ ColumnLayout {
             Layout.fillWidth: true
             text: card.network ? card.network.host || "" : ""
             color: Ui.strong
-            font.pixelSize: Ui.fontBody + 1
+            font.pixelSize: Ui.fontLarge
             font.weight: Font.DemiBold
             wrapMode: Text.Wrap
         }
@@ -84,7 +84,7 @@ ColumnLayout {
         onLinkActivated: (link) => card.linkActivated(link)
         LinkCursor {}
         color: Ui.strong
-        font.pixelSize: Ui.fontBody + 1
+        font.pixelSize: Ui.fontLarge
         font.weight: Font.Medium
         wrapMode: Text.Wrap
         lineHeight: 1.15
@@ -99,7 +99,7 @@ ColumnLayout {
             readonly property bool isChosen: card.pending ? card.picked.indexOf(modelData.label) >= 0 : card.chosen.indexOf(modelData.label) >= 0
             Layout.fillWidth: true
             implicitHeight: optRow.implicitHeight + 18
-            radius: Math.max(Ui.smallRadius, 6)
+            radius: Ui.rowCorner
             color: isChosen ? Ui.accentSoft : optHover.hovered && card.pending ? Ui.selection : "transparent"
             border.color: isChosen ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.6) : optHover.hovered && card.pending ? Qt.rgba(Ui.lineBase.r, Ui.lineBase.g, Ui.lineBase.b, 0.95) : Ui.line
             opacity: card.pending || isChosen ? 1 : 0.45
@@ -133,7 +133,7 @@ ColumnLayout {
                     Layout.alignment: Qt.AlignTop
                     Layout.topMargin: 2
                     width: 15; height: 15
-                    radius: card.kind === "choice" ? 7.5 : Math.min(3, Ui.smallRadius + 1)
+                    radius: card.kind === "choice" ? height / 2 : height / 4
                     color: opt.isChosen ? Ui.accent : "transparent"
                     border.color: opt.isChosen ? Ui.accent : Ui.muted
                     border.width: 1.5
@@ -145,7 +145,7 @@ ColumnLayout {
                     Rectangle {
                         anchors.centerIn: parent
                         visible: opt.isChosen && card.kind === "choice"
-                        width: 5; height: 5; radius: 2.5; color: Ui.accentText
+                        width: 5; height: 5; radius: height / 2; color: Ui.accentText
                     }
                 }
                 ColumnLayout {
@@ -162,7 +162,7 @@ ColumnLayout {
                             color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold
                             wrapMode: Text.Wrap
                         }
-                        Chip { visible: !!opt.modelData.recommended; Layout.alignment: Qt.AlignTop; text: qsTr("Recommended"); tint: Ui.accent; filled: true }
+                        Chip { visible: !!opt.modelData.recommended; Layout.alignment: Qt.AlignTop; text: qsTr("Recommended"); tint: Ui.accentInk; filled: true }
                         Item { Layout.fillWidth: true }
                     }
                     Text {
@@ -170,8 +170,8 @@ ColumnLayout {
                         Layout.fillWidth: true
                         visible: !!opt.modelData.description
                         text: opt.modelData.description || ""
-                        color: Ui.secondary
-                        font.pixelSize: Ui.fontSmall + 1
+                        color: Ui.muted
+                        font.pixelSize: Ui.fontBody
                         wrapMode: Text.Wrap
                     }
                 }
@@ -200,7 +200,7 @@ ColumnLayout {
             visible: card.otherAllowed && !card.writing
             text: qsTr("Something else…")
             color: otherHover.hovered || activeFocus ? Ui.strong : Ui.link
-            font.pixelSize: Ui.fontSmall + 1
+            font.pixelSize: Ui.fontBody
             font.underline: activeFocus
             activeFocusOnTab: card.open
             function act() { card.writing = true; free.forceActiveFocus() }
@@ -233,8 +233,8 @@ ColumnLayout {
         textFormat: Text.PlainText
         visible: !card.pending && card.answer === ""
         text: qsTr("No longer waiting for an answer.")
-        color: Ui.secondary
-        font.pixelSize: Ui.fontSmall + 1
+        color: Ui.muted
+        font.pixelSize: Ui.fontBody
     }
 
     // ---- answered ----
@@ -243,8 +243,8 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: !card.pending && card.answer !== "" && (card.kind === "text" || card.kind === "confirm" || card.chosen.some(c => !card.options.some(o => o.label === c)))
         text: qsTr("You answered: %1").arg(card.answer)
-        color: Ui.secondary
-        font.pixelSize: Ui.fontSmall + 1
+        color: Ui.muted
+        font.pixelSize: Ui.fontBody
         wrapMode: Text.Wrap
     }
 }

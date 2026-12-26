@@ -323,13 +323,13 @@ ColumnLayout {
                         Keys.onReturnPressed: pane.setOpen(card.modelData.id, !open)
                         Rectangle { // (its focus ring)
                             anchors.fill: parent; anchors.margins: -2
-                            radius: Ui.smallRadius + 2
+                            radius: Ui.rowCorner
                             color: "transparent"; border.width: 2; border.color: Ui.accent
                             visible: disclose.activeFocus && Ui.showsFocus
                         }
                         Rectangle {
                             width: 20; height: 34
-                            radius: Ui.smallRadius
+                            radius: Ui.rowCorner
                             color: discloseHover.hovered ? Ui.selection : "transparent"
                             Behavior on color { ColorAnimation { duration: Ui.fast } }
                             Icon {
@@ -372,7 +372,7 @@ ColumnLayout {
                             Layout.maximumWidth: 250
                             textFormat: Text.PlainText
                             text: pane.sharedText(pane.shared(card.models))
-                            color: Ui.secondary
+                            color: Ui.muted
                             font.pixelSize: Ui.fontSmall
                             elide: Text.ElideRight
                         }
@@ -445,7 +445,7 @@ ColumnLayout {
                             visible: provRow.editing && pane.rowErr !== ""
                             text: pane.rowErr
                             color: Ui.bad
-                            font.pixelSize: Ui.fontSmall + 1
+                            font.pixelSize: Ui.fontBody
                             wrapMode: Text.Wrap
                         }
                     }
@@ -491,7 +491,7 @@ ColumnLayout {
                             visible: pane.replacing === card.modelData.id && problem !== ""
                             text: problem
                             color: Ui.bad
-                            font.pixelSize: Ui.fontSmall + 1
+                            font.pixelSize: Ui.fontBody
                             wrapMode: Text.Wrap
                         }
                     }
@@ -509,14 +509,14 @@ ColumnLayout {
                             spacing: 2
                             RowLayout {
                                 spacing: 6
-                                Text { textFormat: Text.PlainText; text: qsTr("Service tier"); color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.Medium }
+                                Text { textFormat: Text.PlainText; text: qsTr("Service tier"); color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.Medium }
                                 InfoTip { text: qsTr("Sent with every request to this account. Flex is cheaper, slower and may be refused when busy. Priority is faster and costs more. A tier your workspace doesn't allow fails.") }
                             }
                             Text {
                                 Layout.fillWidth: true
                                 textFormat: Text.PlainText
                                 text: tierRow.tier.about
-                                color: Ui.secondary
+                                color: Ui.muted
                                 font.pixelSize: Ui.fontSmall
                                 wrapMode: Text.Wrap
                             }
@@ -561,13 +561,13 @@ ColumnLayout {
                                 objectName: "modelLight"
                                 anchors.verticalCenter: parent.verticalCenter
                                 x: 22 + 17 - width / 2
-                                width: 7; height: 7; radius: 3.5
+                                width: 7; height: 7; radius: height / 2
                                 color: mrow.fail ? Ui.bad : mrow.sub ? Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.6) : mrow.modelData.tested ? Ui.ok : Ui.warn
                             }
                         }
                         badges: [
                             Chip { visible: mrow.modelData.id === pane.defaultModel; text: qsTr("default"); tint: Ui.warn; filled: true; tip: qsTr("This project's model") },
-                            Chip { visible: !backend.stagesSupported && mrow.modelData.id === pane.advisor; text: qsTr("advisor"); tint: Ui.accent; tip: qsTr("The advisor chats consult") },
+                            Chip { visible: !backend.stagesSupported && mrow.modelData.id === pane.advisor; text: qsTr("advisor"); tint: Ui.accentInk; tip: qsTr("The advisor chats consult") },
                             Chip { visible: !card.base.tools && mrow.modelData.caps.tools === true; text: qsTr("tools"); tint: Ui.muted },
                             Chip { visible: !card.base.vision && mrow.modelData.caps.vision === true; text: qsTr("vision"); tint: Ui.muted },
                             Chip { visible: !card.base.reasoning && mrow.modelData.caps.reasoning === true; text: qsTr("reasoning"); tint: Ui.muted },
@@ -592,7 +592,7 @@ ColumnLayout {
                                      : qsTr("Not tested: no images yet")
                                 textFormat: Text.PlainText
                                 text: mrow.busy ? qsTr("testing") : mrow.modelData.tested ? pane.agoText(mrow.modelData.tested) : qsTr("untested")
-                                color: mrow.busy || !mrow.modelData.tested ? Ui.warn : Ui.secondary
+                                color: mrow.busy || !mrow.modelData.tested ? Ui.warn : Ui.muted
                                 font.pixelSize: Ui.fontSmall
                                 HoverHandler { id: testedHover }
                                 Tip.shown: testedHover.hovered && !mrow.modelData.tested
@@ -625,7 +625,7 @@ ColumnLayout {
                             sourceComponent: Component {
                         Rectangle {
                             implicitHeight: priceGrid.implicitHeight + 24
-                            radius: Math.max(Ui.smallRadius, 8)
+                            radius: Ui.rowCorner
                             color: Qt.rgba(Ui.bg.r, Ui.bg.g, Ui.bg.b, 0.35)
                             border.color: Ui.line
                             GridLayout {
@@ -722,8 +722,8 @@ ColumnLayout {
                     Layout.bottomMargin: 14
                     textFormat: Text.PlainText
                     text: card.modelData.kind === "openrouter" ? qsTr("No models chosen yet.") : qsTr("No models found yet: refresh once the server is up.")
-                    color: Ui.secondary
-                    font.pixelSize: Ui.fontSmall + 1
+                    color: Ui.muted
+                    font.pixelSize: Ui.fontBody
                 }
             }
         }
@@ -823,10 +823,10 @@ ColumnLayout {
                         Rectangle {
                             Layout.fillWidth: true
                             Layout.maximumWidth: 220
-                            implicitHeight: 4; radius: 2
+                            implicitHeight: 4; radius: height / 2
                             color: Ui.line
                             Rectangle {
-                                width: parent.width * parent.parent.done; height: parent.height; radius: 2
+                                width: parent.width * parent.parent.done; height: parent.height; radius: height / 2
                                 color: parent.parent.done >= 1 ? Ui.ok : Ui.accent
                                 Behavior on width { NumberAnimation { duration: Ui.slow; easing.type: Easing.OutCubic } }
                             }
@@ -835,7 +835,7 @@ ColumnLayout {
                             textFormat: Text.PlainText
                             Layout.fillWidth: true
                             text: qsTr("%1 of %2 memory passages embedded").arg(pane.memSearch.embedded || 0).arg(pane.memSearch.chunks || 0)
-                            color: Ui.secondary; font.pixelSize: Ui.fontSmall
+                            color: Ui.muted; font.pixelSize: Ui.fontSmall
                         }
                     }
                 ]
@@ -858,7 +858,7 @@ ColumnLayout {
                 visible: pane.kind === "anthropic" || pane.kindInfo.under === "anthropic"
                 Layout.fillWidth: true
                 spacing: 10
-                Text { textFormat: Text.PlainText; text: qsTr("Connect with"); color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1 }
+                Text { textFormat: Text.PlainText; text: qsTr("Connect with"); color: Ui.muted; font.pixelSize: Ui.fontBody }
                 Segmented {
                     objectName: "anthropicHow"
                     Layout.preferredWidth: 320
@@ -874,7 +874,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 8
                 Icon { name: pane.kindInfo.icon; size: 14; color: Ui.muted; Layout.alignment: Qt.AlignTop; Layout.topMargin: 1 }
-                Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: pane.kindInfo.hint; color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap }
+                Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: pane.kindInfo.hint; color: Ui.muted; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap }
                 PrimaryButton {
                     visible: pane.kindInfo.url !== ""
                     quiet: true
@@ -920,7 +920,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 text: problem
                 color: Ui.bad
-                font.pixelSize: Ui.fontSmall + 1
+                font.pixelSize: Ui.fontBody
                 wrapMode: Text.Wrap
             }
             RowLayout {

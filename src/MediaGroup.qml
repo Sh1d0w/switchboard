@@ -42,13 +42,13 @@ Item {
                 readonly property string posterSha: video && modelData.poster && /^[0-9a-f]{64}$/.test(String(modelData.poster.sha || "")) ? String(modelData.poster.sha) : ""
                 width: group.tile
                 height: group.tile
-                radius: 14
+                radius: Ui.cardCorner
                 color: Ui.surface
                 border.color: Ui.line
                 RoundedImage {
                     id: pic
                     anchors.fill: parent
-                    radius: 14
+                    radius: Ui.cardCorner
                     visible: !cell.video || (cell.posterSha !== "" && pic.status !== Image.Error)
                     source: cell.video ? (cell.posterSha !== "" ? backend.posterUrl(cell.posterSha) : "") : backend.blobUrl(cell.modelData.sha)
                     decodeWidth: Ui.tileDecode
@@ -57,7 +57,7 @@ Item {
                     objectName: "mediaGroupDisc"
                     anchors.centerIn: parent
                     visible: cell.video && cell.posterSha !== "" && pic.status !== Image.Error
-                    width: 36; height: 36; radius: 18
+                    width: 36; height: 36; radius: height / 2
                     color: Qt.rgba(0, 0, 0, 0.55)
                     Icon { anchors.centerIn: parent; anchors.horizontalCenterOffset: 2; name: "play"; size: 16; color: "white" }
                 }
@@ -83,7 +83,7 @@ Item {
                 }
                 Rectangle { // hover wash
                     anchors.fill: parent
-                    radius: 14
+                    radius: Ui.cardCorner
                     color: "white"
                     opacity: cellHover.hovered ? 0.07 : 0
                     Behavior on opacity { NumberAnimation { duration: Ui.fast } }
@@ -106,7 +106,7 @@ Item {
                     anchors.top: parent.top
                     anchors.right: parent.right
                     anchors.margins: 6
-                    width: 28; height: 28; radius: 14
+                    width: 28; height: 28; radius: height / 2
                     visible: cell.width >= 64 && !!cell.modelData.sha && (cell.video || pic.status !== Image.Error)
                     opacity: shown ? 1 : 0
                     Behavior on opacity { NumberAnimation { duration: Ui.fast } }
@@ -130,7 +130,7 @@ Item {
                 objectName: "mediaGroupMore"
                 width: group.tile
                 height: group.tile
-                radius: 14
+                radius: Ui.cardCorner
                 color: moreHover.hovered ? Ui.raised : Ui.surface
                 border.color: Ui.line
                 Behavior on color { ColorAnimation { duration: Ui.fast } }
@@ -140,7 +140,7 @@ Item {
                         textFormat: Text.PlainText
                         text: "+" + group.hidden
                         color: Ui.text
-                        font.pixelSize: Ui.fontBody + 2
+                        font.pixelSize: Ui.fontLarge
                         font.weight: Font.DemiBold
                     }
                     Text {

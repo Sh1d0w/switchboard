@@ -20,45 +20,44 @@ Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl)
     connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, [this] { m_debounce.start(); });
     connect(&m_debounce, &QTimer::timeout, this, &Theme::reload);
 
-    // Corners follow Hyprland's effective rounding, which themes and personal
-    // overrides can both set, so ask hyprctl rather than reading its config.
-    // Without Hyprland the corners stay sharp, like Omarchy's default.
+    // The sidebar is translucent only while Hyprland blurs what's behind the window, which themes
+    // and personal overrides can both set, so ask hyprctl rather than reading its config.
     m_hyprctl = !hyprctl.isEmpty() ? hyprctl
               : directory.isEmpty() && !qEnvironmentVariableIsEmpty("HYPRLAND_INSTANCE_SIGNATURE")
                   ? QStandardPaths::findExecutable("hyprctl") : QString();
-    m_roundingTimeout.setSingleShot(true);
-    m_roundingTimeout.setInterval(500);
-    connect(&m_roundingTimeout, &QTimer::timeout, &m_roundingProcess, &QProcess::kill);
-    connect(&m_roundingProcess, &QProcess::errorOccurred, this, [this] { m_roundingTimeout.stop(); });
-    connect(&m_roundingProcess, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
-        m_roundingTimeout.stop();
-        const auto value = QJsonDocument::fromJson(m_roundingProcess.readAllStandardOutput()).object().value("int");
-        if (code != 0 || status != QProcess::NormalExit || !value.isDouble() || value.toInt(-1) < 0)
+    m_blurTimeout.setSingleShot(true);
+    m_blurTimeout.setInterval(500);
+    connect(&m_blurTimeout, &QTimer::timeout, &m_blurProcess, &QProcess::kill);
+    connect(&m_blurProcess, &QProcess::errorOccurred, this, [this] { m_blurTimeout.stop(); });
+    connect(&m_blurProcess, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
+        m_blurTimeout.stop();
+        const auto value = QJsonDocument::fromJson(m_blurProcess.readAllStandardOutput()).object().value("int");
+        if (code != 0 || status != QProcess::NormalExit || !value.isDouble())
             return;
-        if (value.toInt() != m_radius) {
-            m_radius = value.toInt();
+        if ((value.toInt() != 0) != m_blur) {
+            m_blur = !m_blur;
             emit changed();
         }
     });
-    m_roundingPoll.setInterval(1000);
-    connect(&m_roundingPoll, &QTimer::timeout, this, &Theme::refreshRounding);
+    m_blurPoll.setInterval(1000);
+    connect(&m_blurPoll, &QTimer::timeout, this, &Theme::refreshBlur);
     if (!m_hyprctl.isEmpty())
-        m_roundingPoll.start();
+        m_blurPoll.start();
     reload();
 }
 
 Theme::~Theme() {
-    if (m_roundingProcess.state() != QProcess::NotRunning) {
-        m_roundingProcess.kill();
-        m_roundingProcess.waitForFinished(1000);
+    if (m_blurProcess.state() != QProcess::NotRunning) {
+        m_blurProcess.kill();
+        m_blurProcess.waitForFinished(1000);
     }
 }
 
-void Theme::refreshRounding() {
-    if (m_hyprctl.isEmpty() || m_roundingProcess.state() != QProcess::NotRunning)
+void Theme::refreshBlur() {
+    if (m_hyprctl.isEmpty() || m_blurProcess.state() != QProcess::NotRunning)
         return;
-    m_roundingProcess.start(m_hyprctl, {"-j", "getoption", "decoration:rounding"});
-    m_roundingTimeout.start();
+    m_blurProcess.start(m_hyprctl, {"-j", "getoption", "decoration:blur:enabled"});
+    m_blurTimeout.start();
 }
 
 // Every `key = "#rrggbb"` line of colors.toml; the app falls back per colour.
@@ -101,7 +100,7 @@ QString Theme::accentForeground() const {
 }
 
 void Theme::reload() {
-    refreshRounding();
+    refreshBlur();
     const auto paths = m_watcher.files() + m_watcher.directories();
     if (!paths.isEmpty())
         m_watcher.removePaths(paths);

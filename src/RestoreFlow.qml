@@ -153,7 +153,7 @@ ColumnLayout {
             textFormat: Text.PlainText
             Layout.fillWidth: true
             text: qsTr("The key you saved when you turned backups on. Without it the backups can't be opened.")
-            color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+            color: Ui.muted; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap
         }
         FieldLabel { text: qsTr("Vault key") }
         Field {
@@ -214,7 +214,7 @@ ColumnLayout {
             textFormat: Text.PlainText
             Layout.fillWidth: true
             text: qsTr("Backups made after the server's vault key existed ask for it: load the .sbvk file you exported (Settings → Security), or type the key. The server refuses a missing or mismatched key before swapping anything in.")
-            color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+            color: Ui.muted; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap
         }
         PrimaryButton { Layout.topMargin: 4; text: qsTr("Find backups"); icon: "search"; busy: flow.busy; onClicked: flow.find() }
     }
@@ -227,7 +227,7 @@ ColumnLayout {
         Text {
             textFormat: Text.PlainText
             text: flow.backups.length === 1 ? qsTr("One backup") : qsTr("%1 backups, newest first").arg(flow.backups.length)
-            color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+            color: Ui.muted; font.pixelSize: Ui.fontBody
         }
         Repeater {
             model: flow.step === "pick" ? flow.backups : []
@@ -239,7 +239,7 @@ ColumnLayout {
                 readonly property bool chosen: flow.picked === modelData.name
                 Layout.fillWidth: true
                 implicitHeight: 48
-                radius: Math.max(Ui.radius, 8)
+                radius: Ui.rowCorner
                 opacity: newer ? 0.55 : 1
                 color: chosen ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.08) : bh.hovered && !newer ? Ui.surface : "transparent"
                 border.color: chosen ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.6) : Ui.line
@@ -253,11 +253,11 @@ ColumnLayout {
                     anchors.leftMargin: 14; anchors.rightMargin: 14
                     spacing: 12
                     Rectangle {
-                        width: 16; height: 16; radius: 8
+                        width: 16; height: 16; radius: height / 2
                         color: brow.chosen ? Ui.accent : "transparent"
                         border.color: brow.chosen ? Ui.accent : Ui.muted
                         border.width: 1.5
-                        Rectangle { anchors.centerIn: parent; visible: brow.chosen; width: 6; height: 6; radius: 3; color: Ui.accentText }
+                        Rectangle { anchors.centerIn: parent; visible: brow.chosen; width: 6; height: 6; radius: height / 2; color: Ui.accentText }
                     }
                     Column {
                         Layout.fillWidth: true
@@ -271,10 +271,10 @@ ColumnLayout {
                             textFormat: Text.PlainText
                             text: brow.newer ? qsTr("Made by a newer Switchboard (%1): update this server to restore it").arg(brow.modelData.build)
                                              : qsTr("%1 · Switchboard %2").arg(flow.fmtSize(brow.modelData.size)).arg(brow.modelData.build)
-                            color: brow.newer ? Ui.warn : Ui.muted; font.pixelSize: Ui.fontSmall + 1
+                            color: brow.newer ? Ui.warn : Ui.muted; font.pixelSize: Ui.fontBody
                         }
                     }
-                    Chip { visible: brow.index === 0 && !brow.newer; text: qsTr("latest"); tint: Ui.accent; filled: true }
+                    Chip { visible: brow.index === 0 && !brow.newer; text: qsTr("latest"); tint: Ui.accentInk; filled: true }
                 }
             }
         }
@@ -311,7 +311,7 @@ ColumnLayout {
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
                     text: qsTr("The restore stopped before changing anything. Check which .sbvk file belongs to this server.")
-                    color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+                    color: Ui.muted; font.pixelSize: Ui.fontBody
                 }
             }
         }
@@ -320,14 +320,14 @@ ColumnLayout {
             Layout.fillWidth: true
             wrapMode: Text.Wrap
             text: flow.vaultMismatch
-            color: Ui.warn; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono
+            color: Ui.warn; font.pixelSize: Ui.fontBody; font.family: Ui.mono
         }
         Text {
             textFormat: Text.PlainText
             Layout.fillWidth: true
             wrapMode: Text.Wrap
             text: qsTr("Pick the file exported after the last vault key rotation, or download it again from the old server. If that key is lost, you can restore without credentials: chats, projects and settings come back, but provider keys, Git tokens, MCP sign-ins and project secrets are blanked and must be entered again.")
-            color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+            color: Ui.muted; font.pixelSize: Ui.fontBody
         }
         RowLayout {
             Layout.topMargin: 4
@@ -373,7 +373,7 @@ ColumnLayout {
                     width: 16; height: 16
                     Spinner { anchors.centerIn: parent; running: ph.state_ === 1; size: 14 }
                     CheckMark { anchors.centerIn: parent; shown: ph.state_ === 2; tint: Ui.ok }
-                    Rectangle { anchors.centerIn: parent; visible: ph.state_ === 0; width: 6; height: 6; radius: 3; color: Ui.muted }
+                    Rectangle { anchors.centerIn: parent; visible: ph.state_ === 0; width: 6; height: 6; radius: height / 2; color: Ui.muted }
                 }
                 // (one pass: each file is checked against the manifest as it arrives)
                 Text { textFormat: Text.PlainText; text: ph.modelData.text; color: Ui.text; font.pixelSize: Ui.fontBody }
@@ -382,10 +382,10 @@ ColumnLayout {
         Rectangle { // progress of the download
             Layout.fillWidth: true
             Layout.topMargin: 2
-            height: 6; radius: 3
+            height: 6; radius: height / 2
             color: Ui.selection
             Rectangle {
-                height: parent.height; radius: 3
+                height: parent.height; radius: height / 2
                 color: flow.step === "done" ? Ui.ok : Ui.accent
                 width: parent.width * (flow.step === "done" || (flow.job && flow.job.phase === "restarting") ? 1
                                       : flow.job && flow.job.total > 0 ? Math.min(1, flow.job.done / flow.job.total) : 0.04)
@@ -398,7 +398,7 @@ ColumnLayout {
             text: flow.step === "done" ? qsTr("Restored. Chats come back stopped and start again from their branches when you message them; project images rebuild on first use.")
                 : flow.job && flow.job.total > 0 ? qsTr("%1 of %2").arg(flow.fmtSize(flow.job.done)).arg(flow.fmtSize(flow.job.total)) : qsTr("Starting…")
             Layout.fillWidth: true
-            color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+            color: Ui.muted; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap
         }
     }
 
@@ -407,6 +407,6 @@ ColumnLayout {
         visible: flow.err !== ""
         Layout.fillWidth: true
         text: flow.err
-        color: Ui.bad; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+        color: Ui.bad; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap
     }
 }

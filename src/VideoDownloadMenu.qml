@@ -19,7 +19,7 @@ Popup {
         NumberAnimation { property: "scale"; from: 0.95; to: 1; duration: Ui.normal; easing.type: Easing.OutCubic }
     }
     exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Ui.fast } }
-    background: Rectangle { radius: Math.max(Ui.radius, 8); color: Ui.raised; border.color: Ui.line }
+    background: Glass {}
 
     readonly property var man: viewer.man
     readonly property var rows: {
@@ -80,7 +80,7 @@ Popup {
                 objectName: "videoDownload_" + modelData.key
                 width: menu.availableWidth
                 height: 32
-                radius: Math.max(Ui.smallRadius, 5)
+                radius: Ui.rowCorner
                 color: ih.hovered && !off ? Ui.selection : "transparent"
                 Accessible.role: Accessible.MenuItem
                 Accessible.name: modelData.label
@@ -97,7 +97,7 @@ Popup {
                     x: 10
                     width: parent.width - 20
                     spacing: 10
-                    Icon { name: item.modelData.icon; size: 14; color: item.modelData.key === "gone" ? Ui.ink(Ui.warn) : Ui.muted; anchors.verticalCenter: parent.verticalCenter }
+                    Icon { name: item.modelData.icon; size: 14; color: item.modelData.key === "gone" ? Ui.warn : Ui.muted; anchors.verticalCenter: parent.verticalCenter }
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
                         width: parent.width - 24
@@ -105,7 +105,7 @@ Popup {
                         textFormat: Text.PlainText
                         text: item.modelData.label
                         color: item.off ? Ui.muted : Ui.strong
-                        font.pixelSize: Ui.fontSmall + 1
+                        font.pixelSize: Ui.fontBody
                     }
                 }
             }

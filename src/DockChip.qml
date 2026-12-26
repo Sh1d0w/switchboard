@@ -11,7 +11,7 @@ import Switchboard
 //   { text: "#42", kind: "num" }                  a number, DemiBold
 //   { text: "+42", kind: "plus" } / "minus"       lines added / removed, mono, in ok / bad
 //   { text: "2", kind: "num", tint: Ui.warn }     a number in a status tint
-// Status tints stay in every state (on a light theme a shade darker, Ui.ink).
+// Status tints stay in every state.
 //   DockChip { parts: [{ icon: "layers" }, { text: "Artifacts" }]; tip: "…"; onClicked: … }
 Rectangle {
     id: chip
@@ -36,8 +36,8 @@ Rectangle {
         }
         return w
     }
-    FontMetrics { id: fmLabel; font.pixelSize: Ui.fontSmall + 1 }
-    FontMetrics { id: fmNum; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.DemiBold }
+    FontMetrics { id: fmLabel; font.pixelSize: Ui.fontBody }
+    FontMetrics { id: fmNum; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
     FontMetrics { id: fmMono; font.family: Ui.mono; font.pixelSize: Ui.fontSmall }
 
     // ink by state: rest, hover, active (its tab shows), dimmed
@@ -61,7 +61,7 @@ Rectangle {
     Component.onCompleted: shownFor = formKey()
     NumberAnimation { id: grow; target: chip; property: "width"; duration: Ui.normal; easing.type: Easing.OutCubic }
 
-    radius: Math.min(13, Math.max(Ui.radius, Ui.smallRadius, 4))
+    radius: height / 2
     color: active ? Ui.accentSoft : hovered ? Ui.selection : dim || flat ? "transparent" : Ui.surface
     Behavior on color { enabled: chip.animate; ColorAnimation { duration: Ui.fast } }
     // the border; flash() takes it to the accent and back once (new numbers, the panel closed)
@@ -108,7 +108,7 @@ Rectangle {
                     anchors.centerIn: parent
                     name: parent.isIcon ? modelData.icon : ""
                     size: modelData.size || 14
-                    color: modelData.tint !== undefined ? Ui.ink(modelData.tint) : chip.ink
+                    color: modelData.tint !== undefined ? modelData.tint : chip.ink
                 }
                 Text {
                     id: tx
@@ -117,11 +117,11 @@ Rectangle {
                     textFormat: Text.PlainText
                     text: parent.isIcon ? "" : modelData.text
                     readonly property string kind: modelData.kind || "label"
-                    font.pixelSize: kind === "plus" || kind === "minus" ? Ui.fontSmall : Ui.fontSmall + 1
+                    font.pixelSize: kind === "plus" || kind === "minus" ? Ui.fontSmall : Ui.fontBody
                     font.family: kind === "plus" || kind === "minus" ? Ui.mono : Qt.application.font.family
                     font.weight: kind === "num" ? Font.DemiBold : Font.Normal
-                    color: kind === "plus" ? Ui.ink(Ui.ok) : kind === "minus" ? Ui.ink(Ui.bad)
-                         : modelData.tint !== undefined ? Ui.ink(modelData.tint)
+                    color: kind === "plus" ? Ui.ok : kind === "minus" ? Ui.bad
+                         : modelData.tint !== undefined ? modelData.tint
                          : kind === "num" ? chip.numInk : chip.ink
                     Behavior on color { enabled: chip.animate; ColorAnimation { duration: Ui.fast } }
                 }

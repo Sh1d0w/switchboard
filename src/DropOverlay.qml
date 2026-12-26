@@ -41,7 +41,7 @@ Item {
             Behavior on scale { NumberAnimation { duration: Ui.slow; easing.type: Easing.OutCubic } }
             Rectangle {
                 anchors.fill: parent
-                radius: 22
+                radius: Ui.windowCorner
                 color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.06)
             }
             Shape { // dashed outline, gently moving
@@ -55,7 +55,7 @@ Item {
                     dashPattern: [5, 4]
                     fillColor: "transparent"
                     capStyle: ShapePath.RoundCap
-                    PathRectangle { x: 1; y: 1; width: frame.width - 2; height: frame.height - 2; radius: 22 }
+                    PathRectangle { x: 1; y: 1; width: frame.width - 2; height: frame.height - 2; radius: Ui.windowCorner }
                     NumberAnimation on dashOffset { running: ov.active; from: 9; to: 0; duration: 900; loops: Animation.Infinite }
                 }
             }
@@ -66,14 +66,14 @@ Item {
                     id: disc
                     anchors.horizontalCenter: parent.horizontalCenter
                     width: 72; height: 72
-                    radius: 36
+                    radius: height / 2
                     color: Ui.accentSoft
                     border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.4)
                     Icon {
                         anchors.centerIn: parent
                         name: "paperclip"
                         size: 30
-                        color: Ui.accent
+                        color: Ui.accentInk
                         SequentialAnimation on anchors.verticalCenterOffset {
                             running: ov.active
                             loops: Animation.Infinite

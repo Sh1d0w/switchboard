@@ -59,10 +59,10 @@ PaletteFrame {
             Layout.leftMargin: 12
             Layout.topMargin: 8
             implicitWidth: 20; implicitHeight: 20
-            radius: Math.max(Ui.smallRadius, 6)
+            radius: Ui.thumbCorner
             readonly property bool current: section === backend.projectId
             color: current ? Ui.accentSoft : Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.18)
-            Text { anchors.centerIn: parent; textFormat: Text.PlainText; text: (p.name || "?").charAt(0).toUpperCase(); color: parent.current ? Ui.accent : Ui.text; font.pixelSize: 11; font.weight: Font.Bold }
+            Text { anchors.centerIn: parent; textFormat: Text.PlainText; text: (p.name || "?").charAt(0).toUpperCase(); color: parent.current ? Ui.accentInk : Ui.text; font.pixelSize: Ui.fontSmall; font.weight: Font.Bold }
         }
         Text {
             objectName: "switcherProject"
@@ -89,24 +89,24 @@ PaletteFrame {
             visible: !parent.filtered && p.attention > 0
             Layout.topMargin: 8
             Layout.rightMargin: p.working > 0 ? 0 : 12
-            implicitWidth: na.implicitWidth + 12; implicitHeight: 18; radius: 9
+            implicitWidth: na.implicitWidth + 12; implicitHeight: 18; radius: height / 2
             color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.18)
             Row {
                 id: na
                 anchors.centerIn: parent
                 spacing: 3
                 Icon { anchors.verticalCenter: parent.verticalCenter; name: "circle-alert"; size: 12; color: Ui.bad }
-                Text { textFormat: Text.PlainText; anchors.verticalCenter: parent.verticalCenter; text: p.attention; color: Ui.bad; font.pixelSize: Ui.fontSmall - 1; font.bold: true }
+                Text { textFormat: Text.PlainText; anchors.verticalCenter: parent.verticalCenter; text: p.attention; color: Ui.bad; font.pixelSize: Ui.fontSmall; font.bold: true }
             }
         }
         Rectangle { // working
             visible: !parent.filtered && p.working > 0
             Layout.topMargin: 8
             Layout.rightMargin: 12
-            implicitWidth: wk.implicitWidth + 22; implicitHeight: 18; radius: 9
+            implicitWidth: wk.implicitWidth + 22; implicitHeight: 18; radius: height / 2
             color: Ui.accentSoft
             StatusLamp { x: 6; anchors.verticalCenter: parent.verticalCenter; status: "running" }
-            Text { id: wk; x: 18; anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: p.working; color: Ui.accent; font.pixelSize: Ui.fontSmall - 1; font.bold: true }
+            Text { id: wk; x: 18; anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: p.working; color: Ui.accentInk; font.pixelSize: Ui.fontSmall; font.bold: true }
         }
     }
 
@@ -135,7 +135,7 @@ PaletteFrame {
             spacing: 8
             Item {
                 implicitWidth: 16; implicitHeight: 16
-                Icon { anchors.centerIn: parent; visible: row.coord; name: "workflow"; size: 14; color: Ui.accent }
+                Icon { anchors.centerIn: parent; visible: row.coord; name: "workflow"; size: 14; color: Ui.accentInk }
                 AgentState { anchors.centerIn: parent; visible: !row.coord; agentState: row.modelData.agentState; compact: true }
             }
             Text {
@@ -150,10 +150,10 @@ PaletteFrame {
             Rectangle { // the chat that shows
                 visible: row.here
                 implicitWidth: curT.implicitWidth + 12; implicitHeight: 18
-                radius: Math.max(Ui.smallRadius, 4)
+                radius: Ui.thumbCorner
                 color: "transparent"
                 border.color: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.55)
-                Text { id: curT; anchors.centerIn: parent; textFormat: Text.PlainText; text: qsTr("current"); color: Ui.muted; font.pixelSize: Ui.fontSmall - 1 }
+                Text { id: curT; anchors.centerIn: parent; textFormat: Text.PlainText; text: qsTr("current"); color: Ui.muted; font.pixelSize: Ui.fontSmall }
             }
             Icon { // (a consult agent: @model in its parent's chat)
                 visible: !row.coord && (row.modelData.consult || "") !== ""
@@ -190,7 +190,7 @@ PaletteFrame {
                 agentState: row.modelData.agentState
                 wordOnly: true
             }
-            KeyCap { visible: row.selected; text: ""; icon: "corner-down-left"; tint: Ui.strong; pixelSize: Ui.fontSmall - 1 }
+            KeyCap { visible: row.selected; text: ""; icon: "corner-down-left"; tint: Ui.strong; pixelSize: Ui.fontSmall }
         }
         HoverHandler { cursorShape: Qt.PointingHandCursor; onHoveredChanged: if (hovered) row.ListView.view.currentIndex = row.index }
         TapHandler { onTapped: sw.choose(row.index) }

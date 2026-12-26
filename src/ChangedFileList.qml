@@ -35,7 +35,7 @@ ListView {
                 Layout.fillWidth: true
                 text: modelData.path
                 color: index === fl.selected ? Ui.strong : Ui.text
-                font.pixelSize: Ui.fontSmall + 1
+                font.pixelSize: Ui.fontBody
                 font.family: Ui.mono
                 elide: Text.ElideLeft
             }
@@ -43,8 +43,8 @@ ListView {
                 readonly property var n: fl.counts[fl.repo + "|" + modelData.path] || null
                 visible: n !== null
                 spacing: 3
-                Icon { anchors.verticalCenter: parent.verticalCenter; name: "message-square"; size: 12; color: parent.n && parent.n.open ? Ui.accent : Ui.muted }
-                Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: parent.n ? parent.n.total : ""; color: parent.n && parent.n.open ? Ui.accent : Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
+                Icon { anchors.verticalCenter: parent.verticalCenter; name: "message-square"; size: 12; color: parent.n && parent.n.open ? Ui.accentInk : Ui.muted }
+                Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: parent.n ? parent.n.total : ""; color: parent.n && parent.n.open ? Ui.accentInk : Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
             }
             Text { textFormat: Text.PlainText; visible: modelData.added >= 0; text: "+" + modelData.added; color: Ui.ok; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
             Text { textFormat: Text.PlainText; visible: modelData.removed >= 0; text: "−" + modelData.removed; color: Ui.bad; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }

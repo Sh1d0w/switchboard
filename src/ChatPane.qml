@@ -212,13 +212,13 @@ Rectangle {
                         textFormat: Text.PlainText
                         anchors.verticalCenter: parent.verticalCenter
                         text: backend.project.name || ""
-                        color: crumbHover.hovered ? Ui.accent : Ui.muted
+                        color: crumbHover.hovered ? Ui.accentInk : Ui.muted
                         font.pixelSize: Ui.fontLarge
                         width: Math.min(implicitWidth, 120)
                         elide: Text.ElideRight
                         Behavior on color { ColorAnimation { duration: Ui.fast } }
                     }
-                    Icon { anchors.verticalCenter: parent.verticalCenter; name: "chevron-right"; size: 16; color: crumbHover.hovered ? Ui.accent : Ui.muted }
+                    Icon { anchors.verticalCenter: parent.verticalCenter; name: "chevron-right"; size: 16; color: crumbHover.hovered ? Ui.accentInk : Ui.muted }
                     HoverHandler { id: crumbHover; cursorShape: Qt.PointingHandCursor }
                     TapHandler { onTapped: backend.openMain() }
                 }
@@ -238,13 +238,13 @@ Rectangle {
                         textFormat: Text.PlainText
                         anchors.verticalCenter: parent.verticalCenter
                         text: (backend.helperRev, backend.helper(pane.t.parent_id || "").title) || qsTr("The chat that asked it")
-                        color: parentCrumbHover.hovered ? Ui.accent : Ui.muted
+                        color: parentCrumbHover.hovered ? Ui.accentInk : Ui.muted
                         font.pixelSize: Ui.fontLarge
                         elide: Text.ElideRight
                         width: Math.max(0, parentCrumbRow.width - 20)
                         Behavior on color { ColorAnimation { duration: Ui.fast } }
                     }
-                    Icon { anchors.verticalCenter: parent.verticalCenter; name: "chevron-right"; size: 16; color: parentCrumbHover.hovered ? Ui.accent : Ui.muted }
+                    Icon { anchors.verticalCenter: parent.verticalCenter; name: "chevron-right"; size: 16; color: parentCrumbHover.hovered ? Ui.accentInk : Ui.muted }
                     HoverHandler { id: parentCrumbHover; cursorShape: Qt.PointingHandCursor }
                     TapHandler { onTapped: backend.selectThread(pane.t.parent_id) }
                 }
@@ -297,7 +297,7 @@ Rectangle {
                     ariaName: fullText // (icon-only at the tight form: the reader keeps the name)
                     icon: "calendar-clock"
                     text: header.level === 0 ? fullText : ""
-                    tint: Ui.accent
+                    tint: Ui.accentInk
                     clickable: !!auto.id
                     tip: auto.id ? qsTr("Open the automation that started this") : qsTr("Its automation was deleted")
                     onClicked: backend.openAutomation(auto.id)
@@ -415,7 +415,7 @@ Rectangle {
             Layout.topMargin: 10
             visible: pane.doneBlock !== null || pane.doneErr !== ""
             implicitHeight: visible ? dcol.implicitHeight + 24 : 0
-            radius: 12
+            radius: Ui.cardCorner
             color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.08)
             border.color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.5)
             ColumnLayout {
@@ -709,7 +709,7 @@ Rectangle {
                 anchors.bottomMargin: (list.atEnd || list.latestPinned) ? -40 : 14
                 opacity: (list.atEnd || list.latestPinned) ? 0 : 1
                 width: jl.implicitWidth + 26; height: 30
-                radius: 15
+                radius: height / 2
                 color: Ui.raised
                 border.color: Ui.line
                 Behavior on anchors.bottomMargin { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
@@ -766,7 +766,7 @@ Rectangle {
                 Rectangle {
                     visible: !pane.isLean
                     anchors.horizontalCenter: parent.horizontalCenter
-                    width: 52; height: 52; radius: 16
+                    width: 52; height: 52; radius: Ui.cardCorner
                     gradient: Gradient {
                         GradientStop { position: 0; color: Qt.lighter(Ui.accent, 1.2) }
                         GradientStop { position: 1; color: Ui.accent }
@@ -779,7 +779,7 @@ Rectangle {
                     horizontalAlignment: Text.AlignHCenter
                     text: pane.isHelper ? Ui.agentLabel(pane.t.role) : pane.isMain ? (backend.project.name || "") : (pane.t.title || backend.project.name || "")
                     color: Ui.strong
-                    font.pixelSize: Ui.fontTitle + 4
+                    font.pixelSize: Ui.fontHead
                     font.weight: Font.DemiBold
                 }
                 Text {
@@ -812,14 +812,14 @@ Rectangle {
                             required property string modelData
                             width: sugg.implicitWidth + 26
                             height: 34
-                            radius: 17
+                            radius: height / 2
                             color: sHover.hovered ? Ui.selection : Ui.surface
                             border.color: sHover.hovered ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.5) : Ui.line
                             scale: sTap.pressed ? 0.97 : 1
                             Behavior on color { ColorAnimation { duration: Ui.fast } }
                             Behavior on border.color { ColorAnimation { duration: Ui.fast } }
                             Behavior on scale { NumberAnimation { duration: Ui.fast } }
-                            Text { textFormat: Text.PlainText; id: sugg; anchors.centerIn: parent; text: modelData; color: Ui.text; font.pixelSize: Ui.fontSmall + 1 }
+                            Text { textFormat: Text.PlainText; id: sugg; anchors.centerIn: parent; text: modelData; color: Ui.text; font.pixelSize: Ui.fontBody }
                             HoverHandler { id: sHover; cursorShape: Qt.PointingHandCursor }
                             TapHandler { id: sTap; onTapped: { pane.composer.text = modelData; pane.composer.forceActiveFocus(); pane.composer.cursorPosition = pane.composer.length } }
                         }
@@ -838,7 +838,7 @@ Rectangle {
                 y: 8
                 width: Math.min(800, parent.width - 40)
                 height: endedRow.implicitHeight + 20
-                radius: Math.max(Ui.radius, 16)
+                radius: Ui.windowCorner
                 color: Ui.surface
                 border.color: Ui.line
                 RowLayout {
@@ -855,14 +855,14 @@ Rectangle {
                         textFormat: Text.PlainText
                         text: qsTr("This consult agent has ended: its chat is a read-only record. Its report and changes are with the chat that asked it.")
                         color: Ui.muted
-                        font.pixelSize: Ui.fontSmall + 1
+                        font.pixelSize: Ui.fontBody
                         wrapMode: Text.Wrap
                     }
                     Text {
                         textFormat: Text.PlainText
                         text: qsTr("Open that chat")
-                        color: backHover.hovered ? Ui.accent : Ui.text
-                        font.pixelSize: Ui.fontSmall + 1
+                        color: backHover.hovered ? Ui.accentInk : Ui.text
+                        font.pixelSize: Ui.fontBody
                         HoverHandler { id: backHover; cursorShape: Qt.PointingHandCursor }
                         TapHandler { onTapped: backend.selectThread(pane.t.parent_id) }
                     }
@@ -977,7 +977,7 @@ Rectangle {
         Rectangle { // something needs the user: the sidebar's "needs you" is out of sight
             visible: backend.inbox.length > 0
             x: parent.width - 8; y: 1
-            width: 8; height: 8; radius: 4
+            width: 8; height: 8; radius: height / 2
             color: Ui.warn
             border.width: 1.5
             border.color: Ui.bg

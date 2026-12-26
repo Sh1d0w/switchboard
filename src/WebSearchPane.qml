@@ -149,7 +149,7 @@ ColumnLayout {
                     Layout.fillHeight: true // the three as tall as the tallest
                     Layout.preferredWidth: 1 // equal widths
                     implicitHeight: cardCol.implicitHeight + 28
-                    radius: Math.max(Ui.radius, 10)
+                    radius: Ui.cardCorner
                     color: on ? Ui.accentSoft : cardHover.hovered ? Qt.tint(Ui.surface, Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.6)) : Ui.surface
                     border.color: on ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.6) : Ui.line
                     Behavior on color { ColorAnimation { duration: Ui.normal } }
@@ -164,10 +164,10 @@ ColumnLayout {
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: 8
-                            IconTile { size: 30; icon: card.modelData.icon; tint: card.on ? Ui.accent : Ui.muted }
+                            IconTile { size: 30; icon: card.modelData.icon; tint: card.on ? Ui.accentInk : Ui.muted }
                             Item { Layout.fillWidth: true }
                             Rectangle { // the pick
-                                implicitWidth: 18; implicitHeight: 18; radius: 9
+                                implicitWidth: 18; implicitHeight: 18; radius: height / 2
                                 color: card.on ? Ui.accent : "transparent"
                                 border.width: card.on ? 0 : 1.5
                                 border.color: Ui.line
@@ -186,7 +186,7 @@ ColumnLayout {
                             textFormat: Text.PlainText
                             Layout.fillWidth: true
                             text: card.modelData.name
-                            color: card.on ? Ui.accent : Ui.strong
+                            color: card.on ? Ui.accentInk : Ui.strong
                             font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold
                             elide: Text.ElideRight
                         }
@@ -195,7 +195,7 @@ ColumnLayout {
                             Layout.fillWidth: true
                             Layout.topMargin: -6
                             text: card.modelData.hint
-                            color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+                            color: Ui.muted; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap
                         }
                     }
                     HoverHandler { id: cardHover; cursorShape: Qt.PointingHandCursor }
@@ -251,7 +251,7 @@ ColumnLayout {
                     textFormat: Text.PlainText
                     Layout.fillWidth: true
                     text: qsTr("The password or token is kept encrypted on the server and never shown again.")
-                    color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+                    color: Ui.muted; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap
                 }
                 PrimaryButton {
                     id: saveCustom
@@ -280,20 +280,20 @@ ColumnLayout {
                     width: 34; height: 34
                     Rectangle {
                         anchors.centerIn: parent
-                        width: 34; height: 34; radius: Math.round(34 * 0.28)
+                        width: 34; height: 34; radius: Ui.rowCorner
                         color: Qt.rgba(pane.lampTint.r, pane.lampTint.g, pane.lampTint.b, 0.12)
                         Behavior on color { ColorAnimation { duration: Ui.normal } }
                     }
                     Rectangle {
                         anchors.centerIn: parent
-                        width: 10; height: 10; radius: 5
+                        width: 10; height: 10; radius: height / 2
                         color: pane.lampTint
                         opacity: 0
                         visible: pane.busyState
                         SequentialAnimation on scale { running: pane.busyState; loops: Animation.Infinite; NumberAnimation { from: 1; to: 2.2; duration: 1100; easing.type: Easing.OutCubic } PauseAnimation { duration: 300 } }
                         SequentialAnimation on opacity { running: pane.busyState; loops: Animation.Infinite; NumberAnimation { from: 0.45; to: 0; duration: 1100; easing.type: Easing.OutCubic } PauseAnimation { duration: 300 } }
                     }
-                    Rectangle { anchors.centerIn: parent; width: 9; height: 9; radius: 4.5; color: pane.lampTint; Behavior on color { ColorAnimation { duration: Ui.normal } } }
+                    Rectangle { anchors.centerIn: parent; width: 9; height: 9; radius: height / 2; color: pane.lampTint; Behavior on color { ColorAnimation { duration: Ui.normal } } }
                 }
                 badges: [
                     Chip { // only a running container can be behind its pinned version
@@ -336,7 +336,7 @@ ColumnLayout {
                         textFormat: Text.PlainText
                         Layout.fillWidth: true
                         text: (pane.st.last_error || "") + (pane.st.last_error_at ? "  ·  " + new Date(pane.st.last_error_at).toLocaleTimeString(Qt.locale(), Locale.ShortFormat) : "")
-                        color: Ui.bad; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+                        color: Ui.bad; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap
                     }
                 }
                 Flow { // the engines it searches
@@ -362,7 +362,7 @@ ColumnLayout {
                     textFormat: Text.PlainText
                     Layout.fillWidth: true
                     text: qsTr("Private: no port is published. At most 512 MB of memory and one CPU.")
-                    color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1
+                    color: Ui.muted; font.pixelSize: Ui.fontBody
                     elide: Text.ElideRight
                 }
                 InfoTip { text: qsTr("The server reaches it over a private socket. It uses Docker's default network.") }
@@ -427,7 +427,7 @@ ColumnLayout {
                 visible: pane.found !== null
                 text: pane.found ? qsTr("%n result(s) in %1 s", "", (pane.found.results || []).length).arg(((pane.found.took_ms || 0) / 1000).toLocaleString(Qt.locale(), 'f', 1))
                                    + ((pane.found.unresponsive || []).length ? "  ·  " + qsTr("didn't answer: %1").arg(pane.found.unresponsive.join(", ")) : "") : ""
-                color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+                color: Ui.muted; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap
             }
             Repeater {
                 model: pane.found ? pane.found.results : []
@@ -437,7 +437,7 @@ ColumnLayout {
                     required property int index
                     Layout.fillWidth: true
                     implicitHeight: hitCol.implicitHeight + 18
-                    radius: Math.max(Ui.radius, 8)
+                    radius: Ui.rowCorner
                     color: hitHover.hovered ? Ui.selection : Qt.rgba(Ui.bg.r, Ui.bg.g, Ui.bg.b, 0.3)
                     border.color: Ui.line
                     Behavior on color { ColorAnimation { duration: Ui.fast } }
@@ -483,7 +483,7 @@ ColumnLayout {
                             Layout.fillWidth: true
                             visible: text !== ""
                             text: hit.modelData.snippet
-                            color: Ui.text; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+                            color: Ui.text; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap
                             maximumLineCount: 3; elide: Text.ElideRight
                         }
                         Flow {
@@ -491,7 +491,7 @@ ColumnLayout {
                             spacing: 4
                             Repeater {
                                 model: hit.modelData.engines || []
-                                Chip { required property string modelData; text: modelData; tint: Ui.accent }
+                                Chip { required property string modelData; text: modelData; tint: Ui.accentInk }
                             }
                             Chip { visible: !!hit.modelData.published; icon: "calendar-clock"; text: hit.modelData.published || "" }
                         }

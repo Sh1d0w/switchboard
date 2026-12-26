@@ -21,7 +21,7 @@ Popup {
         NumberAnimation { property: "scale"; from: 0.98; to: 1; duration: Ui.modalIn; easing.type: Easing.OutCubic }
     }
     exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Ui.modalOut } }
-    background: Rectangle { color: Ui.raised; radius: Ui.modalRadius; border.color: Ui.line }
+    background: Glass { radius: Ui.windowCorner }
 
     property string placeholder: ""
     property string keyHint: ""      // the key that opens it, in the field
@@ -91,10 +91,10 @@ Popup {
             implicitHeight: 38
             leftPadding: 34
             rightPadding: hintCap.width + 16
-            font.pixelSize: Ui.fontBody + 1
+            font.pixelSize: Ui.fontLarge
             placeholderText: pal.placeholder
             Icon { x: 11; anchors.verticalCenter: parent.verticalCenter; name: "search"; size: 16; color: Ui.muted }
-            KeyCap { id: hintCap; visible: pal.keyHint !== ""; anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter; text: pal.keyHint; tint: Ui.muted; pixelSize: Ui.fontSmall - 1 }
+            KeyCap { id: hintCap; visible: pal.keyHint !== ""; anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter; text: pal.keyHint; tint: Ui.muted; pixelSize: Ui.fontSmall }
             Keys.onDownPressed: list.currentIndex = Math.min(pal.rows.length - 1, list.currentIndex + 1)
             Keys.onUpPressed: list.currentIndex = Math.max(0, list.currentIndex - 1)
             Keys.onPressed: (e) => {
@@ -123,8 +123,8 @@ Popup {
             highlightMoveDuration: 0
             highlight: Rectangle {
                 color: Ui.selection
-                radius: Math.max(Ui.smallRadius, 6)
-                Rectangle { x: 0; anchors.verticalCenter: parent.verticalCenter; width: 3; height: parent.height - 18; radius: 1.5; color: Ui.accent }
+                radius: Ui.rowCorner
+                Rectangle { x: 0; anchors.verticalCenter: parent.verticalCenter; width: 3; height: parent.height - 18; radius: width / 2; color: Ui.accent }
             }
             section.property: "group"
             section.delegate: pal.sectionDelegate
@@ -145,7 +145,7 @@ Popup {
                 textFormat: Text.PlainText
                 text: pal.emptyTitle
                 color: Ui.strong
-                font.pixelSize: Ui.fontBody + 1
+                font.pixelSize: Ui.fontLarge
                 font.weight: Font.DemiBold
                 wrapMode: Text.Wrap
             }
@@ -180,14 +180,14 @@ Popup {
             Hint {
                 visible: pal.rows.length > 0
                 label: qsTr("Move")
-                caps: [KeyCap { text: ""; icon: "arrow-up"; tint: Ui.strong; pixelSize: Ui.fontSmall - 1 }, KeyCap { text: ""; icon: "arrow-down"; tint: Ui.strong; pixelSize: Ui.fontSmall - 1 }]
+                caps: [KeyCap { text: ""; icon: "arrow-up"; tint: Ui.strong; pixelSize: Ui.fontSmall }, KeyCap { text: ""; icon: "arrow-down"; tint: Ui.strong; pixelSize: Ui.fontSmall }]
             }
             Hint {
                 visible: pal.rows.length > 0
                 label: pal.enterLabel
-                caps: [KeyCap { text: ""; icon: "corner-down-left"; tint: Ui.strong; pixelSize: Ui.fontSmall - 1 }]
+                caps: [KeyCap { text: ""; icon: "corner-down-left"; tint: Ui.strong; pixelSize: Ui.fontSmall }]
             }
-            Hint { label: qsTr("Close"); caps: [KeyCap { text: "Esc"; tint: Ui.strong; pixelSize: Ui.fontSmall - 1 }] }
+            Hint { label: qsTr("Close"); caps: [KeyCap { text: "Esc"; tint: Ui.strong; pixelSize: Ui.fontSmall }] }
             Item { Layout.fillWidth: true }
             Text {
                 objectName: "paletteCount"

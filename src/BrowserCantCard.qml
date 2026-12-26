@@ -37,7 +37,7 @@ Item {
         y: 4
         width: Math.min(card.columnWidth, card.width - 48)
         height: col.implicitHeight + 28
-        radius: 12
+        radius: Ui.cardCorner
         color: Ui.surface
         border.color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.45)
         ColumnLayout {
@@ -73,7 +73,7 @@ Item {
                 text: card.older ? qsTr("%1 runs an older Switchboard: %2.").arg(card.machine ? (card.machine.name || card.machineId) : "").arg(Res.browserUpdateLine.charAt(0).toLowerCase() + Res.browserUpdateLine.slice(1))
                                  : qsTr("%1 can't run a browser: %2.").arg(card.machine ? (card.machine.name || card.machineId) : "").arg(String(card.why).replace(/\.+$/, ""))
                 color: Ui.text
-                font.pixelSize: Ui.fontSmall + 1
+                font.pixelSize: Ui.fontBody
             }
             Text {
                 objectName: "browserCantWhat"

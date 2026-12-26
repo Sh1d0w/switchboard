@@ -6,6 +6,8 @@
     <qresource prefix="/">
         <file>qmldir</file>
         <file>Ui.qml</file>
+        <file>Glass.qml</file>
+        <file>fonts/InterVariable.ttf</file>
         <file>Res.qml</file>
         <file>ProgressLine.qml</file>
         <file>ResourceRow.qml</file>

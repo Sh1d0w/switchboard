@@ -70,6 +70,7 @@
 #include "scrolling.h"
 #include <QTimeZone>
 #include "theme.h"
+#include "appfont.h"
 #include "threadmodel.h"
 #include "tip.h"
 #include <QSignalSpy>
@@ -1403,7 +1404,7 @@ struct MainWindowHarness {
     QVariantMap patchedFeed; // (the feed test's last PATCH answer)
     Translator translator;
     // (SB_TEST_THEME / SB_TEST_HYPRCTL: a theme folder and a fake hyprctl, to look at the
-    //  window in another palette or with rounded corners; unset, the defaults)
+    //  window in another palette or with its sidebar translucent; unset, the defaults)
     std::unique_ptr<Theme> theme = std::make_unique<Theme>(qEnvironmentVariable("SB_TEST_THEME"), nullptr,
                                                            qEnvironmentVariable("SB_TEST_HYPRCTL"));
     std::unique_ptr<Markdown> md = std::make_unique<Markdown>(theme.get());
@@ -15375,7 +15376,7 @@ private slots:
             return last.value("icon").toString() == "triangle-alert" ? last.value("tint").value<QColor>() : QColor();
         };
         QTRY_COMPARE(dockParts(chip), QStringList({"<plug>", "Tools", "2", "<triangle-alert>"})); // (GitHub is off for the project)
-        QCOMPARE(glyph(), h.theme.property("yellow").value<QColor>()); // Linear needs a sign-in
+        QCOMPARE(glyph(), h.eval(chip, "Ui.warn").value<QColor>()); // Linear needs a sign-in
         QVERIFY(!chip->property("dim").toBool());
         {
             QStringList compact;
@@ -15417,7 +15418,7 @@ private slots:
         // one that can't be reached: red, and named in the tip and to a screen reader
         linear = "error";
         h.backend.handleEvent({{"type", "project_mcp"}, {"project_id", "pj"}, {"payload", QVariantMap{}}});
-        QTRY_COMPARE(glyph(), h.theme.property("red").value<QColor>());
+        QTRY_COMPARE(glyph(), h.eval(chip, "Ui.bad").value<QColor>());
         QVERIFY2(chip->property("tip").toString().contains("need attention"), qPrintable(chip->property("tip").toString()));
         linear = "connected";
         // a burst of changes (a switch in project settings is heard several ways): one read
@@ -16851,7 +16852,7 @@ private slots:
         QVERIFY2(old && old->isVisible(), "the expired connection is not in the source list");
         QCOMPARE(old->property("usable").toBool(), false);
         QVERIFY(old->opacity() < 1);
-        QCOMPARE(old->property("lamp").value<QColor>().name(QColor::HexArgb), QColor(h.theme.red()).name(QColor::HexArgb)); // (Ui.bad is the theme's red)
+        QCOMPARE(old->property("lamp").value<QColor>(), h.eval(old, "Ui.bad").value<QColor>());
         QVERIFY2(h.texts(old).contains("Reconnect it in Settings"), qPrintable(h.texts(old)));
         QCOMPARE(sourceRow("Work")->property("usable").toBool(), true);
         h.shot("picker-expired-source");
@@ -23170,7 +23171,7 @@ private slots:
         QTRY_COMPARE(dockParts(pulls), QStringList({"<git-pull-request>", "#42", "<circle-check>"}));
         QVERIFY(!dim());
         QCOMPARE(tip(), QString("1 open pull request"));
-        QCOMPARE(pulls->property("parts").toList().value(0).toMap().value("tint").value<QColor>(), h.theme.property("green").value<QColor>()); // (open: the ok tint)
+        QCOMPARE(pulls->property("parts").toList().value(0).toMap().value("tint").value<QColor>(), h.eval(pulls, "Ui.ok").value<QColor>()); // (open)
         // its own fine, a sibling's failing and another's in conflict: the worst of theirs is added
         pick({42, 44, 45}, [](QVariantMap &p) {
             const int n = p["number"].toInt();
@@ -27001,10 +27002,8 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
                 const QColor ink = digits->property("color").value<QColor>();
                 const QColor fill = over(pill->property("color").value<QColor>(), bg);
                 const double c = contrastOf(ink, fill);
-                QVERIFY2(c >= 3.0, qPrintable(QString("%1%2: the count %3 on %4 reads at %5:1").arg(name, selected ? " (selected)" : "")
+                QVERIFY2(c >= 4.45, qPrintable(QString("%1%2: the count %3 on %4 reads at %5:1").arg(name, selected ? " (selected)" : "")
                                                   .arg(ink.name(), fill.name()).arg(c, 0, 'f', 2)));
-                if (selected)
-                    QCOMPARE(QColor(ink.name()) == QColor(accent), contrastOf(QColor(accent), fill) >= 3.5); // (the accent itself, where it reads)
                 if (const QString shots = qEnvironmentVariable("SB_SHOTS"); !shots.isEmpty()) {
                     QTest::qWait(200);
                     view.grabWindow().save(shots + "/dock-count-" + name + (selected ? "-selected" : "") + ".png");
@@ -30017,8 +30016,8 @@ Rectangle {
         QVERIFY2(s.warnings.isEmpty(), qPrintable(s.warnings.join("\n")));
     }
 
-    // Pictures (SB_SHOTS) of answers with tables in the chat pane: dark, light, and with rounded
-    // corners (a fake hyprctl), at the chat's width and in a narrow pane.
+    // Pictures (SB_SHOTS) of answers with tables in the chat pane: dark and light, at the chat's
+    // width and in a narrow pane.
     void transcriptTableShots() {
         const QString dir = qEnvironmentVariable("SB_SHOTS");
         if (dir.isEmpty())
@@ -30028,20 +30027,12 @@ Rectangle {
         qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel");
         QTemporaryDir themeDir;
         QDir(themeDir.path()).mkpath("theme");
-        const QString hyprctl = themeDir.path() + "/hyprctl";
-        {
-            QFile f(hyprctl);
-            QVERIFY(f.open(QIODevice::WriteOnly));
-            f.write("#!/bin/sh\necho '{\"int\": 10}'\n");
-            f.close();
-            f.setPermissions(f.permissions() | QFileDevice::ExeOwner);
-        }
-        for (const auto &[look, rounded] : {std::pair<QString, bool>{"dark", false}, {"light", false}, {"dark", true}}) {
+        for (const QString look : {"dark", "light"}) {
             QFile colors(themeDir.path() + "/theme/colors.toml");
             QVERIFY(colors.open(QIODevice::WriteOnly));
             colors.write(paletteToml(look));
             colors.close();
-            Theme theme(themeDir.path(), nullptr, rounded ? hyprctl : QString());
+            Theme theme(themeDir.path());
             Markdown md(&theme);
             PreviewSandbox preview;
             Clipboard clipboard;
@@ -30074,9 +30065,9 @@ Rectangle {
             emit backend.threadSelected();
             QTest::qWait(500);
             QDir().mkpath(dir);
-            const QString name = QString("tables-%1%2").arg(look, rounded ? "-rounded" : "");
+            const QString name = "tables-" + look;
             QVERIFY(view.grabWindow().save(dir + "/" + name + ".png"));
-            if (look == "dark" && !rounded) {
+            if (look == "dark") {
                 view.resize(560, 1700);
                 QTest::qWait(500);
                 QVERIFY(view.grabWindow().save(dir + "/" + name + "-narrow.png"));
@@ -30085,10 +30076,144 @@ Rectangle {
         }
     }
 
-    // Transcript cards at theme rounding 0 and 20 (a fake hyprctl): a short card (the error, the
-    // helper) keeps a card's corners, not a pill's; a tall one takes the theme's; the advice card
-    // is the agents' magenta; the inline video is rounded by a mask. Pictures with SB_SHOTS
-    // (cards-<rounding>[-<SB_SHOT_TAG>].png; SB_SHOTS_GPU=1 under xvfb-run -platform xcb: the
+    // Themes for the look's tests: Omarchy's default, a light one, one of black and white, and one
+    // whose own small print and tints can't be read on its grounds.
+    static QHash<QString, QByteArray> lookThemes() {
+        return {{"default", ""}, {"light", paletteToml("light")},
+                {"contrast", "accent = \"#ffff00\"\nbackground = \"#000000\"\nlighter_background = \"#101010\"\ndark_background = \"#000000\"\nselection = \"#303030\"\n"
+                             "muted = \"#ffffff\"\nforeground = \"#ffffff\"\nbright_foreground = \"#ffffff\"\ndark_foreground = \"#c0c0c0\"\n"},
+                {"faint", "accent = \"#e5c07b\"\nbackground = \"#fdf6e3\"\nlighter_background = \"#eee8d5\"\ndark_background = \"#f5eed9\"\nselection = \"#e4dcc4\"\n"
+                          "muted = \"#d3cbb7\"\nforeground = \"#93a1a1\"\nbright_foreground = \"#839496\"\ndark_foreground = \"#c9c2ae\"\nyellow = \"#e5c07b\"\ngreen = \"#b5bd68\"\n"}};
+    }
+    static void writeTheme(const QString &dir, const QByteArray &toml) {
+        QDir(dir).mkpath("theme");
+        QFile colors(dir + "/theme/colors.toml");
+        QVERIFY(colors.open(QIODevice::WriteOnly));
+        colors.write(toml);
+    }
+
+    // Every corner and text size in the app is one of the design's (Ui.qml): a new number needs a
+    // place in the scale, not a line of its own.
+    void lookKeepsToItsScale() {
+        // (a capsule or a circle, another item's corner, and a ring a gap away from it)
+        static const QRegularExpression corner(R"(^(?:.* \? )?(?:0|Ui\.(?:thumb|row|card|window)Corner|Ui\.cornerFor\(height\)|(?:height|width|side) / 2|height / 4|[\w.]+\.radius(?: \+ \d)?|Math\.min\(Ui\.thumbCorner, width / 3\)|inset \? corner : corner \+ 4)(?: : (?:0|Ui\.\w+Corner|height / 4))?$)");
+        static const QRegularExpression radius(R"((?<![\w.])radius: ([^;}\n]+))"), size(R"(ixelSize: ([^;}\n]+))");
+        static const QRegularExpression number(R"((?<![\w.])\d+)");
+        QStringList off;
+        const QDir src(QString(FIXTURES) + "/../../src");
+        for (const QFileInfo &f : src.entryInfoList({"*.qml"})) {
+            QFile file(f.filePath());
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            int n = 0;
+            for (const QString &full : QString::fromUtf8(file.readAll()).split('\n')) {
+                ++n;
+                const QString line = full.section("//", 0, 0);
+                for (auto it = radius.globalMatch(line); it.hasNext();) {
+                    const QString v = it.next().captured(1).trimmed();
+                    if (!f.fileName().startsWith("SoftShadow") && !corner.match(v).hasMatch())
+                        off << QString("%1:%2 radius: %3").arg(f.fileName()).arg(n).arg(v);
+                }
+                for (auto it = size.globalMatch(line); it.hasNext();) {
+                    const QString v = it.next().captured(1).trimmed();
+                    if (number.match(QString(v).remove("=== 0")).hasMatch())
+                        off << QString("%1:%2 pixelSize: %3").arg(f.fileName()).arg(n).arg(v);
+                }
+            }
+        }
+        QVERIFY2(off.isEmpty(), qPrintable(off.join("\n")));
+    }
+
+    // Everything the app writes in reads on every ground it stands on (WCAG's 4.5:1), in any theme.
+    void textReadsInEveryTheme() {
+        const auto lum = [](const QColor &c) {
+            const auto f = [](double v) { return v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4); };
+            return .2126 * f(c.redF()) + .7152 * f(c.greenF()) + .0722 * f(c.blueF());
+        };
+        const auto themes = lookThemes();
+        for (auto it = themes.begin(); it != themes.end(); ++it) {
+            QTemporaryDir dir;
+            writeTheme(dir.path(), it.value());
+            Theme theme(dir.path());
+            QmlHarness h(200, 200);
+            h.view.rootContext()->setContextProperty("theme", &theme);
+            QVERIFY2(h.load("import QtQuick\nItem {}"), qPrintable(h.warnings.join("\n")));
+            const auto color = [&](const char *name) { return h.eval(h.view.rootObject(), QString("Ui.") + name).value<QColor>(); };
+            for (const char *ink : {"text", "strong", "muted", "accentInk", "ok", "warn", "bad", "link", "agent"})
+                for (const char *ground : {"bg", "surface", "raised", "selection"}) {
+                    const double a = lum(color(ink)), b = lum(color(ground)), ratio = (qMax(a, b) + .05) / (qMin(a, b) + .05);
+                    QVERIFY2(ratio >= 4.45, qPrintable(QString("%1: %2 on %3 is %4:1").arg(it.key(), ink, ground).arg(ratio)));
+                }
+            QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+        }
+        // a theme that already reads is left as it is
+        QmlHarness h(200, 200);
+        QVERIFY(h.load("import QtQuick\nItem {}"));
+        QCOMPARE(h.eval(h.view.rootObject(), "Ui.strong").value<QColor>().name(), h.theme.strong());
+    }
+
+    // The sidebar lets the desktop through only while Hyprland blurs it.
+    void sidebarFollowsTheCompositorsBlur() {
+        QTemporaryDir dir;
+        const QString hyprctl = dir.path() + "/hyprctl";
+        const auto answer = [&](const QByteArray &json) {
+            QFile f(hyprctl + ".new");
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("#!/bin/sh\ntest \"$3\" = decoration:blur:enabled && echo '" + json + "'\n");
+            f.close();
+            f.setPermissions(f.permissions() | QFileDevice::ExeOwner);
+            QCOMPARE(std::rename(qPrintable(f.fileName()), qPrintable(hyprctl)), 0);
+        };
+        answer("{\"int\": 1}");
+        Theme theme(dir.path(), nullptr, hyprctl);
+        QVERIFY(!theme.blur());
+        QmlHarness h(200, 200);
+        h.view.rootContext()->setContextProperty("theme", &theme);
+        QVERIFY(h.load("import QtQuick\nItem {}"));
+        const auto alpha = [&] { return h.eval(h.view.rootObject(), "Ui.sidebarGlass").value<QColor>().alphaF(); };
+        QTRY_VERIFY(theme.blur() && alpha() < 1);
+        answer("{\"int\": 0}");
+        QTRY_VERIFY(!theme.blur() && alpha() == 1);
+    }
+
+    // The components' page (Components.qml) in each theme. SB_SHOTS saves components-<theme>.png;
+    // with SB_SHOTS_GPU its menu and dialog are blurred, else solid.
+    void componentsPage() {
+        const QString shots = qEnvironmentVariable("SB_SHOTS");
+        const bool gpu = !qEnvironmentVariableIsEmpty("SB_SHOTS_GPU");
+        const auto themes = lookThemes();
+        for (auto it = themes.begin(); it != themes.end(); ++it) {
+            QTemporaryDir dir;
+            writeTheme(dir.path(), it.value());
+            Theme theme(dir.path());
+            Backend backend("http://127.0.0.1:1");
+            QQmlApplicationEngine engine;
+            QStringList warnings;
+            QObject::connect(&engine, &QQmlEngine::warnings, [&](const QList<QQmlError> &ws) {
+                for (const auto &w : ws)
+                    warnings << w.toString();
+            });
+            engine.addImageProvider("icon", new IconProvider);
+            engine.rootContext()->setContextProperty("theme", &theme);
+            engine.rootContext()->setContextProperty("backend", &backend);
+            engine.load(QUrl::fromLocalFile(QString(FIXTURES) + "/../Components.qml"));
+            QVERIFY2(!engine.rootObjects().isEmpty(), qPrintable(warnings.join("\n")));
+            auto *w = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+            QVERIFY(QTest::qWaitForWindowExposed(w));
+            QObject *menu = w->findChild<QObject *>("menuGlass");
+            QVERIFY(menu);
+            QTRY_COMPARE(menu->property("blurred").toBool(), gpu);
+            QTest::qWait(300);
+            if (!shots.isEmpty()) {
+                QDir().mkpath(shots);
+                QVERIFY(w->grabWindow().save(shots + "/components-" + it.key() + ".png"));
+            }
+            QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
+        }
+    }
+
+    // Transcript cards: a short one (the error, the helper) has a card's corners, not a pill's; the
+    // advice card is the agents' magenta; the inline video is rounded by a mask. Pictures with
+    // SB_SHOTS (cards[-<SB_SHOT_TAG>].png; SB_SHOTS_GPU=1 under xvfb-run -platform xcb: the
     // video's masked corners, which the software renderer leaves square).
     void transcriptCardCorners() {
         const QString dir = qEnvironmentVariable("SB_SHOTS");
@@ -30137,16 +30262,8 @@ Rectangle {
         QVERIFY(colors.open(QIODevice::WriteOnly));
         colors.write(paletteToml("dark"));
         colors.close();
-        for (const int rounding : {0, 20}) {
-            const QString hyprctl = themeDir.path() + QString("/hyprctl%1").arg(rounding);
-            {
-                QFile f(hyprctl);
-                QVERIFY(f.open(QIODevice::WriteOnly));
-                f.write(QString("#!/bin/sh\necho '{\"int\": %1}'\n").arg(rounding).toUtf8());
-                f.close();
-                f.setPermissions(f.permissions() | QFileDevice::ExeOwner);
-            }
-            Theme theme(themeDir.path(), nullptr, hyprctl);
+        {
+            Theme theme(themeDir.path());
             Markdown md(&theme);
             PreviewSandbox preview;
             Clipboard clipboard;
@@ -30169,7 +30286,6 @@ Rectangle {
             view.resize(1000, 1250);
             view.show();
             QVERIFY(QTest::qWaitForWindowExposed(&view));
-            QTRY_COMPARE(theme.radius(), rounding);
             backend.m_chat.setTidy(true);
             auto e = [](int id, const char *type, const QVariantMap &p) {
                 return QVariantMap{{"id", id}, {"thread_id", "t1"}, {"type", type}, {"payload", p}, {"ts", 1700000000 + id}};
@@ -30189,12 +30305,12 @@ Rectangle {
             QTRY_VERIFY(itemsNamed(view.contentItem(), "videoPoster").value(0) && itemsNamed(view.contentItem(), "videoPoster").value(0)->isVisible());
             if (!dir.isEmpty()) {
                 QDir().mkpath(dir);
-                QVERIFY(view.grabWindow().save(dir + QString("/cards-%1%2.png").arg(rounding).arg(tag.isEmpty() ? "" : "-" + tag)));
+                QVERIFY(view.grabWindow().save(dir + QString("/cards%1.png").arg(tag.isEmpty() ? "" : "-" + tag)));
             }
             QQuickItem *video = itemsNamed(view.contentItem(), "videoPoster").value(0);
             QVERIFY(video);
             video = video->parentItem();
-            QCOMPARE(video->property("radius").toReal(), qreal(qMax(rounding, 10)));
+            QCOMPARE(video->property("radius").toReal(), 14.0);
             QCOMPARE(video->property("layer").value<QObject *>()->property("enabled").toBool(), gpu);
             // the card a text is on: its nearest rounded, card-wide rectangle
             QList<QQuickItem *> items;
@@ -30216,15 +30332,14 @@ Rectangle {
             for (const QString &text : {QString("rate limited"), QString("Fix the blob store race"), QString("Consulted the advisor: stuck")}) {
                 QQuickItem *card = cardOf(text);
                 QVERIFY2(card, qPrintable(text));
-                const qreal r = card->property("radius").toReal(), want = qMin<qreal>(qMax(rounding, 10), qMax<qreal>(10, card->height() / 3));
-                QVERIFY2(qAbs(r - want) <= 0.5 && r < card->height() / 2.5,
+                const qreal r = card->property("radius").toReal();
+                QVERIFY2(r == (card->height() < 44 ? 8 : 14),
                          qPrintable(QString("%1: radius %2 at %3 px high").arg(text).arg(r).arg(card->height())));
             }
-            QCOMPARE(cardOf("Consulted the advisor: stuck")->property("radius").toReal(), qreal(qMax(rounding, 10))); // (tall: the theme's)
             QColor edge = cardOf("Consulted the advisor: stuck")->property("border").value<QObject *>()->property("color").value<QColor>();
-            QColor magenta(theme.magenta());
-            QCOMPARE(edge.rgb(), magenta.rgb());
-            { // a one-line row outside the transcript (FixHelp's command): a card's corners, square on a square theme
+            QQmlExpression agent(qmlContext(view.rootObject()), view.rootObject(), "Ui.agent");
+            QCOMPARE(edge.rgb(), agent.evaluate().value<QColor>().rgb());
+            { // a one-line row outside the transcript (FixHelp's command)
                 QQmlComponent c(view.engine());
                 c.setData("import QtQuick\nFixHelp { x: 120; y: 800; width: 760; command: \"sudo usermod -aG docker $USER\" }", QUrl("qrc:/FixHelpProbe.qml"));
                 std::unique_ptr<QObject> o(c.create());
@@ -30232,10 +30347,9 @@ Rectangle {
                 qobject_cast<QQuickItem *>(o.get())->setParentItem(view.contentItem());
                 QQuickItem *row = nullptr;
                 QTRY_VERIFY((row = itemsNamed(view.contentItem(), "fixCommandRow").value(0)) && row->height() > 0);
-                const qreal r = row->property("radius").toReal();
-                QCOMPARE(r, qreal(qMin(rounding, qRound(qMax<qreal>(10, row->height() / 3)))));
+                QCOMPARE(row->property("radius").toReal(), 8.0);
                 if (!dir.isEmpty())
-                    QVERIFY(view.grabWindow().copy(QRect(100, 780, 800, int(row->height()) + 120)).save(dir + QString("/fixrow-%1%2.png").arg(rounding).arg(tag.isEmpty() ? "" : "-" + tag)));
+                    QVERIFY(view.grabWindow().copy(QRect(100, 780, 800, int(row->height()) + 120)).save(dir + QString("/fixrow%1.png").arg(tag.isEmpty() ? "" : "-" + tag)));
             }
             QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
         }
@@ -32753,7 +32867,7 @@ Rectangle {
         // (the window's Material settings, as Main.qml sets them)
         c.setData("import QtQuick\nimport QtQuick.Controls.Material\nRectangle { width: " + w + "; height: " + h + "; color: Ui.bg;"
                   " Material.theme: Material.Dark; Material.accent: theme.accent; Material.background: Ui.raised;"
-                  " Material.foreground: Ui.strong; Material.roundedScale: theme.radius;"
+                  " Material.foreground: Ui.strong; Material.roundedScale: Ui.cardCorner;"
                   " Settings { id: s; objectName: \"settings\" } }",
                   QUrl("qrc:/settingsharness.qml"));
         QObject *root = c.create(view.rootContext());
@@ -33239,7 +33353,7 @@ Rectangle {
         const QByteArray w = qEnvironmentVariable("SB_SHOT_W", "1280").toUtf8(), h = qEnvironmentVariable("SB_SHOT_H", "860").toUtf8();
         c.setData("import QtQuick\nimport QtQuick.Controls.Material\nRectangle { width: " + w + "; height: " + h + "; color: Ui.bg;"
                   " Material.theme: Material.Dark; Material.accent: theme.accent; Material.background: Ui.raised;"
-                  " Material.foreground: Ui.strong; Material.roundedScale: theme.radius;"
+                  " Material.foreground: Ui.strong; Material.roundedScale: Ui.cardCorner;"
                   " ProjectDialog { objectName: \"pd\" } }",
                   QUrl("qrc:/projectharness.qml"));
         QObject *root = c.create(view.rootContext());
@@ -43745,6 +43859,7 @@ int main(int argc, char *argv[]) {
     QtWebEngineQuick::initialize();
     QGuiApplication app(argc, argv);
     app.setAttribute(Qt::AA_Use96Dpi, true);
+    useAppFont(app);
     SwitchboardTests tc;
     QTEST_SET_MAIN_SOURCE_PATH
     return QTest::qExec(&tc, argc, argv);

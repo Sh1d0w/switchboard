@@ -35,7 +35,7 @@ Item {
             text: wi.text || wi.commandLine || backend.activity || qsTr("Working")
             font.features: { "tnum": 1 }
             color: Ui.muted
-            font.pixelSize: Ui.fontSmall + 1
+            font.pixelSize: Ui.fontBody
             font.italic: true
         }
     }

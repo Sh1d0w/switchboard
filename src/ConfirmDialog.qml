@@ -75,7 +75,7 @@ ModalFrame {
             Layout.fillWidth: true
             wrapMode: Text.WrapAnywhere
             text: backend.confirmMethod + " " + backend.confirmPath
-            color: Ui.secondary
+            color: Ui.muted
             font.pixelSize: Ui.fontSmall
             font.family: Ui.mono
         }
@@ -101,7 +101,7 @@ ModalFrame {
             Layout.fillWidth: true
             Layout.bottomMargin: 10
             wrapMode: Text.Wrap
-            color: Ui.secondary
+            color: Ui.muted
             font.pixelSize: Ui.fontBody
             text: qsTr("Enter the bootstrap secret, or ask another Owner device. This device can't confirm its own change.")
         }
@@ -138,7 +138,7 @@ ModalFrame {
             textFormat: Text.PlainText
             Layout.fillWidth: true
             wrapMode: Text.Wrap
-            color: Ui.secondary
+            color: Ui.muted
             font.pixelSize: Ui.fontBody
             text: dlg.leftMs > 0 ? qsTr("It pops up on your other Owner devices. %1 left: until one of them answers, or you cancel, this change waits.").arg(dlg.fmtLeft(dlg.leftMs))
                                  : qsTr("It pops up on your other Owner devices. Until one of them answers, or you cancel, this change waits.")

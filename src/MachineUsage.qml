@@ -117,7 +117,7 @@ ModalFrame {
         visible: dlg.usageTab && dlg.err !== "" && dlg.usage === null
         Layout.fillWidth: true
         implicitHeight: errCol.implicitHeight + 28
-        radius: Math.max(Ui.radius, 10)
+        radius: Ui.cardCorner
         color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.08)
         border.color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.4)
         ColumnLayout {
@@ -126,8 +126,8 @@ ModalFrame {
             width: parent.width - 32
             spacing: 4
             Text { textFormat: Text.PlainText; text: qsTr("Can't read this machine"); color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
-            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: dlg.err; color: Ui.text; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap }
-            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: qsTr("Trying again every few seconds while this is open."); color: Ui.secondary; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap }
+            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: dlg.err; color: Ui.text; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap }
+            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: qsTr("Trying again every few seconds while this is open."); color: Ui.muted; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap }
         }
     }
 
@@ -143,7 +143,7 @@ ModalFrame {
             Layout.fillHeight: true
             Layout.preferredWidth: 1
             implicitHeight: cpuCol.implicitHeight + 28
-            radius: Math.max(Ui.radius, 10)
+            radius: Ui.cardCorner
             color: Ui.surface
             border.color: Ui.line
             ColumnLayout {
@@ -165,7 +165,7 @@ ModalFrame {
                     textFormat: Text.PlainText
                     Layout.fillWidth: true
                     text: dlg.usage ? qsTr("Load %1  %2  %3").arg(dlg.fixed(dlg.u.cpu.load[0], 2)).arg(dlg.fixed(dlg.u.cpu.load[1], 2)).arg(dlg.fixed(dlg.u.cpu.load[2], 2)) : " "
-                    color: Ui.secondary; font.pixelSize: Ui.fontSmall; font.family: Ui.mono
+                    color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono
                     HoverHandler { id: loadHover }
                     Tip.shown: loadHover.hovered
                     Tip.text: qsTr("Work waiting for a CPU over 1, 5 and 15 minutes")
@@ -177,7 +177,7 @@ ModalFrame {
             Layout.fillHeight: true
             Layout.preferredWidth: 1
             implicitHeight: memCol.implicitHeight + 28
-            radius: Math.max(Ui.radius, 10)
+            radius: Ui.cardCorner
             color: Ui.surface
             border.color: Ui.line
             ColumnLayout {
@@ -211,7 +211,7 @@ ModalFrame {
         visible: dlg.usageTab && !(dlg.err !== "" && dlg.usage === null)
         Layout.fillWidth: true
         implicitHeight: diskCol.implicitHeight + 28
-        radius: Math.max(Ui.radius, 10)
+        radius: Ui.cardCorner
         color: Ui.surface
         border.color: Ui.line
         ColumnLayout {
@@ -258,7 +258,7 @@ ModalFrame {
                 Layout.fillWidth: true
                 Layout.preferredWidth: 1
                 implicitHeight: tileCol.implicitHeight + 22
-                radius: Math.max(Ui.radius, 10)
+                radius: Ui.cardCorner
                 color: Ui.surface
                 border.color: tile.hot ? Ui.accent : Ui.line
                 Column {
@@ -267,7 +267,7 @@ ModalFrame {
                     width: parent.width - 24
                     spacing: 2
                     Text { textFormat: Text.PlainText; text: modelData[0]; color: Ui.strong; font.pixelSize: Ui.fontLarge; font.weight: Font.DemiBold; font.family: Ui.mono }
-                    Text { textFormat: Text.PlainText; width: parent.width; text: modelData[1]; color: tile.hot ? Ui.accent : Ui.secondary; font.pixelSize: Ui.fontSmall; elide: Text.ElideRight }
+                    Text { textFormat: Text.PlainText; width: parent.width; text: modelData[1]; color: tile.hot ? Ui.accentInk : Ui.muted; font.pixelSize: Ui.fontSmall; elide: Text.ElideRight }
                 }
             }
         }
@@ -299,7 +299,7 @@ ModalFrame {
                         wrapMode: Text.Wrap
                         text: notice.modelData.text
                         color: Ui.text
-                        font.pixelSize: Ui.fontSmall + 1
+                        font.pixelSize: Ui.fontBody
                     }
                 }
                 FixHelp {
@@ -335,8 +335,8 @@ ModalFrame {
                 required property var modelData
                 Layout.fillWidth: true
                 spacing: 16
-                Text { textFormat: Text.PlainText; Layout.preferredWidth: 110; text: modelData[0]; color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1 }
-                Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: modelData[1]; color: Ui.text; font.pixelSize: Ui.fontSmall + 1; elide: Text.ElideRight }
+                Text { textFormat: Text.PlainText; Layout.preferredWidth: 110; text: modelData[0]; color: Ui.muted; font.pixelSize: Ui.fontBody }
+                Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: modelData[1]; color: Ui.text; font.pixelSize: Ui.fontBody; elide: Text.ElideRight }
             }
         }
     }
@@ -363,7 +363,7 @@ ModalFrame {
                 : dlg.err !== "" && dlg.usage !== null ? qsTr("Couldn't refresh: %1").arg(dlg.err)
                 : dlg.err !== "" ? qsTr("Not answering")
                 : qsTr("Reading…")
-            color: dlg.usageTab && dlg.err !== "" && dlg.usage !== null ? Ui.warn : Ui.secondary
+            color: dlg.usageTab && dlg.err !== "" && dlg.usage !== null ? Ui.warn : Ui.muted
             font.pixelSize: Ui.fontBody
             elide: Text.ElideRight
         },

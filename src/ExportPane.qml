@@ -127,7 +127,7 @@ ColumnLayout {
                     implicitHeight: 26
                     clickable: true
                     filled: on
-                    tint: on ? Ui.accent : Ui.muted
+                    tint: on ? Ui.accentInk : Ui.muted
                     ink: on ? Ui.strong : Ui.text
                     icon: on ? "check" : ""
                     text: pane.projectName(modelData.id) + "  " + modelData.chats
@@ -139,7 +139,7 @@ ColumnLayout {
                 visible: pane.loaded && pane.preview.projects.length === 0 && pane.projects.length === 0
                 textFormat: Text.PlainText
                 text: qsTr("No chats in this range.")
-                color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1
+                color: Ui.muted; font.pixelSize: Ui.fontBody
             }
         }
     }
@@ -157,7 +157,7 @@ ColumnLayout {
                     implicitHeight: 26
                     clickable: true
                     filled: on
-                    tint: on ? Ui.accent : Ui.muted
+                    tint: on ? Ui.accentInk : Ui.muted
                     ink: on ? Ui.strong : Ui.text
                     icon: on ? "check" : ""
                     text: (backend.models, backend.providers, backend.modelLabel(modelData.id)) + "  " + modelData.chats
@@ -169,7 +169,7 @@ ColumnLayout {
                 visible: pane.loaded && pane.preview.models.length === 0 && pane.models.length === 0
                 textFormat: Text.PlainText
                 text: qsTr("No chats in this range.")
-                color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1
+                color: Ui.muted; font.pixelSize: Ui.fontBody
             }
         }
     }
@@ -190,13 +190,13 @@ ColumnLayout {
                     textFormat: Text.PlainText
                     text: !pane.loaded ? qsTr("Counting…") : pane.preview.chats === 0 ? qsTr("Nothing to export")
                         : qsTr("%n chat(s)", "", pane.preview.chats) + " · " + qsTr("%n event(s)", "", pane.preview.events)
-                    color: Ui.strong; font.pixelSize: Ui.fontBody + 1; font.weight: Font.DemiBold
+                    color: Ui.strong; font.pixelSize: Ui.fontLarge; font.weight: Font.DemiBold
                 }
                 Text {
                     Layout.fillWidth: true
                     textFormat: Text.PlainText
                     text: qsTr("A zip with an events.jsonl per chat (one JSON object per line: every event, with reasoning, tool calls, model changes, errors, compactions and usage) and a manifest.")
-                    color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+                    color: Ui.muted; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap
                 }
             }
             PrimaryButton {
@@ -211,7 +211,7 @@ ColumnLayout {
                 visible: pane.busy
                 spacing: 8
                 Spinner { size: 14; running: pane.busy }
-                Text { textFormat: Text.PlainText; text: pane.bytes > 0 ? qsTr("Saving… %1").arg(pane.size(pane.bytes)) : qsTr("Saving…"); color: Ui.text; font.pixelSize: Ui.fontSmall + 1 }
+                Text { textFormat: Text.PlainText; text: pane.bytes > 0 ? qsTr("Saving… %1").arg(pane.size(pane.bytes)) : qsTr("Saving…"); color: Ui.text; font.pixelSize: Ui.fontBody }
                 PrimaryButton { quiet: true; flat: true; implicitHeight: 28; text: qsTr("Cancel"); onClicked: backend.cancelDownload() }
             }
         }
@@ -225,7 +225,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 textFormat: Text.PlainText
                 text: qsTr("Saved %1").arg(pane.saved)
-                color: Ui.text; font.pixelSize: Ui.fontSmall + 1; elide: Text.ElideMiddle
+                color: Ui.text; font.pixelSize: Ui.fontBody; elide: Text.ElideMiddle
             }
             PrimaryButton { quiet: true; implicitHeight: 28; text: qsTr("Show in folder"); icon: "folder"; onClicked: backend.showInFolder(pane.saved) }
         }
@@ -238,7 +238,7 @@ ColumnLayout {
             textFormat: Text.PlainText
             Layout.fillWidth: true
             text: qsTr("Secret values were masked when the chats were recorded; nothing else is removed. Check the export before you share it.")
-            color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+            color: Ui.muted; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap
         }
     }
 
@@ -251,7 +251,7 @@ ColumnLayout {
         signal picked(date d)
         implicitWidth: row.implicitWidth + 22
         implicitHeight: 34
-        radius: Math.max(Ui.smallRadius, 3)
+        radius: height / 2
         color: hov.hovered || cal.visible ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.6) : Qt.rgba(Ui.bg.r, Ui.bg.g, Ui.bg.b, 0.55)
         border.color: cal.visible || btn.activeFocus ? Ui.accent : Ui.line
         activeFocusOnTab: true

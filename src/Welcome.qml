@@ -107,7 +107,7 @@ Rectangle {
                 Layout.topMargin: 6
                 text: qsTr("Where should Switchboard run?")
                 color: Ui.strong
-                font.pixelSize: 24
+                font.pixelSize: Ui.fontHead
                 font.weight: Font.DemiBold
             }
             Text {
@@ -115,7 +115,7 @@ Rectangle {
                 Layout.fillWidth: true
                 text: qsTr("Its control plane keeps your projects, chats, keys and memory, and runs the agents. This app shows it; phones and other computers can connect to the same one and pick up where you left off.")
                 color: Ui.muted
-                font.pixelSize: Ui.fontBody + 1
+                font.pixelSize: Ui.fontLarge
                 wrapMode: Text.Wrap
                 lineHeight: 1.2
             }
@@ -135,7 +135,7 @@ Rectangle {
                     required property int index
                     readonly property real settledHeight: optCol.implicitHeight + 28 // (what implicitHeight animates to)
                     implicitHeight: settledHeight
-                    radius: Math.max(Ui.radius, 10)
+                    radius: Ui.cardCorner
                     color: chosen ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.08) : optHover.hovered ? Ui.surface : "transparent"
                     border.color: chosen ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.6) : optHover.hovered ? Qt.rgba(Ui.lineBase.r, Ui.lineBase.g, Ui.lineBase.b, 0.95) : Ui.line
                     Behavior on color { ColorAnimation { duration: Ui.fast } }
@@ -153,16 +153,16 @@ Rectangle {
                             Rectangle {
                                 Layout.alignment: Qt.AlignTop
                                 Layout.topMargin: 2
-                                width: 16; height: 16; radius: 8
+                                width: 16; height: 16; radius: height / 2
                                 color: opt.chosen ? Ui.accent : "transparent"
                                 border.color: opt.chosen ? Ui.accent : Ui.muted
                                 border.width: 1.5
-                                Rectangle { anchors.centerIn: parent; visible: opt.chosen; width: 6; height: 6; radius: 3; color: Ui.accentText }
+                                Rectangle { anchors.centerIn: parent; visible: opt.chosen; width: 6; height: 6; radius: height / 2; color: Ui.accentText }
                             }
                             ColumnLayout {
                                 Layout.fillWidth: true
                                 spacing: 3
-                                Text { textFormat: Text.PlainText; text: opt.modelData.title; color: Ui.strong; font.pixelSize: Ui.fontBody + 1; font.weight: Font.DemiBold }
+                                Text { textFormat: Text.PlainText; text: opt.modelData.title; color: Ui.strong; font.pixelSize: Ui.fontLarge; font.weight: Font.DemiBold }
                                 Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: opt.modelData.body; color: Ui.muted; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap }
                             }
                         }
@@ -183,13 +183,13 @@ Rectangle {
                                 objectName: "welcomeTailscale"
                                 visible: !netPick.visible
                                 spacing: 10
-                                Chip { icon: "shield-check"; text: qsTr("Tailscale"); tint: Ui.accent }
+                                Chip { icon: "shield-check"; text: qsTr("Tailscale"); tint: Ui.accentInk }
                                 Text {
                                     objectName: "welcomeOtherNetwork"
                                     textFormat: Text.PlainText
                                     text: qsTr("Other network")
                                     color: onHover.hovered ? Ui.strong : Ui.link
-                                    font.pixelSize: Ui.fontSmall + 1
+                                    font.pixelSize: Ui.fontBody
                                     HoverHandler { id: onHover; cursorShape: Qt.PointingHandCursor }
                                     TapHandler { onTapped: welcome.otherNetwork = true }
                                 }
@@ -222,7 +222,7 @@ Rectangle {
                                         "mesh": qsTr("A mesh you set up already (WireGuard, NetBird, ZeroTier, Nebula): it listens on that interface only, open to every device on the mesh. Never a LAN or internet interface."),
                                         "local": qsTr("No network: it listens on the server's 127.0.0.1 only, and this app reaches it through an SSH tunnel you start.")
                                     })[welcome.network]
-                                    color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+                                    color: Ui.muted; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap
                                 }
                             }
                             Field {
@@ -251,7 +251,7 @@ Rectangle {
                                 textFormat: Text.PlainText
                                 text: qsTr("I already have one running")
                                 color: mHover.hovered ? Ui.strong : Ui.link
-                                font.pixelSize: Ui.fontSmall + 1
+                                font.pixelSize: Ui.fontBody
                                 HoverHandler { id: mHover; cursorShape: Qt.PointingHandCursor }
                                 TapHandler { onTapped: welcome.manual = true }
                             }
@@ -271,12 +271,12 @@ Rectangle {
                                     textFormat: Text.PlainText
                                     Layout.fillWidth: true
                                     text: qsTr("It's running on the server, reachable from there only. Start this tunnel in a terminal here and keep it open, then connect:")
-                                    color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+                                    color: Ui.muted; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap
                                 }
                                 RowLayout {
                                     Layout.fillWidth: true
                                     spacing: 4
-                                    Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: welcome.tunnel; color: Ui.text; font.family: Ui.mono; font.pixelSize: Ui.fontSmall + 1; elide: Text.ElideMiddle }
+                                    Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: welcome.tunnel; color: Ui.text; font.family: Ui.mono; font.pixelSize: Ui.fontBody; elide: Text.ElideMiddle }
                                     CopyButton { text: welcome.tunnel; tip: qsTr("Copy the command") }
                                 }
                             }
@@ -293,7 +293,7 @@ Rectangle {
                                 Layout.fillWidth: true
                                 spacing: 8
                                 Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 1; name: "triangle-alert"; size: 14; color: Ui.warn }
-                                Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: welcome.warn; color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap }
+                                Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: welcome.warn; color: Ui.strong; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap }
                             }
                             RowLayout {
                                 Layout.topMargin: 2
@@ -308,7 +308,7 @@ Rectangle {
                                     textFormat: Text.PlainText
                                     text: qsTr("Set one up instead")
                                     color: sHover.hovered ? Ui.strong : Ui.link
-                                    font.pixelSize: Ui.fontSmall + 1
+                                    font.pixelSize: Ui.fontBody
                                     HoverHandler { id: sHover; cursorShape: Qt.PointingHandCursor }
                                     TapHandler { onTapped: { welcome.manual = false; welcome.tunnel = ""; welcome.warn = "" } }
                                 }
@@ -325,7 +325,7 @@ Rectangle {
                                 textFormat: Text.PlainText
                                 Layout.fillWidth: true
                                 text: qsTr("It starts now and with every login (switchboard.service, a user service). It needs Docker.")
-                                color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+                                color: Ui.muted; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap
                             }
                             ToolsStep { Layout.fillWidth: true; Layout.topMargin: 4 }
                             RowLayout { // started, with something still to add (Docker, git): said before going on
@@ -334,7 +334,7 @@ Rectangle {
                                 Layout.fillWidth: true
                                 spacing: 8
                                 Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 1; name: "triangle-alert"; size: 14; color: Ui.warn }
-                                Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: welcome.hereWarn; color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap }
+                                Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: welcome.hereWarn; color: Ui.strong; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap }
                             }
                             RowLayout {
                                 spacing: 10
@@ -355,7 +355,7 @@ Rectangle {
                             Layout.fillWidth: true
                             Layout.leftMargin: 28
                             text: welcome.err
-                            color: Ui.bad; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+                            color: Ui.bad; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap
                         }
                     }
                 }
@@ -364,7 +364,7 @@ Rectangle {
                 textFormat: Text.PlainText
                 Layout.topMargin: 4
                 text: qsTr("You can change this later in Settings → Server.")
-                color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+                color: Ui.muted; font.pixelSize: Ui.fontBody
             }
             Row { // lost a server? a new one picks up from its backup
                 Layout.topMargin: 10
@@ -374,7 +374,7 @@ Rectangle {
                     textFormat: Text.PlainText
                     text: qsTr("Restore from a backup")
                     color: rsHover.hovered ? Ui.strong : Ui.link
-                    font.pixelSize: Ui.fontSmall + 1
+                    font.pixelSize: Ui.fontBody
                 }
                 HoverHandler { id: rsHover; cursorShape: Qt.PointingHandCursor }
                 TapHandler { onTapped: if (!welcome.busy) { welcome.restoring = true; welcome.err = "" } }

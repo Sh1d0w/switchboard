@@ -21,7 +21,7 @@ Popup {
         NumberAnimation { property: "scale"; from: 0.95; to: 1; duration: Ui.normal; easing.type: Easing.OutCubic }
     }
     exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Ui.fast } }
-    background: Rectangle { radius: Math.max(Ui.radius, 8); color: Ui.raised; border.color: Ui.line }
+    background: Glass {}
 
     // when next, and how often: "in 12m, then every 10m · fired 2 of 12"
     function when(t) {
@@ -63,7 +63,7 @@ Popup {
                 property bool cancelling: false
                 width: list.availableWidth
                 implicitHeight: rl.implicitHeight + 16
-                radius: Math.max(Ui.smallRadius, 5)
+                radius: Ui.rowCorner
                 color: rh.hovered ? Ui.selection : "transparent"
                 Behavior on color { ColorAnimation { duration: Ui.fast } }
                 HoverHandler { id: rh }
@@ -75,7 +75,7 @@ Popup {
                     anchors.leftMargin: 10
                     anchors.rightMargin: 6
                     spacing: 10
-                    Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 2; name: "alarm-clock"; size: 14; color: Ui.accent }
+                    Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 2; name: "alarm-clock"; size: 14; color: Ui.accentInk }
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 2

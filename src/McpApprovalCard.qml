@@ -19,7 +19,7 @@ Rectangle {
     }
     readonly property var keys: Object.keys(args)
     // the names' column: as wide as the longest name (at most 150)
-    TextMetrics { id: keyMetrics; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono; text: card.keys.reduce((a, k) => k.length > a.length ? k : a, "") }
+    TextMetrics { id: keyMetrics; font.pixelSize: Ui.fontBody; font.family: Ui.mono; text: card.keys.reduce((a, k) => k.length > a.length ? k : a, "") }
     readonly property real keyW: Math.min(150, Math.max(50, keyMetrics.advanceWidth + 4))
     readonly property string server: meta.server_name || qsTr("A connected tool")
     readonly property bool destructive: meta.destructive === true || meta.destructive === "1"
@@ -28,7 +28,7 @@ Rectangle {
     readonly property var automation: meta.automation || null
 
     implicitHeight: col.implicitHeight + 28
-    radius: Math.max(Ui.radius, 12)
+    radius: Ui.cardCorner
     color: Qt.rgba(tint.r, tint.g, tint.b, pending ? 0.08 : 0.035)
     border.color: Qt.rgba(tint.r, tint.g, tint.b, pending ? 0.55 : 0.2)
     Behavior on color { ColorAnimation { duration: Ui.normal } }
@@ -61,7 +61,7 @@ Rectangle {
             Layout.fillWidth: true
             spacing: 10
             Rectangle {
-                implicitWidth: 30; implicitHeight: 30; radius: 9
+                implicitWidth: 30; implicitHeight: 30; radius: Ui.rowCorner
                 color: Qt.rgba(card.tint.r, card.tint.g, card.tint.b, 0.16)
                 Icon { anchors.centerIn: parent; name: "plug"; size: 16; color: card.tint }
             }
@@ -79,7 +79,7 @@ Rectangle {
                     width: parent.width
                     textFormat: Text.PlainText
                     text: card.meta.tool || ""
-                    color: Ui.secondary; font.pixelSize: Ui.fontSmall; font.family: Ui.mono
+                    color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono
                     elide: Text.ElideRight
                 }
             }
@@ -96,7 +96,7 @@ Rectangle {
             Layout.fillWidth: true
             visible: card.keys.length > 0
             implicitHeight: argCol.implicitHeight + 16
-            radius: Math.max(Ui.smallRadius, 8)
+            radius: Ui.rowCorner
             color: Ui.sidebar
             border.color: Ui.line
             ColumnLayout {
@@ -122,7 +122,7 @@ Rectangle {
                             Layout.alignment: Qt.AlignTop
                             textFormat: Text.PlainText
                             text: argRow.modelData
-                            color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono
+                            color: Ui.muted; font.pixelSize: Ui.fontBody; font.family: Ui.mono
                             elide: Text.ElideRight
                         }
                         Column {
@@ -132,7 +132,7 @@ Rectangle {
                                 width: parent.width
                                 textFormat: Text.PlainText // the agent's words, never rich text
                                 text: argRow.open || !argRow.tall ? argRow.value : argRow.value.split("\n").slice(0, 2).join("\n").slice(0, 200) + "…"
-                                color: Ui.text; font.pixelSize: Ui.fontSmall + 1
+                                color: Ui.text; font.pixelSize: Ui.fontBody
                                 font.family: typeof argRow.raw === "string" ? Qt.application.font.family : Ui.mono
                                 wrapMode: Text.Wrap
                             }
@@ -154,7 +154,7 @@ Rectangle {
             visible: card.keys.length === 0
             textFormat: Text.PlainText
             text: qsTr("No arguments.")
-            color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1
+            color: Ui.muted; font.pixelSize: Ui.fontBody
         }
 
         RowLayout {
@@ -164,7 +164,7 @@ Rectangle {
                 Layout.fillWidth: true
                 textFormat: Text.PlainText
                 text: qsTr("This runs with your %1 sign-in, with exactly these arguments.").arg(card.server)
-                color: Ui.secondary; font.pixelSize: Ui.fontSmall
+                color: Ui.muted; font.pixelSize: Ui.fontSmall
                 wrapMode: Text.Wrap
             }
         }
@@ -173,7 +173,7 @@ Rectangle {
             Layout.fillWidth: true
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
-            color: Ui.secondary; font.pixelSize: Ui.fontSmall
+            color: Ui.muted; font.pixelSize: Ui.fontSmall
             text: card.automation ? qsTr("From the automation “%1”. Its runs wait for you on 'Ask' tools unless “May use 'Ask' tools without asking” is on in its settings.").arg(card.automation.name || "") : ""
         }
 
@@ -213,7 +213,7 @@ Rectangle {
                     : card.outcome === "done" ? qsTr("Approved · done")
                     : card.status === "approved" ? qsTr("Approved · running…") : qsTr("Answered")
                 color: ended.good ? Ui.ok : Ui.muted
-                font.pixelSize: Ui.fontSmall + 1
+                font.pixelSize: Ui.fontBody
             }
         }
     }

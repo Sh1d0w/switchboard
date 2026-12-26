@@ -99,7 +99,7 @@ ColumnLayout {
                             wrapMode: Text.Wrap
                             text: qsTr("Operator sends what it reads (masked) to %1").arg(pane.providerOf(pane.s.model_id || "") || qsTr("its provider"))
                             color: Ui.warn
-                            font.pixelSize: Ui.fontSmall + 1
+                            font.pixelSize: Ui.fontBody
                         }
                     },
                     Text {
@@ -109,7 +109,7 @@ ColumnLayout {
                         wrapMode: Text.Wrap
                         text: qsTr("This model can't run Operator now: it is off, gone, or hasn't passed the tool-call test.")
                         color: Ui.bad
-                        font.pixelSize: Ui.fontSmall + 1
+                        font.pixelSize: Ui.fontBody
                     }
                 ]
             }
@@ -160,15 +160,15 @@ ColumnLayout {
                             required property string modelData
                             spacing: 6
                             Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 1; name: "check"; size: 13; color: Ui.ok }
-                            Text { Layout.fillWidth: true; textFormat: Text.PlainText; wrapMode: Text.Wrap; text: pane.kindName(modelData); color: Ui.text; font.pixelSize: Ui.fontSmall + 1 }
+                            Text { Layout.fillWidth: true; textFormat: Text.PlainText; wrapMode: Text.Wrap; text: pane.kindName(modelData); color: Ui.text; font.pixelSize: Ui.fontBody }
                         }
                     }
                     Text {
                         visible: (pane.s.proposable || []).length === 0
                         textFormat: Text.PlainText
                         text: pane.loaded ? qsTr("Nothing: it only reads.") : qsTr("Loading…")
-                        color: Ui.secondary
-                        font.pixelSize: Ui.fontSmall + 1
+                        color: Ui.muted
+                        font.pixelSize: Ui.fontBody
                     }
                 }
                 ColumnLayout { // never through Operator: it links to the place instead
@@ -190,7 +190,7 @@ ColumnLayout {
                             required property string modelData
                             spacing: 6
                             Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 1; name: "shield"; size: 13; color: Ui.muted }
-                            Text { Layout.fillWidth: true; textFormat: Text.PlainText; wrapMode: Text.Wrap; text: modelData; color: Ui.text; font.pixelSize: Ui.fontSmall + 1 }
+                            Text { Layout.fillWidth: true; textFormat: Text.PlainText; wrapMode: Text.Wrap; text: modelData; color: Ui.text; font.pixelSize: Ui.fontBody }
                         }
                     }
                 }

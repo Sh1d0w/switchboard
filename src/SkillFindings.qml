@@ -39,7 +39,7 @@ ColumnLayout {
             readonly property bool openable: sf.canOpen && modelData.kind !== "binary"
             Layout.fillWidth: true
             implicitHeight: fcol.implicitHeight + 10
-            radius: Math.max(Ui.smallRadius, 5)
+            radius: Ui.rowCorner
             color: fh.hovered && openable ? Ui.selection : Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.06)
             Behavior on color { ColorAnimation { duration: Ui.fast } }
             ColumnLayout {

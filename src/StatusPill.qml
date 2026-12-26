@@ -21,7 +21,7 @@ Rectangle {
     readonly property string shown: agentState !== "" ? agentState
                                   : status === "running" || status === "starting" ? "working" : (status || "idle")
     readonly property bool working: shown === "working"
-    readonly property color tint: ({ working: Ui.accent, needs: Ui.bad, queued: Ui.warn, done: Ui.ok, error: Ui.bad })[shown] || Ui.muted
+    readonly property color tint: ({ working: Ui.accentInk, needs: Ui.bad, queued: Ui.warn, done: Ui.ok, error: Ui.bad })[shown] || Ui.muted
     readonly property string label: working ? (status === "starting" ? Ui.startLabel(start) : activity || qsTr("Working"))
         : ({ needs: qsTr("Needs you"), queued: qsTr("Queued"), idle: qsTr("Idle"), done: qsTr("Done"),
              stopped: qsTr("Stopped"), error: qsTr("Error"), waiting: qsTr("Waiting for the model") })[shown] || qsTr("Idle")
@@ -59,7 +59,7 @@ Rectangle {
         return 9 + 12 + 6 + Math.ceil(w) + 2 + 9
     }
     implicitHeight: 20
-    radius: 10
+    radius: height / 2
     color: Qt.rgba(tint.r, tint.g, tint.b, working || shown === "needs" ? 0.16 : 0.1)
     Behavior on color { ColorAnimation { duration: Ui.normal } }
     clip: true
@@ -97,7 +97,7 @@ Rectangle {
             id: words
             textFormat: Text.PlainText
             text: pill.compact ? pill.shortLabel : pill.label
-            color: Qt.lighter(pill.tint, 1.1)
+            color: pill.tint
             font.pixelSize: Ui.fontSmall
             font.features: { "tnum": 1 }
             elide: Text.ElideRight

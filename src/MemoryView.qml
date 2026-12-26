@@ -115,8 +115,8 @@ Item {
                         x: 20; y: 8
                         width: parent.width - 40
                         spacing: 3
-                        Text { text: modelData.path + (modelData.heading ? "  ·  " + modelData.heading : ""); color: Ui.accent; font.pixelSize: Ui.fontSmall; font.family: Ui.mono; elide: Text.ElideRight; width: parent.width; textFormat: Text.PlainText }
-                        Text { text: modelData.text; color: Ui.text; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap; maximumLineCount: 3; elide: Text.ElideRight; width: parent.width; textFormat: Text.PlainText }
+                        Text { text: modelData.path + (modelData.heading ? "  ·  " + modelData.heading : ""); color: Ui.accentInk; font.pixelSize: Ui.fontSmall; font.family: Ui.mono; elide: Text.ElideRight; width: parent.width; textFormat: Text.PlainText }
+                        Text { text: modelData.text; color: Ui.text; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap; maximumLineCount: 3; elide: Text.ElideRight; width: parent.width; textFormat: Text.PlainText }
                     }
                     HoverHandler { id: hh; cursorShape: Qt.PointingHandCursor }
                     TapHandler { onTapped: mv.openFile(modelData.path) }
@@ -127,7 +127,7 @@ Item {
                     anchors.centerIn: parent
                     visible: hitList.count === 0 && mv.searched
                     text: qsTr("Nothing found")
-                    color: Ui.secondary; font.pixelSize: Ui.fontBody
+                    color: Ui.muted; font.pixelSize: Ui.fontBody
                 }
             }
             MemoryTidyCard { // merges duplicates, drops stale facts (now, weekly or monthly)
@@ -157,15 +157,15 @@ Item {
                         width: parent.width - 40
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: 10
-                        Icon { name: Ui.memoryIcon(modelData); size: 15; color: modelData === "RULES.md" ? Ui.accent : Ui.muted }
+                        Icon { name: Ui.memoryIcon(modelData); size: 15; color: modelData === "RULES.md" ? Ui.accentInk : Ui.muted }
                         Text { textFormat: Text.PlainText; text: modelData; color: Ui.strong; font.pixelSize: Ui.fontBody }
                         Text {
                             objectName: "memoryFileSummary"
                             Layout.fillWidth: true
                             textFormat: Text.PlainText
                             text: mv.summary(modelData)
-                            color: Ui.secondary
-                            font.pixelSize: Ui.fontSmall + 1
+                            color: Ui.muted
+                            font.pixelSize: Ui.fontBody
                             elide: Text.ElideRight
                         }
                     }

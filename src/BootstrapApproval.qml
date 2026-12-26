@@ -37,7 +37,7 @@ Rectangle {
     readonly property int added: diffLines.filter(l => l.charAt(0) === "+").length
     readonly property int removed: diffLines.filter(l => l.charAt(0) === "-").length
     implicitHeight: col.implicitHeight + 28
-    radius: Math.max(Ui.radius, 12)
+    radius: Ui.cardCorner
     color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, pending ? 0.08 : 0.035)
     border.color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, pending ? 0.5 : 0.2)
     Behavior on color { ColorAnimation { duration: Ui.normal } }
@@ -80,7 +80,7 @@ Rectangle {
             textFormat: Text.PlainText // agent-written
             text: card.meta.reason || ""
             color: Ui.text
-            font.pixelSize: Ui.fontSmall + 1
+            font.pixelSize: Ui.fontBody
             wrapMode: Text.Wrap
         }
         // the change, folded to a few lines until opened
@@ -91,7 +91,7 @@ Rectangle {
             readonly property bool tall: card.lines.length > card.foldLines
             // (room below the lines for the Read all / Fold pill: it never covers the script's end)
             implicitHeight: body.implicitHeight + 16 + (tall ? 36 : 0)
-            radius: Math.max(Ui.smallRadius, 8)
+            radius: Ui.rowCorner
             color: Ui.sidebar
             border.color: Ui.line
             clip: true
@@ -118,7 +118,7 @@ Rectangle {
                             wrapMode: Text.WrapAnywhere
                             color: modelData.k === "@" ? Ui.muted : modelData.k === "+" ? Ui.ok : modelData.k === "-" ? Ui.bad : Ui.text
                             font.family: Ui.mono
-                            font.pixelSize: Ui.fontSmall + 1
+                            font.pixelSize: Ui.fontBody
                         }
                     }
                 }
@@ -138,7 +138,7 @@ Rectangle {
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: 8
-                width: moreRow.implicitWidth + 20; height: 24; radius: 12
+                width: moreRow.implicitWidth + 20; height: 24; radius: height / 2
                 color: moreHover.hovered ? Ui.selection : Ui.surface
                 border.color: Ui.line
                 Behavior on color { ColorAnimation { duration: Ui.fast } }
@@ -151,7 +151,7 @@ Rectangle {
                 }
                 HoverHandler { id: moreHover; cursorShape: Qt.PointingHandCursor }
                 TapHandler { onTapped: card.expanded = !card.expanded }
-                KeyPress { inset: false; corner: 12; onPressed: card.expanded = !card.expanded }
+                KeyPress { inset: false; corner: parent.radius; onPressed: card.expanded = !card.expanded }
             }
         }
         // what the user still adds themselves (secrets, variables), in the agent's words
@@ -161,7 +161,7 @@ Rectangle {
             textFormat: Text.PlainText
             text: qsTr("Notes: %1").arg(card.meta.notes || "")
             color: Ui.muted
-            font.pixelSize: Ui.fontSmall + 1
+            font.pixelSize: Ui.fontBody
             wrapMode: Text.Wrap
         }
         RowLayout {
@@ -225,7 +225,7 @@ Rectangle {
                     : outcome === "replaced" ? qsTr("Replaced by a newer proposal")
                     : card.status === "approved" ? qsTr("Saved") : card.status === "declined" ? qsTr("Declined") : qsTr("Answered")
                 color: outcome === "saved" || (card.status === "approved" && !outcome) ? Ui.ok : Ui.muted
-                font.pixelSize: Ui.fontSmall + 1
+                font.pixelSize: Ui.fontBody
             }
         }
     }

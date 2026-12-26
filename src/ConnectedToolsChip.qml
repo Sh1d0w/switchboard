@@ -86,7 +86,7 @@ DockChip {
             NumberAnimation { property: "scale"; from: 0.95; to: 1; duration: Ui.normal; easing.type: Easing.OutCubic }
         }
         exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Ui.fast } }
-        background: Rectangle { radius: Math.max(Ui.radius, 8); color: Ui.raised; border.color: Ui.line }
+        background: Glass {}
         contentItem: Column {
             spacing: 2
             Text {
@@ -111,7 +111,7 @@ DockChip {
                     objectName: "connectedToolRow"
                     width: list.availableWidth
                     implicitHeight: rl.implicitHeight + 16
-                    radius: Math.max(Ui.smallRadius, 5)
+                    radius: Ui.rowCorner
                     color: "transparent"
                     RowLayout {
                         id: rl

@@ -96,7 +96,7 @@ SettingsSection {
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
                 text: qsTr("Turned off: this project has no network access.")
-                color: Ui.strong; font.pixelSize: Ui.fontSmall + 1
+                color: Ui.strong; font.pixelSize: Ui.fontBody
             }
         }
     }
@@ -116,7 +116,7 @@ SettingsSection {
         visible: sec.projectId !== "" && sec.network !== "none"
         Layout.fillWidth: true
         spacing: 8
-        Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 1; name: "brain"; size: 14; color: sec.context.servers > 0 ? Ui.accent : Ui.muted }
+        Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 1; name: "brain"; size: 14; color: sec.context.servers > 0 ? Ui.accentInk : Ui.muted }
         Text {
             Layout.fillWidth: true
             textFormat: Text.PlainText
@@ -125,7 +125,7 @@ SettingsSection {
                   ? qsTr("%n tools in agents' instructions", "", sec.context.tools) + " " + qsTr("from %n servers", "", sec.context.servers)
                     + " · " + qsTr("about %1 tokens. Switch off what this project doesn't need.").arg(Math.max(1, Math.round(sec.context.chars / 4)))
                   : qsTr("No connected tools are on for this project: nothing is added to its agents' instructions.")
-            color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1
+            color: Ui.muted; font.pixelSize: Ui.fontBody
         }
     }
 
@@ -148,7 +148,7 @@ SettingsSection {
             subtitle: sec.subtitle(modelData) + (sec.narrow ? " · " + sec.scope(modelData) : "")
             subtitleWraps: sec.narrow
             leadingWidth: 34
-            leading: IconTile { icon: srow.own ? "folder-git-2" : "globe"; tint: srow.on ? Ui.accent : Ui.muted }
+            leading: IconTile { icon: srow.own ? "folder-git-2" : "globe"; tint: srow.on ? Ui.accentInk : Ui.muted }
             badges: Chip { icon: srow.lk.icon; text: srow.lk.word; tint: srow.lk.tint }
             metaWidth: sec.narrow ? 0 : 104
             meta: Text {
@@ -157,7 +157,7 @@ SettingsSection {
                 Layout.minimumWidth: 104 // (holds the column when a subtitle runs long)
                 textFormat: Text.PlainText
                 text: sec.scope(srow.modelData)
-                color: Ui.secondary
+                color: Ui.muted
                 font.pixelSize: Ui.fontSmall
                 elide: Text.ElideRight
             }
@@ -245,7 +245,7 @@ SettingsSection {
             title: qsTr("Server")
             leadingWidth: 34
             metaWidth: sec.narrow ? 0 : 104
-            meta: Text { textFormat: Text.PlainText; text: qsTr("Scope"); color: Ui.secondary; font.pixelSize: Ui.fontSmall; font.weight: Font.Medium }
+            meta: Text { textFormat: Text.PlainText; text: qsTr("Scope"); color: Ui.muted; font.pixelSize: Ui.fontSmall; font.weight: Font.Medium }
             actionsWidth: 260
             actions: PrimaryButton {
                 text: qsTr("Add a tool server")
@@ -280,7 +280,7 @@ SettingsSection {
         Text {
             textFormat: Text.PlainText
             text: qsTr("Tools for every project are added in Settings → Connections.")
-            color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1
+            color: Ui.muted; font.pixelSize: Ui.fontBody
         }
         PrimaryButton { text: qsTr("Open Settings"); trailingIcon: "arrow-right"; quiet: true; flat: true; implicitHeight: 26; onClicked: sec.openSettings() }
         Item { Layout.fillWidth: true }

@@ -401,7 +401,7 @@ ModalFrame {
             leftPadding: 30
             rightPadding: 30
             placeholderText: qsTr("Search (Ctrl+F)")
-            Icon { x: 10; anchors.verticalCenter: parent.verticalCenter; name: "search"; size: 14; color: search.activeFocus ? Ui.accent : Ui.muted }
+            Icon { x: 10; anchors.verticalCenter: parent.verticalCenter; name: "search"; size: 14; color: search.activeFocus ? Ui.accentInk : Ui.muted }
             IconButton {
                 anchors.right: parent.right; anchors.rightMargin: 3; anchors.verticalCenter: parent.verticalCenter
                 width: 26; height: 26; iconSize: 13; tint: Ui.muted
@@ -428,7 +428,7 @@ ModalFrame {
             Layout.bottomMargin: br.showHint ? 12 : 0
             Layout.preferredHeight: br.showHint ? 36 : 0
             clip: true
-            radius: Math.max(Ui.smallRadius, 6)
+            radius: Ui.rowCorner
             color: Ui.accentSoft
             opacity: br.showHint ? 1 : 0
             visible: opacity > 0
@@ -439,13 +439,13 @@ ModalFrame {
                 anchors.leftMargin: 12
                 anchors.rightMargin: 4
                 spacing: 8
-                Icon { name: "info"; size: 14; color: Ui.accent }
+                Icon { name: "info"; size: 14; color: Ui.accentInk }
                 Text {
                     Layout.fillWidth: true
                     textFormat: Text.PlainText
                     text: qsTr("Scheduled runs now live here, with a time zone, run history and more. Your existing ones carry on as before.")
                     color: Ui.text
-                    font.pixelSize: Ui.fontSmall + 1
+                    font.pixelSize: Ui.fontBody
                     elide: Text.ElideRight
                 }
                 IconButton { icon: "x"; iconSize: 13; tip: qsTr("Got it"); onClicked: { backend.setPref("automations/hintDismissed", true); br.hintGone = true } }
@@ -473,7 +473,7 @@ ModalFrame {
                     textFormat: Text.PlainText
                     text: qsTr("Put recurring work on a timetable")
                     color: Ui.strong
-                    font.pixelSize: Ui.fontLarge + 1
+                    font.pixelSize: Ui.fontTitle
                     font.weight: Font.DemiBold
                 }
                 Text {
@@ -482,7 +482,7 @@ ModalFrame {
                     wrapMode: Text.Wrap
                     textFormat: Text.PlainText
                     text: qsTr("An automation starts an agent with your instructions on a schedule: a nightly dependency check, a Monday changelog, an hourly issue triage.")
-                    color: Ui.secondary
+                    color: Ui.muted
                     font.pixelSize: Ui.fontBody
                 }
                 PrimaryButton { anchors.horizontalCenter: parent.horizontalCenter; text: qsTr("New automation"); icon: "plus"; onClicked: br.newAutomation() }
@@ -492,8 +492,8 @@ ModalFrame {
                     wrapMode: Text.Wrap
                     textFormat: Text.PlainText
                     text: qsTr("Or ask in chat: “every weekday at 9, summarise yesterday's merged PRs”")
-                    color: Ui.secondary
-                    font.pixelSize: Ui.fontSmall + 1
+                    color: Ui.muted
+                    font.pixelSize: Ui.fontBody
                     font.italic: true
                 }
             }
@@ -561,7 +561,7 @@ ModalFrame {
                                 bottomPadding: 4
                                 textFormat: Text.PlainText
                                 text: item.project
-                                color: Ui.secondary
+                                color: Ui.muted
                                 font.pixelSize: Ui.fontBody
                                 elide: Text.ElideRight
                             }
@@ -585,14 +585,14 @@ ModalFrame {
                         anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
                         anchors.margins: 8
                         height: 44
-                        radius: Math.max(Ui.smallRadius, 7)
+                        radius: Ui.rowCorner
                         color: Ui.selection
                         RowLayout {
                             anchors.fill: parent
                             anchors.leftMargin: 12
                             anchors.rightMargin: 12
                             spacing: 8
-                            Icon { name: "plus"; size: 14; color: Ui.accent }
+                            Icon { name: "plus"; size: 14; color: Ui.accentInk }
                             Text {
                                 Layout.fillWidth: true
                                 textFormat: Text.PlainText
@@ -649,7 +649,7 @@ ModalFrame {
                             anchors.horizontalCenter: parent.horizontalCenter
                             textFormat: Text.PlainText
                             text: qsTr("Select an automation, or create one (Ctrl+N)")
-                            color: Ui.secondary
+                            color: Ui.muted
                             font.pixelSize: Ui.fontBody
                         }
                     }

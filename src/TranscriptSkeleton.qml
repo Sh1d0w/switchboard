@@ -53,7 +53,7 @@ Item {
                     anchors.right: parent.right
                     width: parent.width * (block.b.w || 0)
                     height: parent.height
-                    radius: Math.max(Ui.radius, 16)
+                    radius: Ui.windowCorner
                     color: Ui.accentSoft
                 }
                 Rectangle { // a run of the agent's steps: a pill
@@ -76,7 +76,7 @@ Item {
                             anchors.left: parent.left
                             width: parent.width * modelData
                             height: 12
-                            radius: 6
+                            radius: height / 2
                             color: sk.shade
                         }
                     }
