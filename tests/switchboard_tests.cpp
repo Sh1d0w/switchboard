@@ -19005,11 +19005,12 @@ private slots:
         QMetaObject::invokeMethod(big, "page", Q_ARG(QVariant, "mark"), Q_ARG(QVariant, QVariantList{"B2"}), Q_ARG(QVariant, QVariant()));
         QMetaObject::invokeMethod(big, "page", Q_ARG(QVariant, "tool"), Q_ARG(QVariant, "comment"), Q_ARG(QVariant, QVariant()));
         // (synthetic pointer events through the page's own handlers: the click path)
-        QMetaObject::invokeMethod(web, "runJavaScript", Q_ARG(QString, QStringLiteral(R"((function () {
+        QMetaObject::invokeMethod(web, "runJavaScript", Q_ARG(QString, QStringLiteral(R"((function click() {
   Element.prototype.setPointerCapture = function () {};
   var vp = document.getElementById('viewport'), el = null;
-  document.querySelectorAll('.artboard').forEach(function (a) { el = el || a.shadowRoot.querySelector('[data-region="A3"]'); });
-  var r = el.getBoundingClientRect();
+  document.querySelectorAll('.artboard').forEach(function (a) { el = el || a.shadowRoot && a.shadowRoot.querySelector('[data-region="A3"]'); });
+  var r = el ? el.getBoundingClientRect() : { width: 0 };
+  if (!r.width) return setTimeout(click, 50); // (not drawn yet)
   var o = { bubbles: true, composed: true, clientX: r.left + 40, clientY: r.top + r.height / 2, button: 0, pointerId: 7, pointerType: 'mouse', isPrimary: true };
   el.dispatchEvent(new PointerEvent('pointerdown', o));
   vp.dispatchEvent(new PointerEvent('pointerup', o));
@@ -19400,6 +19401,103 @@ private slots:
             last = now;
         }
         return false;
+    }
+
+    // The Dashboard's Server card: what waits on the server itself (another Owner device's change,
+    // counted down; a tool's sign-in, once however many projects use it; a machine's notice) shows
+    // there and not in Needs you, only while there is something, and a row opens where it's settled.
+    void dashboardServerCard() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        Backend &b = mw.backend;
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY(w);
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        QMetaObject::invokeMethod(w, "openDashboard");
+        QQuickItem *page = w->findChild<QQuickItem *>("dashboardPage"), *card = w->findChild<QQuickItem *>("dashServer");
+        QVERIFY(page && card);
+        QTRY_VERIFY(page->isVisible());
+        QVERIFY(!card->isVisible());
+        const auto signIn = [&](const char *id, const QString &project) {
+            return QVariantMap{{"id", id}, {"kind", "mcp_auth"}, {"project_id", project}, {"thread_id", ""}, {"created", now - 60000},
+                               {"body", R"({"server_id":"ms_jira","server_name":"Jira"})"}};
+        };
+        b.m_inbox = {QVariantMap{{"id", "ib_q"}, {"kind", "question"}, {"project_id", mw.pid}, {"thread_id", "h1"}, {"created", now - 120000},
+                                 {"body", "Should coupon codes ignore case?"}},
+                     signIn("ib_s1", mw.pid), signIn("ib_s2", "pj_other"),
+                     QVariantMap{{"id", "ib_m"}, {"kind", "resource"}, {"project_id", ""}, {"thread_id", ""}, {"created", now - 60000},
+                                 {"body", R"({"machine_id":"m1","cause":"limit","title":"Agents wait for a browser on nas","text":"It runs 2 at once, and both are busy"})"}}};
+        b.m_secDevices = {QVariantMap{{"id", "dev_p"}, {"name", "Pixel 9"}}};
+        b.m_approvals = {QVariantMap{{"id", "cf_1"}, {"device_id", "dev_p"}, {"method", "POST"}, {"path", "/api/v1/machines"}, {"purpose", "Add the machine nas"},
+                                     {"expires_at", now + b.clockOffset() + 252000}}};
+        b.m_approvalsLater = {"cf_1"}; // (the dialog that pops up for it was put off)
+        emit b.inboxChanged();
+        emit b.approvalsChanged();
+        QTRY_VERIFY(card->isVisible());
+        const QString t = textsIn(card);
+        for (const char *x : {"Server\n3", "Pixel 9 asks: “Add the machine nas”", "left to approve or deny", "Review", "Jira needs you to sign in again", "Sign in",
+                              "Agents wait for a browser on nas", "It runs 2 at once, and both are busy"})
+            QVERIFY2(t.contains(x), qPrintable(QString("missing: %1 in %2").arg(x, t)));
+        QCOMPARE(itemsNamed(card, "dashServerRow").size(), 3);
+        QCOMPARE(page->property("needCount").toInt(), 4);
+        QCOMPARE(page->property("inbox").toList().size(), 1); // (the question alone is a project's)
+        page->setProperty("scope", "pj_other"); // (the server's, whatever project the page is on)
+        QCOMPARE(itemsNamed(card, "dashServerRow").size(), 3);
+        page->setProperty("scope", "");
+        const auto left = [&] { return QRegularExpression("4:\\d\\d").match(textsIn(card)).captured(); };
+        const QString first = left();
+        QVERIFY(!first.isEmpty());
+        QTRY_VERIFY2(left() < first, "it counts down");
+        mw.shot(w, "dash-server");
+
+        QSignalSpy review(&b, &Backend::approvalReview), settings(&b, &Backend::settingsRequested), machine(&b, &Backend::machineRequested);
+        const auto tap = [&](int row) { QMetaObject::invokeMethod(itemsNamed(card, "dashServerRow").at(row), "tapped"); };
+        tap(1);
+        QCOMPARE(settings.size(), 1);
+        tap(2);
+        QCOMPARE(machine.size(), 1);
+        QCOMPARE(machine.at(0).at(0).toString(), QString("m1"));
+        tap(0);
+        QCOMPARE(review.size(), 1);
+
+        b.m_approvals.clear();
+        b.m_inbox = {b.m_inbox.first()};
+        emit b.approvalsChanged();
+        emit b.inboxChanged();
+        QTRY_VERIFY(!card->isVisible());
+    }
+
+    // A bulk delete says why it left chats, by the server's codes, or without them as an older
+    // server's: those are in use.
+    void deleteArchivedSaysWhatItKept() {
+        MockGitHost host;
+        QByteArray answer;
+        host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &body) {
+            if (r.path != "/projects/pj/archive/delete")
+                return false;
+            body = answer;
+            return true;
+        };
+        Backend b(host.url());
+        QSignalSpy toast(&b, &Backend::toast);
+        for (const auto &[body, words] : std::initializer_list<std::pair<const char *, const char *>>{
+                 {R"({"deleted":["a","b"],"skipped":[]})", "Deleting 2 archived chats"},
+                 {R"({"deleted":["a"],"skipped":[{"id":"b","reason":"it holds unsaved work","code":"unsaved"}]})", "Deleting 1 archived chat · 1 kept: it holds unsaved work"},
+                 {R"({"deleted":[],"skipped":[{"id":"a","code":"unsaved"},{"id":"b","code":"unsaved"},{"id":"c","code":"unknown"},{"id":"d","code":"working"}]})",
+                  "No archived chats to delete · 4 kept: 2 with unsaved work, 1 whose work couldn't be checked, 1 in use"},
+                 {R"({"deleted":[],"skipped":[{"id":"a"},{"id":"b"}]})", "No archived chats to delete · 2 kept: 2 in use"}}) {
+            answer = body;
+            toast.clear();
+            b.deleteArchived("pj", 30);
+            QTRY_COMPARE(toast.size(), 1);
+            QCOMPARE(toast.at(0).at(0).toString(), QString::fromUtf8(words));
+        }
+        toast.clear();
+        b.handleEvent({{"type", "archive_deleted"}, {"project_id", "pj"}, {"payload", QVariantMap{{"deleted", 1}, {"skipped", QVariantList{
+            QVariantMap{{"id", "a"}, {"code", "unmerged"}}, QVariantMap{{"id", "b"}, {"code", "changed"}}}}}}});
+        QCOMPARE(toast.at(0).at(0).toString(), QString("2 archived chats weren't deleted: 1 with work that isn't merged, 1 that changed meanwhile, or failed"));
     }
 
     void dashboardOverviewsTheWork() {

@@ -81,8 +81,7 @@ ModalFrame {
                     Text {
                         objectName: "inboxApprovalLeft"
                         textFormat: Text.PlainText
-                        readonly property int s: Math.max(0, Math.ceil((modelData.expires_at - dlg.nowMs) / 1000))
-                        text: qsTr("%1 left").arg(Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"))
+                        text: qsTr("%1 left").arg(Ui.countdown(modelData.expires_at - dlg.nowMs))
                         color: Ui.muted; font.pixelSize: Ui.fontBody
                     }
                 }
@@ -207,7 +206,7 @@ ModalFrame {
                     spacing: 8
                     Item { Layout.fillWidth: true }
                     PrimaryButton { text: qsTr("Dismiss"); quiet: true; onClicked: backend.answer(modelData.id, "dismiss") }
-                    PrimaryButton { text: qsTr("Sign in"); icon: "log-in"; onClicked: { dlg.close(); backend.openSettings(1) } }
+                    PrimaryButton { text: qsTr("Sign in"); icon: "log-in"; onClicked: dlg.openItem(modelData, col.req) }
                 }
                 readonly property bool staged: modelData.kind === "approval" && !!col.req && (col.req.action === "push_branch" || col.req.action === "open_pull_request") && !!col.req.commit
                 Item {
@@ -392,18 +391,8 @@ ModalFrame {
     // project's list); anything else, its chat
     function openItem(item, req) {
         dlg.close()
-        if (item.kind === "mcp_auth") { // a project's own server is signed in to in that project's settings
-            const srv = req ? backend.mcpServers.find(s => s.id === req.server_id) : null
-            if (srv && srv.project_id) backend.openProjectSettings(srv.project_id, "network")
-            else backend.openSettings(1)
-            return
-        }
-        if (item.kind === "resource" && req && req.cause === "token") { // a refused token rotation: the Owner's rotate settles it (Security → Machine tokens)
-            backend.openSettings(12)
-            return
-        }
-        if (item.kind === "resource" && req) { // a machine's notice: its Resources
-            backend.openMachine(req.machine_id || "", "resources")
+        if (item.kind === "mcp_auth" || item.kind === "resource") {
+            Ui.openServerItem(item)
             return
         }
         if (item.kind === "automation" && req) {

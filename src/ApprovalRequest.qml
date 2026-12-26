@@ -46,10 +46,6 @@ ModalFrame {
         if (i >= 0) pos = i
         else backend.refreshApprovals()
     }
-    function left(ms) {
-        const s = Math.max(0, Math.ceil(ms / 1000))
-        return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0")
-    }
     function endText(status, by, from) {
         if (status === "approved") return by ? qsTr("Approved on %1").arg(by) : qsTr("Approved on another device")
         if (status === "denied") return by ? qsTr("Denied on %1").arg(by) : qsTr("Denied on another device")
@@ -150,7 +146,7 @@ ModalFrame {
         Layout.topMargin: 4
         visible: !dlg.ending
         wrapMode: Text.Wrap
-        text: dlg.card ? qsTr("The server runs it only once an Owner device approves. %1 left to answer.").arg(dlg.left(dlg.card.expires_at - dlg.nowMs)) : ""
+        text: dlg.card ? qsTr("The server runs it only once an Owner device approves. %1 left to answer.").arg(Ui.countdown(dlg.card.expires_at - dlg.nowMs)) : ""
         color: Ui.muted
         font.pixelSize: Ui.fontBody
     }

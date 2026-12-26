@@ -653,7 +653,7 @@ Rectangle {
             Layout.topMargin: 4
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
-            text: qsTr("Their agents, branches, transcripts, workspaces and the attachments only they used go too. Pull requests, pushed branches and project memory stay. Chats that are working are left alone.")
+            text: qsTr("Their agents, branches, transcripts, workspaces and the attachments only they used go too. Pull requests, pushed branches and project memory stay. Chats that are working, or hold work that's nowhere else, stay.")
             color: Ui.muted
             font.pixelSize: Ui.fontBody
         }

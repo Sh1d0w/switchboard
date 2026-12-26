@@ -14,9 +14,9 @@ Rectangle {
     // (the sidebar's order of states, from the backend's one rule; the inbox is read so an
     //  answered question is counted out at once: chatState is a call, not a property)
     readonly property int working: (backend.inbox, chats.filter(t => backend.chatState(t.id) === "working").length)
-    // (approval requests put off with Later wait on the Dashboard too)
+    // (what waits on the server itself is on the Dashboard's Server card)
     readonly property int needs: (backend.inbox, chats.filter(t => backend.chatState(t.id) === "needs").length)
-                                 + backend.approvalRequests.filter(c => c.later).length
+                                 + backend.approvalRequests.length + Ui.serverItems.length
 
     implicitHeight: 36
     radius: Ui.rowCorner

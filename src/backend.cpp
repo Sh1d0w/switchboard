@@ -3758,6 +3758,34 @@ void Backend::deleteThread(const QString &threadId) {
     });
 }
 
+// Why a bulk delete left chats: the one's own reason, or how many for each (rest-api.md, `code`;
+// a server without codes only ever kept what's in use).
+static QString whyKept(const QVariantList &skipped) {
+    if (skipped.size() == 1)
+        return skipped.first().toMap().value("reason").toString();
+    int unsaved = 0, unmerged = 0, unknown = 0, failed = 0;
+    for (const QVariant &v : skipped) {
+        const QString code = v.toMap().value("code").toString();
+        unsaved += code == "unsaved";
+        unmerged += code == "unmerged";
+        unknown += code == "unknown";
+        failed += code == "changed" || code == "gone" || code == "failed";
+    }
+    const int inUse = skipped.size() - unsaved - unmerged - unknown - failed;
+    QStringList out;
+    if (unsaved)
+        out << Backend::tr("%1 with unsaved work").arg(unsaved);
+    if (unmerged)
+        out << Backend::tr("%1 with work that isn't merged").arg(unmerged);
+    if (unknown)
+        out << Backend::tr("%1 whose work couldn't be checked").arg(unknown);
+    if (failed)
+        out << Backend::tr("%1 that changed meanwhile, or failed").arg(failed);
+    if (inUse)
+        out << Backend::tr("%1 in use").arg(inUse);
+    return out.join(", ");
+}
+
 void Backend::deleteArchived(const QString &projectId, int olderThanDays) {
     call("POST", "/projects/" + projectId + "/archive/delete", QVariantMap{{"older_than_days", olderThanDays}},
          [this](const QString &err, const QVariant &res) {
@@ -3770,8 +3798,7 @@ void Backend::deleteArchived(const QString &projectId, int olderThanDays) {
              const QVariantList skipped = r.value("skipped").toList();
              QString msg = deleted == 0 ? tr("No archived chats to delete") : deleted == 1 ? tr("Deleting 1 archived chat") : tr("Deleting %1 archived chats").arg(deleted);
              if (!skipped.isEmpty())
-                 msg += " · " + (skipped.size() == 1 ? tr("1 kept: %1").arg(skipped.first().toMap().value("reason").toString())
-                                                     : tr("%1 kept (working, or not archived)").arg(skipped.size()));
+                 msg += " · " + tr("%1 kept: %2").arg(skipped.size()).arg(whyKept(skipped));
              emit toast(msg);
          });
 }
@@ -6210,7 +6237,7 @@ void Backend::handleEvent(const QVariantMap &ev) {
         if (left.size() == 1)
             emit toast(tr("An archived chat wasn't deleted: %1").arg(left.first().toMap().value("reason").toString()));
         else if (left.size() > 1)
-            emit toast(tr("%1 archived chats weren't deleted: they changed meanwhile, or failed").arg(left.size()));
+            emit toast(tr("%1 archived chats weren't deleted: %2").arg(left.size()).arg(whyKept(left)));
         return;
     }
     if (type == "automation") // (also in an agent's chat, whose transcript shows it)

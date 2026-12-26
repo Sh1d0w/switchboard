@@ -296,6 +296,34 @@ QtObject {
         if (item.kind === "resource") return { icon: "triangle-alert", tint: warn, action: qsTr("Open") }
         return { icon: "shield-check", tint: warn, action: qsTr("Review") }
     }
+    // What waits on the server itself, not in a project: a tool's sign-in (one a tool, however many
+    // projects use it) and a machine's notice.
+    readonly property var serverItems: {
+        const seen = {}
+        return backend.inbox.filter(i => {
+            if (i.kind !== "mcp_auth") return i.kind === "resource"
+            const id = JSON.parse(i.body || "{}").server_id || i.id
+            return seen[id] ? false : (seen[id] = true)
+        })
+    }
+    // Where one of those is settled
+    function openServerItem(item) {
+        const req = JSON.parse(item.body || "{}")
+        if (item.kind === "mcp_auth") { // a project's own server is signed in to in that project's settings
+            const srv = backend.mcpServers.find(s => s.id === req.server_id)
+            if (srv && srv.project_id) backend.openProjectSettings(srv.project_id, "network")
+            else backend.openSettings(1)
+        } else if (req.cause === "token") { // a refused token rotation: the Owner's rotate settles it (Security → Machine tokens)
+            backend.openSettings(12)
+        } else { // a machine's notice: its Resources
+            backend.openMachine(req.machine_id || "", "resources")
+        }
+    }
+    // The time left to answer, "4:12"
+    function countdown(ms) {
+        const s = Math.max(0, Math.ceil(ms / 1000))
+        return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0")
+    }
     // A Needs you item in one line (the Dashboard's and the Overview panel's rows): a question's
     // first line (its body is prose; an artifact link by its name), an approval's action (its body
     // is the JSON the Needs you sheet renders), a sign-in's server, an automation's notice.

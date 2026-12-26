@@ -42,7 +42,21 @@ Rectangle {
     // them "done today" read 0 on a day of finished work
     readonly property var everyChat: backend.rawThreads.filter(t => t.id)
     readonly property var everyScoped: scope === "" ? everyChat : everyChat.filter(t => t.project_id === scope)
-    readonly property var inbox: backend.inbox.filter(i => scope === "" || i.project_id === scope)
+    readonly property var inbox: backend.inbox.filter(i => i.kind !== "mcp_auth" && i.kind !== "resource" && (scope === "" || i.project_id === scope))
+    // what waits on the server itself, whatever the scope: other Owner devices' changes, then
+    // sign-ins and machine notices
+    readonly property var serverRows: backend.approvalRequests.map(c => ({ id: c.id, approval: c, item: null }))
+        .concat(Ui.serverItems.map(i => ({ id: i.id, approval: null, item: i })))
+    property real serverNow: Date.now() + backend.clockOffset // (the approvals count down on the server's clock)
+    Timer {
+        interval: 1000; repeat: true; triggeredOnStart: true
+        running: page.visible && page.live && backend.approvalRequests.length > 0
+        onTriggered: {
+            page.serverNow = Date.now() + backend.clockOffset
+            const over = c => c.expires_at <= page.serverNow && c.expires_at > page.serverNow - interval
+            if (backend.approvalRequests.some(over)) backend.refreshApprovals()
+        }
+    }
     readonly property var autos: backend.automations.filter(a => scope === "" || a.project_id === scope)
     readonly property real dayStart: new Date(page.now).setHours(0, 0, 0, 0)
 
@@ -190,12 +204,11 @@ Rectangle {
     // what finished today fills the list with, up to 8 rows (a done chat with steps left is moving already)
     readonly property var finishedFill: movingRows.length < 8
         ? finishedToday.filter(t => movingChats.indexOf(t) < 0).slice(0, 8 - movingRows.length) : []
-    readonly property var laterApprovals: backend.approvalRequests.filter(c => c.later)
-    readonly property int needCount: inbox.length + laterApprovals.length
+    readonly property int needCount: inbox.length + serverRows.length
     // what the Need you tile counts, by kind: "1 approval, 1 question"
     readonly property string needReason: {
-        let ap = laterApprovals.length, q = 0, si = 0, no = 0
-        inbox.forEach(i => { if (i.kind === "question") ++q; else if (i.kind === "mcp_auth") ++si
+        let ap = backend.approvalRequests.length, q = 0, si = 0, no = 0
+        inbox.concat(Ui.serverItems).forEach(i => { if (i.kind === "question") ++q; else if (i.kind === "mcp_auth") ++si
                              else if (i.kind === "automation" || i.kind === "resource") ++no; else ++ap })
         const parts = []
         if (ap) parts.push(ap === 1 ? qsTr("1 approval") : qsTr("%1 approvals").arg(ap))
@@ -478,6 +491,51 @@ Rectangle {
     }
     // A row of a card (GlanceRow.qml: hover lights it, a tap acts; KeyedModel rows keep it)
     component Row_: GlanceRow { objectName: "dashRow" }
+    // something that waits for an answer: what it is, a line about it, and what answering takes
+    component AskRow: Row_ {
+        id: ask
+        property var look // Ui.inboxLook
+        property string title
+        property string note
+        Rectangle {
+            Layout.preferredWidth: 26; Layout.preferredHeight: 26
+            radius: Ui.rowCorner
+            color: page.soft(ask.look.tint, 0.14)
+            Icon { anchors.centerIn: parent; name: ask.look.icon; size: 14; color: ask.look.tint }
+        }
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: 2
+            Text {
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                text: ask.title
+                color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.Medium
+                elide: Text.ElideRight
+            }
+            Text {
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                text: ask.note
+                color: Ui.muted; font.pixelSize: Ui.fontSmall
+                elide: Text.ElideRight
+            }
+        }
+        Rectangle {
+            radius: height / 2
+            color: page.soft(Ui.accent, 0.14)
+            border.color: page.soft(Ui.accent, 0.45)
+            implicitWidth: action.implicitWidth + 16
+            implicitHeight: 22
+            Text {
+                id: action
+                anchors.centerIn: parent
+                textFormat: Text.PlainText
+                text: ask.look.action
+                color: Ui.accentInk; font.pixelSize: Ui.fontSmall; font.weight: Font.DemiBold
+            }
+        }
+    }
     component Chip: Rectangle {
         id: chip
         default property alias content: row.data
@@ -652,98 +710,23 @@ Rectangle {
 
     Card {
         Layout.fillWidth: true
-        id: needsCard
         title: qsTr("Needs you")
         icon: "inbox"
         accent: Ui.bad
-        // (another Owner device's approval requests put off with Later wait here too)
-        readonly property var later: page.laterApprovals
-        count: String(page.needCount)
+        count: String(page.inbox.length)
         more: qsTr("Inbox")
         onMoreClicked: page.openInbox()
-        empty: page.inbox.length === 0 && later.length === 0
+        empty: page.inbox.length === 0
         emptyText: qsTr("Nothing waiting on you")
         emptyIcon: "check-check"
         Repeater {
-            model: needsCard.later
-            delegate: Row_ {
-                id: laterRow
-                required property var modelData
-                objectName: "dashApproval"
-                onTapped: backend.reviewApproval(modelData.id)
-                Rectangle {
-                    Layout.preferredWidth: 26; Layout.preferredHeight: 26
-                    radius: Ui.rowCorner
-                    color: page.soft(Ui.warn, 0.14)
-                    Icon { anchors.centerIn: parent; name: "shield-check"; size: 14; color: Ui.warn }
-                }
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: 2
-                    Text {
-                        Layout.fillWidth: true
-                        textFormat: Text.PlainText
-                        text: qsTr("Approval request from %1").arg(laterRow.modelData.device_name)
-                        color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.Medium
-                        elide: Text.ElideRight
-                    }
-                    Text {
-                        Layout.fillWidth: true
-                        textFormat: Text.PlainText
-                        text: laterRow.modelData.method + " " + laterRow.modelData.path
-                        color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono
-                        elide: Text.ElideRight
-                    }
-                }
-            }
-        }
-        Repeater {
             model: KeyedModel { key: "id"; rows: page.inbox.slice(0, 4) }
-            delegate: Row_ {
-                id: inboxRow
+            delegate: AskRow {
                 required property var modelData
-                readonly property var item: modelData
-                readonly property var look: Ui.inboxLook(item)
-                readonly property color tone: look.tint
+                look: Ui.inboxLook(modelData)
+                title: Ui.inboxTitle(modelData)
+                note: backend.chatLabel(modelData.thread_id) + " · " + schedule.ago(modelData.created || 0, page.now)
                 onTapped: page.openInbox()
-                Rectangle {
-                    Layout.preferredWidth: 26; Layout.preferredHeight: 26
-                    radius: Ui.rowCorner
-                    color: page.soft(inboxRow.tone, 0.14)
-                    Icon { anchors.centerIn: parent; name: inboxRow.look.icon; size: 14; color: inboxRow.tone }
-                }
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: 2
-                    Text {
-                        Layout.fillWidth: true
-                        textFormat: Text.PlainText
-                        text: Ui.inboxTitle(inboxRow.item)
-                        color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.Medium
-                        elide: Text.ElideRight
-                    }
-                    Text {
-                        Layout.fillWidth: true
-                        textFormat: Text.PlainText
-                        text: backend.chatLabel(inboxRow.item.thread_id) + " · " + schedule.ago(inboxRow.item.created || 0, page.now)
-                        color: Ui.muted; font.pixelSize: Ui.fontSmall
-                        elide: Text.ElideRight
-                    }
-                }
-                Rectangle {
-                    radius: height / 2
-                    color: page.soft(Ui.accent, 0.14)
-                    border.color: page.soft(Ui.accent, 0.45)
-                    implicitWidth: answerText.implicitWidth + 16
-                    implicitHeight: 22
-                    Text {
-                        id: answerText
-                        anchors.centerIn: parent
-                        textFormat: Text.PlainText
-                        text: inboxRow.look.action
-                        color: Ui.accentInk; font.pixelSize: Ui.fontSmall; font.weight: Font.DemiBold
-                    }
-                }
             }
         }
     }
@@ -1388,8 +1371,8 @@ Rectangle {
                 Text { textFormat: Text.PlainText; text: qsTr("Dashboard"); color: Ui.strong; font.pixelSize: Ui.fontHead; font.weight: Font.Bold }
                 Text {
                     textFormat: Text.PlainText
-                    text: page.needsChats.length > 0
-                          ? qsTr("%1. %2 waiting on you, %3 at work.").arg(page.greeting).arg(page.needsChats.length).arg(page.workingChats.length)
+                    text: page.needCount > 0
+                          ? qsTr("%1. %2 waiting on you, %3 at work.").arg(page.greeting).arg(page.needCount).arg(page.workingChats.length)
                           : page.workingChats.length > 0
                             ? qsTr("%1. %2 at work, nothing waiting on you.").arg(page.greeting).arg(page.workingChats.length)
                             : qsTr("%1. All quiet.").arg(page.greeting)
@@ -1509,6 +1492,36 @@ Rectangle {
                             }
                         }
                     }
+                }
+            }
+        }
+
+        // ---- the server itself: only while something there waits for you ----
+        Card {
+            objectName: "dashServer"
+            visible: page.serverRows.length > 0
+            Layout.fillWidth: true
+            title: qsTr("Server")
+            icon: "server"
+            accent: Ui.bad
+            count: String(page.serverRows.length)
+            Repeater {
+                model: KeyedModel { key: "id"; rows: page.serverRows }
+                delegate: AskRow {
+                    id: serverRow
+                    required property var modelData
+                    readonly property var approval: modelData.approval
+                    readonly property var item: modelData.item
+                    objectName: "dashServerRow"
+                    look: Ui.inboxLook(item || { kind: "approval" })
+                    // (what the device says it is, quoted as its words: the dialog shows what will run)
+                    title: item ? Ui.inboxTitle(item)
+                         : approval.purpose ? qsTr("%1 asks: “%2”").arg(approval.device_name).arg(approval.purpose)
+                         : qsTr("%1 asks for your approval").arg(approval.device_name)
+                    note: approval ? qsTr("%1 left to approve or deny").arg(Ui.countdown(approval.expires_at - page.serverNow))
+                        : item.kind === "mcp_auth" ? qsTr("Its tools fail until then; chats carry on without them")
+                        : JSON.parse(item.body || "{}").text || ""
+                    onTapped: approval ? backend.reviewApproval(approval.id) : Ui.openServerItem(item)
                 }
             }
         }
