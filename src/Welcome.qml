@@ -16,7 +16,7 @@ Rectangle {
     readonly property bool settingUp: hostSetup.state !== "idle"
     property bool restoring: false // "Restore from a backup" (WelcomeRestore.qml)
     // how other devices reach the server it sets up: tailscale | headscale | mesh | local (an
-    // SSH tunnel). Whoever reaches it controls it, so only meshes: never the LAN or internet.
+    // SSH tunnel). Only meshes: never the LAN or internet.
     property string network: "tailscale"
     property bool otherNetwork: false // the other networks' tabs, behind "Other network"
     property string warn: ""   // plain http to a name: shown once, Connect again goes on

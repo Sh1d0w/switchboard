@@ -249,6 +249,10 @@ ModalFrame {
         // (only what differs from the project's: the server refuses a model that's gone, and what
         //  another device set meanwhile stays)
         if (editing) for (const k of modelKeys) if (b[k] === stored[k]) delete b[k]
+        // (and of the rest, only what was changed here: a change of models alone needs no
+        //  confirmation, unless a field that does comes with it)
+        if (editing) for (const k of Object.keys(b))
+            if (!modelKeys.includes(k) && k !== "stages" && JSON.stringify(b[k]) === JSON.stringify(base[k])) delete b[k]
         if (staged) {
             b.stages = changedStages(b.stages)
             if (Object.keys(b.stages).length === 0) delete b.stages
@@ -262,7 +266,7 @@ ModalFrame {
             if (!editing && r && r.id) backend.selectProject(r.id)
             close()
         }
-        // (a change to an existing project is owner+confirm: the confirmation dialog answers for it)
+        // (the server asks for a confirmation unless only models changed: the dialog answers for it)
         if (editing) backend.requestConfirmed("PATCH", path, b, qsTr("Change this project"), done)
         else backend.request("POST", path, b, done)
     }

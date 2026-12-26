@@ -147,7 +147,6 @@
         <file>SecurityGate.qml</file>
         <file>ConfirmDialog.qml</file>
         <file>ApprovalRequest.qml</file>
-        <file>GraceBanner.qml</file>
         <file>ChatSettingsPane.qml</file>
         <file>NotificationsPane.qml</file>
         <file>GitConnections.qml</file>

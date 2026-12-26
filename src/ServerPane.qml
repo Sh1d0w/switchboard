@@ -184,7 +184,7 @@ ColumnLayout {
         readonly property var net: backend.server.network || null
         visible: net !== null
         title: qsTr("Network")
-        description: qsTr("Every device that reaches the server can use and manage it, so it's reachable on this network only. It changes only on the server: run the setup again, or change the service's flags (see the docs: Networks).")
+        description: qsTr("Only paired devices can use the server, and it's reachable on this network only. It changes only on the server: run the setup again, or change the service's flags (see the docs: Networks).")
         SettingsCard {
             padding: 0
             spacing: 0

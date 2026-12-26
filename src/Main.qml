@@ -373,9 +373,6 @@ ApplicationWindow {
 
         RowLayout {
             anchors.fill: parent
-            // (the grace banner is a strip across the top: while it shows, the content sits
-            // under it rather than under the banner, so the page's own header stays readable)
-            anchors.topMargin: graceBanner.visible ? graceBanner.height + 16 : 0
             // A tap in a popup also reaches the tap handlers of whatever lies under it (Qt gives
             // pointer handlers under an accepted press a passive grab, and empty popup areas
             // accept nothing): nothing here acts while a popup shows.
@@ -535,17 +532,6 @@ ApplicationWindow {
             z: 250
         }
 
-        // the grace period's banner (an upgraded server serves unpaired devices for 14 days):
-        // how long is left, what it has served, and the way out
-        GraceBanner {
-            id: graceBanner
-            objectName: "graceBanner"
-            anchors.top: parent.top
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.margins: 8
-            z: 400
-        }
         DocumentViewer { id: docViewer }
         Lightbox { id: lightbox; objectName: "lightbox"; onSaveImage: (item) => imageSaver.save(item, lightbox) }
         ImageSaver {

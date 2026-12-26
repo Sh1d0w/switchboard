@@ -180,7 +180,7 @@ ColumnLayout {
                 textFormat: Text.PlainText
                 visible: pane.mode === "change" && !!pane.s.key_saved
                 Layout.fillWidth: true
-                text: qsTr("Backups hold every secret on this server, so sending them somewhere else needs the key: anyone who can reach this server could otherwise redirect them.")
+                text: qsTr("Backups hold every secret on this server, so sending them somewhere else needs the key: a stolen Owner device could otherwise redirect them.")
                 color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
             }
             RowLayout {
