@@ -41,7 +41,7 @@ T.ToolTip {
             lineHeight: tip.note ? 18 : 16
             lineHeightMode: Text.FixedHeight
             wrapMode: Text.Wrap
-            maximumLineCount: tip.note ? 12 : 4
+            maximumLineCount: tip.note ? 12 : 3 + tip.text.split("\n").length // (a long first line never costs the last ones)
             elide: Text.ElideRight
             color: Ui.tipInk
         }

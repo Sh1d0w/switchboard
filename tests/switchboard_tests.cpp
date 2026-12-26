@@ -39540,6 +39540,22 @@ Rectangle {
         }
     }
 
+    // Wrapped text stops at four lines; a long first line never costs the lines written after it.
+    void tipKeepsItsWrittenLines() {
+        QmlHarness h(600, 300);
+        const QString longName = QStringLiteral("a-very-long-model-name-with-its-date-and-variant ").repeated(2).trimmed();
+        QVERIFY2(h.load(("import QtQuick\nimport Switchboard\nItem { Item { objectName: \"at\"; x: 300; y: 200; width: 20; height: 20; Tip.shown: true; Tip.text: \"" + longName + "\\nInput 1\\nCache 2\\n$6.42\" } }").toUtf8()),
+                 qPrintable(h.warnings.join("\n")));
+        QTRY_VERIFY(!tipSays(h).isEmpty());
+        QObject *line = tipPopup(h)->findChild<QObject *>("tipText");
+        QVERIFY(line->property("lineCount").toInt() > 4);
+        QVERIFY(!line->property("truncated").toBool());
+        auto *tip = qobject_cast<Tip *>(qmlAttachedPropertiesObject<Tip>(h.find("at"), false));
+        tip->setText(longName.repeated(8));
+        QTRY_VERIFY(line->property("truncated").toBool());
+        QCOMPARE(line->property("lineCount").toInt(), 4);
+    }
+
     // 6 px above its item and centred on it, below it without room above, 8 px from the window's
     // edge; as wide as its text up to 280 px, the second time as the first.
     void tipSitsOverItsItem() {
