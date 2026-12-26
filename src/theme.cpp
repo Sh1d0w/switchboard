@@ -31,10 +31,11 @@ Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl)
     connect(&m_blurProcess, &QProcess::errorOccurred, this, [this] { m_blurTimeout.stop(); });
     connect(&m_blurProcess, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
         m_blurTimeout.stop();
-        const auto value = QJsonDocument::fromJson(m_blurProcess.readAllStandardOutput()).object().value("int");
-        if (code != 0 || status != QProcess::NormalExit || !value.isDouble())
+        const auto answer = QJsonDocument::fromJson(m_blurProcess.readAllStandardOutput()).object();
+        const auto value = answer.contains("bool") ? answer.value("bool") : answer.value("int"); // (an older Hyprland says 0 or 1)
+        if (code != 0 || status != QProcess::NormalExit || !(value.isDouble() || value.isBool()))
             return;
-        if ((value.toInt() != 0) != m_blur) {
+        if (value.toVariant().toBool() != m_blur) {
             m_blur = !m_blur;
             emit changed();
         }

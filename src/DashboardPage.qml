@@ -52,9 +52,9 @@ Rectangle {
         interval: 1000; repeat: true; triggeredOnStart: true
         running: page.visible && page.live && backend.approvalRequests.length > 0
         onTriggered: {
+            const before = page.serverNow
             page.serverNow = Date.now() + backend.clockOffset
-            const over = c => c.expires_at <= page.serverNow && c.expires_at > page.serverNow - interval
-            if (backend.approvalRequests.some(over)) backend.refreshApprovals()
+            if (backend.approvalRequests.some(c => c.expires_at > before && c.expires_at <= page.serverNow)) backend.refreshApprovals() // (one just ran out)
         }
     }
     readonly property var autos: backend.automations.filter(a => scope === "" || a.project_id === scope)
@@ -175,7 +175,6 @@ Rectangle {
                                      : qsTr("last message %1 ago").arg(schedule.ago(ms, page.now))
     }
     readonly property var workingChats: chats.filter(t => stateOf(t) === "working")
-    readonly property var needsChats: chats.filter(t => stateOf(t) === "needs")
     readonly property var queuedChats: chats.filter(t => stateOf(t) === "queued")
     readonly property int doneToday: finishedToday.length
     // (the board above is per scope; the Today card below is server-wide like its tokens,

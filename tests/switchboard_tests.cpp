@@ -19618,11 +19618,11 @@ private slots:
         QTRY_VERIFY(texts(w).contains("Dashboard page (design preview)")); // (the pulls fan-out landed)
         // an answered question leaves the Need you tile and the entry's count at once: the inbox
         // changes, the chat's record doesn't
-        QTRY_COMPARE(page->property("needsChats").toList().size(), 2);
+        QTRY_COMPARE(page->property("needCount").toInt(), 2);
         QTRY_COMPARE(entry->property("needs").toInt(), 2);
         b.m_inbox.removeLast(); // (ib2, h3's question, answered)
         emit b.inboxChanged();
-        QTRY_COMPARE(page->property("needsChats").toList().size(), 1);
+        QTRY_COMPARE(page->property("needCount").toInt(), 1);
         QTRY_COMPARE(entry->property("needs").toInt(), 1);
         QTRY_COMPARE(page->property("movingChats").toList().size(), 2); // (h1 working, h2 queued; main needs you: Needs you lists it)
         {
@@ -19634,7 +19634,7 @@ private slots:
         b.m_inbox.append(QVariantMap{{"id", "ib2"}, {"kind", "question"}, {"project_id", mw.pid}, {"thread_id", "h3"},
                                      {"body", "Question · session storage\nWhere should the accounts pane keep them?"}, {"created", now - 2400000}});
         emit b.inboxChanged();
-        QTRY_COMPARE(page->property("needsChats").toList().size(), 2);
+        QTRY_COMPARE(page->property("needCount").toInt(), 2);
         const QString t = texts(w);
         for (const char *s : {"Dashboard", "Moving now", "Fix the login form", "Re-run the desktop suite", "1/3 · coder", "Approval · push",
                               "Question · session storage", "Queued: waiting for a free slot", "Machines", "1 of 2 online", "omarchy-desktop",
@@ -30272,6 +30272,10 @@ Rectangle {
         const auto alpha = [&] { return h.eval(h.view.rootObject(), "Ui.sidebarGlass").value<QColor>().alphaF(); };
         QTRY_VERIFY(theme.blur() && alpha() < 1);
         answer("{\"int\": 0}");
+        QTRY_VERIFY(!theme.blur() && alpha() == 1);
+        answer("{\"bool\": true}"); // (a newer Hyprland's words)
+        QTRY_VERIFY(theme.blur() && alpha() < 1);
+        answer("{\"bool\": false}");
         QTRY_VERIFY(!theme.blur() && alpha() == 1);
     }
 
