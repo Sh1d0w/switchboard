@@ -479,25 +479,25 @@ Rectangle {
                 objectName: "documentCopy"
                 visible: viewer.selText !== ""
                 icon: "copy"
-                tip: qsTr("Copy the selected text (Ctrl+C)")
+                tip: qsTr("Copy the selected text"); keys: "Ctrl+C"
                 onClicked: viewer.copySelection()
             }
             IconButton {
                 objectName: "documentSelectTool"
                 icon: "text-cursor"
                 active: viewer.tool === "select"
-                tip: qsTr("Select text (V)")
+                tip: qsTr("Select text"); keys: "V"
                 onClicked: viewer.tool = "select"
             }
             IconButton {
                 objectName: "documentCommentTool"
                 icon: "message-square-plus"
                 active: viewer.tool === "comment"
-                tip: qsTr("Comment on a page or a part of it (C)")
+                tip: qsTr("Comment on a page or a part of it"); keys: "C"
                 onClicked: viewer.tool = viewer.tool === "comment" ? "select" : "comment"
             }
             Rectangle { width: 1; height: 18; color: Ui.line; anchors.verticalCenter: parent.verticalCenter }
-            IconButton { objectName: "documentZoomOut"; icon: "zoom-out"; tip: qsTr("Zoom out (-)"); onClicked: viewer.zoomOut() }
+            IconButton { objectName: "documentZoomOut"; icon: "zoom-out"; tip: qsTr("Zoom out"); keys: "-"; onClicked: viewer.zoomOut() }
             Text {
                 objectName: "documentZoom"
                 anchors.verticalCenter: parent.verticalCenter
@@ -510,8 +510,8 @@ Rectangle {
                 color: Ui.muted
                 font.pixelSize: Ui.fontSmall
             }
-            IconButton { objectName: "documentZoomIn"; icon: "zoom-in"; tip: qsTr("Zoom in (+)"); onClicked: viewer.zoomIn() }
-            IconButton { objectName: "documentFitWidth"; icon: "move-horizontal"; tip: qsTr("Fit the width (Ctrl+0)"); onClicked: viewer.setZoom(1) }
+            IconButton { objectName: "documentZoomIn"; icon: "zoom-in"; tip: qsTr("Zoom in"); keys: "+"; onClicked: viewer.zoomIn() }
+            IconButton { objectName: "documentFitWidth"; icon: "move-horizontal"; tip: qsTr("Fit the width"); keys: "Ctrl+0"; onClicked: viewer.setZoom(1) }
             Rectangle { width: 1; height: 18; color: Ui.line; anchors.verticalCenter: parent.verticalCenter }
             IconButton {
                 objectName: "documentViewerDownload"
@@ -522,7 +522,7 @@ Rectangle {
             IconButton {
                 objectName: "documentClose"
                 icon: "x"
-                tip: qsTr("Close (Esc)")
+                tip: qsTr("Close"); keys: "Esc"
                 enabled: !viewer.commentBusy
                 opacity: enabled ? 1 : 0.4
                 onClicked: viewer.hide()

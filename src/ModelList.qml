@@ -196,9 +196,9 @@ ColumnLayout {
                 icon: mr.modelData.testing ? "loader" : "circle-alert"
                 text: mr.modelData.testing ? qsTr("testing") : qsTr("untested")
                 tint: Ui.warn
-                tip: qsTr("Not tested yet: chats on it can't see images until it is (Settings → Models → Test)")
+                tip: qsTr("Not tested: no images yet")
             }
-            Chip { visible: mr.modelData.chatOnly === true; text: qsTr("chat only"); tint: Ui.warn; tip: qsTr("It can't use tools, so it can't run an agent") }
+            Chip { visible: mr.modelData.chatOnly === true; text: qsTr("chat only"); tint: Ui.warn; tip: qsTr("No tools, so it can't run an agent") }
             Text {
                 visible: text !== ""
                 Layout.maximumWidth: mr.width / 2

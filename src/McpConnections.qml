@@ -74,7 +74,8 @@ ColumnLayout {
     SettingsSection {
         title: qsTr("Connected tools")
         description: qsTr("Outside services agents can use, such as Jira. Sign-ins stay on the Switchboard machine; agents never see them.")
-        hint: qsTr("Any Owner device can manage them. A server on everywhere reaches every project; one that's off reaches only the projects that switch it on. Each project picks which of its tools its agents may use, and can add servers of its own in its settings.")
+        hint: qsTr("Any Owner device can manage them. One that is on reaches every project; one that is off, only the projects that switch it on. Each project picks the tools its agents may use.")
+        hintDoc: "concepts/connected-tools.md"
         actions: PrimaryButton { visible: mc.globals.length > 0; text: qsTr("Add a tool server"); icon: "plus"; quiet: true; onClicked: connectDlg.openNew() }
     }
 
@@ -165,8 +166,8 @@ ColumnLayout {
                                     MiniSwitch {
                                         anchors.verticalCenter: parent.verticalCenter
                                         checked: !!row.modelData.global_on
-                                        tip: row.modelData.global_on ? qsTr("On for every project; a project can switch it off for itself")
-                                                                     : qsTr("Only the projects that switch it on get it. Switch on for every project")
+                                        tip: row.modelData.global_on ? qsTr("On for every project that doesn't switch it off")
+                                                                     : qsTr("Only for projects that switch it on")
                                         onToggled: (v) => mc.setEverywhere(row.modelData, v)
                                     }
                                 }

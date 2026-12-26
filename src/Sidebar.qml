@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
+import Switchboard
 
 // Projects and their agents. Each project collapses; its row shows how many agents are
 // working and how many need you. Helpers that finished move to the project's archive,
@@ -38,8 +39,8 @@ Rectangle {
                 color: backend.connected ? Ui.ok : Ui.bad
                 Behavior on color { ColorAnimation { duration: Ui.normal } }
                 HoverHandler { id: connHover }
-                ToolTip.visible: connHover.hovered
-                ToolTip.text: backend.connected ? qsTr("Connected to Switchboard") : backend.error || qsTr("Connecting…")
+                Tip.shown: connHover.hovered
+                Tip.text: backend.connected ? qsTr("Connected to Switchboard") : backend.error || qsTr("Connecting…")
             }
             IconButton {
                 objectName: "hideSidebar"
@@ -160,9 +161,8 @@ Rectangle {
             }
             HoverHandler { id: bwHover; cursorShape: Qt.PointingHandCursor }
             TapHandler { onTapped: side.openBackups() }
-            ToolTip.visible: bwHover.hovered
-            ToolTip.text: warning
-            ToolTip.delay: 400
+            Tip.shown: bwHover.hovered
+            Tip.text: warning
         }
         Rectangle { Layout.fillWidth: true; height: 1; color: Ui.line; Layout.topMargin: 6 }
         RowLayout {
@@ -180,7 +180,7 @@ Rectangle {
                 HoverHandler { id: npHover; cursorShape: Qt.PointingHandCursor }
                 TapHandler { onTapped: side.newProject() }
             }
-            IconButton { icon: "settings"; tip: qsTr("Settings: models and Git (Ctrl+,)"); onClicked: side.openSettings() }
+            IconButton { icon: "settings"; tip: qsTr("Settings"); keys: "Ctrl+,"; onClicked: side.openSettings() }
         }
     }
 
@@ -285,6 +285,8 @@ Rectangle {
                 AgentState { visible: r.working === 0 && r.attention === 0; agentState: r.agentState; compact: true }
             }
             HoverHandler { id: pHover; cursorShape: Qt.PointingHandCursor }
+            Tip.shown: pHover.hovered && pName.truncated
+            Tip.text: r.title
             TapHandler {
                 onTapped: {
                     if (current) backend.openMain()
@@ -338,6 +340,7 @@ Rectangle {
                     color: Ui.muted
                 }
                 Text {
+                    id: titleText
                     Layout.fillWidth: true
                     text: r.title
                     // (muted too: another top-level chat, outside the main chat's team)
@@ -419,11 +422,8 @@ Rectangle {
                             }
                         }
                         HoverHandler { id: pillHover; cursorShape: Qt.PointingHandCursor }
-                        ToolTip.visible: pillHover.hovered
-                        ToolTip.delay: 300
-                        ToolTip.text: (r.helpers === 1 ? qsTr("Deletes this chat and its agent") : r.helpers > 1 ? qsTr("Deletes this chat and its %1 agents").arg(r.helpers) : qsTr("Deletes this chat"))
-                                      + qsTr(": transcripts, branches, workspaces and the attachments only they used.")
-                                      + (r.unsaved ? " " + qsTr("A workspace may hold work that wasn't committed and published.") : "")
+                        Tip.shown: pillHover.hovered
+                        Tip.text: qsTr("Deletes its transcript, branch and files")
                         TapHandler {
                             gesturePolicy: TapHandler.ReleaseWithinBounds
                             onTapped: if (Date.now() - row.armedAt >= 500) { row.armed = false; backend.deleteThread(r.threadId) }
@@ -434,9 +434,8 @@ Rectangle {
             Timer { id: disarm; interval: 3000; onTriggered: row.armed = false }
             HoverHandler { id: aHover; cursorShape: Qt.PointingHandCursor }
             TapHandler { onTapped: backend.selectThread(r.threadId) }
-            ToolTip.visible: aHover.hovered && !row.armed && r.title.length > 28
-            ToolTip.text: r.title
-            ToolTip.delay: 600
+            Tip.shown: aHover.hovered && !row.armed && titleText.truncated
+            Tip.text: r.title
         }
     }
 
@@ -568,9 +567,8 @@ Rectangle {
                             }
                         }
                         HoverHandler { id: dropHover; cursorShape: Qt.PointingHandCursor }
-                        ToolTip.visible: dropHover.hovered
-                        ToolTip.delay: 300
-                        ToolTip.text: qsTr("The coordinator no longer sees it and won't start it.")
+                        Tip.shown: dropHover.hovered
+                        Tip.text: qsTr("The coordinator won't start it")
                         TapHandler {
                             gesturePolicy: TapHandler.ReleaseWithinBounds
                             onTapped: if (Date.now() - prow.armedAt >= 500) { prow.armed = false; backend.dropPendingSpawn(prow.r.pendingId) }
@@ -580,16 +578,8 @@ Rectangle {
             }
             Timer { id: pdisarm; interval: 3000; onTriggered: prow.armed = false }
             HoverHandler { id: pwHover }
-            ToolTip { // how long and why, then the task's first line (wrapped)
-                id: pwTip
-                objectName: "pendingTip"
-                visible: pwHover.hovered && !prow.armed
-                delay: 600
-                text: qsTr("Waiting for a free slot for %1: the agent limit refused it. The coordinator starts it when an agent finishes, or drops it.")
-                          .arg(schedule.duration(prow.waited)) + (prow.r.detail !== "" ? "\n\n" + prow.r.detail : "")
-                width: Math.min(implicitWidth, 360)
-                contentItem: Text { text: pwTip.text; textFormat: Text.PlainText; font: pwTip.font; wrapMode: Text.Wrap; color: pwTip.Material.foreground }
-            }
+            Tip.shown: pwHover.hovered && !prow.armed
+            Tip.text: qsTr("Can start when another agent finishes")
         }
     }
 

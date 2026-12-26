@@ -79,7 +79,8 @@ SettingsSection {
 
     title: qsTr("Connected tools")
     description: qsTr("Outside services its agents may use, with your sign-in.")
-    hint: qsTr("Servers for every project are added in Settings → Connections; servers only this project uses are added here. Choose tools sets each tool to Allow, Ask or Off for this project. Switchboard calls them itself, so the network policy above doesn't apply to them. Every chat, agent and automation in this project acts with these sign-ins.")
+    hint: qsTr("Choose tools sets each tool to Allow, Ask or Off. Every agent and automation here acts with these sign-ins. The network policy above doesn't apply to them.")
+    hintDoc: "how-to/connect-tools.md"
     actions: AtOnce { visible: sec.projectId !== "" } // (switches don't wait for Save)
 
     SettingsCard { // no network: nothing to reach them with

@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Effects
 import QtQuick.Layouts
+import Switchboard
 
 // The review being written, floating over the diff while it has comments: how many, an
 // optional overall message, Send to agent (Ctrl+Enter in the message) and Discard. The count
@@ -93,10 +94,9 @@ Item {
                         bar.nextDraft++
                     }
                     TapHandler { onTapped: parent.jump() }
-                    KeyPress { corner: 13; onPressed: parent.jump() }
-                    ToolTip.visible: ch.hovered
-                    ToolTip.delay: 600
-                    ToolTip.text: qsTr("Your review's comments, not sent yet. Click to go to each.")
+                    KeyPress { id: countKey; corner: 13; onPressed: parent.jump() }
+                    Tip.shown: ch.hovered || countKey.activeFocus && Ui.showsFocus
+                    Tip.text: qsTr("Not sent yet. Click to go to each.")
                 }
                 Text {
                     Layout.fillWidth: true
@@ -120,9 +120,8 @@ Item {
                     implicitHeight: 30
                     busy: bar.busy
                     onClicked: bar.send()
-                    ToolTip.visible: hovered
-                    ToolTip.delay: 600
-                    ToolTip.text: qsTr("Send all %1 to the agent as one message (Ctrl+Enter in the message)").arg(bar.count)
+                    Tip.shown: pointed
+                    Tip.text: qsTr("Send all %1 as one message").arg(bar.count); Tip.keys: "Ctrl+Enter"
                 }
             }
 

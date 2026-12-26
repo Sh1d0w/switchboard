@@ -21,9 +21,8 @@ HoverHandler {
         Item {
             x: link.point.position.x
             y: link.point.position.y - 6
-            ToolTip.visible: link.color !== ""
-            ToolTip.delay: 300
-            ToolTip.text: link.color + "  ·  " + HexColors.css(link.color) + "\n" + qsTr("Click to copy")
+            Tip.shown: link.color !== ""
+            Tip.text: link.color + " · " + HexColors.css(link.color)
         }
     }
 }

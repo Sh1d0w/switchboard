@@ -833,14 +833,11 @@ Rectangle {
                         color: Ui.text; font.pixelSize: Ui.fontSmall; font.family: Ui.mono
                     }
                 }
-                ToolTip.visible: machHover.hovered && !!machRow.m.online
-                ToolTip.delay: 500
-                ToolTip.text: machRow.known
-                    ? qsTr("cpu %1%  ·  mem %2 of %3").arg(Math.round(machRow.cpu * 100))
-                        .arg(page.fmtBytes(machRow.u.memory ? machRow.u.memory.used || 0 : 0))
-                        .arg(page.fmtBytes(machRow.u.memory ? machRow.u.memory.total || 0 : 0))
-                      + (machRow.dk ? "  ·  " + qsTr("disk %1 free of %2").arg(page.fmtBytes(machRow.dk.free || 0)).arg(page.fmtBytes(machRow.dk.total || 0)) : "")
-                    : qsTr("no reading yet")
+                Tip.shown: machHover.hovered && !!machRow.m.online
+                Tip.text: machRow.known && machRow.u.memory
+                    ? qsTr("%1 of %2 memory").arg(page.fmtBytes(machRow.u.memory.used || 0)).arg(page.fmtBytes(machRow.u.memory.total || 0))
+                      + (machRow.dk ? " · " + qsTr("%1 disk free").arg(page.fmtBytes(machRow.dk.free || 0)) : "")
+                    : ""
                 HoverHandler { id: machHover }
             }
         }
@@ -1312,9 +1309,8 @@ Rectangle {
                             Icon { anchors.centerIn: parent; name: "bookmark"; size: 13; color: fi.item.pinned ? Ui.accent : Ui.muted }
                             HoverHandler { id: pinHover; cursorShape: Qt.PointingHandCursor }
                             TapHandler { onTapped: backend.patchFeed(fi.item.id, { pinned: !fi.item.pinned }) }
-                            ToolTip.visible: pinHover.hovered
-                            ToolTip.delay: 500
-                            ToolTip.text: fi.item.pinned ? qsTr("Unpin") : qsTr("Pin: keeps it in Pinned, and it is never pruned")
+                            Tip.shown: pinHover.hovered
+                            Tip.text: fi.item.pinned ? qsTr("Unpin") : qsTr("Pin")
                         }
                         Rectangle {
                             objectName: "feedRead"
@@ -1323,9 +1319,8 @@ Rectangle {
                             Icon { anchors.centerIn: parent; name: fi.unread ? "check" : "undo-2"; size: 13; color: Ui.muted }
                             HoverHandler { id: readHover; cursorShape: Qt.PointingHandCursor }
                             TapHandler { onTapped: backend.patchFeed(fi.item.id, { read: !fi.item.read }) }
-                            ToolTip.visible: readHover.hovered
-                            ToolTip.delay: 500
-                            ToolTip.text: fi.unread ? qsTr("Mark read") : qsTr("Mark unread")
+                            Tip.shown: readHover.hovered
+                            Tip.text: fi.unread ? qsTr("Mark read") : qsTr("Mark unread")
                         }
                         Rectangle {
                             objectName: "feedDismiss"
@@ -1334,6 +1329,8 @@ Rectangle {
                             Icon { anchors.centerIn: parent; name: "x"; size: 13; color: Ui.muted }
                             HoverHandler { id: xHover; cursorShape: Qt.PointingHandCursor }
                             TapHandler { onTapped: page.dismissFeed(fi.item) }
+                            Tip.shown: xHover.hovered
+                            Tip.text: qsTr("Dismiss")
                         }
                     }
                 }
@@ -1442,7 +1439,7 @@ Rectangle {
                 Layout.alignment: Qt.AlignBottom
                 TapHandler { onTapped: page.refresh() }
                 HoverHandler { id: refreshHover }
-                ToolTip.visible: refreshHover.hovered; ToolTip.text: qsTr("Reload the dashboard"); ToolTip.delay: 500
+                Tip.shown: refreshHover.hovered; Tip.text: qsTr("Reload the dashboard")
                 Icon { name: "refresh-cw"; size: 13; color: Ui.muted }
                 Text { textFormat: Text.PlainText; text: page.fmtTime(page.now); color: Ui.text; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono }
             }

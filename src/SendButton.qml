@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import Switchboard
 
 // One round button: an arrow when there's something to send, a stop square while the agent
 // works (with a turning ring), dimmed when there's nothing to do.
@@ -46,8 +47,7 @@ Item {
         Behavior on scale { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutBack } }
     }
     HoverHandler { id: hover; cursorShape: sb.enabledState ? Qt.PointingHandCursor : Qt.ArrowCursor }
-    ToolTip.visible: sb.queued && hover.hovered
-    ToolTip.text: qsTr("Sends when the upload finishes")
-    ToolTip.delay: 300
+    Tip.shown: sb.queued && hover.hovered
+    Tip.text: qsTr("Sends when the upload finishes")
     TapHandler { id: tap; onTapped: sb.stopMode ? sb.stop() : sb.hasText ? sb.send() : undefined }
 }

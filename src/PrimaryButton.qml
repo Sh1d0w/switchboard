@@ -12,7 +12,7 @@ Rectangle {
     property bool flat: false
     property color tone: Ui.accent // the fill of an emphasised button (Ui.bad: destructive)
     property bool busy: false
-    readonly property alias hovered: hover.hovered // (for tooltips on it)
+    readonly property bool pointed: hover.hovered || b.activeFocus && Ui.showsFocus // (for tooltips on it: keyboard focus shows them too)
     signal clicked()
     implicitWidth: content.implicitWidth + 30
     implicitHeight: 34

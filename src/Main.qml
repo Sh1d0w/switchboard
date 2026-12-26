@@ -670,6 +670,7 @@ ApplicationWindow {
         title: qsTr("Memory")
         note: memoryView.files.length === 0 ? "" : memoryView.files.length === 1 ? qsTr("1 file") : qsTr("%1 files").arg(memoryView.files.length)
         help: qsTr("Rules, facts and notes every agent of the project reads. Every agent follows RULES.md. Facts, notes and past work come up when a message is about them. Ask an agent to “remember …” or edit here.")
+        helpDoc: "concepts/memory.md"
         holdHeight: true
         initialFocus: memoryView.searchField
         onAboutToShow: memoryView.searchField.selectAll() // (typing starts a new search)
@@ -684,7 +685,8 @@ ApplicationWindow {
         id: skillsDialog
         objectName: "skillsDialog"
         title: qsTr("Skills")
-        help: qsTr("Instructions agents load when a task matches one. Run one yourself by starting a message with /name.")
+        help: qsTr("Agents load a skill when a task matches it. To run one yourself, start a message with /name.")
+        helpDoc: "concepts/skills.md"
         bare: skillsEditor.mode !== "list"
         holdOpen: skillsEditor.mode === "edit" || skillsEditor.saving
         function pressEscape() { if (!holdOpen) close() }

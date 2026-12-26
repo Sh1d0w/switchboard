@@ -427,9 +427,8 @@ FocusScope {
                     Behavior on scale { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutBack } }
                     Icon { anchors.centerIn: parent; name: "message-square-plus"; size: 12; color: Ui.accentText }
                     HoverHandler { id: plusHover }
-                    ToolTip.visible: plusHover.hovered
-                    ToolTip.delay: 600
-                    ToolTip.text: qsTr("Comment on this line (drag for several)")
+                    Tip.shown: plusHover.hovered
+                    Tip.text: qsTr("Comment on one or more lines")
                 }
 
                 HoverHandler { onHoveredChanged: if (hovered) dv.codeRow = rowItem.index; else if (dv.codeRow === rowItem.index) dv.codeRow = -1 }

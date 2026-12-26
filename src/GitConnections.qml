@@ -296,7 +296,7 @@ ColumnLayout {
                     text: ghRow.refused ? qsTr("Token not accepted")
                           : ghRow.expiry.state === "expired" ? qsTr("Token expired")
                           : ghRow.expiry.days <= 1 ? qsTr("Expires within a day") : qsTr("Expires in %1 days").arg(ghRow.expiry.days)
-                    tip: qsTr("Create a new fine-grained token on GitHub, then choose Replace token on this account. Its projects keep working.")
+                    tip: qsTr("Replace its token")
                     clickable: true
                     onClicked: git.startReplace(modelData)
                 }
@@ -397,7 +397,7 @@ ColumnLayout {
                         wrapMode: Text.Wrap
                         color: Ui.secondary
                         font.pixelSize: Ui.fontSmall + 1
-                        text: qsTr("Paste a new token for @%1. The account keeps its name, and its projects keep working.").arg(modelData.account)
+                        text: qsTr("Create a new fine-grained token on GitHub and paste it here for @%1. Its projects keep working.").arg(modelData.account)
                     }
                     RowLayout {
                         Layout.fillWidth: true

@@ -424,9 +424,8 @@ FocusScope {
                                 color: Ui.accentInk; font.pixelSize: Ui.fontSmall; font.weight: Font.DemiBold
                             }
                         }
-                        ToolTip.visible: needRow.lit && needTitle.truncated
-                        ToolTip.text: needRow.title
-                        ToolTip.delay: 600
+                        Tip.shown: needRow.pointed && needTitle.truncated
+                        Tip.text: needRow.title
                     }
                 }
             }
@@ -521,9 +520,8 @@ FocusScope {
                                 Text { textFormat: Text.PlainText; text: workRow.c.steps ? workRow.c.steps.done + "/" + workRow.c.steps.total : ""; color: Ui.muted; font.pixelSize: Ui.fontSmall - 1; font.family: Ui.mono }
                             }
                         }
-                        ToolTip.visible: workRow.lit && workTitle.truncated
-                        ToolTip.text: workRow.title
-                        ToolTip.delay: 600
+                        Tip.shown: workRow.pointed && workTitle.truncated
+                        Tip.text: workRow.title
                     }
                 }
                 Repeater {
@@ -543,9 +541,8 @@ FocusScope {
                             Text { Layout.fillWidth: true; textFormat: Text.PlainText; text: (waitRow.modelData.task || "").trim().split("\n")[0]; color: Ui.muted; font.pixelSize: Ui.fontSmall; elide: Text.ElideRight }
                         }
                         Text { textFormat: Text.PlainText; text: qsTr("waiting · %1").arg(schedule.ago(waitRow.modelData.created || 0, panel.now)); color: Ui.muted; font.pixelSize: Ui.fontSmall - 1 }
-                        ToolTip.visible: lit
-                        ToolTip.text: qsTr("Waiting for a free agent slot. Drop it from the sidebar.")
-                        ToolTip.delay: 600
+                        Tip.shown: pointed
+                        Tip.text: qsTr("Can start when another agent finishes")
                     }
                 }
                 Text {
@@ -678,9 +675,8 @@ FocusScope {
                                 }
                             }
                         }
-                        ToolTip.visible: agentRow.lit && (agentRow.pending || agentTitle.truncated)
-                        ToolTip.text: agentRow.pending ? qsTr("Waiting for a free agent slot. Drop it from the sidebar.") : agentRow.title
-                        ToolTip.delay: 600
+                        Tip.shown: agentRow.pointed && (agentRow.pending || agentTitle.truncated)
+                        Tip.text: agentRow.pending ? qsTr("Can start when another agent finishes") : agentRow.title
                     }
                 }
             }
@@ -779,9 +775,8 @@ FocusScope {
                                 onClicked: backend.selectThread(prRow.pr.thread_id)
                             }
                         }
-                        ToolTip.visible: prRow.lit && prTitle.truncated
-                        ToolTip.text: prRow.title
-                        ToolTip.delay: 600
+                        Tip.shown: prRow.pointed && prTitle.truncated
+                        Tip.text: prRow.title
                     }
                 }
             }
@@ -797,7 +792,7 @@ FocusScope {
                 tint: panel.resources.some(r => r.state === "failed") ? Ui.warn : Ui.accent
                 count: panel.resources.length
                 linkText: qsTr("All")
-                linkTip: qsTr("Everything the project's agents run and keep: Project settings → Docker & devices")
+                linkTip: qsTr("Everything the project's agents run and keep")
                 onLinkClicked: backend.openProjectSettings(backend.projectId, "resources")
                 empty: panel.resources.length === 0
                 emptyText: qsTr("Nothing extra is running.")
@@ -829,11 +824,9 @@ FocusScope {
                             color: resRow.res.state === "failed" ? Ui.ink(Ui.warn) : Ui.muted
                             font.pixelSize: Ui.fontSmall; font.family: Ui.mono
                         }
-                        ToolTip.visible: resRow.lit
+                        Tip.shown: resRow.pointed
                         // (read as the pointer comes: when it stops is counted from now, not from when the panel was made)
-                        ToolTip.text: resRow.lit ? [Res.kindName(resRow.res.kind) + " · " + resRow.title, Res.holdLine(resRow.res),
-                                                    Res.stopLine(resRow.res, Date.now() + backend.resourceOffset)].filter(x => x).join("\n") : ""
-                        ToolTip.delay: 600
+                        Tip.text: resRow.pointed ? Res.stopLine(resRow.res, Date.now() + backend.resourceOffset) : ""
                     }
                 }
             }
@@ -878,9 +871,8 @@ FocusScope {
                             text: ((artRow.a.version || 1) > 1 ? qsTr("v%1 · ").arg(artRow.a.version) : "") + artRow.when
                             color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono
                         }
-                        ToolTip.visible: artRow.lit
-                        ToolTip.text: qsTr("%1 · version %2 · updated %3 ago").arg(artRow.a.kind).arg(artRow.a.version || 1).arg(artRow.when)
-                        ToolTip.delay: 600
+                        Tip.shown: artRow.pointed
+                        Tip.text: qsTr("%1 · version %2 · updated %3 ago").arg(artRow.a.kind).arg(artRow.a.version || 1).arg(artRow.when)
                     }
                 }
             }

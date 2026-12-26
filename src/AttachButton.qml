@@ -7,7 +7,7 @@ IconButton {
     signal picked(var urls)
     icon: "paperclip"
     tint: Ui.muted
-    tip: qsTr("Attach files (or drop them here, or paste an image)")
+    tip: qsTr("Attach files")
     onClicked: dialog.open()
     FileDialog {
         id: dialog

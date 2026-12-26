@@ -748,7 +748,7 @@ Popup {
                         IconButton {
                             objectName: "videoOlder"
                             icon: "chevron-left"
-                            tip: qsTr("Older version (Alt+Left)")
+                            tip: qsTr("Older version"); keys: "Alt+Left"
                             enabled: vv.ver > 1
                             opacity: enabled ? 1 : 0.3
                             onClicked: vv.goTo(vv.ver - 1)
@@ -765,7 +765,7 @@ Popup {
                         IconButton {
                             objectName: "videoNewer"
                             icon: "chevron-right"
-                            tip: qsTr("Newer version (Alt+Right)")
+                            tip: qsTr("Newer version"); keys: "Alt+Right"
                             enabled: vv.ver < vv.latest
                             opacity: enabled ? 1 : 0.3
                             onClicked: vv.goTo(vv.ver + 1)
@@ -874,9 +874,8 @@ Popup {
                                     if (vv.rangeMode || vv.hasRange) vv.clearRange()
                                     else vv.rangeMode = true
                                 }
-                                ToolTip.visible: hovered
-                                ToolTip.text: qsTr("Drag on the scrubber, or I and O at the playhead; X clears")
-                                ToolTip.delay: 500
+                                Tip.shown: pointed
+                                Tip.text: qsTr("Drag on the scrubber, or press I and O. X clears it.")
                             }
                             Text {
                                 objectName: "videoHint"
@@ -1223,8 +1222,8 @@ Popup {
                                             : !vv.to.id ? qsTr("No chat to send to") : ""
                                         color: vv.sendError !== "" ? Ui.bad : Ui.muted
                                         font.pixelSize: Ui.fontSmall
-                                        ToolTip.visible: vv.sendError !== "" && errHover.hovered
-                                        ToolTip.text: vv.sendError
+                                        Tip.shown: vv.sendError !== "" && errHover.hovered
+                                        Tip.text: vv.sendError
                                         HoverHandler { id: errHover }
                                     }
                                     PrimaryButton {
@@ -1257,9 +1256,8 @@ Popup {
                                     }
                                     onClicked: vv.send()
                                     Spinner { anchors.left: parent.left; anchors.leftMargin: 14; anchors.verticalCenter: parent.verticalCenter; size: 14; running: vv.sending; tint: Ui.accentText }
-                                    ToolTip.visible: hovered && !vv.sending
-                                    ToolTip.text: qsTr("Ctrl+Enter")
-                                    ToolTip.delay: 600
+                                    Tip.shown: pointed && !vv.sending
+                                    Tip.keys: "Ctrl+Enter"
                                 }
                             }
                             MentionPicker { // @model in a note: the mentions go with the message

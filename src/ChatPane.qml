@@ -262,9 +262,8 @@ Rectangle {
                     font.weight: Font.DemiBold
                     elide: Text.ElideRight
                     HoverHandler { id: titleHover } // (elided: the whole title on hover)
-                    ToolTip.visible: titleHover.hovered && titleText.truncated
-                    ToolTip.text: titleText.text
-                    ToolTip.delay: 500
+                    Tip.shown: titleHover.hovered && titleText.truncated
+                    Tip.text: titleText.text
                 }
                 StatusPill {
                     id: statusPill
@@ -300,7 +299,7 @@ Rectangle {
                     text: header.level === 0 ? fullText : ""
                     tint: Ui.accent
                     clickable: !!auto.id
-                    tip: auto.id ? qsTr("Started by this automation: open it") : qsTr("Started by an automation that was deleted")
+                    tip: auto.id ? qsTr("Open the automation that started this") : qsTr("Its automation was deleted")
                     onClicked: backend.openAutomation(auto.id)
                 }
                 Item { Layout.fillWidth: true } // (the slack: the right cluster stays at the pane's end)
@@ -318,8 +317,8 @@ Rectangle {
                     text: header.level === 0 ? fullText : ""
                     tint: Ui.warn
                     clickable: !testing
-                    tip: testing ? qsTr("Testing what this model can do (tools, images, reasoning). The chat picks up the result by itself.")
-                                 : qsTr("This model hasn't been tested yet, so this chat can't see images. Switchboard tests it on its own; click to test it now.")
+                    tip: testing ? qsTr("Testing what this model can do")
+                                 : qsTr("No images until it's tested. Click to test.")
                     onClicked: {
                         const id = pane.t.model_id
                         askedFor = id
@@ -337,9 +336,9 @@ Rectangle {
                     text: header.level === 0 ? fullText : ""
                     icon: pane.consultEnded ? "lock" : "messages-square"
                     tint: pane.consultEnded ? Ui.muted : Ui.agent
-                    tip: pane.consultEnded ? qsTr("It reported (or was ended) and was freed: this chat is a read-only record")
-                       : Ui.stageName(pane.t.role) ? qsTr("One of this project's stage agents: it works in the workspace of the chat that started it and reports back to it")
-                                           : qsTr("Asked with @ in another chat: it works in that chat's container and workspace and reports back to it")
+                    tip: pane.consultEnded ? qsTr("It ended: this chat is a read-only record")
+                       : Ui.stageName(pane.t.role) ? qsTr("Works for the chat that started it and reports back to it")
+                                           : qsTr("Works for another chat and reports back to it")
                 }
                 ResourceChip { // what runs beside the chat (its Docker…; a coordinator: its agents'), the list with Stop
                     id: resChip
@@ -363,7 +362,7 @@ Rectangle {
                     id: stopBtn
                     icon: "square"
                     tint: Ui.bad
-                    tip: pane.isConsult ? qsTr("Stop: ends this consult agent") : pane.isHelper ? qsTr("Stop this agent") : qsTr("Stop this chat and its agents")
+                    tip: pane.isConsult ? qsTr("End this consult agent") : pane.isHelper ? qsTr("Stop this agent") : qsTr("Stop this chat and its agents")
                     visible: pane.working && !pane.consultEnded
                     Layout.alignment: Qt.AlignVCenter
                     onClicked: backend.stop(!pane.isHelper)

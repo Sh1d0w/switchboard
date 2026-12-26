@@ -17,7 +17,7 @@ Chip {
     text: timers.length > 0 ? backend.timerNext(timers[0], now) + (timers.length > 1 ? " · " + timers.length : "") : ""
     tint: Ui.accent
     clickable: true
-    tip: list.visible ? "" : timers.map(t => "«" + t.note + "»\n" + chip.when(t)).join("\n\n")
+    tip: list.visible ? "" : timers.length === 0 ? "" : qsTr("%n timer(s) · next %1", "", timers.length).arg(backend.timerNext(timers[0], now))
     onClicked: list.visible ? list.close() : list.open()
 
     // when next, and how often: "in 12m, then every 10m · fired 2 of 12" (the chip's own clock:

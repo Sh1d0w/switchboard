@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import Switchboard
 
 // A compact on/off switch for rows and headers: the knob slides, the track fills with the
 // accent. Space or Enter toggles it when it has focus. toggled() reports the user's change
@@ -8,6 +9,7 @@ Item {
     id: sw
     property bool checked: false
     property string tip: ""
+    property string keys: ""
     property string label: "" // what it switches, said by a screen reader (its row's title); else the tip
     property bool small: false
     signal toggled(bool on)
@@ -47,10 +49,7 @@ Item {
     FocusRing { corner: sw.height / 2 }
     HoverHandler { id: hover; cursorShape: sw.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor }
     TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: sw.flip() }
-    ToolTip {
-        id: tt
-        visible: hover.hovered && sw.tip !== ""
-        delay: 500
-        text: sw.tip
-    }
+    Tip.shown: hover.hovered || sw.activeFocus && Ui.showsFocus
+    Tip.text: sw.tip
+    Tip.keys: sw.keys
 }

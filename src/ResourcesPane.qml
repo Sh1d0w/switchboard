@@ -555,8 +555,8 @@ ColumnLayout {
                                     horizontalAlignment: Text.AlignRight
                                     textFormat: Text.PlainText
                                     elide: Text.ElideRight
-                                    ToolTip.visible: truncated && browTip.hovered
-                                    ToolTip.text: text
+                                    Tip.shown: truncated && browTip.hovered
+                                    Tip.text: text
                                     HoverHandler { id: browTip }
                                     text: pane.browserStateLine(brow.l)
                                     color: brow.l.state === "cant" || brow.l.state === "failed" ? Ui.bad : brow.l.state === "ready" ? Ui.text : Ui.secondary
@@ -616,9 +616,8 @@ ColumnLayout {
                                     readonly property bool removing: !!pane.removing[brow.m.machine_id + "/browser-root"]
                                     busy: removing
                                     enabled: !removing && !(brow.l.root && brow.l.root.used_by > 0)
-                                    ToolTip.visible: hovered && !enabled && !removing
-                                    ToolTip.delay: 300
-                                    ToolTip.text: qsTr("A browser runs from it: stop it first.")
+                                    Tip.shown: pointed && !enabled && !removing
+                                    Tip.text: qsTr("A browser runs from it: stop it first.")
                                     onConfirmed: pane.removeItem(brow.m, { id: "browser-root" })
                                 }
                             }
@@ -689,9 +688,8 @@ ColumnLayout {
             busy: pane.settingUpAndroid === "*" || pane.androidBusy
             // (as Docker's: only with something to do: the licence, a changed tick, or a version a machine lacks)
             enabled: pane.settingUpAndroid === "" && pane.ticked.length > 0 && pane.androidToSetUp
-            ToolTip.visible: hovered && !pane.licenseAccepted
-            ToolTip.delay: 300
-            ToolTip.text: qsTr("Setting up accepts the licence above.")
+            Tip.shown: pointed && !pane.licenseAccepted
+            Tip.text: qsTr("Setting up accepts the licence above.")
             onClicked: pane.setUpAndroid("")
         }
         SettingsCard {
@@ -841,15 +839,12 @@ ColumnLayout {
                     validator: IntValidator { bottom: 0; top: 120 }
                     onEditingFinished: pane.setQuiet(text)
                     Accessible.name: qsTr("Minutes before an idle device stops (0: off)")
-                    ToolTip.visible: hovered
-                    ToolTip.delay: 500
-                    ToolTip.text: qsTr("0 turns it off: a device then stops only after 20 minutes without adb use.")
                 }
                 Text {
                     Layout.fillWidth: true
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
-                    text: qsTr("minutes (while its chat isn't working)")
+                    text: qsTr("minutes (while its chat isn't working). 0: only after 20 minutes without use.")
                     color: Ui.strong
                     font.pixelSize: Ui.fontSmall + 1
                 }
@@ -908,8 +903,8 @@ ColumnLayout {
                                     horizontalAlignment: Text.AlignRight
                                     textFormat: Text.PlainText
                                     elide: Text.ElideRight
-                                    ToolTip.visible: truncated && arowTip.hovered
-                                    ToolTip.text: text
+                                    Tip.shown: truncated && arowTip.hovered
+                                    Tip.text: text
                                     HoverHandler { id: arowTip }
                                     text: pane.androidStateLine(arow.l)
                                     color: arow.l.state === "cant" || arow.l.state === "failed" ? Ui.bad : arow.l.state === "ready" ? Ui.text : Ui.secondary
@@ -954,9 +949,8 @@ ColumnLayout {
                                     readonly property bool removing: !!pane.removing[arow.m.machine_id + "/android-emulator"]
                                     busy: removing
                                     enabled: !removing && !(arow.emulator && arow.emulator.used_by > 0)
-                                    ToolTip.visible: hovered && !enabled
-                                    ToolTip.delay: 300
-                                    ToolTip.text: qsTr("A device runs: stop it first.")
+                                    Tip.shown: pointed && !enabled
+                                    Tip.text: qsTr("A device runs: stop it first.")
                                     onConfirmed: pane.removeItem(arow.m, { id: "android-emulator" })
                                 }
                             }
@@ -1004,9 +998,8 @@ ColumnLayout {
                                             readonly property bool removing: !!pane.removing[arow.m.machine_id + "/android-" + verRow.api]
                                             busy: removing
                                             enabled: !removing && !(verRow.it.used_by > 0)
-                                            ToolTip.visible: hovered && !enabled
-                                            ToolTip.delay: 300
-                                            ToolTip.text: qsTr("A device of it runs: stop it first.")
+                                            Tip.shown: pointed && !enabled
+                                            Tip.text: qsTr("A device of it runs: stop it first.")
                                             onConfirmed: pane.removeItem(arow.m, { id: "android-" + verRow.api })
                                         }
                                         PrimaryButton {
@@ -1127,8 +1120,8 @@ ColumnLayout {
                                 }
                                 Text {
                                     objectName: "setupState"
-                                    ToolTip.visible: truncated && mrowTip.hovered
-                                    ToolTip.text: text
+                                    Tip.shown: truncated && mrowTip.hovered
+                                    Tip.text: text
                                     HoverHandler { id: mrowTip }
                                     Layout.fillWidth: true
                                     horizontalAlignment: Text.AlignRight
@@ -1194,9 +1187,8 @@ ColumnLayout {
                                         readonly property bool removing: !!pane.removing[mrow.m.machine_id + "/" + irow.it.id]
                                         busy: removing
                                         enabled: !removing && (cache || !(irow.it.used_by > 0))
-                                        ToolTip.visible: hovered && !cache && irow.it.used_by > 0
-                                        ToolTip.delay: 300
-                                        ToolTip.text: qsTr("In use by a running chat: stop it first.")
+                                        Tip.shown: pointed && !cache && irow.it.used_by > 0
+                                        Tip.text: qsTr("In use by a running chat: stop it first.")
                                         onConfirmed: pane.removeItem(mrow.m, irow.it)
                                     }
                                 }

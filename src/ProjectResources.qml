@@ -367,9 +367,8 @@ ColumnLayout {
                             implicitHeight: 30
                             busy: sec.preparingAndroid || sec.anyAndroidPreparing
                             enabled: sec.licenseAccepted && !sec.preparingAndroid && !sec.anyAndroidPreparing && sec.anyAndroidToPrepare
-                            ToolTip.visible: hovered && !sec.licenseAccepted
-                            ToolTip.delay: 300
-                            ToolTip.text: qsTr("Set Android up in Settings first.")
+                            Tip.shown: pointed && !sec.licenseAccepted
+                            Tip.text: qsTr("Set Android up in Settings first.")
                             onClicked: sec.prepareAndroid()
                         }
                     }

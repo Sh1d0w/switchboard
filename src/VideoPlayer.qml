@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtMultimedia
 import QtQuick.Effects
+import Switchboard
 
 // A video in a chat (an agent's recording, a file the user sent): play and pause, a bar to seek,
 // the time, replay at the end; Download (the file, saved where the user picks: downloadRequested,
@@ -250,7 +251,7 @@ Rectangle {
                 large: box.large
                 visible: box.large
                 icon: box.fullscreen ? "minimize" : "maximize"
-                tip: box.fullscreen ? qsTr("Exit full screen (F)") : qsTr("Full screen (F)")
+                tip: box.fullscreen ? qsTr("Exit full screen") : qsTr("Full screen"); keys: "F"
                 onClicked: box.fullscreenRequested(!box.fullscreen)
             }
         }
@@ -261,6 +262,7 @@ Rectangle {
         id: bb
         property string icon: ""
         property string tip: ""
+        property string keys: ""
         property bool large: false
         signal clicked()
         width: large ? 30 : 24; height: width; radius: 6
@@ -268,9 +270,9 @@ Rectangle {
         Icon { anchors.centerIn: parent; name: bb.icon; size: bb.large ? 18 : 14; color: "white" }
         HoverHandler { id: bbHover; cursorShape: Qt.PointingHandCursor }
         TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: bb.clicked() }
-        ToolTip.visible: bbHover.hovered
-        ToolTip.text: bb.tip
-        ToolTip.delay: 500
+        Tip.shown: bbHover.hovered
+        Tip.text: bb.tip
+        Tip.keys: bb.keys
         Accessible.role: Accessible.Button
         Accessible.name: bb.tip
         Accessible.onPressAction: bb.clicked()

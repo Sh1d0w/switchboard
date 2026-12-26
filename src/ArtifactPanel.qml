@@ -389,7 +389,8 @@ Rectangle {
                 IconButton {
                     visible: !panel.deleteArmed
                     icon: panel.saving ? "loader" : panel.editing ? "check" : "pencil"
-                    tip: panel.editing ? qsTr("Save (Ctrl+S)") : qsTr("Edit")
+                    tip: panel.editing ? qsTr("Save") : qsTr("Edit")
+                    keys: panel.editing ? "Ctrl+S" : ""
                     active: panel.editing
                     onClicked: panel.toggleEdit()
                 }

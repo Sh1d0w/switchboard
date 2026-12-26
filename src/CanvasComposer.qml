@@ -213,7 +213,7 @@ Item {
                     icon: "x"
                     iconSize: 14
                     tint: Ui.muted
-                    tip: qsTr("Close (Esc)")
+                    tip: qsTr("Close"); keys: "Esc"
                     onClicked: cc.cancelRequested()
                 }
             }
@@ -442,9 +442,8 @@ Item {
                     }
                     HoverHandler { id: sendHover; cursorShape: send.can ? Qt.PointingHandCursor : Qt.ArrowCursor }
                     TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: { cc.userActed(); cc.trySend() } }
-                    ToolTip.visible: sendHover.hovered && send.can
-                    ToolTip.text: qsTr("Send (Enter)")
-                    ToolTip.delay: 500
+                    Tip.shown: (sendHover.hovered || send.activeFocus && Ui.showsFocus) && send.can
+                    Tip.text: qsTr("Send"); Tip.keys: "Enter"
                 }
             }
         }

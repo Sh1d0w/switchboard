@@ -4,6 +4,7 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Dialogs
 import QtQuick.Layouts
+import Switchboard
 
 // Settings → Security: what the server needs of devices, and the Owner's controls over it
 // (switchboard-core: docs/site/reference/client-contract.md, "Device auth"; canvas C+I).
@@ -603,9 +604,8 @@ ColumnLayout {
                             text: qsTr("Rotate")
                             // (the armed label stays inside the row; the rest waits in the tooltip)
                             confirmText: qsTr("Rotate? Its token ends at once")
-                            ToolTip.visible: hovered
-                            ToolTip.delay: 500
-                            ToolTip.text: qsTr("The old token ends at once — the machine waits with its work until it has the new one")
+                            Tip.shown: pointed
+                            Tip.text: qsTr("The machine waits until it has the new token")
                             enabled: !pane.busy
                             onConfirmed: {
                                 pane.err = ""

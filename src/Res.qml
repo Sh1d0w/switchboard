@@ -297,10 +297,8 @@ QtObject {
     }
     function diskTip(r) {
         if (!r.disk) return ""
-        const own = qsTr("%1 is this chat's own and is freed with it.").arg(bytes(r.disk.own || 0))
-        return Number(r.disk.shared || 0) > 0
-            ? own + " " + qsTr("%1 is shared with other chats on %2, counted once.").arg(bytes(r.disk.shared)).arg(r.machine || qsTr("its machine"))
-            : own
+        const own = bytes(r.disk.own || 0), shared = Number(r.disk.shared || 0)
+        return shared > 0 ? qsTr("%1 of its own · %2 shared").arg(own).arg(bytes(shared)) : qsTr("%1 of its own").arg(own)
     }
     // line 4, when it stops, or why it stopped or failed
     function stopLine(r, serverNow) {
@@ -344,8 +342,8 @@ QtObject {
     }
     function stopTip(r) {
         return r.kind === "docker" ? qsTr("Docker starts again if the agent uses it.")
-             : r.kind === "android" ? qsTr("The device starts again only when the agent asks for it.")
-             : r.kind === "browser" ? qsTr("It stays stopped until the agent starts it on purpose, or you start it here.") : ""
+             : r.kind === "android" ? qsTr("It starts again only when the agent asks for it.")
+             : r.kind === "browser" ? qsTr("It stays stopped until the agent or you start it.") : ""
     }
     function freeConfirm(r) {
         const own = r.disk ? Number(r.disk.own || 0) : 0
@@ -372,37 +370,18 @@ QtObject {
 
     // ---- several ----
     // "Running beside this chat: Docker (3 containers, 2.1 GB)"
-    function chipTip(list, tree) {
-        const parts = list.map(r => {
-            let what
-            if (r.state === "failed") what = qsTr("couldn't start")
-            else if (r.state === "preparing") what = qsTr("getting ready")
-            else if (r.state === "starting") what = qsTr("starting")
-            else if (r.state === "stopping") what = qsTr("stopping")
-            else {
-                const bits = []
-                if (r.kind === "docker" && r.detail) {
-                    const n = Number(r.detail.containers || 0)
-                    bits.push(n === 1 ? qsTr("1 container") : qsTr("%1 containers").arg(n))
-                }
-                if (r.kind === "android" && r.detail) {
-                    const t = deviceTitle(r.detail)
-                    if (t) bits.push(t)
-                    const w = watchingWord(r.detail.viewers)
-                    if (w) bits.push(w)
-                }
-                if (r.kind === "browser" && r.detail) {
-                    bits.push(chromeWord(r.detail.chrome))
-                    const w = watchingWord(r.detail.viewers)
-                    if (w) bits.push(w)
-                }
-                if (r.memory && r.memory.used > 0) bits.push(bytes(r.memory.used))
-                what = bits.join(", ")
-            }
-            const name = tree ? qsTr("%1 for %2").arg(kindName(r.kind)).arg(backend.chatTitle(r.thread_id) || qsTr("an agent")) : kindName(r.kind)
-            return what ? qsTr("%1 (%2)").arg(name).arg(what) : name
-        })
-        return (tree ? qsTr("Running beside this chat's agents: %1") : qsTr("Running beside this chat: %1")).arg(parts.join(", "))
+    function chipTip(list) {
+        const n = (f) => list.filter(f).length
+        const failed = n(r => r.state === "failed"), busyN = n(busy), stopping = n(r => r.state === "stopping")
+        const running = list.length - failed - busyN - stopping
+        const parts = []
+        if (failed) parts.push(qsTr("%1 couldn't start").arg(failed))
+        if (busyN) parts.push(qsTr("%1 starting").arg(busyN))
+        if (running) parts.push(qsTr("%1 running").arg(running))
+        if (stopping) parts.push(qsTr("%1 stopping").arg(stopping))
+        const mem = list.reduce((t, r) => t + memUsed(r), 0)
+        if (mem > 0) parts.push(qsTr("%1 memory").arg(bytes(mem)))
+        return parts.join(" · ")
     }
     // "5.3 GB · 2.9 GB disk": the running ones' memory, and the own disks
     function totalsLine(list) {

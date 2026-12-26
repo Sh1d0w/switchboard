@@ -57,13 +57,6 @@ Item {
     implicitHeight: scroller.visible ? rows.implicitHeight + 16 : empty.implicitHeight + 64
     function who(id) { return (backend.threads, backend.chatTitle(id)) || qsTr("An agent") }
     // a chat the app knows (one gone with its project can't be opened)
-    function checkedAgo(ms) {
-        const s = (pp.now - ms) / 1000
-        if (s < 45) return qsTr("checked just now")
-        if (s < 3600) return qsTr("checked %1 min ago").arg(Math.max(1, Math.round(s / 60)))
-        if (s < 86400) return qsTr("checked %1 h ago").arg(Math.round(s / 3600))
-        return qsTr("checked %1").arg(new Date(ms).toLocaleDateString(Qt.locale(), Locale.ShortFormat))
-    }
     function known(id) { return (backend.threads, backend.chatTitle(id) !== "") }
     property var detail: null // { repo, number }: the request opened in full
     readonly property bool detailed: detail !== null || branchRepo !== ""
@@ -220,15 +213,7 @@ Item {
                                         if ((modelData.reviews || 0) > 0) out.push(modelData.reviews === 1 ? qsTr("1 review") : qsTr("%1 reviews").arg(modelData.reviews))
                                         return out
                                     }
-                                    readonly property string tip: {
-                                        const out = []
-                                        if (modelData.branch) out.push(modelData.branch + " → " + (modelData.base || ""))
-                                        if (open && watched) out.push(pp.checkedAgo(modelData.checked))
-                                        if (open && watched && (modelData.checks || "unknown") === "unknown")
-                                            out.push(modelData.kind === "merge_request" ? qsTr("Switchboard can't read this request's pipeline.")
-                                                     : qsTr("Switchboard can't read this request's checks: the GitHub App needs the Checks and Commit statuses read permissions."))
-                                        return out.filter(x => x).join("\n")
-                                    }
+                                    readonly property string tip: modelData.branch ? modelData.branch + " → " + (modelData.base || "") : ""
                                     readonly property bool lit: lr.hovered || Ui.keyedIn(rowItem, rowItem.Window.activeFocusItem)
                                     function openIt() {
                                         pp.openedFrom = rowKey
@@ -285,9 +270,8 @@ Item {
                                             }
                                         ]
                                     }
-                                    ToolTip.visible: lr.hovered && rowItem.tip !== ""
-                                    ToolTip.text: rowItem.tip
-                                    ToolTip.delay: 600
+                                    Tip.shown: (lr.hovered || rowKey.activeFocus && Ui.showsFocus) && rowItem.tip !== ""
+                                    Tip.text: rowItem.tip
                                     HoverHandler { cursorShape: Qt.PointingHandCursor }
                                     TapHandler { onTapped: rowItem.openIt() }
                                 }

@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtMultimedia
+import Switchboard
 
 // The video viewer's transport bar (48 px, under the stage): play, a frame back and forward (held,
 // 8 a second), the time (a click lets a time be typed: Enter goes there), the scrubber with the
@@ -29,12 +30,12 @@ Rectangle {
             icon: tb.stage.playing ? "pause" : "play"
             iconSize: 18
             tint: tb.viewer.fullscreen ? "white" : Ui.text
-            tip: tb.stage.playing ? qsTr("Pause (Space)") : qsTr("Play (Space)")
+            tip: tb.stage.playing ? qsTr("Pause") : qsTr("Play"); keys: "Space"
             onClicked: { tb.viewer.blurField(); tb.stage.toggle() }
             opacity: enabled ? 1 : 0.4
         }
-        StepButton { objectName: "videoStepBack"; icon: "step-back"; by: -1; tip: qsTr("One frame back (,)") }
-        StepButton { objectName: "videoStepForward"; icon: "step-forward"; by: 1; tip: qsTr("One frame forward (.)") }
+        StepButton { objectName: "videoStepBack"; icon: "step-back"; by: -1; tip: qsTr("One frame back"); keys: "," }
+        StepButton { objectName: "videoStepForward"; icon: "step-forward"; by: 1; tip: qsTr("One frame forward"); keys: "." }
 
         Item { // the time; a click: type one
             id: timeBox
@@ -137,9 +138,8 @@ Rectangle {
             }
             HoverHandler { id: speedHover; cursorShape: Qt.PointingHandCursor }
             TapHandler { onTapped: { tb.viewer.blurField(); speedMenu.open() } }
-            ToolTip.visible: speedHover.hovered && !speedMenu.visible
-            ToolTip.text: qsTr("Speed (J slower, L faster)")
-            ToolTip.delay: 500
+            Tip.shown: speedHover.hovered && !speedMenu.visible
+            Tip.text: qsTr("Speed: J slower, L faster")
             Popup {
                 id: speedMenu
                 objectName: "videoSpeedMenu"
@@ -211,7 +211,7 @@ Rectangle {
                 anchors.right: parent.right
                 icon: tb.viewer.audio.muted || tb.viewer.audio.volume === 0 ? "volume-x" : "volume-2"
                 tint: tb.viewer.fullscreen ? "white" : Ui.text
-                tip: tb.viewer.audio.muted ? qsTr("Unmute (M)") : qsTr("Mute (M)")
+                tip: tb.viewer.audio.muted ? qsTr("Unmute") : qsTr("Mute"); keys: "M"
                 onClicked: {
                     tb.viewer.blurField()
                     if (tb.viewer.audio.muted || tb.viewer.audio.volume === 0) {
@@ -227,7 +227,7 @@ Rectangle {
             objectName: "videoFullscreen"
             icon: tb.viewer.fullscreen ? "minimize" : "maximize"
             tint: tb.viewer.fullscreen ? "white" : Ui.text
-            tip: tb.viewer.fullscreen ? qsTr("Leave fullscreen (F)") : qsTr("Fullscreen (F)")
+            tip: tb.viewer.fullscreen ? qsTr("Leave fullscreen") : qsTr("Fullscreen"); keys: "F"
             onClicked: { tb.viewer.blurField(); tb.viewer.fullscreen ? tb.viewer.leaveFullscreen() : tb.viewer.enterFullscreen() }
         }
     }
@@ -250,6 +250,7 @@ Rectangle {
         id: step
         property string icon: ""
         property string tip: ""
+        property string keys: ""
         property int by: 1
         implicitWidth: 28; implicitHeight: 28
         opacity: enabled ? 1 : 0.4
@@ -268,8 +269,8 @@ Rectangle {
             onCanceled: hold.stop()
         }
         Timer { id: hold; repeat: true; onTriggered: { interval = 125; tb.stage.step(step.by) } }
-        ToolTip.visible: stepArea.containsMouse && !stepArea.pressed
-        ToolTip.text: tip
-        ToolTip.delay: 500
+        Tip.shown: stepArea.containsMouse && !stepArea.pressed
+        Tip.text: tip
+        Tip.keys: keys
     }
 }

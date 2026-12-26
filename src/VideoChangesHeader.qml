@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import Switchboard
 
 // The top of the video viewer's list of changes: for a version made from notes, "What changed in
 // version N" (the agent's line for each note: done, partly or not done, with a time in this
@@ -93,9 +94,8 @@ Column {
                         Accessible.onPressAction: go()
                         HoverHandler { id: atHover; cursorShape: Qt.PointingHandCursor }
                         TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: parent.go() }
-                        ToolTip.visible: atHover.hovered
-                        ToolTip.text: qsTr("Go to this change")
-                        ToolTip.delay: 400
+                        Tip.shown: atHover.hovered
+                        Tip.text: qsTr("Go to this change")
                     }
                 }
             }

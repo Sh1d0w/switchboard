@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import Switchboard
 
 // Copies `text` to the clipboard, exactly. The copy icon turns into a check for a moment
 // and says "Copied": beside the icon when labelled (code headers), else in a small pill
@@ -117,7 +118,6 @@ Item {
     Accessible.role: Accessible.Button
     Accessible.name: btn.copied ? btn.doneWord : btn.word
     Accessible.onPressAction: btn.copy()
-    ToolTip.visible: hover.hovered && !btn.copied && !btn.labelled && btn.tip !== ""
-    ToolTip.text: btn.tip
-    ToolTip.delay: 500
+    Tip.shown: (hover.hovered || btn.activeFocus && Ui.showsFocus) && !btn.copied && !btn.labelled && btn.tip !== ""
+    Tip.text: btn.tip
 }

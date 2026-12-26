@@ -10,7 +10,8 @@ ColumnLayout {
     id: row
     property string title: ""
     property string description: ""
-    property string hint: ""           // the longer story, in a tooltip beside the title
+    property string hint: ""           // the longer story, behind a help icon beside the title
+    property string hintDoc: ""        // and its page in the docs
     property bool divider: false       // a line above: the rows after the first
     property int controlWidth: 200
     property int inset: 16             // left and right, inside a card without padding
@@ -40,7 +41,7 @@ ColumnLayout {
                     font.pixelSize: Ui.fontBody
                     font.weight: Font.DemiBold
                 }
-                InfoTip { visible: row.hint !== ""; text: row.hint }
+                InfoTip { visible: row.hint !== ""; text: row.hint; doc: row.hintDoc }
             }
             Text {
                 textFormat: Text.PlainText

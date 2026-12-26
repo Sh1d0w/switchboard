@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import Switchboard
 
 // Every artifact of the open project: search (title and content), filter by kind, sort,
 // open one, and delete what's no longer needed (one, or a selection; deleting is for good).
@@ -627,9 +628,8 @@ ModalFrame {
                                     else { row.armed = true; disarm.restart() }
                                 }
                             }
-                            ToolTip.visible: delHover.hovered && !row.armed
-                            ToolTip.text: qsTr("Delete")
-                            ToolTip.delay: 500
+                            Tip.shown: delHover.hovered && !row.armed
+                            Tip.text: qsTr("Delete")
                             Timer { id: disarm; interval: 3500; onTriggered: row.armed = false }
                         }
                     }

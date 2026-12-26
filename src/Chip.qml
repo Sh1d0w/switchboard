@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
+import Switchboard
 
 // A compact pill: model names, capability flags, presets.
 Rectangle {
@@ -92,10 +93,6 @@ Rectangle {
     Accessible.focusable: clickable && tabStop
     Accessible.onPressAction: if (clickable) clicked()
     // the tip shows as plain text, whatever it holds (file names from repositories)
-    ToolTip {
-        id: tt
-        visible: hover.hovered && chip.tip !== ""
-        delay: 300
-        text: chip.tip
-    }
+    Tip.shown: hover.hovered || chip.activeFocus && Ui.showsFocus
+    Tip.text: chip.tip
 }

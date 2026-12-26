@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import Switchboard
 
 // The chat's plan as a ribbon above the composer: a ring, the current step and "Step 3 of 4 ·
 // 1 dropped" on one line. A click opens the stepper over the transcript: a segmented bar, done
@@ -170,9 +171,8 @@ Item {
         Accessible.role: Accessible.Button
         Accessible.name: panel.stepText + ", " + panel.statusText
         Accessible.onPressAction: panel.toggle()
-        ToolTip.visible: rHover.hovered && !panel.expanded
-        ToolTip.text: panel.team ? qsTr("Show the agents") : qsTr("Show the plan")
-        ToolTip.delay: 600
+        Tip.shown: rHover.hovered && !panel.expanded
+        Tip.text: panel.team ? qsTr("Show the agents") : qsTr("Show the plan")
     }
 
     // ---- the stepper, over the transcript ----

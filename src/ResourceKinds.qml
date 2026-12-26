@@ -23,9 +23,8 @@ Row {
         }
     }
     HoverHandler { id: kHover }
-    ToolTip.visible: kHover.hovered && tip !== ""
-    ToolTip.delay: 400
-    ToolTip.text: tip
+    Tip.shown: kHover.hovered && tip !== ""
+    Tip.text: tip
     Accessible.role: Accessible.StaticText
     Accessible.name: tip
 }

@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
+import Switchboard
 
 // Settings → Machines: the computers chats run on. Each new chat starts on the online
 // machine with its project's labels that has the most room (CPU, memory, disk, chats; where
@@ -12,8 +13,6 @@ ColumnLayout {
     spacing: 28
     property var added: null     // the machine just added: its token is shown once
     property string err: ""
-    // what removing a machine does to it (its agent uninstalls itself: machine.Uninstall)
-    readonly property string uninstallTip: qsTr("It leaves the pool and uninstalls itself: its chat containers, the images it pulled or built, its project copies and chat files, its token and its service go. Uncommitted work there is lost. Docker and Tailscale stay. To only pause it, turn Runs chats off.")
     property string editing: ""  // the machine whose labels, capacity and price are open
     property var edit: ({})
     // a machine being set up over SSH
@@ -97,7 +96,8 @@ ColumnLayout {
     SettingsSection {
         title: qsTr("Where chats run")
         description: qsTr("A new chat starts on the online machine with the most room that has its project's labels, and stays there.")
-        hint: qsTr("Chats run in Docker on these machines. A new chat goes to the one with the most room (CPU, memory, disk and chats) among those that run chats, are online and have the labels its project asks for, preferring one that already has its image, then the cheaper one; it stays there. Turn Runs chats off on the server itself to keep its CPU and memory for itself.")
+        hint: qsTr("Turn off “Runs chats” for the server to keep its CPU and memory free.")
+        hintDoc: "concepts/placement.md"
 
         SettingsCard {
             padding: 0
@@ -168,8 +168,8 @@ ColumnLayout {
                                         Layout.fillWidth: true
                                         textFormat: Text.PlainText
                                         elide: Text.ElideRight
-                                        ToolTip.visible: truncated && noticeTip.hovered
-                                        ToolTip.text: text
+                                        Tip.shown: truncated && noticeTip.hovered
+                                        Tip.text: text
                                         HoverHandler { id: noticeTip }
                                         text: notice.modelData.text
                                         color: Ui.secondary
@@ -239,7 +239,7 @@ ColumnLayout {
                     trailing: MiniSwitch { // off: no new chats start here; the ones running finish here
                         visible: !row.m.removing
                         checked: row.m.state === "active"
-                        tip: checked ? qsTr("New chats can start here") : qsTr("No new chats start here; running ones finish here, then move elsewhere when they next start")
+                        tip: checked ? qsTr("New chats can start here") : qsTr("No new chats start here")
                         onToggled: (on) => pane.patch(row.m.id, { state: on ? "active" : "draining" })
                     }
 
@@ -257,15 +257,12 @@ ColumnLayout {
                             width: parent.width - 20
                             spacing: 8
                             Icon { name: "clock"; size: 14; color: Ui.warn }
-                            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: qsTr("Removed once its chats finish, then it uninstalls itself."); color: Ui.text; font.pixelSize: Ui.fontSmall + 1; elide: Text.ElideRight }
+                            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: qsTr("Removed once its chats finish. Remove now loses uncommitted work there."); color: Ui.text; font.pixelSize: Ui.fontSmall + 1; elide: Text.ElideRight }
                             PrimaryButton { quiet: true; flat: true; implicitHeight: 28; text: qsTr("Keep"); onClicked: pane.patch(row.m.id, { state: "active" }) }
                             ConfirmButton { // its chats stop now; their committed work is safe here
                                 implicitHeight: 28
                                 text: qsTr("Remove now")
                                 confirmText: qsTr("Stop its chats and uninstall it?")
-                                ToolTip.visible: hovered
-                                ToolTip.delay: 500
-                                ToolTip.text: pane.uninstallTip
                                 onConfirmed: backend.requestConfirmed("DELETE", "/machines/" + row.m.id + "?force=1", null, qsTr("Remove this machine"), (e) => { if (e === "cancelled") return; pane.err = e || ""; backend.loadMachines() })
                             }
                         }
@@ -291,10 +288,13 @@ ColumnLayout {
                                 FieldLabel { text: qsTr("Labels"); topPadding: 0 }
                                 FieldLabel { text: qsTr("Chats at once"); topPadding: 0 }
                                 FieldLabel { text: qsTr("Price an hour"); topPadding: 0 }
+                                FieldHelp { text: qsTr("Separated by commas.") }
+                                Item { implicitWidth: 1 }
+                                FieldHelp { text: qsTr("Same currency for every machine.") }
                                 Field {
                                     id: lbl
                                     Layout.fillWidth: true
-                                    placeholderText: qsTr("Separated by commas")
+                                    placeholderText: qsTr("gpu, fast")
                                     text: row.open ? pane.edit.labels : ""
                                     onTextEdited: pane.edit.labels = text // kept when the list refreshes
                                 }
@@ -308,16 +308,13 @@ ColumnLayout {
                                 }
                                 Field {
                                     id: price
-                                    Layout.preferredWidth: 110
+                                    Layout.preferredWidth: 190
                                     horizontalAlignment: TextInput.AlignHCenter
                                     placeholderText: qsTr("Free")
                                     text: row.open ? pane.edit.price : ""
                                     onTextEdited: pane.edit.price = text
                                     // a dot or a comma, up to four decimals; empty: costs nothing extra
                                     validator: RegularExpressionValidator { regularExpression: /^\d{0,5}([.,]\d{0,4})?$/ }
-                                    ToolTip.visible: hovered
-                                    ToolTip.delay: 500
-                                    ToolTip.text: qsTr("What it costs per hour, in any currency (the same for every machine). Leave it empty if it costs nothing extra. Between machines with as much room, new chats go to the cheaper one.")
                                 }
                             }
                             // ---- Android devices here: what it can run, and how many at once ----
@@ -363,9 +360,6 @@ ColumnLayout {
                                         text: row.open ? (pane.edit.androidLimit || "0") : ""
                                         onTextEdited: pane.edit.androidLimit = text
                                         validator: IntValidator { bottom: 0; top: 64 }
-                                        ToolTip.visible: hovered
-                                        ToolTip.delay: 500
-                                        ToolTip.text: qsTr("How many Android devices may run here at once; 0: no limit. An agent asking for one more is told which chats hold them.")
                                     }
                                 }
                             }
@@ -412,11 +406,19 @@ ColumnLayout {
                                         text: row.open ? (pane.edit.browserLimit || "0") : ""
                                         onTextEdited: pane.edit.browserLimit = text
                                         validator: IntValidator { bottom: 0; top: 64 }
-                                        ToolTip.visible: hovered
-                                        ToolTip.delay: 500
-                                        ToolTip.text: qsTr("How many agents' browsers may run here at once; 0: no limit. An agent asking for one more is told which chats hold them.")
                                     }
                                 }
+                            }
+                            Text { // what a removal loses, by its button
+                                objectName: "machineRemoveNote"
+                                visible: row.m.id !== "local" && !row.m.removing
+                                Layout.fillWidth: true
+                                Layout.bottomMargin: -4
+                                wrapMode: Text.Wrap
+                                textFormat: Text.PlainText
+                                text: qsTr("Removing uninstalls Switchboard from it. Uncommitted work there is lost.")
+                                color: Ui.secondary
+                                font.pixelSize: Ui.fontSmall
                             }
                             RowLayout {
                                 Layout.fillWidth: true
@@ -426,9 +428,6 @@ ColumnLayout {
                                     text: qsTr("Remove machine")
                                     icon: "trash-2"
                                     confirmText: row.m.running > 0 ? qsTr("Uninstall after its chats?") : qsTr("Uninstall it?")
-                                    ToolTip.visible: hovered
-                                    ToolTip.delay: 500
-                                    ToolTip.text: pane.uninstallTip
                                     onConfirmed: { pane.editing = ""; backend.requestConfirmed("DELETE", "/machines/" + row.m.id, null, qsTr("Remove this machine"), (e) => { if (e === "cancelled") return; pane.err = e || ""; backend.loadMachines() }) }
                                 }
                                 Item { Layout.fillWidth: true }
@@ -500,8 +499,8 @@ ColumnLayout {
                     HoverHandler { id: byHand; cursorShape: Qt.PointingHandCursor }
                     TapHandler { enabled: mname.text.trim() !== ""; onTapped: pane.create((r) => { pane.added = r }) }
                     KeyPress { inset: false; enabled: mname.text.trim() !== ""; onPressed: pane.create((r) => { pane.added = r }) }
-                    ToolTip.visible: byHand.hovered && mname.text.trim() === ""
-                    ToolTip.text: qsTr("Name the machine first")
+                    Tip.shown: byHand.hovered && mname.text.trim() === ""
+                    Tip.text: qsTr("Name the machine first")
                 }
             }
         }

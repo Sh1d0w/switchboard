@@ -139,9 +139,8 @@ Item {
                 font.pixelSize: Ui.fontSmall
                 elide: Text.ElideRight
                 HoverHandler { id: diskHover }
-                ToolTip.visible: diskHover.hovered
-                ToolTip.delay: 400
-                ToolTip.text: Res.diskTip(row.r)
+                Tip.shown: diskHover.hovered
+                Tip.text: Res.diskTip(row.r)
             }
             // ---- 5 (a device): who watches its screen now ----
             RowLayout {
@@ -188,9 +187,8 @@ Item {
                         quiet: true
                         text: qsTr("Watch")
                         icon: "eye"
-                        ToolTip.visible: hovered
-                        ToolTip.delay: 500
-                        ToolTip.text: row.r.kind === "browser" ? qsTr("Its page, live (view only)") : qsTr("Its screen, live (view only)")
+                        Tip.shown: pointed
+                        Tip.text: row.r.kind === "browser" ? qsTr("Its page, live (view only)") : qsTr("Its screen, live (view only)")
                         onClicked: backend.watchScreen(row.r.thread_id, row.r.kind)
                     }
                     PrimaryButton {
@@ -202,9 +200,8 @@ Item {
                         icon: "play"
                         busy: row.acting && row.starting
                         enabled: !row.acting
-                        ToolTip.visible: hovered
-                        ToolTip.delay: 500
-                        ToolTip.text: qsTr("Starts it with the project's options.")
+                        Tip.shown: pointed
+                        Tip.text: qsTr("Starts it with the project's options.")
                         onClicked: row.act("POST", row.base + "/start", null, true)
                     }
                     ConfirmButton {
@@ -217,9 +214,8 @@ Item {
                         confirmText: Res.stopConfirm(row.r)
                         busy: row.acting
                         enabled: !row.acting
-                        ToolTip.visible: hovered && !armed && Res.stopTip(row.r) !== ""
-                        ToolTip.delay: 500
-                        ToolTip.text: Res.stopTip(row.r)
+                        Tip.shown: pointed && !armed && Res.stopTip(row.r) !== ""
+                        Tip.text: Res.stopTip(row.r)
                         onConfirmed: row.act("POST", row.base + "/stop", null, true)
                     }
                     ConfirmButton {
@@ -232,9 +228,8 @@ Item {
                         confirmText: Res.freeConfirm(row.r)
                         busy: row.acting && !row.starting && row.r.state !== "failed"
                         enabled: !row.acting && row.r.state !== "stopping"
-                        ToolTip.visible: hovered && row.r.state === "stopping"
-                        ToolTip.delay: 300
-                        ToolTip.text: qsTr("Stop it first.")
+                        Tip.shown: pointed && row.r.state === "stopping"
+                        Tip.text: qsTr("Stop it first.")
                         onConfirmed: row.act("DELETE", row.base + "/disk", null, true)
                     }
                     PrimaryButton {

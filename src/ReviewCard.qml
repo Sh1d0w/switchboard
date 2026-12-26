@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import Switchboard
 
 // A code review in the chat, on the user's side: its overall message and each comment with
 // a file:line chip that opens the pull request at that line (and its state there now).
@@ -58,12 +59,8 @@ Item {
         Keys.onReturnPressed: chip.open()
         Keys.onSpacePressed: chip.open()
         // (a file name from the repository: shown as plain text, whatever it holds)
-        ToolTip {
-            id: tt
-            visible: ch.hovered
-            delay: 500
-            text: qsTr("Open %1 at %2 in the pull request").arg(chip.at.path).arg(Review.lineLabel(chip.at))
-        }
+        Tip.shown: ch.hovered || chip.activeFocus && Ui.showsFocus
+        Tip.text: qsTr("Open %1 at %2 in the pull request").arg(chip.at.path).arg(Review.lineLabel(chip.at))
     }
 
     // ---- a review ----

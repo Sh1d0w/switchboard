@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import Switchboard
 
 // A run of the agent's pictures and videos (ChatModel merges consecutive media events into one
 // row): uniform square tiles, cover-cropped, as many columns as the room allows (never below
@@ -113,9 +114,8 @@ Item {
                     Icon { anchors.centerIn: parent; name: "download"; size: 15; color: "white" }
                     HoverHandler { id: dlHover; cursorShape: Qt.PointingHandCursor }
                     TapHandler { enabled: dl.shown; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: group.saveImage(cell.modelData) }
-                    ToolTip.visible: dlHover.hovered
-                    ToolTip.text: qsTr("Download")
-                    ToolTip.delay: 500
+                    Tip.shown: dlHover.hovered
+                    Tip.text: qsTr("Download")
                     // (a screen reader reaches it without the hover, and says which file)
                     Accessible.role: Accessible.Button
                     Accessible.name: qsTr("Download %1").arg(cell.modelData.name || (cell.video ? qsTr("video") : qsTr("picture")))

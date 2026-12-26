@@ -18,7 +18,8 @@ ColumnLayout {
             SettingRow {
                 title: qsTr("Notifications")
                 description: qsTr("A desktop notification with a short chime, the chime alone, or nothing.")
-                hint: qsTr("Nothing is told about the chat you're looking at while this window is in front. Several things at once make one notification, and one chime. Clicking a notification brings this window forward on that chat, or on Needs you. A notification goes once its question or approval is answered, here or on another device.")
+                hint: qsTr("Nothing is told about the chat you're looking at. Several things at once make one notification. It goes once answered, here or on another device.")
+                hintDoc: "how-to/notifications.md"
                 controlWidth: 230
                 Select {
                     objectName: "notifyMode"

@@ -98,7 +98,7 @@ ColumnLayout {
         }
         return qsTr("Confirm")
     }
-    readonly property string tidyNote: qsTr("Removes what this machine no longer needs: copies of finished and deleted chats, projects none of whose chats needs them here (their images too), earlier images, the build cache unused for a day, and the stopped Docker, browser and device disks of done chats and of chats idle for a day. What chats here start from stays: their current images, the shared image cache, package caches under their cap.")
+    readonly property string tidyNote: qsTr("Copies of finished chats, projects unused here, old images, and disks of chats done or idle for a day. What chats here start from stays.")
     // below the server's floor: 15% of the disk, 5 to 100 GiB (switchboard-core: internal/core/placement.go lowDisk)
     function lowDisk(d) {
         const gib = 1024 * 1024 * 1024
@@ -179,8 +179,8 @@ ColumnLayout {
         readonly property string key: kind + ":" + itemId
         readonly property bool busy: view.cleaning === key
         objectName: "clean:" + key
-        readonly property string tip: cbt.text // (what hovering it says)
-        readonly property bool tipShown: cbt.visible
+        readonly property string tip: Tip.text // (what hovering it says)
+        readonly property bool tipShown: Tip.open
         implicitWidth: btn.implicitWidth
         implicitHeight: 28
         ConfirmButton {
@@ -202,14 +202,8 @@ ColumnLayout {
             function onArmedChanged() { if (view.armed !== cbw.key) btn.armed = false }
         }
         HoverHandler { id: cbh } // (on the wrapper: a disabled button takes no hover)
-        ToolTip {
-            id: cbt
-            visible: cbh.hovered && text !== ""
-            delay: 300
-            text: !cbw.opt ? "" : cbw.opt.ok ? (cbw.opt.note || "") : (cbw.opt.why_not || "")
-            width: Math.min(implicitWidth, 360)
-            contentItem: Text { text: cbt.text; textFormat: Text.PlainText; font: cbt.font; wrapMode: Text.Wrap; color: Ui.strong }
-        }
+        Tip.shown: cbh.hovered
+        Tip.text: !cbw.opt ? "" : cbw.opt.ok ? (cbw.opt.note || "") : (cbw.opt.why_not || "")
     }
 
     // ---- one row: icon, name and details, chips, size, buttons ----
@@ -294,9 +288,8 @@ ColumnLayout {
                 font.pixelSize: Ui.fontSmall + 1
                 font.family: Ui.mono
                 HoverHandler { id: sh }
-                ToolTip.visible: sh.hovered && row.sizeTip !== ""
-                ToolTip.text: row.sizeTip
-                ToolTip.delay: 300
+                Tip.shown: sh.hovered && row.sizeTip !== ""
+                Tip.text: row.sizeTip
             }
             RowLayout {
                 id: acts
@@ -373,7 +366,7 @@ ColumnLayout {
                     kind: "tidy"
                     label: qsTr("Tidy now")
                     icon: "wand-sparkles"
-                    opt: ({ ok: true, note: view.tidyNote })
+                    opt: ({ ok: true, note: qsTr("Removes only what no chat here needs") })
                 }
             }
             RowLayout { // (the outcome of that tidy-up, while there's no summary to show it)
@@ -418,10 +411,14 @@ ColumnLayout {
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 2
-                    Text {
-                        textFormat: Text.PlainText
-                        text: qsTr("Switchboard takes %1").arg(view.bytes(view.taken))
-                        color: Ui.strong; font.pixelSize: Ui.fontLarge; font.weight: Font.DemiBold
+                    RowLayout {
+                        spacing: 6
+                        Text {
+                            textFormat: Text.PlainText
+                            text: qsTr("Switchboard takes %1").arg(view.bytes(view.taken))
+                            color: Ui.strong; font.pixelSize: Ui.fontLarge; font.weight: Font.DemiBold
+                        }
+                        InfoTip { objectName: "tidyHelp"; text: qsTr("Tidy now removes:") + " " + view.tidyNote; doc: "how-to/clean-up.md" }
                     }
                     Text {
                         textFormat: Text.PlainText
@@ -442,7 +439,7 @@ ColumnLayout {
                     kind: "tidy"
                     label: qsTr("Tidy now")
                     icon: "wand-sparkles"
-                    opt: ({ ok: true, note: view.tidyNote })
+                    opt: ({ ok: true, note: qsTr("Removes only what no chat here needs") })
                 }
             }
             // the disk: Switchboard's kinds, then the rest used, then free

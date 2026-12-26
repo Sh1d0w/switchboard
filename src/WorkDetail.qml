@@ -64,12 +64,11 @@ Item {
             Text { id: lnText; Layout.fillWidth: true; textFormat: Text.PlainText; text: ln.text; color: Ui.text; font.pixelSize: Ui.fontSmall + 1; elide: Text.ElideRight }
             Text { textFormat: Text.PlainText; text: ln.end; color: Ui.muted; font.pixelSize: Ui.fontSmall }
         }
-        KeyPress { enabled: ln.clickable; onPressed: ln.tapped() }
+        KeyPress { id: lnKey; enabled: ln.clickable; onPressed: ln.tapped() }
         HoverHandler { id: lnHover; cursorShape: ln.clickable ? Qt.PointingHandCursor : Qt.ArrowCursor }
         TapHandler { enabled: ln.clickable; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: ln.tapped() }
-        ToolTip.visible: lnHover.hovered && (tip !== "" || lnText.truncated)
-        ToolTip.text: tip || text
-        ToolTip.delay: 500
+        Tip.shown: (lnHover.hovered || lnKey.activeFocus && Ui.showsFocus) && (tip !== "" || lnText.truncated)
+        Tip.text: tip || text
         Accessible.role: clickable ? Accessible.Button : Accessible.StaticText
         Accessible.name: text + (end ? ", " + end : "")
         Accessible.onPressAction: if (clickable) tapped()

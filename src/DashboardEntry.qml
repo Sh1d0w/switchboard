@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import Switchboard
 
 // The sidebar's way into the Dashboard, above Automations: how many agents are working (a
 // lamp while any is) and how many chats need you. Selected while the page shows.
@@ -75,7 +76,6 @@ Rectangle {
     }
     HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
     TapHandler { onTapped: entry.open() }
-    ToolTip.visible: hover.hovered
-    ToolTip.text: qsTr("Overview of every project, agent and task (Ctrl+D)")
-    ToolTip.delay: 600
+    Tip.shown: hover.hovered
+    Tip.keys: "Ctrl+D"
 }
