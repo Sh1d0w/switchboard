@@ -24,7 +24,8 @@ ColumnLayout {
     readonly property string networkName: Ui.networkName((backend.server.network || {}).kind || "")
 
     function create(then) {
-        backend.request("POST", "/machines", { name: mname.text.trim(), labels: mlabels.text.split(",").map(s => s.trim()).filter(s => s) }, (e, r) => {
+        backend.requestConfirmed("POST", "/machines", { name: mname.text.trim(), labels: mlabels.text.split(",").map(s => s.trim()).filter(s => s) }, qsTr("Add this machine"), (e, r) => {
+            if (e === "cancelled") return
             pane.err = e || ""
             if (e) return
             mname.text = ""; mlabels.text = ""
@@ -470,7 +471,7 @@ ColumnLayout {
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 8
-                Field { id: mname; Layout.fillWidth: true; placeholderText: qsTr("Machine name") }
+                Field { id: mname; objectName: "machineName"; Layout.fillWidth: true; placeholderText: qsTr("Machine name") }
                 Field { id: mlabels; Layout.preferredWidth: 200; placeholderText: qsTr("Labels (optional)") }
             }
             RowLayout {

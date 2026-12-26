@@ -1025,16 +1025,14 @@ void Backend::applySecurity() {
         clearGate();
         return;
     }
-    // The gate follows the server's mode alone: locked and enforced refuse unpaired callers,
-    // optional and grace serve them (grace's planned end is a banner's date, not a cutoff —
-    // nothing ends the grace but an Owner). An admin route's 401 in optional or grace is that
-    // route's answer, never a reason to gate an app the server still serves.
+    // This app pairs with any server that checks devices, whatever its mode: one from before
+    // core dropped optional and grace may still serve unpaired callers, until it is updated.
+    if (m_device.valid()) {
+        clearGate();
+        return;
+    }
     const bool claimOpen = m_security.value("claim_available").toBool() && !m_security.value("claimed").toBool();
-    // a server with no Owner device yet — a first start, or a restore that reset its devices —
-    // takes the same way in: locked waits for its first Owner, optional and grace serve unpaired
-    // callers and that is their word for it (a background claim would switch optional to grace
-    // and set every device a deadline nobody chose — the nudge lives in Settings → Security)
-    if (claimOpen && !m_device.valid() && mode == "locked") {
+    if (claimOpen) { // (no Owner device yet: a first start, a restore that reset its devices, an old server never claimed)
         // (the bootstrap secret is typed in, or — for a server on this computer — read from its
         //  file when the user asks for that on the gate: an address alone (an SSH tunnel to a
         //  remote loopback port, another user's listener on the port) proves nothing about whose
@@ -1042,20 +1040,8 @@ void Backend::applySecurity() {
         setGate("claim", tr("This server has no device yet. Enter the bootstrap secret it printed at its first start."));
         return;
     }
-    // an Owner revoked this device: the gate stands whatever the mode, until it pairs again
-    if (!m_device.valid() && m_deviceRevoked) {
-        setGate("pair", signedOutNote());
-        return;
-    }
-    if (!m_device.valid() && (mode == "locked" || mode == "enforced")) {
-        // (a claimed server (claim_available is !claimed) shows no secret field, and core refuses
-        //  a claim on it: the way back is a code from an Owner device, or a shell on the server)
-        setGate("pair", m_security.value("claim_available").toBool()
-                            ? tr("Pair this app with an Owner device, or enter the bootstrap secret.")
-                            : tr("Pair this app with a code from an Owner device. If no Owner device is left, run swbctl auth recover on the server's computer."));
-        return;
-    }
-    clearGate();
+    setGate("pair", m_deviceRevoked ? signedOutNote() // (an Owner revoked this device)
+                                    : tr("Pair this app with a code from an Owner device. If no Owner device is left, run swbctl auth recover on the server's computer."));
 }
 
 QString Backend::signedOutNote() const {
@@ -1106,17 +1092,15 @@ void Backend::handlePairRequired(const QString &sentToken) {
         return;
     if (m_device.valid()) {
         // the token this app presented was refused (revoked by an Owner): it is dead — stop
-        // sending it, and the pair gate stands until the app pairs again, in every mode
+        // sending it, and the pair gate stands until the app pairs again
         DeviceToken::remove(tokenKey());
         m_deviceRevoked = true;
         adoptDevice(DeviceToken::Record());
         setGate("pair", signedOutNote());
         return;
     }
-    // (a fresh app with no token: nothing was signed out — this server refused an unpaired
-    //  caller. In locked or enforced that is the mode, and /whoami raises the gate from it; in
-    //  optional and grace only the admin routes refuse an unpaired caller, and /whoami leaves the
-    //  app as it is. Asked once for a burst of refusals.)
+    // (a fresh app with no token: nothing was signed out. /whoami raises the gate; asked once for
+    //  a burst of refusals.)
     whoamiSoon();
 }
 
@@ -1127,7 +1111,7 @@ void Backend::adoptDevice(const DeviceToken::Record &r) {
     emit securityChanged();
     // demoted, revoked or signed out: what the Owner's routes answered — the devices, the
     // confirmations, the audit, the vault's state, a shown pairing code — is not this app's to
-    // keep showing (the grace banner counts from the audit), and the next Owner reads afresh
+    // keep showing, and the next Owner reads afresh
     if (wasPairedOwner && !(m_device.valid() && m_device.scope == QLatin1String("owner"))) {
         m_secDevices.clear();
         m_secConfirmations.clear();
@@ -1387,9 +1371,9 @@ void Backend::claimHere(const QString &baseUrl, const QJSValue &callback) {
 
 void Backend::forgetDevice() {
     DeviceToken::remove(tokenKey());
-    m_deviceRevoked = false; // (the user's own choice: an optional or grace server goes on unpaired)
+    m_deviceRevoked = false; // (the user's own choice, not an Owner's)
     adoptDevice(DeviceToken::Record());
-    applySecurity(); // (an optional server goes on unpaired; a claimed one asks to pair again)
+    applySecurity(); // (it asks to pair again)
 }
 
 void Backend::signOut(const QJSValue &callback) {
@@ -1759,16 +1743,6 @@ void Backend::deferApproval(const QString &id) {
         return;
     m_approvalsLater.insert(id);
     emit approvalsChanged();
-}
-
-void Backend::enforceSecurity(const QJSValue &callback) {
-    QJSValue fn = callback;
-    callStatus("POST", "/auth/enforce", {}, [this, fn](int, const QString &err, const QVariant &) {
-        if (err.isEmpty())
-            loadServerThen({}); // the grace ends: /whoami says so, and the banner goes
-        if (fn.isCallable() && m_engine)
-            fn.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err)});
-    });
 }
 
 void Backend::rotateMachineToken(const QString &id, const QJSValue &callback) {
@@ -4246,7 +4220,7 @@ void Backend::serverClock(qint64 serverMs) {
         return;
     m_clockOffset = off;
     m_clockKnown = true;
-    emit securityChanged(); // (the grace texts count days off it: a stale offset would freeze them)
+    emit securityChanged(); // (clockOffset)
 }
 
 // The command shown: of the ones running, the one running longest (as the chat's record says it:

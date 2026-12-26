@@ -11383,6 +11383,54 @@ private slots:
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
+    // Adding a machine waits for a confirmation, and one given up adds nothing and keeps the form.
+    void addingAMachineIsConfirmed() {
+        int added = 0;
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &out) {
+            if (r.method == "GET" && r.path == "/machines") { out = "[]"; return true; }
+            if (r.method == "POST" && r.path == "/auth/confirm") {
+                status = 201;
+                out = R"({"confirmation_id":"cf1","token":"sbd_ok","expires_at":1893456000000})";
+                return true;
+            }
+            if (r.method == "POST" && r.path == "/machines") {
+                const bool ok = r.headers.value("X-Switchboard-Confirm") == "sbd_ok";
+                added += ok;
+                status = ok ? 201 : 409;
+                out = ok ? R"({"machine":{"id":"m1","name":"atlas"},"token":"sbm_x","server":"http://pier:7777"})" : R"({"error":"confirm_required"})";
+                return true;
+            }
+            return false;
+        };
+        HostSetup hostSetup;
+        AppHarness h(host.url(), "dark", 940, 900);
+        h.view.rootContext()->setContextProperty("hostSetup", &hostSetup);
+        QVERIFY2(h.load("Rectangle { color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent; Material.background: Ui.raised; Material.foreground: Ui.strong;"
+                        " MachinesPane { objectName: \"pane\"; anchors.fill: parent } }"), qPrintable(h.warnings.join("\n")));
+        QObject *pane = h.find("pane");
+        QObject *name = h.find("machineName");
+        QVERIFY(pane && name);
+        auto create = [&] {
+            QQmlExpression e(qmlContext(pane), pane, "create(r => { added = r })");
+            e.evaluate();
+        };
+        name->setProperty("text", "atlas");
+        create();
+        QTRY_VERIFY(h.backend.confirmWaiting());
+        h.backend.cancelConfirmWait();
+        QTRY_VERIFY(!h.backend.confirmWaiting());
+        QCOMPARE(name->property("text").toString(), QString("atlas"));
+        QCOMPARE(pane->property("err").toString(), QString());
+        QCOMPARE(added, 0);
+        create();
+        QTRY_VERIFY(h.backend.confirmWaiting());
+        h.backend.confirmWithSecret("SBO-TEST");
+        QTRY_COMPARE(added, 1);
+        QTRY_COMPARE(name->property("text").toString(), QString());
+        QVERIFY(!asVariant(pane->property("added")).isNull());
+    }
+
     // Settings → Machines, a machine's edit: whether it can run Android devices (why not, when
     // it can't) and how many at once (0: no limit), saved by its own PUT only when it changed.
     void androidMachineLimit() {
@@ -36156,7 +36204,7 @@ Rectangle {
         QCOMPARE(sent[0]["stages"].toObject(), (QJsonObject{{"planner", QJsonObject{{"model", "pv/gpt-5"}, {"effort", "minimal"}}},
                                                            {"advisor", QJsonObject{{"model", "pv/gpt-5"}, {"effort", "high"}}},
                                                            {"reviewer", QJsonObject{{"model", "pv/kimi-k3"}, {"effort", ""}}}}));
-        QVERIFY(!sent[0].contains("advisor"));
+        QCOMPARE(sent[0].keys(), QStringList{"stages"}); // (another field would make the server ask for a confirmation)
 
         // picked and picked back: nothing to send
         QTRY_VERIFY(!pd->property("visible").toBool());
@@ -36269,7 +36317,7 @@ Rectangle {
         QVERIFY(!pd->property("dirty").toBool());
         h.shot("project-models-follow");
 
-        // saving something else sends no model
+        // saving with nothing changed sends no model
         QVariant body;
         QMetaObject::invokeMethod(pd, "body", Q_RETURN_ARG(QVariant, body));
         QCOMPARE(body.toMap().value("default_model").toString(), QString("pv/claude-opus-5-6"));
@@ -36277,7 +36325,7 @@ Rectangle {
         QTRY_COMPARE(patches.size(), 1);
         for (const char *k : {"default_model", "default_agent_model", "fallback_model", "advisor", "default_effort"})
             QVERIFY2(!patches[0].contains(k), k);
-        QCOMPARE(patches[0]["name"].toString(), QString("Demo"));
+        QVERIFY(patches[0].isEmpty()); // (nor anything else unchanged)
 
         // a model picked is sent, the others still aren't
         QTRY_VERIFY(!pd->property("visible").toBool());
@@ -41858,69 +41906,74 @@ private slots:
         QVERIFY2(backend.m_securityGate.isEmpty(), qPrintable(backend.m_securityGate));
     }
 
-    // An upgraded server nobody claimed yet, in optional mode: unpaired callers are served —
-    // that is its word. No background claim (that would switch it to grace and set every device
-    // a deadline nobody chose, from a request nobody ran) and no gate: the app works, and the
-    // nudge lives in Security and the banner.
-    void optionalServerIsNeitherAutoClaimedNorGated() {
-        const QByteArray oldData = qgetenv("XDG_DATA_HOME"), oldConfig = qgetenv("XDG_CONFIG_HOME");
-        QTemporaryDir data, cfg;
-        QVERIFY(data.isValid() && cfg.isValid());
-        QDir(data.path()).mkpath("switchboard");
-        QFile secret(data.path() + "/switchboard/bootstrap-secret");
-        QVERIFY(secret.open(QIODevice::WriteOnly));
-        secret.write("boot-secret");
-        secret.close();
-        qputenv("XDG_DATA_HOME", data.path().toUtf8());
+    // An app that isn't paired pairs, whatever the server's mode: one from before core dropped
+    // optional and grace still answers it, and used to leave it with no way to pair.
+    void unpairedAppIsGatedInEveryMode_data() {
+        QTest::addColumn<QByteArray>("security");
+        QTest::addColumn<QString>("gate");
+        QTest::newRow("locked") << QByteArray(R"({"mode":"locked","claimed":false,"claim_available":true})") << "claim";
+        QTest::newRow("enforced") << QByteArray(R"({"mode":"enforced","claimed":true,"claim_available":false})") << "pair";
+        QTest::newRow("enforced, every device revoked") << QByteArray(R"({"mode":"enforced","claimed":false,"claim_available":true})") << "claim";
+        QTest::newRow("old server, optional, unclaimed") << QByteArray(R"({"mode":"optional","claimed":false,"claim_available":true})") << "claim";
+        QTest::newRow("old server, optional, claimed") << QByteArray(R"({"mode":"optional","claimed":true,"claim_available":false})") << "pair";
+        QTest::newRow("old server, grace") << QByteArray(R"({"mode":"grace","claimed":true,"claim_available":false,"grace_until":4102444800000,"grace_expired":false})") << "pair";
+        QTest::newRow("no device auth") << QByteArray(R"({"mode":"none"})") << "";
+        QTest::newRow("before device auth") << QByteArray() << "";
+    }
+    void unpairedAppIsGatedInEveryMode() {
+        QFETCH(QByteArray, security);
+        QFETCH(QString, gate);
+        const QByteArray oldConfig = qgetenv("XDG_CONFIG_HOME");
+        QTemporaryDir cfg; // (a token file of this test's own: no other test's record for a reused port)
+        QVERIFY(cfg.isValid());
         qputenv("XDG_CONFIG_HOME", cfg.path().toUtf8());
-        const auto restore = qScopeGuard([&] {
-            oldData.isEmpty() ? qunsetenv("XDG_DATA_HOME") : qputenv("XDG_DATA_HOME", oldData);
-            oldConfig.isEmpty() ? qunsetenv("XDG_CONFIG_HOME") : qputenv("XDG_CONFIG_HOME", oldConfig);
-        });
+        const auto restoreCfg = qScopeGuard([&] { oldConfig.isEmpty() ? qunsetenv("XDG_CONFIG_HOME") : qputenv("XDG_CONFIG_HOME", oldConfig); });
         MockGitHost host;
         host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
             if (r.path == "/whoami") {
-                body = R"({"version":"1.0.0","api":2,"api_min":1,"arch":"amd64","security":{"mode":"optional","claim_available":true}})";
+                body = R"({"version":"1.0.0","api":2,"api_min":1,"arch":"amd64")" + (security.isEmpty() ? QByteArray() : ",\"security\":" + security) + "}";
                 return true;
             }
-            if (r.method == "GET" && r.path == "/threads") {
-                body = "[]"; // (served unpaired: optional keeps old clients working)
+            if (r.method == "POST" && (r.path == "/auth/pair" || r.path == "/auth/claim")) {
+                status = 201;
+                body = R"({"device":{"id":"dev1","name":"box","scope":"owner"},"token":"sbd_new"})";
                 return true;
             }
             return false;
         };
         Backend backend(host.url());
         backend.loadServer();
-        for (int i = 0; i < 200 && backend.m_server.isEmpty(); ++i) // (the whoami has landed)
+        for (int i = 0; i < 200 && backend.m_server.isEmpty(); ++i)
             QTest::qWait(50);
-        QTest::qWait(200); // (any background claim would be out by now: it rides the whoami's answer)
-        QCOMPARE(host.count("POST", "/auth/claim"), 0);
-        QVERIFY2(backend.m_securityGate.isEmpty(), qPrintable(backend.m_securityGate));
-        // (and the app's own calls go through, unpaired)
+        QVERIFY(!backend.m_server.isEmpty());
+        QCOMPARE(backend.m_securityGate, gate);
+        QCOMPARE(host.count("POST", "/auth/claim"), 0); // (nothing claims by itself)
+        if (gate.isEmpty())
+            return;
+        // and the gate is a way in there too
         QJSEngine js;
         backend.setEngine(&js);
-        js.evaluate("var seen = false, gotErr = 'x'; function cb(e) { seen = true; gotErr = (e === null ? '' : String(e)); }");
-        auto done = [&] { return js.globalObject().property("seen").toBool(); };
-        auto err = [&] { return js.globalObject().property("gotErr").toString(); };
-        backend.request("GET", "/threads", {}, js.globalObject().property("cb"));
-        for (int i = 0; i < 200 && !done(); ++i)
+        js.evaluate("var err = 'x'; function cb(e) { err = (e === null ? '' : String(e)); }");
+        const QJSValue cb = js.globalObject().property("cb");
+        gate == "claim" ? backend.claimServer("SBO-TEST", cb) : backend.pairWithCode("ABCD2345", cb);
+        for (int i = 0; i < 200 && js.globalObject().property("err").toString() == "x"; ++i)
             QTest::qWait(50);
-        QVERIFY2(done(), "the call was answered");
-        QCOMPARE(err(), QString());
+        QCOMPARE(js.globalObject().property("err").toString(), QString());
+        for (int i = 0; i < 200 && !backend.m_securityGate.isEmpty(); ++i)
+            QTest::qWait(50);
+        QVERIFY2(backend.m_securityGate.isEmpty(), qPrintable(backend.m_securityGate));
     }
 
-    // An Owner enforces now (another device, or swbctl): the unpaired app's next call comes back
-    // 401 pair_required. The app asks /whoami again and the gate goes up from the server's
-    // current word — before, the refusal was swallowed and nothing asked again, so the gate never
-    // appeared until a restart (the raw string showed in panes instead).
-    void enforceNowRaisesTheGateOnAnUnpairedApp() {
+    // A server without device auth is updated to one that has it while the app runs: the app's
+    // next call comes back 401 pair_required, it asks /whoami again and the gate goes up.
+    void updateToPairedDevicesOnlyRaisesTheGate() {
         MockGitHost host;
         std::atomic<bool> enforced{false};
         host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
             if (r.path == "/whoami") {
                 body = enforced
                            ? R"({"version":"1.0.0","api":2,"api_min":1,"arch":"amd64","security":{"mode":"enforced"}})"
-                           : R"({"version":"1.0.0","api":2,"api_min":1,"arch":"amd64","security":{"mode":"grace"}})";
+                           : R"({"version":"1.0.0","api":2,"api_min":1,"arch":"amd64"})";
                 return true;
             }
             if (r.method == "GET" && r.path == "/threads") {
@@ -41936,10 +41989,10 @@ private slots:
         };
         Backend backend(host.url());
         backend.loadServer();
-        for (int i = 0; i < 200 && backend.m_server.isEmpty(); ++i) // (the first /whoami must have landed: grace, no gate)
+        for (int i = 0; i < 200 && backend.m_server.isEmpty(); ++i) // (the first /whoami must have landed: no gate)
             QTest::qWait(50);
-        QVERIFY2(backend.m_securityGate.isEmpty(), qPrintable(backend.m_securityGate)); // (grace serves unpaired callers: no gate yet)
-        enforced = true;                                                                // (the Owner enforced)
+        QVERIFY2(backend.m_securityGate.isEmpty(), qPrintable(backend.m_securityGate)); // (it checks no devices)
+        enforced = true; // (updated)
         QJSEngine js;
         backend.setEngine(&js);
         js.evaluate("function cb(e) {}");
@@ -42308,12 +42361,11 @@ private slots:
         QVERIFY(h.backend.readTextFile(QUrl::fromLocalFile(dir.path() + "/missing.sbvk").toString()).isEmpty());
     }
 
-    // A grace server past its planned date, and an app that never paired: an admin route's 401
-    // (pair_required, which core answers there in every mode) is that route's answer — the app
-    // asks /whoami again, once for a burst, and the gate follows the mode alone: grace serves it.
+    // An app that never paired, on a server from before core dropped the grace mode: the pair gate
+    // is up, and a burst of 401s asks /whoami again once.
     // The admin reads aren't even sent for an unpaired app, and the backups wizard hears why in
     // words, not "pair_required".
-    void graceAdminRefusalDoesNotGateAnUnpairedApp() {
+    void unpairedAppAsksNoAdminRoute() {
         const QByteArray oldConfig = qgetenv("XDG_CONFIG_HOME");
         QTemporaryDir cfg; // (a token file of this test's own: no other test's record for a reused port)
         QVERIFY(cfg.isValid());
@@ -42337,8 +42389,8 @@ private slots:
         for (int i = 0; i < 200 && backend.m_server.isEmpty(); ++i)
             QTest::qWait(50);
         QVERIFY(!backend.m_server.isEmpty());
-        QVERIFY(backend.m_securityGate.isEmpty());
-        // the pane, the banner and the wizard ask: nothing goes out
+        QCOMPARE(backend.m_securityGate, QString("pair"));
+        // the pane and the wizard ask: nothing goes out
         bool answered = false;
         QJSEngine js;
         backend.setEngine(&js);
@@ -42352,7 +42404,7 @@ private slots:
         QVERIFY(!backend.vaultLoaded());
         QVERIFY(!backend.vaultError().isEmpty());
         QVERIFY2(!backend.vaultError().contains("pair_required"), qPrintable(backend.vaultError()));
-        // an admin route asked anyway (three at once): /whoami again, once, and still no gate
+        // an admin route asked anyway (three at once): /whoami again, once
         const int whoamis = host.count("GET", "/whoami");
         for (int i = 0; i < 3; ++i)
             backend.call("GET", "/auth/audit", {}, [&answered](const QString &, const QVariant &) { answered = true; });
@@ -42361,7 +42413,7 @@ private slots:
         QTest::qWait(700);
         QVERIFY(answered);
         QCOMPARE(host.count("GET", "/whoami"), whoamis + 1);
-        QVERIFY2(backend.m_securityGate.isEmpty(), qPrintable(backend.m_securityGate));
+        QCOMPARE(backend.m_securityGate, QString("pair"));
     }
 
     // /whoami names this app's own device (security.device): its scope, name and caps follow
@@ -42510,9 +42562,8 @@ private slots:
         QVERIFY(!DeviceToken::load("http://127.0.0.1:1").valid());
     }
 
-    // A token an Owner revoked is refused 401 device_revoked in every mode: the app drops it and
-    // the pair gate stands — also on a grace server, which serves unpaired callers but not a
-    // device an Owner revoked — until it pairs again (the pair request carries no dead token).
+    // A token an Owner revoked is refused 401 device_revoked: the app drops it and
+    // the pair gate stands until it pairs again (the pair request carries no dead token).
     // Another server's stored token (the restore flow's) goes when that server says so.
     void revokedDeviceStaysGatedUntilPaired() {
         const QByteArray oldConfig = qgetenv("XDG_CONFIG_HOME");
@@ -42562,7 +42613,7 @@ private slots:
         QCOMPARE(backend.m_securityGate, QString("pair"));
         QVERIFY(!backend.paired());
         QVERIFY(!DeviceToken::load(host.url()).valid());
-        backend.whoamiAgain(); // (grace: the server serves unpaired callers — the gate stands all the same)
+        backend.whoamiAgain();
         QTest::qWait(600);
         QCOMPARE(backend.m_securityGate, QString("pair"));
         QJSEngine js;

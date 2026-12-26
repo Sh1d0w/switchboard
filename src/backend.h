@@ -461,10 +461,7 @@ public:
     Q_PROPERTY(QString securityMode READ securityMode NOTIFY securityChanged)
     Q_PROPERTY(bool securityClaimed READ securityClaimed NOTIFY securityChanged)
     Q_PROPERTY(bool claimAvailable READ claimAvailable NOTIFY securityChanged)
-    Q_PROPERTY(qint64 graceUntil READ graceUntil NOTIFY securityChanged)
-    Q_PROPERTY(bool graceExpired READ graceExpired NOTIFY securityChanged)
-    // the server's clock against this computer's (ms): the grace banner counts its days with
-    // the server's grace_until, not a clock this device may be wrong by
+    // the server's clock against this computer's (ms): countdowns to a time the server gave use it
     Q_PROPERTY(qint64 clockOffset READ clockOffset NOTIFY securityChanged)
     // the screen that stands in for the app until this device is paired: "" (none), "claim"
     // (the bootstrap secret) or "pair" (a code from an Owner device); securityGateNote says why
@@ -530,7 +527,6 @@ public:
     Q_INVOKABLE void reviewApproval(const QString &id) { emit approvalReview(id); } // the modal opens on it
     Q_INVOKABLE void answerConfirmation(const QString &id, bool approve, const QJSValue &callback);
     Q_INVOKABLE void cancelConfirmation(const QString &id, const QJSValue &callback);
-    Q_INVOKABLE void enforceSecurity(const QJSValue &callback); // ends the grace now
     Q_INVOKABLE void rotateMachineToken(const QString &id, const QJSValue &callback); // → {token} once
     // writes text to a file the user picked (the vault key's .sbvk export); ok, and the path
     Q_INVOKABLE QVariantMap saveTextFile(const QString &url, const QString &text);
@@ -574,8 +570,6 @@ public:
     QString securityMode() const { return m_security.value("mode").toString(); }
     bool securityClaimed() const { return m_security.value("claimed").toBool(); }
     bool claimAvailable() const { return m_security.value("claim_available").toBool(); }
-    qint64 graceUntil() const { return static_cast<qint64>(m_security.value("grace_until").toLongLong()); }
-    bool graceExpired() const { return m_security.value("grace_expired").toBool(); }
     qint64 clockOffset() const { return m_clockKnown ? m_clockOffset : 0; }
     QString securityGate() const { return m_securityGate; }
     QString securityGateNote() const { return m_securityGateNote; }
@@ -1222,9 +1216,8 @@ private:
     }
     QVariantMap m_security;
     QString m_securityGate, m_securityGateNote;
-    // the server refused this app's token (device_revoked): the pair gate stands in every mode
-    // until the app pairs again — optional and grace serve unpaired callers, but a device an
-    // Owner revoked doesn't carry on as one (cleared by a new token, or the user's own forget)
+    // the server refused this app's token (device_revoked): the pair gate says so (cleared by a
+    // new token, or the user's own forget)
     bool m_deviceRevoked = false;
     // the refusals' /whoami: coalesced, so a burst of 401s (the loads at start) asks once
     QTimer m_whoamiSoon;
