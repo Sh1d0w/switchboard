@@ -166,7 +166,7 @@ Rectangle {
                 const take = (on, width) => { if (on) { w += width; ++n } }
                 take(!pane.isMain, crumbRow.fullWidth)
                 take(pane.isConsult, parentCrumbRow.fullWidth)
-                take(hasStats && (stable || !cramped), stable ? speed.compactWidest : speed.implicitWidth) // (hidden without stats: no room, no gap)
+                take(hasGauge && (stable || !cramped), stable ? speed.compactWidest : speed.implicitWidth) // (hidden: no room, no gap)
                 take(autoChip.visible, chipFullW(autoChip.fullText))
                 take(untestedChip.visible, chipFullW(untestedChip.fullText))
                 take(consultChip.visible, chipFullW(consultChip.fullText))
@@ -194,7 +194,7 @@ Rectangle {
             readonly property real levelRoom: titleRoom(true) // (what the form is chosen by)
             readonly property int level: levelRoom >= 48 ? 0 : 1
             // tight and still short: the speed leaves too (40: the state's widest word over its narrowest)
-            readonly property bool hasStats: backend.stats.limit !== undefined
+            readonly property bool hasGauge: backend.stats.limit !== undefined || (pane.t.created || 0) > 0
             readonly property bool cramped: level === 1 && levelRoom + tightFrees(20) < 48 + 40
             RowLayout {
                 anchors.fill: parent
@@ -281,7 +281,7 @@ Rectangle {
                 ContextGauge {
                     id: speed
                     objectName: "chatSpeed"
-                    visible: header.hasStats && !header.cramped
+                    visible: header.hasGauge && !header.cramped
                     Layout.alignment: Qt.AlignVCenter
                     compact: true
                     stats: backend.stats

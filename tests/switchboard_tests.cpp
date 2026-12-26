@@ -35734,10 +35734,16 @@ Rectangle {
             h.backend.m_threads.insert("tp", chat);
             emit h.backend.threadChanged();
         };
-        stats(5);
         auto *header = qobject_cast<QQuickItem *>(h.find("chatHeader"));
         auto *speed = qobject_cast<QQuickItem *>(h.find("chatSpeed"));
         QVERIFY(header && speed);
+        QVERIFY(!speed->isVisible());
+        chat.insert("created", 1.0);
+        status("idle");
+        QTRY_VERIFY(speed->isVisible()); // (any chat's, with or without figures)
+        const double without = header->property("levelRoom").toDouble();
+        stats(5);
+        QCOMPARE(header->property("levelRoom").toDouble(), without); // (nor do they change the form)
         QTRY_VERIFY(speed->isVisible());
         QTRY_COMPARE(header->property("level").toInt(), 0);
         // a width a few pixels inside the roomy form (the measure grows with the width, pixel for pixel)
@@ -37621,6 +37627,31 @@ Rectangle {
             // off both, it closes
             QTest::mouseMove(&g.h.view, QPoint(750, 710));
             QTRY_VERIFY_WITH_TIMEOUT(!g.tip()->property("visible").toBool(), 3000);
+        }
+        QLocale::setDefault(QLocale::system());
+    }
+
+    // After a server restart there are no figures until the chat's next step: the gauge is a dash,
+    // and its panel has the chat's age and tokens alone; the figures join them as they come.
+    void contextGaugeWithoutFigures() {
+        QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates));
+        for (const QString look : {"dark", "light"}) {
+            GaugeHarness g(look);
+            QVERIFY2(g.load("({})"), qPrintable(g.h.warnings.join("\n")));
+            QVERIFY(!g.gauge()->isVisible()); // (no chat)
+            g.gauge()->setProperty("compact", true);
+            g.gauge()->setProperty("created", double(QDateTime::currentMSecsSinceEpoch() - 41 * 24 * 3600 * 1000LL));
+            g.gauge()->setProperty("usage", QVariantMap{{"agents", 0}, {"models", QVariantList{QVariantMap{{"model_id", "x/m"}, {"tokens", 5000}}}}});
+            QVERIFY(g.gauge()->isVisible());
+            QCOMPARE(g.h.find("ctxText")->property("text").toString(), QString::fromUtf8("–"));
+            QVERIFY(g.open());
+            QCOMPARE(g.h.texts(g.panel()), QString("Elapsed since the chat started\n41d 0h\nTokens by model\n5.0k total\nm\n5.0k"));
+            g.h.shot("context-panel-no-figures-" + look);
+            g.gauge()->setProperty("stats", QVariantMap{{"context", 42000}, {"limit", 200000}, {"known", true}, {"tps", 58}});
+            QTRY_VERIFY(g.h.texts(g.panel()).startsWith("42,000\n/ 200,000 tokens\n21%"));
+            QVERIFY(g.h.texts(g.panel()).contains("41d 0h"));
+            QCOMPARE(g.h.find("ctxText")->property("text").toString(), QString("58 tok/s"));
+            QVERIFY2(g.h.warnings.isEmpty(), qPrintable(g.h.warnings.join("\n")));
         }
         QLocale::setDefault(QLocale::system());
     }

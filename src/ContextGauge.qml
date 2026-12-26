@@ -24,7 +24,9 @@ Row {
     property bool compact: false
     readonly property real used: stats.limit ? Math.min(1, stats.context / stats.limit) : 0
     readonly property color tint: used > 0.85 ? Ui.bad : used > 0.6 ? Ui.warn : Ui.accent
-    visible: stats.limit !== undefined
+    // (the server has figures only from the chat's next step after it started; its age and use need none)
+    readonly property bool hasContext: stats.limit !== undefined
+    visible: hasContext || created > 0
     spacing: 6
     // The compact readout's width at three figures ("120 tok/s"; the mono font's digits are
     // all one width): the chat header measures its form with this, never with the figure
@@ -168,6 +170,7 @@ Row {
         anchors.verticalCenter: parent.verticalCenter
         text: g.compact
               ? (g.stats.tps > 0 ? qsTr("%1 tok/s").arg(Math.round(g.stats.tps)) : "–")
+              : !g.hasContext ? "–"
               : g.k(g.stats.context) + " / " + g.k(g.stats.limit) + (g.stats.known ? "" : "?")
                 + (g.stats.tps > 0 ? "  ·  " + qsTr("%1 tok/s").arg(Math.round(g.stats.tps)) : "")
         color: Ui.muted
@@ -246,6 +249,7 @@ Row {
 
                 // Headline: used / limit tokens, and the percentage.
                 RowLayout {
+                    visible: g.hasContext
                     Layout.fillWidth: true
                     spacing: 6
                     Text {
@@ -286,6 +290,7 @@ Row {
 
                 // Usage bar, with the compaction threshold tick.
                 Item {
+                    visible: g.hasContext
                     Layout.fillWidth: true
                     Layout.topMargin: 10
                     Layout.preferredHeight: 12
@@ -457,10 +462,10 @@ Row {
                 ColumnLayout {
                     objectName: "chatUsage"
                     Layout.fillWidth: true
-                    Layout.topMargin: 12
+                    Layout.topMargin: g.hasContext ? 12 : 0
                     visible: g.created > 0
                     spacing: 0
-                    Rectangle { Layout.fillWidth: true; Layout.bottomMargin: 8; Layout.preferredHeight: 1; color: Ui.line }
+                    Rectangle { visible: g.hasContext; Layout.fillWidth: true; Layout.bottomMargin: 8; Layout.preferredHeight: 1; color: Ui.line }
                     RowLayout {
                         Layout.fillWidth: true
                         Layout.preferredHeight: 26
