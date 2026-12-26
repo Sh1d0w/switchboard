@@ -399,7 +399,7 @@ Item {
                     implicitWidth: cc.sent ? sentRow.implicitWidth + 20 : retry ? retryRow.implicitWidth + 20 : 30
                     implicitHeight: 30
                     radius: height / 2
-                    color: cc.sent ? Ui.ok : can || cc.busy || retry ? (sendHover.hovered && !cc.busy ? Qt.lighter(Ui.accent, 1.08) : Ui.accent) : Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.16)
+                    color: cc.sent ? Ui.ok : can || cc.busy || retry ? (sendHover.hovered && !cc.busy ? Ui.stepped(Ui.accent, Ui.accentText, 1.08) : Ui.accent) : Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.16)
                     Behavior on color { ColorAnimation { duration: Ui.fast } }
                     Behavior on implicitWidth { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
                     Accessible.role: Accessible.Button

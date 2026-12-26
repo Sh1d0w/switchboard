@@ -19,7 +19,7 @@ Rectangle {
     radius: height / 2
     opacity: enabled ? 1 : 0.45
     color: quiet ? (hover.hovered ? Ui.lit : "transparent")
-                 : (press.pressed ? Qt.darker(tone, 1.15) : hover.hovered ? Qt.lighter(tone, 1.08) : tone)
+                 : (press.pressed ? Ui.stepped(tone, ink, 1.15) : hover.hovered ? Ui.stepped(tone, ink, 1.08) : tone)
     border.color: !quiet || flat ? "transparent" : tone === Ui.accent ? Ui.line : Qt.rgba(tone.r, tone.g, tone.b, 0.6)
     border.width: 1
     scale: press.pressed ? 0.97 : 1

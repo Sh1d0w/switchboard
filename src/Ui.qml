@@ -270,6 +270,8 @@ QtObject {
         }
         return to
     }
+    // a fill under the pointer or pressed: a step away from the words on it, so they still read
+    function stepped(fill, ink, by) { return ink.hslLightness > fill.hslLightness ? Qt.darker(fill, by) : Qt.lighter(fill, by) }
     // a colour of the theme as words and icons, on the plain grounds and on its own soft fill
     function tinted(c) { return readable(c, grounds.concat([Qt.tint(raised, Qt.alpha(c, 0.18))])) }
     // A request's status as one glyph, first match wins (also the severity order: rank), with

@@ -402,7 +402,7 @@ Rectangle {
                         height: 22
                         width: pill.implicitWidth + 18
                         radius: height / 2
-                        color: pillHover.hovered ? Qt.lighter(Ui.bad, 1.08) : Ui.bad
+                        color: pillHover.hovered ? Ui.stepped(Ui.bad, Ui.bg, 1.08) : Ui.bad
                         Behavior on color { ColorAnimation { duration: Ui.fast } }
                         Row {
                             id: pill
@@ -550,7 +550,7 @@ Rectangle {
                         height: 22
                         width: dropPill.implicitWidth + 18
                         radius: height / 2
-                        color: dropHover.hovered ? Qt.lighter(Ui.bad, 1.08) : Ui.bad
+                        color: dropHover.hovered ? Ui.stepped(Ui.bad, Ui.bg, 1.08) : Ui.bad
                         Behavior on color { ColorAnimation { duration: Ui.fast } }
                         Row {
                             id: dropPill

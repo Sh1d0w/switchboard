@@ -971,11 +971,11 @@ Rectangle {
         y: 16
         z: 60
         icon: "panel-left"
-        tip: backend.inbox.length ? qsTr("Show the sidebar: %1 waiting for you").arg(backend.inbox.length)
-                                  : qsTr("Show the sidebar")
+        tip: Ui.needCount ? qsTr("Show the sidebar: %1 waiting for you").arg(Ui.needCount)
+                          : qsTr("Show the sidebar")
         onClicked: pane.showSidebar()
         Rectangle { // something needs the user: the sidebar's "needs you" is out of sight
-            visible: backend.inbox.length > 0
+            visible: Ui.needCount > 0
             x: parent.width - 8; y: 1
             width: 8; height: 8; radius: height / 2
             color: Ui.warn

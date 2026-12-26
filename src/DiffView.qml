@@ -419,7 +419,7 @@ FocusScope {
                     y: (dv.lineH - height) / 2
                     width: 18; height: 18
                     radius: Ui.thumbCorner
-                    color: plusHover.hovered ? Qt.lighter(Ui.accent, 1.12) : Ui.accent
+                    color: plusHover.hovered ? Ui.stepped(Ui.accent, Ui.accentText, 1.12) : Ui.accent
                     opacity: shown ? 1 : 0
                     scale: shown ? 1 : 0.6
                     visible: opacity > 0

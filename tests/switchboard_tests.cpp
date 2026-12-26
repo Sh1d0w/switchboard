@@ -369,7 +369,7 @@ static QVariantMap ev(qint64 id, const QString &type, const QVariantMap &payload
 // artifact viewer's Esc-close assertion, seen failing on a loaded container). Wait for the state
 // the press needs, then press once — never press until it works.
 static void pressEscapeOnPopup(QQuickWindow *w, QObject *popup) {
-    QTRY_VERIFY(popup->property("focus").toBool()); // (QQuickPopup::hasFocus: it holds the active focus)
+    QTRY_VERIFY(popup->property("activeFocus").toBool()); // ("focus" alone only says it asks for it)
     QTest::keyClick(w, Qt::Key_Escape);
 }
 
@@ -19452,6 +19452,7 @@ private slots:
         emit b.inboxChanged(); // (the same chat's second question: one more everywhere)
         QTRY_COMPARE(page->property("needCount").toInt(), 5);
         QCOMPARE(entry->property("needs").toInt(), 5);
+        QCOMPARE(w->findChild<QQuickItem *>("showSidebar")->property("tip").toString(), QString("Show the sidebar: 5 waiting for you"));
         const auto left = [&] { return QRegularExpression("4:\\d\\d").match(textsIn(card)).captured(); };
         const QString first = left();
         QVERIFY(!first.isEmpty());
@@ -21110,10 +21111,10 @@ private slots:
         QVERIFY(moreMenu);
         QMetaObject::invokeMethod(moreMenu, "open");
         QTRY_VERIFY(moreMenu->property("opened").toBool());
-        QTest::keyClick(w, Qt::Key_Escape);
+        pressEscapeOnPopup(w, moreMenu);
         QTRY_VERIFY(!moreMenu->property("visible").toBool());
         QVERIFY(automations->property("visible").toBool()); // (the browser under the menu stays)
-        QTest::keyClick(w, Qt::Key_Escape);
+        pressEscapeOnPopup(w, automations);
         QTRY_VERIFY(!automations->property("visible").toBool());
 
         // the archive-delete confirmation: ESC cancels (the deletion needs its own button)
@@ -30289,8 +30290,13 @@ Rectangle {
                     const double a = lum(color(ink)), b = lum(color(ground)), ratio = (qMax(a, b) + .05) / (qMin(a, b) + .05);
                     QVERIFY2(ratio >= 4.45, qPrintable(QString("%1: %2 on %3 is %4:1").arg(it.key(), ink, ground).arg(ratio)));
                 }
-            const double a = lum(color("accentText")), b = lum(color("accent")), label = (qMax(a, b) + .05) / (qMin(a, b) + .05);
-            QVERIFY2(label >= 4.45, qPrintable(QString("%1: a button's label is %2:1").arg(it.key()).arg(label)));
+            // a button's words, at rest, under the pointer and pressed
+            for (const auto &[ink, fill] : {std::pair("accentText", "accent"), std::pair("bg", "bad")})
+                for (const char *by : {"1", "1.08", "1.15"}) {
+                    const double a = lum(color(ink)), b = lum(color(qPrintable(QString("stepped(Ui.%1, Ui.%2, %3)").arg(fill, ink, by))));
+                    const double label = (qMax(a, b) + .05) / (qMin(a, b) + .05);
+                    QVERIFY2(label >= 4.45, qPrintable(QString("%1: words on %2 at %3 are %4:1").arg(it.key(), fill, by).arg(label)));
+                }
             QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
         }
         // a theme that already reads is left as it is
