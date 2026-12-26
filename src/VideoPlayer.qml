@@ -63,7 +63,7 @@ Rectangle {
 
     width: large ? (parent ? parent.width : 0) : Math.min(maxWidth, aspect > 1 ? 300 : 560)
     height: large ? (parent ? parent.height : 0) : Math.min(width * aspect, 520)
-    radius: large ? 0 : Ui.cardRadius
+    radius: large ? 0 : Ui.cardCorner
     color: large ? "transparent" : "black"
     clip: true
     // a clip is square: the corners come from a mask (none on the software renderer, as RoundedImage)
@@ -214,11 +214,11 @@ Rectangle {
             anchors.right: buttons.left; anchors.rightMargin: 10
             anchors.verticalCenter: parent.verticalCenter
             height: 16
-            Rectangle { anchors.verticalCenter: parent.verticalCenter; width: parent.width; height: 4; radius: 2; color: Qt.rgba(1, 1, 1, 0.3) }
+            Rectangle { anchors.verticalCenter: parent.verticalCenter; width: parent.width; height: 4; radius: height / 2; color: Qt.rgba(1, 1, 1, 0.3) }
             Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
                 width: player.duration > 0 ? parent.width * player.position / player.duration : 0
-                height: 4; radius: 2
+                height: 4; radius: height / 2
                 color: "white"
             }
             TapHandler { // (an exclusive grab: the video's own tap doesn't also play or pause)
@@ -265,7 +265,7 @@ Rectangle {
         property string keys: ""
         property bool large: false
         signal clicked()
-        width: large ? 30 : 24; height: width; radius: 6
+        width: large ? 30 : 24; height: width; radius: Ui.rowCorner
         color: bbHover.hovered ? Qt.rgba(1, 1, 1, 0.2) : "transparent"
         Icon { anchors.centerIn: parent; name: bb.icon; size: bb.large ? 18 : 14; color: "white" }
         HoverHandler { id: bbHover; cursorShape: Qt.PointingHandCursor }

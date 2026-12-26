@@ -49,7 +49,7 @@ SettingsCard {
             onClicked: list.toggled(modelData.id)
             Keys.onReturnPressed: list.toggled(modelData.id)
             background: Rectangle {
-                radius: Math.max(Ui.smallRadius, 4)
+                radius: Ui.rowCorner
                 color: row.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
                 border.color: row.visualFocus ? Ui.accent : "transparent"
                 HoverHandler { cursorShape: Qt.PointingHandCursor }

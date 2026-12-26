@@ -31,7 +31,7 @@ IconButton {
         onAboutToShow: more.current = -1
         enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast } }
         exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Ui.fast } }
-        background: Rectangle { radius: Math.max(Ui.radius, 8); color: Ui.raised; border.color: Ui.line }
+        background: Glass {}
         contentItem: Column {
             spacing: 1
             focus: true
@@ -48,7 +48,7 @@ IconButton {
                     objectName: "rowMenu_" + modelData.key
                     width: menu.availableWidth
                     height: 32
-                    radius: Math.max(Ui.smallRadius, 5)
+                    radius: Ui.rowCorner
                     color: more.current === index ? Ui.selection : "transparent"
                     Accessible.role: Accessible.MenuItem
                     Accessible.name: modelData.label

@@ -411,7 +411,7 @@ ColumnLayout {
             textFormat: Text.PlainText
             text: nrow.label
             color: Ui.strong
-            font.pixelSize: Ui.fontSmall + 1
+            font.pixelSize: Ui.fontBody
         }
         Field {
             id: nfield
@@ -428,14 +428,14 @@ ColumnLayout {
             textFormat: Text.PlainText
             text: nrow.unit
             color: Ui.strong
-            font.pixelSize: Ui.fontSmall + 1
+            font.pixelSize: Ui.fontBody
         }
         Text {
             Layout.fillWidth: true
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
             text: nrow.hint
-            color: Ui.secondary
+            color: Ui.muted
             font.pixelSize: Ui.fontSmall
         }
     }
@@ -444,8 +444,8 @@ ColumnLayout {
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
         text: qsTr("Set up what agents run beside their chats, before they need it. Nothing here turns anything on for a project, and nothing is downloaded or built until you set it up or an agent first uses it.")
-        color: Ui.secondary
-        font.pixelSize: Ui.fontSmall + 1
+        color: Ui.muted
+        font.pixelSize: Ui.fontBody
     }
 
     SettingsSection {
@@ -494,7 +494,7 @@ ColumnLayout {
                     textFormat: Text.PlainText
                     text: qsTr("Chrome %1 · pinned with this server").arg(pane.browser ? (pane.browser.chrome || "") : "")
                     color: Ui.text
-                    font.pixelSize: Ui.fontSmall + 1
+                    font.pixelSize: Ui.fontBody
                 }
             }
             Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Ui.line }
@@ -509,8 +509,8 @@ ColumnLayout {
                 Layout.margins: 16
                 textFormat: Text.PlainText
                 text: pane.err !== "" ? pane.err : qsTr("Reading…")
-                color: pane.err !== "" ? Ui.bad : Ui.secondary
-                font.pixelSize: Ui.fontSmall + 1
+                color: pane.err !== "" ? Ui.bad : Ui.muted
+                font.pixelSize: Ui.fontBody
             }
             // ---- each machine: its root (Chrome included), or why it can't run one ----
             Repeater {
@@ -559,8 +559,8 @@ ColumnLayout {
                                     Tip.text: text
                                     HoverHandler { id: browTip }
                                     text: pane.browserStateLine(brow.l)
-                                    color: brow.l.state === "cant" || brow.l.state === "failed" ? Ui.bad : brow.l.state === "ready" ? Ui.text : Ui.secondary
-                                    font.pixelSize: Ui.fontSmall + 1
+                                    color: brow.l.state === "cant" || brow.l.state === "failed" ? Ui.bad : brow.l.state === "ready" ? Ui.text : Ui.muted
+                                    font.pixelSize: Ui.fontBody
                                 }
                             }
                             ProgressLine {
@@ -576,7 +576,7 @@ ColumnLayout {
                                 wrapMode: Text.Wrap
                                 text: Res.apparmorNote
                                 color: Ui.text
-                                font.pixelSize: Ui.fontSmall + 1
+                                font.pixelSize: Ui.fontBody
                             }
                             FixHelp { // the how-to's "What a machine needs" (an administrator's commands, then Check again)
                                 folded: true
@@ -596,13 +596,13 @@ ColumnLayout {
                                     textFormat: Text.PlainText
                                     text: Res.sharedName("browser-root") + (brow.l.root && brow.l.root.used_by > 0 ? qsTr(" · %1 running").arg(brow.l.root.used_by) : "")
                                     color: Ui.text
-                                    font.pixelSize: Ui.fontSmall + 1
+                                    font.pixelSize: Ui.fontBody
                                     elide: Text.ElideRight
                                 }
                                 Text {
                                     textFormat: Text.PlainText
                                     text: brow.l.root ? Res.bytes(brow.l.root.disk || 0) : ""
-                                    color: Ui.secondary
+                                    color: Ui.muted
                                     font.pixelSize: Ui.fontSmall
                                     font.family: Ui.mono
                                 }
@@ -630,7 +630,7 @@ ColumnLayout {
                                     textFormat: Text.PlainText
                                     text: qsTr("Browsers at once")
                                     color: Ui.text
-                                    font.pixelSize: Ui.fontSmall + 1
+                                    font.pixelSize: Ui.fontBody
                                 }
                                 Field {
                                     id: limitField
@@ -648,7 +648,7 @@ ColumnLayout {
                                     textFormat: Text.PlainText
                                     wrapMode: Text.Wrap
                                     text: qsTr("0: no limit. An agent asking for one more is told which chats hold them.")
-                                    color: Ui.secondary
+                                    color: Ui.muted
                                     font.pixelSize: Ui.fontSmall
                                 }
                             }
@@ -712,7 +712,7 @@ ColumnLayout {
                         wrapMode: Text.Wrap
                         text: pane.android && pane.android.license ? (pane.android.license.text || "") : ""
                         color: Ui.text
-                        font.pixelSize: Ui.fontSmall + 1
+                        font.pixelSize: Ui.fontBody
                     }
                 }
                 RowLayout {
@@ -736,7 +736,7 @@ ColumnLayout {
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
                         text: pane.licenseAccepted ? qsTr("Accepted for this server.") : qsTr("Set up accepts it for this server.")
-                        color: Ui.secondary
+                        color: Ui.muted
                         font.pixelSize: Ui.fontSmall
                     }
                 }
@@ -772,7 +772,7 @@ ColumnLayout {
                                 readonly property bool checked: vrow.on
                                 KeyPress { inset: false; enabled: !pane.keepingAndroid; onPressed: pane.setTicked(vrow.modelData.api, !vrow.on) }
                                 Layout.alignment: Qt.AlignVCenter
-                                implicitWidth: 18; implicitHeight: 18; radius: 5
+                                implicitWidth: 18; implicitHeight: 18; radius: Ui.thumbCorner
                                 color: vrow.on ? Ui.accent : "transparent"
                                 border.color: vrow.on ? Ui.accent : Ui.lineBase
                                 border.width: 1.5
@@ -793,13 +793,13 @@ ColumnLayout {
                                 textFormat: Text.PlainText
                                 text: Res.versionName(vrow.modelData.api, vrow.modelData.name) + (vrow.modelData.default ? qsTr(", the default") : "")
                                 color: Ui.strong
-                                font.pixelSize: Ui.fontSmall + 1
+                                font.pixelSize: Ui.fontBody
                             }
                             Text {
                                 objectName: "androidKeepSize"
                                 textFormat: Text.PlainText
                                 text: qsTr("%1 download").arg(Res.bytes(vrow.modelData.download || 0))
-                                color: Ui.secondary
+                                color: Ui.muted
                                 font.pixelSize: Ui.fontSmall
                                 font.family: Ui.mono
                             }
@@ -811,7 +811,7 @@ ColumnLayout {
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
                     text: qsTr("Each machine that can run devices downloads the emulator once (about 350 MB) and each version kept ready, then boots a fresh device of it once (about a minute and a half). New machines set these up when they join.")
-                    color: Ui.secondary
+                    color: Ui.muted
                     font.pixelSize: Ui.fontSmall
                 }
             }
@@ -827,7 +827,7 @@ ColumnLayout {
                     textFormat: Text.PlainText
                     text: qsTr("Stop an idle device after")
                     color: Ui.strong
-                    font.pixelSize: Ui.fontSmall + 1
+                    font.pixelSize: Ui.fontBody
                 }
                 Field {
                     id: quietField
@@ -846,7 +846,7 @@ ColumnLayout {
                     wrapMode: Text.Wrap
                     text: qsTr("minutes (while its chat isn't working). 0: only after 20 minutes without use.")
                     color: Ui.strong
-                    font.pixelSize: Ui.fontSmall + 1
+                    font.pixelSize: Ui.fontBody
                 }
             }
             Text {
@@ -854,8 +854,8 @@ ColumnLayout {
                 Layout.margins: 16
                 textFormat: Text.PlainText
                 text: pane.err !== "" ? pane.err : qsTr("Reading…")
-                color: pane.err !== "" ? Ui.bad : Ui.secondary
-                font.pixelSize: Ui.fontSmall + 1
+                color: pane.err !== "" ? Ui.bad : Ui.muted
+                font.pixelSize: Ui.fontBody
             }
             // ---- each machine: its versions ----
             Repeater {
@@ -907,8 +907,8 @@ ColumnLayout {
                                     Tip.text: text
                                     HoverHandler { id: arowTip }
                                     text: pane.androidStateLine(arow.l)
-                                    color: arow.l.state === "cant" || arow.l.state === "failed" ? Ui.bad : arow.l.state === "ready" ? Ui.text : Ui.secondary
-                                    font.pixelSize: Ui.fontSmall + 1
+                                    color: arow.l.state === "cant" || arow.l.state === "failed" ? Ui.bad : arow.l.state === "ready" ? Ui.text : Ui.muted
+                                    font.pixelSize: Ui.fontBody
                                 }
                             }
                             FixHelp { // the host packages it lacks, to install there, then Check again
@@ -929,13 +929,13 @@ ColumnLayout {
                                     textFormat: Text.PlainText
                                     text: Res.sharedName("android-emulator") + (arow.emulator && arow.emulator.used_by > 0 ? qsTr(" · %1 running").arg(arow.emulator.used_by) : "")
                                     color: Ui.text
-                                    font.pixelSize: Ui.fontSmall + 1
+                                    font.pixelSize: Ui.fontBody
                                     elide: Text.ElideRight
                                 }
                                 Text {
                                     textFormat: Text.PlainText
                                     text: arow.emulator ? Res.bytes(arow.emulator.disk || 0) : ""
-                                    color: Ui.secondary
+                                    color: Ui.muted
                                     font.pixelSize: Ui.fontSmall
                                     font.family: Ui.mono
                                 }
@@ -974,7 +974,7 @@ ColumnLayout {
                                             textFormat: Text.PlainText
                                             text: Res.versionName(verRow.api, verRow.modelData.name)
                                             color: Ui.text
-                                            font.pixelSize: Ui.fontSmall + 1
+                                            font.pixelSize: Ui.fontBody
                                             elide: Text.ElideRight
                                         }
                                         Text {
@@ -985,7 +985,7 @@ ColumnLayout {
                                             maximumLineCount: 3
                                             elide: Text.ElideRight
                                             text: (backend.resourceShared, pane.versionLine(arow.l, verRow.api))
-                                            color: verRow.st === "failed" ? Ui.bad : verRow.st === "ready" ? Ui.text : Ui.secondary
+                                            color: verRow.st === "failed" ? Ui.bad : verRow.st === "ready" ? Ui.text : Ui.muted
                                             font.pixelSize: Ui.fontSmall
                                         }
                                         ConfirmButton {
@@ -1077,8 +1077,8 @@ ColumnLayout {
                 Layout.margins: 16
                 textFormat: Text.PlainText
                 text: pane.err !== "" ? pane.err : qsTr("Reading…")
-                color: pane.err !== "" ? Ui.bad : Ui.secondary
-                font.pixelSize: Ui.fontSmall + 1
+                color: pane.err !== "" ? Ui.bad : Ui.muted
+                font.pixelSize: Ui.fontBody
             }
             Repeater {
                 model: KeyedModel { key: "id"; rows: pane.lines } // (keyed: a shared item's event updates a line in place, an armed Remove stays armed)
@@ -1128,8 +1128,8 @@ ColumnLayout {
                                     textFormat: Text.PlainText
                                     text: pane.stateLine(mrow.l)
                                     color: mrow.l.state === "failed" || (mrow.l.state === "cant" && mrow.cap.tier !== "compose") ? Ui.bad
-                                         : mrow.l.state === "ready" ? Ui.text : Ui.secondary
-                                    font.pixelSize: Ui.fontSmall + 1
+                                         : mrow.l.state === "ready" ? Ui.text : Ui.muted
+                                    font.pixelSize: Ui.fontBody
                                     elide: Text.ElideRight
                                 }
                             }
@@ -1165,13 +1165,13 @@ ColumnLayout {
                                         textFormat: Text.PlainText
                                         text: pane.itemName(irow.it) + (irow.it.used_by > 0 ? qsTr(" · used by %1 running").arg(irow.it.used_by) : "")
                                         color: Ui.text
-                                        font.pixelSize: Ui.fontSmall + 1
+                                        font.pixelSize: Ui.fontBody
                                         elide: Text.ElideRight
                                     }
                                     Text {
                                         textFormat: Text.PlainText
                                         text: irow.it.state === "preparing" ? qsTr("building") : irow.it.state === "failed" ? qsTr("failed") : Res.bytes(irow.it.disk || 0)
-                                        color: irow.it.state === "failed" ? Ui.bad : Ui.secondary
+                                        color: irow.it.state === "failed" ? Ui.bad : Ui.muted
                                         font.pixelSize: Ui.fontSmall
                                         font.family: Ui.mono
                                     }

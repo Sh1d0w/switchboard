@@ -42,7 +42,21 @@ Rectangle {
     // them "done today" read 0 on a day of finished work
     readonly property var everyChat: backend.rawThreads.filter(t => t.id)
     readonly property var everyScoped: scope === "" ? everyChat : everyChat.filter(t => t.project_id === scope)
-    readonly property var inbox: backend.inbox.filter(i => scope === "" || i.project_id === scope)
+    readonly property var inbox: Ui.workItems.filter(i => scope === "" || i.project_id === scope)
+    // what waits on the server itself, whatever the scope: other Owner devices' changes, then
+    // sign-ins and machine notices
+    readonly property var serverRows: backend.approvalRequests.map(c => ({ id: c.id, approval: c, item: null }))
+        .concat(Ui.serverItems.map(i => ({ id: i.id, approval: null, item: i })))
+    property real serverNow: Date.now() + backend.clockOffset // (the approvals count down on the server's clock)
+    Timer {
+        interval: 1000; repeat: true; triggeredOnStart: true
+        running: page.visible && page.live && backend.approvalRequests.length > 0
+        onTriggered: {
+            const before = page.serverNow
+            page.serverNow = Date.now() + backend.clockOffset
+            if (backend.approvalRequests.some(c => c.expires_at > before && c.expires_at <= page.serverNow)) backend.refreshApprovals() // (one just ran out)
+        }
+    }
     readonly property var autos: backend.automations.filter(a => scope === "" || a.project_id === scope)
     readonly property real dayStart: new Date(page.now).setHours(0, 0, 0, 0)
 
@@ -161,7 +175,6 @@ Rectangle {
                                      : qsTr("last message %1 ago").arg(schedule.ago(ms, page.now))
     }
     readonly property var workingChats: chats.filter(t => stateOf(t) === "working")
-    readonly property var needsChats: chats.filter(t => stateOf(t) === "needs")
     readonly property var queuedChats: chats.filter(t => stateOf(t) === "queued")
     readonly property int doneToday: finishedToday.length
     // (the board above is per scope; the Today card below is server-wide like its tokens,
@@ -190,12 +203,11 @@ Rectangle {
     // what finished today fills the list with, up to 8 rows (a done chat with steps left is moving already)
     readonly property var finishedFill: movingRows.length < 8
         ? finishedToday.filter(t => movingChats.indexOf(t) < 0).slice(0, 8 - movingRows.length) : []
-    readonly property var laterApprovals: backend.approvalRequests.filter(c => c.later)
-    readonly property int needCount: inbox.length + laterApprovals.length
+    readonly property int needCount: inbox.length + serverRows.length
     // what the Need you tile counts, by kind: "1 approval, 1 question"
     readonly property string needReason: {
-        let ap = laterApprovals.length, q = 0, si = 0, no = 0
-        inbox.forEach(i => { if (i.kind === "question") ++q; else if (i.kind === "mcp_auth") ++si
+        let ap = backend.approvalRequests.length, q = 0, si = 0, no = 0
+        inbox.concat(Ui.serverItems).forEach(i => { if (i.kind === "question") ++q; else if (i.kind === "mcp_auth") ++si
                              else if (i.kind === "automation" || i.kind === "resource") ++no; else ++ap })
         const parts = []
         if (ap) parts.push(ap === 1 ? qsTr("1 approval") : qsTr("%1 approvals").arg(ap))
@@ -344,10 +356,8 @@ Rectangle {
     readonly property int chatsToday: everyChat.filter(t => (t.created || 0) >= page.dayStart).length
 
     // ---- the look: Omarchy's, from the live theme ----
-    // Corners follow Hyprland's rounding (sharp on Omarchy's default), numbers and labels are
-    // set in the monospace face, and each state keeps its one colour everywhere on the page.
-    readonly property int r: Ui.radius
-    readonly property int rs: Math.min(4, Ui.radius)
+    // Numbers and labels are set in the monospace face, and each state keeps its one colour
+    // everywhere on the page.
     function tint(kind) {
         return ({ working: Ui.accent, needs: Ui.bad, queued: Ui.warn, idle: Ui.muted, done: Ui.ok })[kind] || Ui.muted
     }
@@ -373,7 +383,7 @@ Rectangle {
         signal moreClicked()
         color: Ui.surface
         border.color: Ui.line
-        radius: page.r
+        radius: Ui.cardCorner
         clip: true // (a full team or a long PR list must not push the card out of its row)
         // (the content is anchored, so the card carries its own implicit size: a layout
         //  asking for height gets the content's, not zero)
@@ -389,7 +399,7 @@ Rectangle {
                 spacing: 9
                 Rectangle {
                     Layout.preferredWidth: 24; Layout.preferredHeight: 24
-                    radius: page.rs
+                    radius: Ui.thumbCorner
                     color: page.soft(card.accent, 0.14)
                     Icon { anchors.centerIn: parent; name: card.icon; size: 14; color: card.accent }
                 }
@@ -401,7 +411,7 @@ Rectangle {
                 }
                 Rectangle {
                     visible: card.count !== "" && card.count !== "0"
-                    radius: page.rs
+                    radius: height / 2
                     color: page.soft(card.accent, 0.16)
                     implicitWidth: countText.implicitWidth + 10
                     implicitHeight: 18
@@ -464,7 +474,7 @@ Rectangle {
             Rectangle {
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: 36; height: 36
-                radius: page.rs
+                radius: Ui.rowCorner
                 color: page.soft(card.accent, 0.08)
                 border.color: page.soft(card.accent, 0.18)
                 Icon { anchors.centerIn: parent; name: card.emptyIcon; size: 18; color: page.soft(card.accent, 0.75) }
@@ -480,12 +490,57 @@ Rectangle {
     }
     // A row of a card (GlanceRow.qml: hover lights it, a tap acts; KeyedModel rows keep it)
     component Row_: GlanceRow { objectName: "dashRow" }
+    // something that waits for an answer: what it is, a line about it, and what answering takes
+    component AskRow: Row_ {
+        id: ask
+        property var look // Ui.inboxLook
+        property string title
+        property string note
+        Rectangle {
+            Layout.preferredWidth: 26; Layout.preferredHeight: 26
+            radius: Ui.rowCorner
+            color: page.soft(ask.look.tint, 0.14)
+            Icon { anchors.centerIn: parent; name: ask.look.icon; size: 14; color: ask.look.tint }
+        }
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: 2
+            Text {
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                text: ask.title
+                color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.Medium
+                elide: Text.ElideRight
+            }
+            Text {
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                text: ask.note
+                color: Ui.muted; font.pixelSize: Ui.fontSmall
+                elide: Text.ElideRight
+            }
+        }
+        Rectangle {
+            radius: height / 2
+            color: page.soft(Ui.accent, 0.14)
+            border.color: page.soft(Ui.accent, 0.45)
+            implicitWidth: action.implicitWidth + 16
+            implicitHeight: 22
+            Text {
+                id: action
+                anchors.centerIn: parent
+                textFormat: Text.PlainText
+                text: ask.look.action
+                color: Ui.accentInk; font.pixelSize: Ui.fontSmall; font.weight: Font.DemiBold
+            }
+        }
+    }
     component Chip: Rectangle {
         id: chip
         default property alias content: row.data
         property string icon: ""
         readonly property bool hovered: chipHover.hovered
-        radius: page.rs
+        radius: height / 2
         implicitWidth: row.implicitWidth + 22
         implicitHeight: 30
         color: chipHover.hovered ? Ui.raised : Ui.surface
@@ -526,7 +581,7 @@ Rectangle {
                     Rectangle {
                         anchors.centerIn: parent
                         visible: !movRow.auto && movRow.st !== "working"
-                        width: 8; height: 8; radius: 4
+                        width: 8; height: 8; radius: height / 2
                         color: page.tint(movRow.st)
                     }
                     Icon { anchors.centerIn: parent; visible: !!movRow.auto; name: "circle-x"; size: 14; color: Ui.bad }
@@ -573,7 +628,7 @@ Rectangle {
                 Rectangle {
                     visible: !!movRow.auto
                     objectName: "dashMovingOpen"
-                    radius: page.rs
+                    radius: height / 2
                     color: openHover.hovered ? Ui.raised : Ui.surface
                     border.color: Ui.line
                     implicitWidth: openText.implicitWidth + 18
@@ -654,98 +709,23 @@ Rectangle {
 
     Card {
         Layout.fillWidth: true
-        id: needsCard
         title: qsTr("Needs you")
         icon: "inbox"
         accent: Ui.bad
-        // (another Owner device's approval requests put off with Later wait here too)
-        readonly property var later: page.laterApprovals
-        count: String(page.needCount)
+        count: String(page.inbox.length)
         more: qsTr("Inbox")
         onMoreClicked: page.openInbox()
-        empty: page.inbox.length === 0 && later.length === 0
+        empty: page.inbox.length === 0
         emptyText: qsTr("Nothing waiting on you")
         emptyIcon: "check-check"
         Repeater {
-            model: needsCard.later
-            delegate: Row_ {
-                id: laterRow
-                required property var modelData
-                objectName: "dashApproval"
-                onTapped: backend.reviewApproval(modelData.id)
-                Rectangle {
-                    Layout.preferredWidth: 26; Layout.preferredHeight: 26
-                    radius: page.rs
-                    color: page.soft(Ui.warn, 0.14)
-                    Icon { anchors.centerIn: parent; name: "shield-check"; size: 14; color: Ui.ink(Ui.warn) }
-                }
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: 2
-                    Text {
-                        Layout.fillWidth: true
-                        textFormat: Text.PlainText
-                        text: qsTr("Approval request from %1").arg(laterRow.modelData.device_name)
-                        color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.Medium
-                        elide: Text.ElideRight
-                    }
-                    Text {
-                        Layout.fillWidth: true
-                        textFormat: Text.PlainText
-                        text: laterRow.modelData.method + " " + laterRow.modelData.path
-                        color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono
-                        elide: Text.ElideRight
-                    }
-                }
-            }
-        }
-        Repeater {
             model: KeyedModel { key: "id"; rows: page.inbox.slice(0, 4) }
-            delegate: Row_ {
-                id: inboxRow
+            delegate: AskRow {
                 required property var modelData
-                readonly property var item: modelData
-                readonly property var look: Ui.inboxLook(item)
-                readonly property color tone: look.tint
+                look: Ui.inboxLook(modelData)
+                title: Ui.inboxTitle(modelData)
+                note: backend.chatLabel(modelData.thread_id) + " · " + schedule.ago(modelData.created || 0, page.now)
                 onTapped: page.openInbox()
-                Rectangle {
-                    Layout.preferredWidth: 26; Layout.preferredHeight: 26
-                    radius: page.rs
-                    color: page.soft(inboxRow.tone, 0.14)
-                    Icon { anchors.centerIn: parent; name: inboxRow.look.icon; size: 14; color: Ui.ink(inboxRow.tone) }
-                }
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: 2
-                    Text {
-                        Layout.fillWidth: true
-                        textFormat: Text.PlainText
-                        text: Ui.inboxTitle(inboxRow.item)
-                        color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.Medium
-                        elide: Text.ElideRight
-                    }
-                    Text {
-                        Layout.fillWidth: true
-                        textFormat: Text.PlainText
-                        text: backend.chatLabel(inboxRow.item.thread_id) + " · " + schedule.ago(inboxRow.item.created || 0, page.now)
-                        color: Ui.muted; font.pixelSize: Ui.fontSmall
-                        elide: Text.ElideRight
-                    }
-                }
-                Rectangle {
-                    radius: page.rs
-                    color: page.soft(Ui.accent, 0.14)
-                    border.color: page.soft(Ui.accent, 0.45)
-                    implicitWidth: answerText.implicitWidth + 16
-                    implicitHeight: 22
-                    Text {
-                        id: answerText
-                        anchors.centerIn: parent
-                        textFormat: Text.PlainText
-                        text: inboxRow.look.action
-                        color: Ui.accentInk; font.pixelSize: Ui.fontSmall; font.weight: Font.DemiBold
-                    }
-                }
             }
         }
     }
@@ -785,7 +765,7 @@ Rectangle {
                     anchors.leftMargin: 8; anchors.rightMargin: 8
                     spacing: 10
                     Rectangle {
-                        Layout.preferredWidth: 7; Layout.preferredHeight: 7; radius: 3.5
+                        Layout.preferredWidth: 7; Layout.preferredHeight: 7; radius: height / 2
                         color: machRow.m.outdated ? Ui.warn : machRow.m.online ? Ui.ok : Ui.bad
                     }
                     ColumnLayout {
@@ -796,7 +776,7 @@ Rectangle {
                             textFormat: Text.PlainText
                             text: machRow.m.id === "local" ? qsTr("Control Plane") : (machRow.m.name || machRow.m.hostname || machRow.m.id)
                             color: machRow.m.online ? Ui.strong : Ui.muted
-                            font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono; font.weight: Font.DemiBold
+                            font.pixelSize: Ui.fontBody; font.family: Ui.mono; font.weight: Font.DemiBold
                             elide: Text.ElideRight
                         }
                         Text {
@@ -851,7 +831,7 @@ Rectangle {
         objectName: "dashFeed"
         color: Ui.surface
         border.color: Ui.line
-        radius: page.r
+        radius: Ui.cardCorner
         clip: true
 
         Item {
@@ -864,9 +844,9 @@ Rectangle {
                 spacing: 9
                 Rectangle {
                     Layout.preferredWidth: 24; Layout.preferredHeight: 24
-                    radius: page.rs
+                    radius: Ui.thumbCorner
                     color: page.soft(Ui.accent, 0.14)
-                    Icon { anchors.centerIn: parent; name: "notebook-pen"; size: 14; color: Ui.accent }
+                    Icon { anchors.centerIn: parent; name: "notebook-pen"; size: 14; color: Ui.accentInk }
                 }
                 Text {
                     textFormat: Text.PlainText
@@ -876,7 +856,7 @@ Rectangle {
                 }
                 Rectangle {
                     visible: page.feedNew > 0
-                    radius: page.rs
+                    radius: height / 2
                     color: page.soft(Ui.accent, 0.16)
                     implicitWidth: feedNewText.implicitWidth + 10
                     implicitHeight: 18
@@ -885,7 +865,7 @@ Rectangle {
                         anchors.centerIn: parent
                         textFormat: Text.PlainText
                         text: page.feedNew + " " + qsTr("new")
-                        color: Ui.accent
+                        color: Ui.accentInk
                         font.pixelSize: Ui.fontSmall; font.family: Ui.mono; font.weight: Font.DemiBold
                     }
                 }
@@ -901,7 +881,7 @@ Rectangle {
                             readonly property bool on: page.feedUnreadOnly !== modelData.all
                             implicitWidth: segText.implicitWidth + 14
                             implicitHeight: 22
-                            radius: page.rs
+                            radius: height / 2
                             color: seg.on ? page.soft(Ui.accent, 0.14) : (segHover.hovered ? Ui.raised : "transparent")
                             border.color: seg.on ? page.soft(Ui.accent, 0.45) : "transparent"
                             Text {
@@ -991,12 +971,12 @@ Rectangle {
                             RowLayout {
                                 anchors.fill: parent
                                 spacing: 10
-                                Rectangle { Layout.preferredWidth: 22; Layout.preferredHeight: 22; radius: page.rs; color: page.soft(Ui.muted, 0.12) }
+                                Rectangle { Layout.preferredWidth: 22; Layout.preferredHeight: 22; radius: Ui.thumbCorner; color: page.soft(Ui.muted, 0.12) }
                                 ColumnLayout {
                                     Layout.fillWidth: true
                                     spacing: 6
-                                    Rectangle { Layout.fillWidth: true; Layout.maximumWidth: 260; implicitHeight: 9; radius: 4; color: page.soft(Ui.muted, 0.16) }
-                                    Rectangle { Layout.fillWidth: true; Layout.maximumWidth: 180; implicitHeight: 8; radius: 4; color: page.soft(Ui.muted, 0.10) }
+                                    Rectangle { Layout.fillWidth: true; Layout.maximumWidth: 260; implicitHeight: 9; radius: height / 2; color: page.soft(Ui.muted, 0.16) }
+                                    Rectangle { Layout.fillWidth: true; Layout.maximumWidth: 180; implicitHeight: 8; radius: height / 2; color: page.soft(Ui.muted, 0.10) }
                                 }
                             }
                         }
@@ -1013,10 +993,10 @@ Rectangle {
                     Rectangle {
                         anchors.horizontalCenter: parent.horizontalCenter
                         width: 36; height: 36
-                        radius: page.rs
+                        radius: Ui.rowCorner
                         color: page.soft(Ui.accent, 0.08)
                         border.color: page.soft(Ui.accent, 0.18)
-                        Icon { anchors.centerIn: parent; name: "notebook-pen"; size: 18; color: page.soft(Ui.accent, 0.75) }
+                        Icon { anchors.centerIn: parent; name: "notebook-pen"; size: 18; color: page.soft(Ui.accentInk, 0.75) }
                     }
                     Text {
                         anchors.horizontalCenter: parent.horizontalCenter
@@ -1076,13 +1056,13 @@ Rectangle {
                                 textFormat: Text.PlainText
                                 text: feedRow.modelData.group ? page.feedGroupLabel(feedRow.modelData) : ""
                                 color: feedRow.modelData.tone || Ui.muted
-                                font.pixelSize: Ui.fontSmall - 1; font.family: Ui.mono; font.letterSpacing: 0.8
+                                font.pixelSize: Ui.fontSmall; font.family: Ui.mono; font.letterSpacing: 0.8
                             }
                             Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Ui.line }
                             Text {
                                 textFormat: Text.PlainText
                                 text: feedRow.modelData.count || 0
-                                color: Ui.muted; font.pixelSize: Ui.fontSmall - 1; font.family: Ui.mono
+                                color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono
                             }
                         }
                         Loader {
@@ -1109,7 +1089,7 @@ Rectangle {
                         Layout.fillWidth: true
                         textFormat: Text.PlainText
                         text: qsTr("Posted by your agents and automations \u00b7 read items go after 30 days, unread after 90")
-                        color: Ui.muted; font.pixelSize: Ui.fontSmall - 1; elide: Text.ElideRight
+                        color: Ui.muted; font.pixelSize: Ui.fontSmall; elide: Text.ElideRight
                     }
                     Text {
                         visible: backend.feedNext !== ""
@@ -1142,8 +1122,8 @@ Rectangle {
                 // post"): its headset, "from Operator", and nothing in it leads out of the app
                 readonly property bool fromOperator: item.from === "operator"
                 function sourceLine() {
-                    return (fromOperator ? qsTr("from Operator") : item.source)
-                           + (page.scope === "" && page.projectName(item.project_id) ? " \u00b7 " + page.projectName(item.project_id) : "")
+                    return [fromOperator ? qsTr("from Operator") : item.source, page.scope === "" ? page.projectName(item.project_id) : "",
+                            page.fmtTime(item.updated || 0)].filter(x => x).join(" \u00b7 ")
                 }
                 readonly property bool hovered: fiHover.hovered
                 implicitHeight: fiRow.implicitHeight + (unread ? 18 : 8)
@@ -1152,13 +1132,13 @@ Rectangle {
                 // (the rail is the alert's red; no outline around the whole item)
                 Rectangle {
                     anchors.fill: parent
-                    radius: page.rs
+                    radius: Ui.rowCorner
                     color: fi.hovered ? Ui.raised : "transparent"
                 }
                 Rectangle {
                     visible: fi.unread
                     width: 3
-                    radius: 1.5
+                    radius: width / 2
                     color: fi.tone
                     anchors.left: parent.left; anchors.leftMargin: 2
                     anchors.top: parent.top; anchors.topMargin: 6
@@ -1177,7 +1157,7 @@ Rectangle {
                     Rectangle {
                         Layout.preferredWidth: 22; Layout.preferredHeight: 22
                         Layout.alignment: Qt.AlignTop
-                        radius: page.rs
+                        radius: Ui.thumbCorner
                         color: page.soft(fi.tone, fi.unread ? 0.16 : 0.08)
                         Icon {
                             objectName: "feedIcon"
@@ -1198,13 +1178,13 @@ Rectangle {
                                 textFormat: Text.PlainText
                                 text: fi.item.title || ""
                                 color: fi.unread ? Ui.strong : Ui.text
-                                font.pixelSize: fi.unread ? Ui.fontBody : Ui.fontSmall + 1
+                                font.pixelSize: Ui.fontBody
                                 font.weight: fi.unread ? Font.DemiBold : Font.Normal
                                 elide: Text.ElideRight
                             }
                             Rectangle {
                                 visible: fi.alert && fi.unread && (fi.item.severity === "attention" || fi.item.severity === "urgent")
-                                radius: page.rs
+                                radius: Ui.thumbCorner
                                 color: page.soft(Ui.bad, 0.16)
                                 implicitWidth: sevText.implicitWidth + 10
                                 implicitHeight: 16
@@ -1214,15 +1194,15 @@ Rectangle {
                                     textFormat: Text.PlainText
                                     text: (fi.item.severity || "").toUpperCase()
                                     color: fi.item.severity === "urgent" ? Ui.bad : Ui.warn
-                                    font.pixelSize: 9; font.family: Ui.mono; font.letterSpacing: 0.6
+                                    font.pixelSize: Ui.fontSmall; font.family: Ui.mono; font.letterSpacing: 0.6
                                 }
                             }
                             // a read item keeps one line: its source and time beside the title
                             Text {
                                 visible: !fi.unread && !fi.hovered
                                 textFormat: Text.PlainText
-                                text: fi.sourceLine() + " \u00b7 " + page.fmtTime(fi.item.updated || 0)
-                                color: Ui.muted; font.pixelSize: Ui.fontSmall - 1
+                                text: fi.sourceLine()
+                                color: Ui.muted; font.pixelSize: Ui.fontSmall
                                 elide: Text.ElideRight
                                 Layout.maximumWidth: fi.width * 0.52
                             }
@@ -1232,8 +1212,8 @@ Rectangle {
                         Text {
                             visible: fi.unread
                             textFormat: Text.PlainText
-                            text: fi.sourceLine() + " \u00b7 " + page.fmtTime(fi.item.updated || 0)
-                            color: Ui.muted; font.pixelSize: Ui.fontSmall - 2
+                            text: fi.sourceLine()
+                            color: Ui.muted; font.pixelSize: Ui.fontSmall
                             elide: Text.ElideRight
                             Layout.fillWidth: true
                         }
@@ -1241,7 +1221,7 @@ Rectangle {
                             visible: fi.unread && (fi.item.body || "") !== ""
                             Layout.fillWidth: true
                             text: fi.item.body || ""
-                            fontSize: Ui.fontSmall + 1
+                            fontSize: Ui.fontBody
                             noLinks: fi.fromOperator
                         }
                         RowLayout {
@@ -1252,7 +1232,7 @@ Rectangle {
                                 model: fi.unread ? fi.labels.slice(0, 6) : []
                                 delegate: Rectangle {
                                     required property string modelData
-                                    radius: page.rs
+                                    radius: Ui.thumbCorner
                                     color: page.soft(Ui.muted, 0.12)
                                     implicitWidth: labText.implicitWidth + 10
                                     implicitHeight: 16
@@ -1261,7 +1241,7 @@ Rectangle {
                                         anchors.centerIn: parent
                                         textFormat: Text.PlainText
                                         text: modelData
-                                        color: Ui.muted; font.pixelSize: 9; font.family: Ui.mono
+                                        color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono
                                     }
                                 }
                             }
@@ -1270,7 +1250,7 @@ Rectangle {
                                 textFormat: Text.PlainText
                                 text: page.fmtDue(fi.item)
                                 color: fi.item.due < page.now ? Ui.bad : Ui.warn
-                                font.pixelSize: Ui.fontSmall - 1; font.family: Ui.mono
+                                font.pixelSize: Ui.fontSmall; font.family: Ui.mono
                             }
                             Item { Layout.fillWidth: true }
                             Text {
@@ -1278,7 +1258,7 @@ Rectangle {
                                 textFormat: Text.PlainText
                                 text: fi.item.artifact ? qsTr("Open the report") : qsTr("Open the link")
                                 color: linkHover.hovered ? Ui.strong : Ui.link
-                                font.pixelSize: Ui.fontSmall - 1
+                                font.pixelSize: Ui.fontSmall
                                 elide: Text.ElideRight
                                 Layout.maximumWidth: fi.width * 0.5
                                 HoverHandler { id: linkHover; cursorShape: Qt.PointingHandCursor }
@@ -1293,7 +1273,7 @@ Rectangle {
                     anchors.right: parent.right; anchors.rightMargin: 6
                     anchors.top: parent.top; anchors.topMargin: 8
                     visible: fi.hovered
-                    radius: page.rs
+                    radius: height / 2
                     color: Ui.raised
                     border.color: Ui.line
                     implicitWidth: actionRow.implicitWidth + 4
@@ -1304,9 +1284,9 @@ Rectangle {
                         spacing: 2
                         Rectangle {
                             objectName: "feedPin"
-                            width: 22; height: 22; radius: page.rs
+                            width: 22; height: 22; radius: Ui.thumbCorner
                             color: pinHover.hovered ? Ui.surface : "transparent"
-                            Icon { anchors.centerIn: parent; name: "bookmark"; size: 13; color: fi.item.pinned ? Ui.accent : Ui.muted }
+                            Icon { anchors.centerIn: parent; name: "bookmark"; size: 13; color: fi.item.pinned ? Ui.accentInk : Ui.muted }
                             HoverHandler { id: pinHover; cursorShape: Qt.PointingHandCursor }
                             TapHandler { onTapped: backend.patchFeed(fi.item.id, { pinned: !fi.item.pinned }) }
                             Tip.shown: pinHover.hovered
@@ -1314,7 +1294,7 @@ Rectangle {
                         }
                         Rectangle {
                             objectName: "feedRead"
-                            width: 22; height: 22; radius: page.rs
+                            width: 22; height: 22; radius: Ui.thumbCorner
                             color: readHover.hovered ? Ui.surface : "transparent"
                             Icon { anchors.centerIn: parent; name: fi.unread ? "check" : "undo-2"; size: 13; color: Ui.muted }
                             HoverHandler { id: readHover; cursorShape: Qt.PointingHandCursor }
@@ -1324,7 +1304,7 @@ Rectangle {
                         }
                         Rectangle {
                             objectName: "feedDismiss"
-                            width: 22; height: 22; radius: page.rs
+                            width: 22; height: 22; radius: Ui.thumbCorner
                             color: xHover.hovered ? Ui.surface : "transparent"
                             Icon { anchors.centerIn: parent; name: "x"; size: 13; color: Ui.muted }
                             HoverHandler { id: xHover; cursorShape: Qt.PointingHandCursor }
@@ -1342,7 +1322,7 @@ Rectangle {
         property string label: ""
         property color tone: Ui.strong
         spacing: 2
-        Text { textFormat: Text.PlainText; text: value; color: tone; font.pixelSize: 22; font.family: Ui.mono; font.weight: Font.Bold }
+        Text { textFormat: Text.PlainText; text: value; color: tone; font.pixelSize: Ui.fontHead; font.family: Ui.mono; font.weight: Font.Bold }
         Text { textFormat: Text.PlainText; text: label; color: Ui.muted; font.pixelSize: Ui.fontSmall; elide: Text.ElideRight; Layout.fillWidth: true }
     }
 
@@ -1363,6 +1343,7 @@ Rectangle {
     Flickable {
         id: scroll
         objectName: "dashScroll"
+        enabled: !scopeMenu.visible // (a tap in the menu would also reach the row under it: Main.qml's page)
         anchors.fill: parent
         clip: true
         boundsBehavior: Flickable.StopAtBounds
@@ -1384,14 +1365,14 @@ Rectangle {
                 Text {
                     textFormat: Text.PlainText
                     text: new Date(page.now).toLocaleDateString(Qt.locale(), "dddd · d MMMM").toUpperCase()
-                    color: Ui.accent
+                    color: Ui.accentInk
                     font.pixelSize: Ui.fontSmall; font.family: Ui.mono; font.letterSpacing: 1.2
                 }
-                Text { textFormat: Text.PlainText; text: qsTr("Dashboard"); color: Ui.strong; font.pixelSize: 26; font.weight: Font.Bold }
+                Text { textFormat: Text.PlainText; text: qsTr("Dashboard"); color: Ui.strong; font.pixelSize: Ui.fontHead; font.weight: Font.Bold }
                 Text {
                     textFormat: Text.PlainText
-                    text: page.needsChats.length > 0
-                          ? qsTr("%1. %2 waiting on you, %3 at work.").arg(page.greeting).arg(page.needsChats.length).arg(page.workingChats.length)
+                    text: page.needCount > 0
+                          ? qsTr("%1. %2 waiting on you, %3 at work.").arg(page.greeting).arg(page.needCount).arg(page.workingChats.length)
                           : page.workingChats.length > 0
                             ? qsTr("%1. %2 at work, nothing waiting on you.").arg(page.greeting).arg(page.workingChats.length)
                             : qsTr("%1. All quiet.").arg(page.greeting)
@@ -1408,10 +1389,10 @@ Rectangle {
                 readonly property bool narrowed: page.scope !== ""
                 color: scopeMenu.visible ? Ui.raised : narrowed ? page.soft(Ui.accent, 0.10) : (scopeChip.hovered ? Ui.raised : Ui.surface)
                 border.color: scopeMenu.visible || narrowed ? page.soft(Ui.accent, 0.6) : (scopeChip.hovered ? page.soft(Ui.accent, 0.6) : Ui.line)
-                TapHandler { onTapped: scopeMenu.visible ? scopeMenu.close() : scopeMenu.open() }
+                TapHandler { onTapped: scopeMenu.open() }
                 Rectangle {
                     implicitWidth: 18; implicitHeight: 18
-                    radius: page.rs
+                    radius: Ui.thumbCorner
                     color: scopeChip.narrowed ? Ui.accent : page.soft(Ui.muted, 0.2)
                     Icon { anchors.centerIn: parent; visible: !scopeChip.narrowed; name: "layers"; size: 12; color: Ui.text }
                     Text {
@@ -1420,14 +1401,14 @@ Rectangle {
                         textFormat: Text.PlainText
                         text: page.projectName(page.scope).charAt(0).toUpperCase()
                         color: Ui.accentText
-                        font.pixelSize: 10; font.weight: Font.Bold
+                        font.pixelSize: Ui.fontSmall; font.weight: Font.Bold
                     }
                 }
                 Text {
                     textFormat: Text.PlainText
                     text: page.scope === "" ? qsTr("All projects") : page.projectName(page.scope)
                     color: scopeChip.narrowed ? Ui.strong : Ui.text
-                    font.pixelSize: Ui.fontSmall + 1; font.weight: scopeChip.narrowed ? Font.DemiBold : Font.Normal
+                    font.pixelSize: Ui.fontBody; font.weight: scopeChip.narrowed ? Font.DemiBold : Font.Normal
                 }
                 Icon {
                     name: "chevron-down"; size: 13; color: Ui.muted
@@ -1441,7 +1422,7 @@ Rectangle {
                 HoverHandler { id: refreshHover }
                 Tip.shown: refreshHover.hovered; Tip.text: qsTr("Reload the dashboard")
                 Icon { name: "refresh-cw"; size: 13; color: Ui.muted }
-                Text { textFormat: Text.PlainText; text: page.fmtTime(page.now); color: Ui.text; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono }
+                Text { textFormat: Text.PlainText; text: page.fmtTime(page.now); color: Ui.text; font.pixelSize: Ui.fontBody; font.family: Ui.mono }
             }
         }
 
@@ -1460,7 +1441,7 @@ Rectangle {
                     Layout.fillWidth: true
                     Layout.preferredWidth: 1
                     implicitHeight: tileRow.implicitHeight + 30
-                    radius: page.r
+                    radius: Ui.cardCorner
                     clip: true
                     color: lit ? page.soft(tone, modelData.kind === "needs" ? 0.10 : 0.06) : Ui.surface
                     border.color: lit && modelData.kind === "needs" ? page.soft(tone, 0.55) : Ui.line
@@ -1488,7 +1469,7 @@ Rectangle {
                             textFormat: Text.PlainText
                             text: tile.modelData.n
                             color: tile.lit ? tile.tone : Ui.muted
-                            font.pixelSize: 28; font.family: Ui.mono; font.weight: Font.Bold
+                            font.pixelSize: Ui.fontHead; font.family: Ui.mono; font.weight: Font.Bold
                         }
                         ColumnLayout {
                             Layout.fillWidth: true
@@ -1511,6 +1492,36 @@ Rectangle {
                             }
                         }
                     }
+                }
+            }
+        }
+
+        // ---- the server itself: only while something there waits for you ----
+        Card {
+            objectName: "dashServer"
+            visible: page.serverRows.length > 0
+            Layout.fillWidth: true
+            title: qsTr("Server")
+            icon: "server"
+            accent: Ui.bad
+            count: String(page.serverRows.length)
+            Repeater {
+                model: KeyedModel { key: "id"; rows: page.serverRows }
+                delegate: AskRow {
+                    id: serverRow
+                    required property var modelData
+                    readonly property var approval: modelData.approval
+                    readonly property var item: modelData.item
+                    objectName: "dashServerRow"
+                    look: Ui.inboxLook(item || { kind: "approval" })
+                    // (what the device says it is, quoted as its words: the dialog shows what will run)
+                    title: item ? Ui.inboxTitle(item)
+                         : approval.purpose ? qsTr("%1 asks: “%2”").arg(approval.device_name).arg(approval.purpose)
+                         : qsTr("%1 asks for your approval").arg(approval.device_name)
+                    note: approval ? qsTr("%1 left to approve or deny").arg(Ui.countdown(approval.expires_at - page.serverNow))
+                        : item.kind === "mcp_auth" ? qsTr("Its tools fail until then; chats carry on without them")
+                        : JSON.parse(item.body || "{}").text || ""
+                    onTapped: approval ? backend.reviewApproval(approval.id) : Ui.openServerItem(item)
                 }
             }
         }
@@ -1588,12 +1599,12 @@ Rectangle {
                             RowLayout {
                                 anchors.fill: parent
                                 spacing: 10
-                                Rectangle { Layout.preferredWidth: 15; Layout.preferredHeight: 15; radius: page.rs; color: page.soft(Ui.muted, 0.12) }
+                                Rectangle { Layout.preferredWidth: 15; Layout.preferredHeight: 15; radius: Ui.thumbCorner; color: page.soft(Ui.muted, 0.12) }
                                 ColumnLayout {
                                     Layout.fillWidth: true
                                     spacing: 6
-                                    Rectangle { Layout.fillWidth: true; Layout.maximumWidth: 240; implicitHeight: 9; radius: 4; color: page.soft(Ui.muted, 0.16) }
-                                    Rectangle { Layout.fillWidth: true; Layout.maximumWidth: 150; implicitHeight: 8; radius: 4; color: page.soft(Ui.muted, 0.10) }
+                                    Rectangle { Layout.fillWidth: true; Layout.maximumWidth: 240; implicitHeight: 9; radius: height / 2; color: page.soft(Ui.muted, 0.16) }
+                                    Rectangle { Layout.fillWidth: true; Layout.maximumWidth: 150; implicitHeight: 8; radius: height / 2; color: page.soft(Ui.muted, 0.10) }
                                 }
                             }
                         }
@@ -1654,7 +1665,7 @@ Rectangle {
                                 Layout.fillWidth: true
                                 textFormat: Text.PlainText
                                 text: prRow.pr.title
-                                color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.Medium
+                                color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.Medium
                                 elide: Text.ElideRight
                             }
                             RowLayout {
@@ -1749,12 +1760,13 @@ Rectangle {
     }
 
     // The scope menu: every project, or all of them, as a dropdown under the chip. Each
-    // project shows what it has going (working, needing you); Up/Down and Enter pick.
+    // project shows what it has going (working, needing you: as the tile counts); Up/Down and Enter pick.
     readonly property var scopeItems: [{ id: "", name: qsTr("All projects") }].concat(
         backend.projects.map(p => ({ id: p.id, name: p.name || p.id })))
     function scopeCounts(pid) {
         const cs = pid === "" ? allChats : allChats.filter(t => t.project_id === pid)
-        return { working: cs.filter(t => stateOf(t) === "working").length, needs: cs.filter(t => stateOf(t) === "needs").length }
+        return { working: cs.filter(t => stateOf(t) === "working").length,
+                 needs: pid === "" ? Ui.needCount : Ui.workItems.filter(i => i.project_id === pid).length }
     }
     Popup {
         id: scopeMenu
@@ -1766,7 +1778,7 @@ Rectangle {
         modal: false
         focus: true
         padding: 6
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         property int hi: 0
         onAboutToShow: hi = Math.max(0, page.scopeItems.findIndex(x => x.id === page.scope))
         function pick(i) { page.scope = page.scopeItems[i].id; close() }
@@ -1775,12 +1787,7 @@ Rectangle {
             NumberAnimation { property: "y"; from: scopeChip.height; to: scopeChip.height + 6; duration: Ui.normal; easing.type: Easing.OutCubic }
         }
         exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Ui.fast } }
-        background: Rectangle {
-            color: Ui.raised
-            radius: page.r
-            border.color: Ui.line
-            SoftShadow { z: -1; anchors.fill: parent; radius: parent.radius; offsetY: 6; blur: 22 }
-        }
+        background: Glass {}
         contentItem: Column {
             spacing: 2
             Keys.onUpPressed: scopeMenu.hi = Math.max(0, scopeMenu.hi - 1)
@@ -1806,14 +1813,14 @@ Rectangle {
                     readonly property bool all: modelData.id === ""
                     readonly property var n: page.scopeCounts(modelData.id)
                     Rectangle {
-                        anchors.fill: parent; radius: page.rs
+                        anchors.fill: parent; radius: Ui.rowCorner
                         color: scopeMenu.hi === scopeRow.index ? page.soft(Ui.accent, 0.12) : "transparent"
                         Behavior on color { ColorAnimation { duration: Ui.fast } }
                     }
                     Rectangle { // the picked one's edge, as the sidebar marks its selected row
                         visible: scopeRow.on
                         anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter
-                        width: 3; height: 18; radius: 1.5
+                        width: 3; height: 18; radius: width / 2
                         color: Ui.accent
                     }
                     RowLayout {
@@ -1822,16 +1829,16 @@ Rectangle {
                         spacing: 9
                         Rectangle {
                             implicitWidth: 22; implicitHeight: 22
-                            radius: page.rs
+                            radius: Ui.thumbCorner
                             color: scopeRow.on ? page.soft(Ui.accent, 0.18) : page.soft(Ui.muted, 0.18)
-                            Icon { anchors.centerIn: parent; visible: scopeRow.all; name: "layers"; size: 13; color: scopeRow.on ? Ui.accent : Ui.text }
+                            Icon { anchors.centerIn: parent; visible: scopeRow.all; name: "layers"; size: 13; color: scopeRow.on ? Ui.accentInk : Ui.text }
                             Text {
                                 anchors.centerIn: parent
                                 visible: !scopeRow.all
                                 textFormat: Text.PlainText
                                 text: scopeRow.modelData.name.charAt(0).toUpperCase()
-                                color: scopeRow.on ? Ui.accent : Ui.text
-                                font.pixelSize: 11; font.weight: Font.Bold
+                                color: scopeRow.on ? Ui.accentInk : Ui.text
+                                font.pixelSize: Ui.fontSmall; font.weight: Font.Bold
                             }
                         }
                         Text {
@@ -1848,10 +1855,10 @@ Rectangle {
                             visible: scopeRow.n.working > 0
                             spacing: 4
                             Item { width: 10; height: 14; StatusLamp { anchors.centerIn: parent; status: "running" } }
-                            Text { textFormat: Text.PlainText; text: scopeRow.n.working; color: Ui.accent; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
+                            Text { textFormat: Text.PlainText; text: scopeRow.n.working; color: Ui.accentInk; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
                         }
                         Tag { visible: scopeRow.n.needs > 0; text: scopeRow.n.needs; tone: Ui.bad; mono: true }
-                        Icon { visible: scopeRow.on; name: "check"; size: 14; color: Ui.accent }
+                        Icon { visible: scopeRow.on; name: "check"; size: 14; color: Ui.accentInk }
                     }
                     HoverHandler { cursorShape: Qt.PointingHandCursor; onHoveredChanged: if (hovered) scopeMenu.hi = scopeRow.index }
                     TapHandler { onTapped: scopeMenu.pick(scopeRow.index) }

@@ -80,10 +80,7 @@ Popup {
         NumberAnimation { property: "scale"; from: 0.96; to: 1; duration: Ui.normal; easing.type: Easing.OutCubic }
     }
     exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Ui.fast } }
-    background: Item {
-        SoftShadow { anchors.fill: parent; radius: bg.radius; offsetY: 8; blur: 30; color: Qt.rgba(0, 0, 0, 0.45) }
-        Rectangle { id: bg; anchors.fill: parent; radius: Math.max(Ui.radius, 14); color: Ui.raised; border.color: Ui.line }
-    }
+    background: Glass {}
 
     contentItem: ColumnLayout {
         spacing: 12
@@ -93,13 +90,13 @@ Popup {
         RowLayout {
             Layout.fillWidth: true
             spacing: 6
-            Icon { name: "palette"; size: 13; color: Ui.accent }
-            Text { textFormat: Text.PlainText; text: qsTr("Color"); color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.DemiBold }
+            Icon { name: "palette"; size: 13; color: Ui.accentInk }
+            Text { textFormat: Text.PlainText; text: qsTr("Color"); color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
             Item { Layout.fillWidth: true }
-            KeyCap { text: qsTr("Enter"); tint: Ui.muted; pixelSize: Ui.fontSmall - 1 }
-            Text { textFormat: Text.PlainText; text: cp.action.toLowerCase(); color: Ui.muted; font.pixelSize: Ui.fontSmall - 1; Layout.rightMargin: 6 }
-            KeyCap { text: qsTr("Esc"); tint: Ui.muted; pixelSize: Ui.fontSmall - 1 }
-            Text { textFormat: Text.PlainText; text: qsTr("cancel"); color: Ui.muted; font.pixelSize: Ui.fontSmall - 1 }
+            KeyCap { text: qsTr("Enter"); tint: Ui.muted; pixelSize: Ui.fontSmall }
+            Text { textFormat: Text.PlainText; text: cp.action.toLowerCase(); color: Ui.muted; font.pixelSize: Ui.fontSmall; Layout.rightMargin: 6 }
+            KeyCap { text: qsTr("Esc"); tint: Ui.muted; pixelSize: Ui.fontSmall }
+            Text { textFormat: Text.PlainText; text: qsTr("cancel"); color: Ui.muted; font.pixelSize: Ui.fontSmall }
         }
 
         // saturation (across) and value (down) at the hue
@@ -121,11 +118,11 @@ Popup {
             Accessible.role: Accessible.Slider
             Accessible.name: qsTr("Saturation and brightness")
             Accessible.focusable: true
-            Rectangle { objectName: "focusRing"; anchors.fill: parent; anchors.margins: -3; radius: 11; color: "transparent"; border.width: 2; border.color: Ui.accent; visible: sv.activeFocus }
-            Rectangle { anchors.fill: parent; radius: 8; color: Qt.hsva(cp.hue, 1, 1, 1) }
+            Rectangle { objectName: "focusRing"; anchors.fill: parent; anchors.margins: -3; radius: Ui.cardCorner; color: "transparent"; border.width: 2; border.color: Ui.accent; visible: sv.activeFocus }
+            Rectangle { anchors.fill: parent; radius: Ui.rowCorner; color: Qt.hsva(cp.hue, 1, 1, 1) }
             Rectangle {
                 anchors.fill: parent
-                radius: 8
+                radius: Ui.rowCorner
                 gradient: Gradient {
                     orientation: Gradient.Horizontal
                     GradientStop { position: 0; color: "#ffffffff" }
@@ -134,7 +131,7 @@ Popup {
             }
             Rectangle {
                 anchors.fill: parent
-                radius: 8
+                radius: Ui.rowCorner
                 border.color: Ui.line
                 gradient: Gradient {
                     GradientStop { position: 0; color: "#00000000" }
@@ -144,7 +141,7 @@ Popup {
             Rectangle { // where the colour is
                 x: cp.sat * sv.width - width / 2
                 y: (1 - cp.val) * sv.height - height / 2
-                width: 16; height: 16; radius: 8
+                width: 16; height: 16; radius: height / 2
                 color: cp.value.slice(0, 7)
                 border.width: 2
                 border.color: "white"
@@ -200,7 +197,7 @@ Popup {
             Rectangle {
                 x: cp.hue * (hueBar.width - width)
                 anchors.verticalCenter: parent.verticalCenter
-                width: 18; height: 18; radius: 9
+                width: 18; height: 18; radius: height / 2
                 color: Qt.hsva(cp.hue, 1, 1, 1)
                 border.width: 2
                 border.color: "white"
@@ -244,7 +241,7 @@ Popup {
                 Keys.onReturnPressed: cp.accept()
                 Keys.onEnterPressed: cp.accept()
                 background: Rectangle {
-                    radius: Math.max(Ui.smallRadius, 3)
+                    radius: Ui.rowCorner
                     color: Qt.rgba(Ui.bg.r, Ui.bg.g, Ui.bg.b, 0.55)
                     border.width: 1
                     border.color: HexColors.parse(field.text) === "" && field.text !== "" ? Ui.bad : field.activeFocus ? Ui.accent : Ui.line
@@ -268,7 +265,7 @@ Popup {
             Layout.fillWidth: true
             visible: cp.recent.length > 0
             spacing: 6
-            Text { textFormat: Text.PlainText; text: qsTr("Recent"); color: Ui.muted; font.pixelSize: Ui.fontSmall - 1; font.letterSpacing: 0.6 }
+            Text { textFormat: Text.PlainText; text: qsTr("Recent"); color: Ui.muted; font.pixelSize: Ui.fontSmall; font.letterSpacing: 0.6 }
             Row {
                 spacing: 6
                 Repeater {

@@ -16,10 +16,10 @@ Rectangle {
     signal clicked()
     implicitWidth: content.implicitWidth + 30
     implicitHeight: 34
-    radius: Math.max(Ui.smallRadius, 3)
+    radius: height / 2
     opacity: enabled ? 1 : 0.45
     color: quiet ? (hover.hovered ? Ui.lit : "transparent")
-                 : (press.pressed ? Qt.darker(tone, 1.15) : hover.hovered ? Qt.lighter(tone, 1.08) : tone)
+                 : (press.pressed ? Ui.stepped(tone, ink, 1.15) : hover.hovered ? Ui.stepped(tone, ink, 1.08) : tone)
     border.color: !quiet || flat ? "transparent" : tone === Ui.accent ? Ui.line : Qt.rgba(tone.r, tone.g, tone.b, 0.6)
     border.width: 1
     scale: press.pressed ? 0.97 : 1
@@ -43,7 +43,7 @@ Rectangle {
         }
         Icon { visible: b.trailingIcon !== ""; name: b.trailingIcon; size: 14; color: b.ink; anchors.verticalCenter: parent.verticalCenter }
     }
-    Spinner { anchors.centerIn: parent; running: b.busy; size: 14; tint: b.quiet ? Ui.accent : Ui.accentText }
+    Spinner { anchors.centerIn: parent; running: b.busy; size: 14; tint: b.quiet ? Ui.accentInk : Ui.accentText }
     HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
     // ReleaseWithinBounds takes the tap (an exclusive grab), so handlers under the button,
     // in a row around it or behind a popup, don't act on it too

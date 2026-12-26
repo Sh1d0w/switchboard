@@ -385,7 +385,7 @@ FocusScope {
                     textFormat: html !== "" ? Text.RichText : Text.PlainText
                     text: html !== "" ? html : rowItem.modelData.text
                     wrapMode: Text.WrapAnywhere
-                    color: rowItem.kind === "hunk" ? Ui.accent : rowItem.kind === "meta" ? Ui.muted : Ui.text
+                    color: rowItem.kind === "hunk" ? Ui.accentInk : rowItem.kind === "meta" ? Ui.muted : Ui.text
                     font.family: Ui.mono
                     font.pixelSize: Ui.fontSmall
                     font.italic: rowItem.kind === "meta"
@@ -414,19 +414,21 @@ FocusScope {
                 // the "+" that opens a comment box (pressed through the gutter handler below)
                 Rectangle {
                     id: plus
+                    objectName: "diffPlus"
+                    z: 1 // (over the gutter, which would take the pointer)
                     readonly property bool shown: dv.reviewable && rowItem.isLine && (rowItem.hovered || rowItem.cursorHere) && !rowItem.selected && !dv.composerOpenHere(rowItem.index)
                     x: dv.gutterW + 1 // over the +/- column, clear of the line numbers
                     y: (dv.lineH - height) / 2
                     width: 18; height: 18
-                    radius: 5
-                    color: plusHover.hovered ? Qt.lighter(Ui.accent, 1.12) : Ui.accent
+                    radius: Ui.thumbCorner
+                    color: plusHover.hovered ? Ui.stepped(Ui.accent, Ui.accentText, 1.12) : Ui.accent
                     opacity: shown ? 1 : 0
                     scale: shown ? 1 : 0.6
                     visible: opacity > 0
                     Behavior on opacity { NumberAnimation { duration: Ui.fast } }
                     Behavior on scale { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutBack } }
                     Icon { anchors.centerIn: parent; name: "message-square-plus"; size: 12; color: Ui.accentText }
-                    HoverHandler { id: plusHover }
+                    HoverHandler { id: plusHover; cursorShape: Qt.PointingHandCursor }
                     Tip.shown: plusHover.hovered
                     Tip.text: qsTr("Comment on one or more lines")
                 }

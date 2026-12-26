@@ -101,7 +101,7 @@ Item {
         y: 4
         width: Math.min(sp.columnWidth, sp.width - 48)
         height: col.implicitHeight + 28
-        radius: 12
+        radius: Ui.cardCorner
         color: Ui.surface
         border.color: Ui.line
         Column {
@@ -141,7 +141,7 @@ Item {
                 textFormat: Text.PlainText
                 text: sp.note()
                 color: Ui.muted
-                font.pixelSize: Ui.fontSmall + 1
+                font.pixelSize: Ui.fontBody
                 wrapMode: Text.Wrap
                 lineHeight: 1.15
             }
@@ -181,7 +181,7 @@ Item {
                             text: sp.title(row.modelData)
                             elide: Text.ElideRight
                             color: row.st === "now" ? Ui.text : row.st === "done" ? Ui.muted : Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.6)
-                            font.pixelSize: Ui.fontSmall + 1
+                            font.pixelSize: Ui.fontBody
                             font.weight: row.st === "now" ? Font.Medium : Font.Normal
                         }
                         Text {
@@ -201,11 +201,11 @@ Item {
                 visible: sp.phase === "pulling" && !!sp.start && sp.start.total > 0
                 width: parent.width
                 height: 4
-                radius: 2
+                radius: height / 2
                 color: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.18)
                 Rectangle {
                     height: parent.height
-                    radius: 2
+                    radius: height / 2
                     color: Ui.accent
                     width: sp.phase === "pulling" && !!sp.start && sp.start.total > 0 ? parent.width * Math.min(1, (sp.start.done || 0) / sp.start.total) : 0
                     Behavior on width { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }

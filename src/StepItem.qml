@@ -22,7 +22,7 @@ Item {
         Behavior on color { ColorAnimation { duration: Ui.slow } }
     }
     Rectangle { // dot
-        width: 28; height: 28; radius: 14
+        width: 28; height: 28; radius: height / 2
         color: step.state_ === 2 ? Ui.ok : step.state_ === 1 ? Ui.accent : "transparent"
         border.color: step.state_ === 0 ? Ui.line : "transparent"
         border.width: 2
@@ -32,8 +32,8 @@ Item {
             anchors.centerIn: parent
             visible: step.state_ !== 2
             text: step.number
-            color: step.state_ === 0 ? Ui.secondary : Ui.accentText
-            font.pixelSize: 13
+            color: step.state_ === 0 ? Ui.muted : Ui.accentText
+            font.pixelSize: Ui.fontBody
             font.bold: true
         }
         Icon { anchors.centerIn: parent; visible: step.state_ === 2; name: "check"; size: 16; color: Ui.accentText }
@@ -50,8 +50,8 @@ Item {
             Layout.fillWidth: true
             Layout.topMargin: 4
             text: step.title
-            color: step.state_ === 0 ? Ui.secondary : Ui.strong
-            font.pixelSize: Ui.fontBody + 1
+            color: step.state_ === 0 ? Ui.muted : Ui.strong
+            font.pixelSize: Ui.fontLarge
             font.weight: Font.DemiBold
         }
         Text {
@@ -59,8 +59,8 @@ Item {
             visible: step.state_ === 2 && step.summary !== ""
             Layout.fillWidth: true
             text: step.summary
-            color: Ui.secondary
-            font.pixelSize: Ui.fontSmall + 1
+            color: Ui.muted
+            font.pixelSize: Ui.fontBody
             wrapMode: Text.Wrap
         }
         ColumnLayout {

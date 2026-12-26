@@ -124,7 +124,7 @@ Window {
         RowLayout {
             Layout.fillWidth: true
             spacing: 10
-            IconTile { Layout.alignment: Qt.AlignTop; icon: Res.kindIcon(viewer.kind); size: 32; tint: Ui.accent }
+            IconTile { Layout.alignment: Qt.AlignTop; icon: Res.kindIcon(viewer.kind); size: 32; tint: Ui.accentInk }
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 2
@@ -133,8 +133,8 @@ Window {
                     Layout.fillWidth: true
                     textFormat: Text.PlainText
                     text: viewer.chatTitle
-                    color: titleHover.hovered ? Ui.accent : Ui.strong
-                    font.pixelSize: Ui.fontBody + 1
+                    color: titleHover.hovered ? Ui.accentInk : Ui.strong
+                    font.pixelSize: Ui.fontLarge
                     font.weight: Font.DemiBold
                     elide: Text.ElideRight
                     HoverHandler { id: titleHover; cursorShape: Qt.PointingHandCursor }
@@ -148,7 +148,7 @@ Window {
                     textFormat: Text.PlainText
                     text: viewer.whatLine()
                     color: Ui.muted
-                    font.pixelSize: Ui.fontSmall + 1
+                    font.pixelSize: Ui.fontBody
                     elide: Text.ElideRight
                 }
             }
@@ -165,7 +165,7 @@ Window {
                     textFormat: Text.PlainText
                     text: Res.watchingWord(viewer.viewers)
                     color: Ui.muted
-                    font.pixelSize: Ui.fontSmall + 1
+                    font.pixelSize: Ui.fontBody
                 }
                 Accessible.role: Accessible.StaticText
                 Accessible.name: Res.watchingWord(viewer.viewers)
@@ -178,7 +178,7 @@ Window {
             visible: viewer.inControl
             Layout.fillWidth: true
             implicitHeight: 40
-            radius: Math.max(Ui.radius, 8)
+            radius: Ui.rowCorner
             color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.12)
             border.color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.55)
             RowLayout {
@@ -191,7 +191,7 @@ Window {
                     textFormat: Text.PlainText
                     text: qsTr("You're in control")
                     color: Ui.strong
-                    font.pixelSize: Ui.fontSmall + 1
+                    font.pixelSize: Ui.fontBody
                     font.weight: Font.DemiBold
                 }
                 Text {
@@ -200,7 +200,7 @@ Window {
                     textFormat: Text.PlainText
                     text: viewer.ctl.error !== "" ? viewer.ctl.error : qsTr("What you type goes to this page and to this chat's agent.")
                     color: viewer.ctl.error !== "" ? Ui.warn : Ui.text
-                    font.pixelSize: Ui.fontSmall + 1
+                    font.pixelSize: Ui.fontBody
                     elide: Text.ElideRight
                 }
                 PrimaryButton {
@@ -232,7 +232,7 @@ Window {
             visible: viewer.browser
             Layout.fillWidth: true
             implicitHeight: 34
-            radius: Math.max(Ui.radius, 8)
+            radius: height / 2
             color: Ui.surface
             readonly property string url: String(viewer.meta.url || "")
             readonly property string pageTitle: String(viewer.meta.title || "")
@@ -253,7 +253,7 @@ Window {
                     visible: viewer.inControl
                     Layout.preferredWidth: Math.min(360, address.width * 0.38)
                     implicitHeight: 26
-                    font.pixelSize: Ui.fontSmall + 1
+                    font.pixelSize: Ui.fontBody
                     placeholderText: qsTr("Go to an address")
                     onTextEdited: viewer.addressError = ""
                     onAccepted: {
@@ -274,7 +274,7 @@ Window {
                     textFormat: Text.PlainText
                     text: viewer.urlParts(address.url)[0]
                     color: Ui.strong
-                    font.pixelSize: Ui.fontSmall + 1
+                    font.pixelSize: Ui.fontBody
                     font.family: Ui.mono
                     font.weight: Font.DemiBold
                 }
@@ -286,7 +286,7 @@ Window {
                     textFormat: Text.PlainText
                     text: viewer.inControl ? viewer.urlParts(address.url)[1] : address.url !== "" ? address.url : dev.state === "live" ? qsTr("No page yet") : ""
                     color: address.url === "" ? Ui.muted : viewer.inControl ? Ui.text : Ui.strong
-                    font.pixelSize: Ui.fontSmall + 1
+                    font.pixelSize: Ui.fontBody
                     font.family: Ui.mono
                     elide: Text.ElideRight
                     maximumLineCount: 1
@@ -300,7 +300,7 @@ Window {
                     textFormat: Text.PlainText
                     text: address.pageTitle
                     color: Ui.muted
-                    font.pixelSize: Ui.fontSmall + 1
+                    font.pixelSize: Ui.fontBody
                     elide: Text.ElideRight
                     maximumLineCount: 1
                 }
@@ -334,7 +334,7 @@ Window {
                 : viewer.ctl.error !== "" ? viewer.ctl.error
                 : ended !== "" && ended !== qsTr("you handed it back") ? qsTr("You're no longer in control: %1.").arg(ended) : ""
             color: Ui.warn
-            font.pixelSize: Ui.fontSmall + 1
+            font.pixelSize: Ui.fontBody
         }
 
         RowLayout {
@@ -353,7 +353,7 @@ Window {
                     server: backend
                     kind: viewer.kind
                     threadId: viewer.threadId
-                    radius: viewer.browser ? 8 : 12
+                    radius: viewer.browser ? Ui.rowCorner : Ui.cardCorner
                     // only while it can be seen: a minimised or hidden window watches nothing
                     active: viewer.visible && viewer.visibility !== Window.Minimized && viewer.visibility !== Window.Hidden && viewer.threadId !== ""
                     opacity: state === "live" || state === "connecting" ? 1 : 0.45
@@ -398,7 +398,7 @@ Window {
                     readonly property real fw: Number(viewer.meta.width || dev.frameSize.width || 0)
                     readonly property real fh: Number(viewer.meta.height || dev.frameSize.height || 0)
                     visible: viewer.browser && c.x !== undefined && fw > 0 && fh > 0 && dev.picture.width > 0 && dev.state === "live"
-                    width: 26; height: 26; radius: 13
+                    width: 26; height: 26; radius: height / 2
                     x: visible ? dev.picture.x + c.x * dev.picture.width / fw - width / 2 : 0
                     y: visible ? dev.picture.y + c.y * dev.picture.height / fh - height / 2 : 0
                     // (the user's own clicks in a second colour)
@@ -406,7 +406,7 @@ Window {
                     color: Qt.rgba(tone.r, tone.g, tone.b, 0.18)
                     border.color: tone
                     border.width: 2
-                    Rectangle { anchors.centerIn: parent; width: 6; height: 6; radius: 3; color: ring.tone }
+                    Rectangle { anchors.centerIn: parent; width: 6; height: 6; radius: height / 2; color: ring.tone }
                 }
                 // a JavaScript dialog on the page (M.dialog): its words as plain text; answered while in control
                 Rectangle {
@@ -417,7 +417,7 @@ Window {
                     anchors.centerIn: parent
                     width: Math.min(parent.width - 40, 380)
                     height: dlgCol.implicitHeight + 28
-                    radius: Math.max(Ui.radius, 10)
+                    radius: Ui.cardCorner
                     color: Ui.raised
                     border.color: Ui.line
                     onDChanged: dlgAnswer.text = ""
@@ -528,7 +528,7 @@ Window {
                 visible: viewer.browser
                 Layout.preferredWidth: Math.min(320, Math.max(240, viewer.width * 0.27))
                 Layout.fillHeight: true
-                radius: Math.max(Ui.radius, 10)
+                radius: Ui.cardCorner
                 color: Ui.surface
                 border.color: Ui.line
                 ColumnLayout {
@@ -545,7 +545,7 @@ Window {
                             textFormat: Text.PlainText
                             text: qsTr("Actions")
                             color: Ui.strong
-                            font.pixelSize: Ui.fontSmall + 1
+                            font.pixelSize: Ui.fontBody
                             font.weight: Font.DemiBold
                         }
                         Text { // who has the browser: the agent, you, or another viewer
@@ -641,7 +641,7 @@ Window {
                 textFormat: Text.PlainText
                 text: viewer.footWords()
                 color: dev.state === "error" ? Ui.bad : Ui.muted
-                font.pixelSize: Ui.fontSmall + 1
+                font.pixelSize: Ui.fontBody
                 elide: Text.ElideRight
                 Accessible.role: Accessible.StaticText
                 Accessible.name: text
@@ -664,7 +664,7 @@ Window {
                 textFormat: Text.PlainText
                 text: viewer.browser ? viewer.memoryLine() : ""
                 color: Ui.muted
-                font.pixelSize: Ui.fontSmall + 1
+                font.pixelSize: Ui.fontBody
                 font.family: Ui.mono
                 elide: Text.ElideRight
             }

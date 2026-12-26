@@ -14,7 +14,7 @@ ColumnLayout {
     property string title: ""
     property string subtitle: ""
     property bool mono: false            // the subtitle is an address, a path
-    property color subtitleColor: Ui.secondary
+    property color subtitleColor: Ui.muted
     property bool subtitleWraps: false   // the subtitle is a sentence to read whole (up to three lines)
     property bool divider: false         // a line above: the rows after the first
     property bool header: false          // column names, small and muted
@@ -69,7 +69,7 @@ ColumnLayout {
                     textFormat: Text.PlainText
                     text: lr.title
                     elide: Text.ElideRight
-                    color: lr.header ? Ui.secondary : Ui.strong
+                    color: lr.header ? Ui.muted : Ui.strong
                     font.pixelSize: lr.header ? Ui.fontSmall : Ui.fontBody
                     font.weight: lr.header ? Font.Medium : lr.titleWeight
                 }
@@ -93,7 +93,7 @@ ColumnLayout {
                     x: -4; y: -3
                     width: (badgeRow.implicitWidth > 0 ? Math.max(titleText.width, badgeRow.x + badgeRow.implicitWidth) : inlineSub.visible ? inlineSub.x + inlineSub.width : titleText.width) + 8
                     height: parent.height + 6
-                    radius: Ui.smallRadius
+                    radius: height / 2
                     color: "transparent"; border.width: 2; border.color: Ui.accent
                     visible: lr.clickable && lr.activeFocus
                 }
@@ -110,7 +110,7 @@ ColumnLayout {
                 visible: text !== "" && !lr.compact
                 text: lr.subtitle
                 color: lr.subtitleColor
-                font.pixelSize: Ui.fontSmall + (lr.mono ? 0 : 1)
+                font.pixelSize: lr.mono ? Ui.fontSmall : Ui.fontBody
                 font.family: lr.mono ? Ui.mono : Qt.application.font.family
                 elide: lr.mono ? Text.ElideMiddle : Text.ElideRight
                 wrapMode: lr.subtitleWraps ? Text.WordWrap : Text.NoWrap

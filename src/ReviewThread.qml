@@ -32,7 +32,7 @@ Item {
         y: 4
         width: parent.width - 24
         height: col.implicitHeight + 20
-        radius: Math.max(Ui.radius, 8)
+        radius: Ui.cardCorner
         color: Ui.surface
         border.color: th.draft ? Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.45) : Ui.line
         clip: true
@@ -124,7 +124,7 @@ Item {
                 Layout.fillWidth: true
                 visible: th.open && th.showSnippet && (th.comment.snippet || "") !== ""
                 implicitHeight: snip.implicitHeight + 12
-                radius: Ui.smallRadius
+                radius: Ui.rowCorner
                 color: Qt.rgba(Ui.bg.r, Ui.bg.g, Ui.bg.b, 0.7)
                 border.color: Ui.line
                 Text {
@@ -170,7 +170,7 @@ Item {
                 Rectangle {
                     Layout.fillWidth: true
                     Layout.preferredHeight: Math.min(Math.max(editArea.implicitHeight, 48), 200) + 14
-                    radius: Math.max(Ui.smallRadius, 5)
+                    radius: Ui.rowCorner
                     color: Qt.rgba(Ui.bg.r, Ui.bg.g, Ui.bg.b, 0.6)
                     border.color: editArea.activeFocus ? Ui.accent : Ui.line
                     Flickable {
@@ -221,9 +221,9 @@ Item {
                     Rectangle {
                         Layout.alignment: Qt.AlignTop
                         implicitWidth: 24; implicitHeight: 24
-                        radius: 12
+                        radius: height / 2
                         color: modelData.author === "agent" ? Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.18) : Ui.accentSoft
-                        Icon { anchors.centerIn: parent; name: modelData.author === "agent" ? "bot" : "user"; size: 13; color: modelData.author === "agent" ? Ui.agent : Ui.accent }
+                        Icon { anchors.centerIn: parent; name: modelData.author === "agent" ? "bot" : "user"; size: 13; color: modelData.author === "agent" ? Ui.agent : Ui.accentInk }
                     }
                     ColumnLayout {
                         Layout.fillWidth: true
@@ -256,7 +256,7 @@ Item {
                 Layout.fillWidth: true
                 visible: th.open && !th.draft && !th.replying
                 implicitHeight: 30
-                radius: Math.max(Ui.smallRadius, 5)
+                radius: Ui.rowCorner
                 color: Qt.rgba(Ui.bg.r, Ui.bg.g, Ui.bg.b, 0.45)
                 border.color: rh.hovered ? Qt.rgba(Ui.lineBase.r, Ui.lineBase.g, Ui.lineBase.b, 0.95) : Ui.line
                 Behavior on border.color { ColorAnimation { duration: Ui.fast } }
@@ -278,7 +278,7 @@ Item {
                 Rectangle {
                     Layout.fillWidth: true
                     Layout.preferredHeight: Math.min(Math.max(replyArea.implicitHeight, 48), 200) + 14
-                    radius: Math.max(Ui.smallRadius, 5)
+                    radius: Ui.rowCorner
                     color: Qt.rgba(Ui.bg.r, Ui.bg.g, Ui.bg.b, 0.6)
                     border.color: replyArea.activeFocus ? Ui.accent : Ui.line
                     Behavior on border.color { ColorAnimation { duration: Ui.fast } }
@@ -320,7 +320,7 @@ Item {
                     spacing: 6
                     ReviewGrants { text: replyArea.text; key: "reply:" + th.comment.id }
                     Item { Layout.fillWidth: true }
-                    KeyCap { text: "Ctrl+Enter"; tint: Ui.muted; pixelSize: Ui.fontSmall - 1; opacity: 0.7 }
+                    KeyCap { text: "Ctrl+Enter"; tint: Ui.muted; pixelSize: Ui.fontSmall; opacity: 0.7 }
                     PrimaryButton { text: qsTr("Cancel"); quiet: true; flat: true; implicitHeight: 28; onClicked: th.closeBox("reply", replyRow) }
                     PrimaryButton {
                         id: sendReply

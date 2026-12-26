@@ -40,7 +40,7 @@ B.AbstractButton {
         }
     }
     background: Rectangle {
-        radius: Math.max(Ui.smallRadius, 3)
+        radius: Ui.rowCorner
         color: f.on ? Ui.accentSoft : f.hovered && !pop.visible ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : Qt.rgba(Ui.bg.r, Ui.bg.g, Ui.bg.b, 0.55)
         border.color: pop.visible || f.visualFocus ? Ui.accent : f.on ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.6) : Ui.line
         HoverHandler { cursorShape: Qt.PointingHandCursor }
@@ -61,7 +61,7 @@ B.AbstractButton {
         Accessible.name: qsTr("Clear: %1").arg(f.text)
         onClicked: f.cleared()
         contentItem: Item { Icon { anchors.centerIn: parent; name: "x"; size: 14; color: parent.parent.hovered ? Ui.strong : Ui.text } }
-        background: Rectangle { radius: 4; color: "transparent"; border.width: 2; border.color: parent.visualFocus ? Ui.accent : "transparent" }
+        background: Rectangle { radius: Ui.rowCorner; color: "transparent"; border.width: 2; border.color: parent.visualFocus ? Ui.accent : "transparent" }
         HoverHandler { cursorShape: Qt.PointingHandCursor }
     }
     B.Popup {
@@ -75,7 +75,7 @@ B.AbstractButton {
         closePolicy: B.Popup.CloseOnEscape | B.Popup.CloseOnPressOutsideParent
         onOpened: list.forceActiveFocus()
         onClosed: f.forceActiveFocus()
-        background: Rectangle { radius: Math.max(Ui.radius, 6); color: Ui.raised; border.color: Ui.line }
+        background: Glass {}
         enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast } }
         contentItem: ListView {
             id: list
@@ -99,7 +99,7 @@ B.AbstractButton {
                 objectName: "usageOption"
                 width: ListView.view.width
                 height: 32
-                radius: Math.max(Ui.smallRadius, 3)
+                radius: Ui.rowCorner
                 color: optHover.hovered || (ListView.isCurrentItem && list.activeFocus) ? Ui.selection : "transparent"
                 Accessible.role: Accessible.CheckBox
                 Accessible.name: option.name

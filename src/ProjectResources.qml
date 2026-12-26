@@ -335,7 +335,7 @@ ColumnLayout {
                             wrapMode: Text.Wrap
                             text: qsTr("Android isn't set up on this server yet: devices can't start until it is. Set it up in Settings → Docker & devices, where its licence is.")
                             color: Ui.text
-                            font.pixelSize: Ui.fontSmall + 1
+                            font.pixelSize: Ui.fontBody
                         }
                         PrimaryButton {
                             objectName: "projectAndroidOpenSettings"
@@ -355,7 +355,7 @@ ColumnLayout {
                             textFormat: Text.PlainText
                             wrapMode: Text.Wrap
                             text: qsTr("Prepare now sets this version and device up on the project's machines, so an agent's first device starts in under a minute.")
-                            color: Ui.secondary
+                            color: Ui.muted
                             font.pixelSize: Ui.fontSmall
                         }
                         PrimaryButton {
@@ -444,7 +444,7 @@ ColumnLayout {
                                     textFormat: Text.PlainText
                                     wrapMode: Text.Wrap
                                     text: qsTr("For pages that need a WebGL context (three.js, canvas games). Slower and uses more CPU; from each browser's next start.")
-                                    color: Ui.secondary
+                                    color: Ui.muted
                                     font.pixelSize: Ui.fontSmall
                                 }
                             }
@@ -459,7 +459,7 @@ ColumnLayout {
                             textFormat: Text.PlainText
                             wrapMode: Text.Wrap
                             text: qsTr("Prepare now builds the browser's root (Chrome included, about 1 GB) on the project's machines, so an agent's first page opens in about a second.")
-                            color: Ui.secondary
+                            color: Ui.muted
                             font.pixelSize: Ui.fontSmall
                         }
                         PrimaryButton {
@@ -505,8 +505,8 @@ ColumnLayout {
                 Layout.margins: 16
                 textFormat: Text.PlainText
                 text: sec.err !== "" ? sec.err : qsTr("Reading…")
-                color: sec.err !== "" ? Ui.bad : Ui.secondary
-                font.pixelSize: Ui.fontSmall + 1
+                color: sec.err !== "" ? Ui.bad : Ui.muted
+                font.pixelSize: Ui.fontBody
             }
             Repeater {
                 // (keyed: the list is read again as a build's steps come, and a row keeps its place, its bar and its switch)
@@ -563,8 +563,8 @@ ColumnLayout {
                                     }
                                     return qsTr("Docker: not prepared (the first agent to use it prepares it)")
                                 }
-                                color: bad ? Ui.bad : mrow.ready.state === "ready" ? Ui.text : Ui.secondary
-                                font.pixelSize: Ui.fontSmall + 1
+                                color: bad ? Ui.bad : mrow.ready.state === "ready" ? Ui.text : Ui.muted
+                                font.pixelSize: Ui.fontBody
                             }
                             ProgressLine {
                                 visible: sec.dockerOn && mrow.m.online && mrow.ready.state === "preparing"
@@ -609,8 +609,8 @@ ColumnLayout {
                                     // (a device starts only when an agent asks for one: switchboard_device_start)
                                     return qsTr("%1: not prepared (the first agent to ask for a device here prepares it)").arg(vname)
                                 }
-                                color: bad ? Ui.bad : ar.state === "ready" ? Ui.text : Ui.secondary
-                                font.pixelSize: Ui.fontSmall + 1
+                                color: bad ? Ui.bad : ar.state === "ready" ? Ui.text : Ui.muted
+                                font.pixelSize: Ui.fontBody
                             }
                             ProgressLine {
                                 readonly property var ar: (backend.resourceShared, sec.androidReadiness(mrow.m))
@@ -652,8 +652,8 @@ ColumnLayout {
                                     }
                                     return qsTr("Browser: not prepared (the first agent to open a page here prepares it)")
                                 }
-                                color: bad ? Ui.bad : br.state === "ready" ? Ui.text : Ui.secondary
-                                font.pixelSize: Ui.fontSmall + 1
+                                color: bad ? Ui.bad : br.state === "ready" ? Ui.text : Ui.muted
+                                font.pixelSize: Ui.fontBody
                             }
                             ProgressLine {
                                 readonly property var br: (backend.resourceShared, sec.browserReadiness(mrow.m))
@@ -670,7 +670,7 @@ ColumnLayout {
                                 textFormat: Text.PlainText
                                 wrapMode: Text.Wrap
                                 text: Res.apparmorNote
-                                color: Ui.secondary
+                                color: Ui.muted
                                 font.pixelSize: Ui.fontSmall
                             }
                             FixHelp { // the how-to's "What a machine needs"
@@ -752,8 +752,8 @@ ColumnLayout {
                 Layout.margins: 16
                 textFormat: Text.PlainText
                 text: qsTr("Nothing extra is running, and no disk is kept.")
-                color: Ui.secondary
-                font.pixelSize: Ui.fontSmall + 1
+                color: Ui.muted
+                font.pixelSize: Ui.fontBody
             }
             Repeater {
                 model: KeyedModel { key: "id"; rows: sec.rows }

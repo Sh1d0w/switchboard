@@ -81,7 +81,7 @@ ModalFrame {
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
         text: qsTr("Allow runs at once; Ask waits for your approval; Off hides the tool from agents.")
-        color: Ui.secondary; font.pixelSize: Ui.fontBody
+        color: Ui.muted; font.pixelSize: Ui.fontBody
     }
 
     // ---- the tools, in two groups ----
@@ -101,7 +101,7 @@ ModalFrame {
                 Layout.fillWidth: true
                 Layout.topMargin: 6
                 Text { textFormat: Text.PlainText; text: group.title; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
-                Text { textFormat: Text.PlainText; text: "(" + group.list.length + ")"; color: Ui.secondary; font.pixelSize: Ui.fontSmall }
+                Text { textFormat: Text.PlainText; text: "(" + group.list.length + ")"; color: Ui.muted; font.pixelSize: Ui.fontSmall }
                 Item { Layout.fillWidth: true }
                 PrimaryButton { text: qsTr("Allow all"); quiet: true; flat: true; onClicked: dlg.setAll(group.list, "allow") }
                 PrimaryButton { text: qsTr("Ask all"); quiet: true; flat: true; onClicked: dlg.setAll(group.list, "ask") }
@@ -129,9 +129,9 @@ ModalFrame {
                             spacing: 2
                             RowLayout {
                                 spacing: 6
-                                Text { textFormat: Text.PlainText; text: trow.modelData.name; color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono; elide: Text.ElideRight; Layout.maximumWidth: 260 }
+                                Text { textFormat: Text.PlainText; text: trow.modelData.name; color: Ui.strong; font.pixelSize: Ui.fontBody; font.family: Ui.mono; elide: Text.ElideRight; Layout.maximumWidth: 260 }
                                 Chip { visible: !!trow.modelData.destructive; text: qsTr("destructive"); icon: "triangle-alert"; tint: Ui.bad }
-                                Chip { visible: !!trow.modelData.new; text: qsTr("new"); tint: Ui.accent; filled: true }
+                                Chip { visible: !!trow.modelData.new; text: qsTr("new"); tint: Ui.accentInk; filled: true }
                                 Chip { visible: !!trow.modelData.changed; text: qsTr("changed"); icon: "refresh-cw"; tint: Ui.warn; tip: qsTr("It changed since you chose. Look again.") }
                                 Chip { visible: !!trow.modelData.too_large; text: qsTr("schema too large"); tint: Ui.muted }
                             }
@@ -139,7 +139,7 @@ ModalFrame {
                                 Layout.fillWidth: true
                                 textFormat: Text.PlainText // the server's words
                                 text: trow.modelData.title || trow.modelData.description.split("\n")[0]
-                                color: Ui.secondary; font.pixelSize: Ui.fontSmall
+                                color: Ui.muted; font.pixelSize: Ui.fontSmall
                                 elide: Text.ElideRight
                             }
                         }
@@ -162,7 +162,7 @@ ModalFrame {
         Layout.fillWidth: true
         textFormat: Text.PlainText
         text: query.text !== "" ? qsTr("No tool matches.") : qsTr("This server lists no tools yet. Read its tools again in Settings → Connections.")
-        color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1
+        color: Ui.muted; font.pixelSize: Ui.fontBody
         wrapMode: Text.Wrap
     }
 
@@ -173,22 +173,22 @@ ModalFrame {
             required property var modelData
             Layout.fillWidth: true
             spacing: 12
-            Text { textFormat: Text.PlainText; text: new Date(modelData.ts).toLocaleString(Qt.locale(), "d MMM HH:mm"); color: Ui.secondary; font.pixelSize: Ui.fontSmall; Layout.preferredWidth: 82 }
+            Text { textFormat: Text.PlainText; text: new Date(modelData.ts).toLocaleString(Qt.locale(), "d MMM HH:mm"); color: Ui.muted; font.pixelSize: Ui.fontSmall; Layout.preferredWidth: 82 }
             Text { textFormat: Text.PlainText; text: (backend.threads, backend.chatLabel(modelData.thread_id)); color: Ui.text; font.pixelSize: Ui.fontSmall; elide: Text.ElideRight; Layout.preferredWidth: 150 }
             Text { textFormat: Text.PlainText; text: modelData.tool; color: Ui.strong; font.pixelSize: Ui.fontSmall; font.family: Ui.mono; elide: Text.ElideRight; Layout.fillWidth: true }
             Text {
                 textFormat: Text.PlainText
                 text: ({ allow: qsTr("allowed"), ask: qsTr("approved"), automation: qsTr("automation"), off: qsTr("off") })[modelData.policy] || modelData.policy
-                color: modelData.policy === "automation" ? Ui.agent : Ui.secondary; font.pixelSize: Ui.fontSmall; Layout.preferredWidth: 72
+                color: modelData.policy === "automation" ? Ui.agent : Ui.muted; font.pixelSize: Ui.fontSmall; Layout.preferredWidth: 72
             }
             Row {
                 Layout.preferredWidth: 80
                 spacing: 4
                 Icon { anchors.verticalCenter: parent.verticalCenter; name: modelData.outcome === "ok" ? "circle-check" : modelData.outcome === "declined" || modelData.outcome === "refused" ? "circle-x" : "triangle-alert"; size: 12
                        color: modelData.outcome === "ok" ? Ui.ok : Ui.muted }
-                Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: modelData.outcome; color: Ui.secondary; font.pixelSize: Ui.fontSmall }
+                Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: modelData.outcome; color: Ui.muted; font.pixelSize: Ui.fontSmall }
             }
-            Text { textFormat: Text.PlainText; text: qsTr("%1 ms").arg(modelData.ms); color: Ui.secondary; font.pixelSize: Ui.fontSmall; Layout.preferredWidth: 56; horizontalAlignment: Text.AlignRight }
+            Text { textFormat: Text.PlainText; text: qsTr("%1 ms").arg(modelData.ms); color: Ui.muted; font.pixelSize: Ui.fontSmall; Layout.preferredWidth: 56; horizontalAlignment: Text.AlignRight }
         }
     }
     Text {
@@ -196,7 +196,7 @@ ModalFrame {
         Layout.fillWidth: true
         textFormat: Text.PlainText
         text: qsTr("No calls yet. The log follows each chat: it goes when its chat is deleted.")
-        color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1
+        color: Ui.muted; font.pixelSize: Ui.fontBody
         wrapMode: Text.Wrap
     }
     Text { visible: dlg.err !== ""; Layout.fillWidth: true; textFormat: Text.PlainText; wrapMode: Text.Wrap; text: dlg.err; color: Ui.bad; font.pixelSize: Ui.fontSmall }

@@ -10,7 +10,7 @@ Rectangle {
     property alias elide: label.elide
     property color tint: Ui.muted
     property bool filled: false
-    property color ink: filled ? Qt.lighter(tint, 1.15) : tint // the text's and icon's colour
+    property color ink: tint // the text's and icon's colour
     property bool clickable: false
     property string tip: ""
     property string ariaName: "" // when the text hides (a tight form), the reader still gets a name
@@ -27,7 +27,7 @@ Rectangle {
     implicitWidth: content.implicitWidth + 14
     implicitHeight: 20
     clip: true
-    radius: Math.min(10, Math.max(Ui.smallRadius, 4))
+    radius: Ui.thumbCorner
     color: filled ? Qt.rgba(tint.r, tint.g, tint.b, hover.hovered && clickable ? 0.28 : 0.18) : "transparent"
     border.color: Qt.rgba(tint.r, tint.g, tint.b, filled ? 0 : 0.55)
     border.width: 1

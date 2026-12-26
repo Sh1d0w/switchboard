@@ -10,7 +10,7 @@ Row {
         model: 3
         delegate: Rectangle {
             required property int index
-            width: 6; height: 6; radius: 3
+            width: 6; height: 6; radius: height / 2
             color: pd.color
             opacity: 0.35
             SequentialAnimation on opacity {

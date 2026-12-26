@@ -177,7 +177,7 @@ ColumnLayout {
                         textFormat: Text.PlainText
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap
-                        color: Ui.secondary
+                        color: Ui.muted
                         font.pixelSize: Ui.fontSmall
                         text: backend.securityMode === "enforced" ? qsTr("Every request must come from a paired device.")
                             : backend.securityMode === "locked" ? qsTr("The server answers nothing until its first device claims it with the bootstrap secret.")
@@ -190,7 +190,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 visible: backend.paired
                 implicitHeight: row.implicitHeight + 16
-                radius: Math.max(Ui.smallRadius, 3)
+                radius: Ui.rowCorner
                 color: Qt.rgba(Ui.bg.r, Ui.bg.g, Ui.bg.b, 0.55)
                 border.width: 1
                 border.color: Ui.line
@@ -211,7 +211,7 @@ ColumnLayout {
                         color: Ui.strong
                         font.pixelSize: Ui.fontSmall
                     }
-                    Chip { text: backend.deviceScope === "owner" ? qsTr("Owner") : qsTr("Device"); tint: backend.deviceScope === "owner" ? Ui.accent : Ui.muted; filled: backend.deviceScope === "owner" }
+                    Chip { text: backend.deviceScope === "owner" ? qsTr("Owner") : qsTr("Device"); tint: backend.deviceScope === "owner" ? Ui.accentInk : Ui.muted; filled: backend.deviceScope === "owner" }
                     ConfirmButton {
                         objectName: "signOut"
                         quiet: true
@@ -234,7 +234,7 @@ ColumnLayout {
                     textFormat: Text.PlainText
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
-                    color: Ui.secondary
+                    color: Ui.muted
                     font.pixelSize: Ui.fontSmall
                     text: qsTr("The server still honours this device's token. Forgetting it here signs this app out, but an Owner device has to revoke the token on the server.")
                 }
@@ -269,7 +269,7 @@ ColumnLayout {
         Layout.fillWidth: true
         wrapMode: Text.Wrap
         visible: backend.deviceScope !== "owner"
-        color: Ui.secondary
+        color: Ui.muted
         font.pixelSize: Ui.fontSmall
         text: qsTr("Only an Owner device can manage devices, confirmations, machine tokens, the vault key and the audit log. Pair this device with an Owner code, or manage them on an Owner device.")
     }
@@ -305,14 +305,14 @@ ColumnLayout {
                                 Text {
                                     textFormat: Text.PlainText
                                     text: modelData.name || modelData.id
-                                    color: modelData.revoked_at ? Ui.secondary : Ui.strong
+                                    color: modelData.revoked_at ? Ui.muted : Ui.strong
                                     font.pixelSize: Ui.fontBody
                                     font.weight: Font.DemiBold
                                     font.strikeout: !!modelData.revoked_at
                                 }
                                 Chip {
                                     text: modelData.scope === "owner" ? qsTr("Owner") : qsTr("Device")
-                                    tint: modelData.scope === "owner" ? Ui.accent : Ui.muted
+                                    tint: modelData.scope === "owner" ? Ui.accentInk : Ui.muted
                                     filled: modelData.scope === "owner"
                                 }
                                 Chip {
@@ -323,7 +323,7 @@ ColumnLayout {
                             }
                             Text {
                                 textFormat: Text.PlainText
-                                color: Ui.secondary
+                                color: Ui.muted
                                 font.pixelSize: Ui.fontSmall
                                 text: modelData.revoked_at ? qsTr("Revoked %1").arg(pane.fmtDate(modelData.revoked_at))
                                     : qsTr("Paired %1 · last seen %2").arg(pane.fmtDate(modelData.created)).arg(pane.fmtDate(modelData.last_seen))
@@ -356,7 +356,7 @@ ColumnLayout {
                 Layout.bottomMargin: 12
                 visible: backend.securityLoaded && backend.securityDevices.length === 0
                 wrapMode: Text.Wrap
-                color: Ui.secondary
+                color: Ui.muted
                 font.pixelSize: Ui.fontSmall
                 text: qsTr("No devices yet — the server refuses everything until its first device claims it.")
             }
@@ -407,7 +407,7 @@ ColumnLayout {
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                color: Ui.secondary
+                color: Ui.muted
                 font.pixelSize: Ui.fontSmall
                 text: qsTr("Answering approvals lets the paired device approve the server's asks — push and pull-request grants. Off unless you need it.")
             }
@@ -418,7 +418,7 @@ ColumnLayout {
                 Rectangle {
                     Layout.fillWidth: true
                     implicitHeight: codeRow.implicitHeight + 16
-                    radius: Math.max(Ui.smallRadius, 3)
+                    radius: Ui.rowCorner
                     color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.08)
                     border.width: 1
                     border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.38)
@@ -451,7 +451,7 @@ ColumnLayout {
                     textFormat: Text.PlainText
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
-                    color: Ui.secondary
+                    color: Ui.muted
                     font.pixelSize: Ui.fontSmall
                     text: {
                         const caps = (backend.pairCode.caps || []).indexOf("approve") >= 0 ? qsTr(" · can answer approvals") : ""
@@ -506,12 +506,12 @@ ColumnLayout {
                                 wrapMode: Text.Wrap
                                 visible: (modelData.purpose || "") !== ""
                                 text: qsTr("The requesting device says: %1").arg(modelData.purpose || "")
-                                color: Ui.secondary
+                                color: Ui.muted
                                 font.pixelSize: Ui.fontSmall
                             }
                             Text {
                                 textFormat: Text.PlainText
-                                color: Ui.secondary
+                                color: Ui.muted
                                 font.pixelSize: Ui.fontSmall
                                 text: qsTr("Raised by %1 · %2").arg(pane.deviceName(modelData.device_id)).arg(pane.fmtDate(modelData.created))
                             }
@@ -552,7 +552,7 @@ ColumnLayout {
                 Layout.topMargin: 12
                 Layout.bottomMargin: 12
                 visible: backend.securityLoaded && backend.securityConfirmations.length === 0
-                color: Ui.secondary
+                color: Ui.muted
                 font.pixelSize: Ui.fontSmall
                 text: qsTr("No confirmations yet — they show here, newest first.")
             }
@@ -594,7 +594,7 @@ ColumnLayout {
                             }
                             Text {
                                 textFormat: Text.PlainText
-                                color: Ui.secondary
+                                color: Ui.muted
                                 font.pixelSize: Ui.fontSmall
                                 text: modelData.token_issued ? qsTr("Token issued %1").arg(pane.fmtDate(modelData.token_issued))
                                     : qsTr("Token age unknown — rotating starts its 90 days")
@@ -661,7 +661,7 @@ ColumnLayout {
                 Layout.topMargin: 12
                 Layout.bottomMargin: 12
                 visible: backend.machinesLoaded && backend.machines.length === 0
-                color: Ui.secondary
+                color: Ui.muted
                 font.pixelSize: Ui.fontSmall
                 text: qsTr("No machines yet.")
             }
@@ -678,7 +678,7 @@ ColumnLayout {
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 10
-                Icon { name: "key-round"; size: 20; color: Ui.accent }
+                Icon { name: "key-round"; size: 20; color: Ui.accentInk }
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 2
@@ -695,7 +695,7 @@ ColumnLayout {
                         textFormat: Text.PlainText
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap
-                        color: Ui.secondary
+                        color: Ui.muted
                         font.pixelSize: Ui.fontSmall
                         text: backend.vaultStatus.exported_at ? qsTr("Exported %1 · %2 old key(s) kept").arg(pane.fmtDate(backend.vaultStatus.exported_at)).arg(backend.vaultStatus.old_keys || 0)
                             : qsTr("Never exported. Export it and keep the file apart from your backups.")
@@ -796,7 +796,7 @@ ColumnLayout {
                             textFormat: Text.PlainText
                             Layout.preferredWidth: 130
                             text: pane.fmtDate(modelData.ts)
-                            color: Ui.secondary
+                            color: Ui.muted
                             font.pixelSize: Ui.fontSmall
                         }
                         Text {
@@ -822,7 +822,7 @@ ColumnLayout {
                             //  refused pair from an unpaired caller — not the secret's; the
                             //  confirmation list's empty raiser really is the secret)
                             text: modelData.device_id === "" ? qsTr("the server") : pane.deviceName(modelData.device_id)
-                            color: Ui.secondary
+                            color: Ui.muted
                             font.pixelSize: Ui.fontSmall
                         }
                         Chip {
@@ -840,7 +840,7 @@ ColumnLayout {
                 Layout.topMargin: 12
                 Layout.bottomMargin: 12
                 visible: backend.securityLoaded && backend.securityAudit.length === 0
-                color: Ui.secondary
+                color: Ui.muted
                 font.pixelSize: Ui.fontSmall
                 text: qsTr("Nothing logged yet.")
             }

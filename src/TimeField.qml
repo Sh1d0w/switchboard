@@ -12,7 +12,7 @@ Rectangle {
     signal edited(int hour, int minute)
     implicitWidth: row.implicitWidth + 16
     implicitHeight: 34
-    radius: Math.max(Ui.smallRadius, 3)
+    radius: Ui.rowCorner
     color: Qt.rgba(Ui.bg.r, Ui.bg.g, Ui.bg.b, 0.55)
     border.width: 1
     border.color: hh.activeFocus || mm.activeFocus ? Ui.accent : hover.hovered ? Qt.rgba(Ui.lineBase.r, Ui.lineBase.g, Ui.lineBase.b, 0.95) : Ui.line
@@ -38,7 +38,7 @@ Rectangle {
             anchors.verticalCenter: parent.verticalCenter
             text: ":"
             textFormat: Text.PlainText
-            color: Ui.secondary
+            color: Ui.muted
             font.pixelSize: Ui.fontBody
         }
         TextInput {
@@ -77,7 +77,7 @@ Rectangle {
             anchors.verticalCenter: parent.verticalCenter
             text: ":"
             textFormat: Text.PlainText
-            color: Ui.secondary
+            color: Ui.muted
             font.pixelSize: Ui.fontBody
             font.family: Ui.mono
         }
@@ -108,15 +108,15 @@ Rectangle {
             anchors.verticalCenter: parent.verticalCenter
             width: ampm.implicitWidth + 10
             height: 20
-            radius: 4
+            radius: Ui.thumbCorner
             color: apHover.hovered ? Ui.selection : "transparent"
             Text {
                 id: ampm
                 anchors.centerIn: parent
                 textFormat: Text.PlainText
                 text: tf.hour >= 12 ? Qt.locale().pmText : Qt.locale().amText
-                color: Ui.accent
-                font.pixelSize: Ui.fontSmall + 1
+                color: Ui.accentInk
+                font.pixelSize: Ui.fontBody
                 font.weight: Font.DemiBold
             }
             HoverHandler { id: apHover; cursorShape: Qt.PointingHandCursor }

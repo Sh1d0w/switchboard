@@ -15,14 +15,14 @@ Item {
         id: line
         height: parent.height
         spacing: 5
-        Icon { anchors.verticalCenter: parent.verticalCenter; name: fact.icon; size: 13; color: Ui.ink(fact.tint) }
+        Icon { anchors.verticalCenter: parent.verticalCenter; name: fact.icon; size: 13; color: fact.tint }
         Text {
             anchors.verticalCenter: parent.verticalCenter
             width: Math.min(Math.ceil(implicitWidth), fact.maxWidth - 18)
             textFormat: Text.PlainText
             text: fact.text
             color: hover.hovered && fact.clickable ? Ui.strong : Ui.muted
-            font.pixelSize: Ui.fontSmall + 1
+            font.pixelSize: Ui.fontBody
             elide: Text.ElideRight
         }
     }

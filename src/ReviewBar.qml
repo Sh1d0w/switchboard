@@ -49,7 +49,7 @@ Item {
         y: 8
         width: Math.min(parent.width - 24, 560)
         height: col.implicitHeight + 20
-        radius: Math.max(Ui.radius, 12)
+        radius: Ui.cardCorner
         color: Ui.raised
         border.color: msg.activeFocus ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.7) : Ui.line
         Behavior on border.color { ColorAnimation { duration: Ui.normal } }
@@ -68,7 +68,7 @@ Item {
                 Rectangle { // the count: jumps to the drafts in turn
                     implicitWidth: countRow.implicitWidth + 16
                     implicitHeight: 26
-                    radius: 13
+                    radius: height / 2
                     color: ch.hovered ? Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.26) : Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.16)
                     Behavior on color { ColorAnimation { duration: Ui.fast } }
                     Row {
@@ -81,7 +81,7 @@ Item {
                             anchors.verticalCenter: parent.verticalCenter
                             text: bar.count === 1 ? qsTr("1 comment") : qsTr("%1 comments").arg(bar.count)
                             color: Qt.lighter(Ui.warn, 1.1)
-                            font.pixelSize: Ui.fontSmall + 1
+                            font.pixelSize: Ui.fontBody
                             font.weight: Font.DemiBold
                             Behavior on text { SequentialAnimation { NumberAnimation { target: countRow; property: "scale"; to: 1.12; duration: 90 } NumberAnimation { target: countRow; property: "scale"; to: 1; duration: 160 } } }
                         }
@@ -94,7 +94,7 @@ Item {
                         bar.nextDraft++
                     }
                     TapHandler { onTapped: parent.jump() }
-                    KeyPress { id: countKey; corner: 13; onPressed: parent.jump() }
+                    KeyPress { id: countKey; corner: parent.radius; onPressed: parent.jump() }
                     Tip.shown: ch.hovered || countKey.activeFocus && Ui.showsFocus
                     Tip.text: qsTr("Not sent yet. Click to go to each.")
                 }
@@ -104,7 +104,7 @@ Item {
                     elide: Text.ElideRight
                     text: bar.repos > 1 ? qsTr("for the agent, in %1 repositories").arg(bar.repos) : qsTr("for the agent")
                     color: Ui.muted
-                    font.pixelSize: Ui.fontSmall + 1
+                    font.pixelSize: Ui.fontBody
                 }
                 ConfirmButton {
                     text: qsTr("Discard")
@@ -128,7 +128,7 @@ Item {
             Rectangle { // the overall message (optional)
                 Layout.fillWidth: true
                 Layout.preferredHeight: Math.min(Math.max(msg.implicitHeight, 18), 120) + 14
-                radius: Math.max(Ui.smallRadius, 6)
+                radius: Ui.rowCorner
                 color: Qt.rgba(Ui.bg.r, Ui.bg.g, Ui.bg.b, 0.55)
                 border.color: Ui.line
                 Behavior on Layout.preferredHeight { NumberAnimation { duration: Ui.fast; easing.type: Easing.OutCubic } }

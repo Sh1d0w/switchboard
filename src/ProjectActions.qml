@@ -50,13 +50,13 @@ PaletteFrame {
         Text { textFormat: Text.PlainText; text: qsTr("In"); color: Ui.muted; font.pixelSize: Ui.fontSmall }
         Rectangle {
             implicitWidth: 18; implicitHeight: 18
-            radius: Math.max(Ui.smallRadius, 5)
+            radius: Ui.thumbCorner
             color: Ui.accentSoft
-            Text { anchors.centerIn: parent; textFormat: Text.PlainText; text: (backend.project.name || "?").charAt(0).toUpperCase(); color: Ui.accent; font.pixelSize: 10; font.weight: Font.Bold }
+            Text { anchors.centerIn: parent; textFormat: Text.PlainText; text: (backend.project.name || "?").charAt(0).toUpperCase(); color: Ui.accentInk; font.pixelSize: Ui.fontSmall; font.weight: Font.Bold }
         }
-        Text { objectName: "actionsScope"; textFormat: Text.PlainText; text: backend.project.name || ""; color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.DemiBold }
+        Text { objectName: "actionsScope"; textFormat: Text.PlainText; text: backend.project.name || ""; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
         Icon { visible: pa.chatName !== ""; name: "chevron-right"; size: 13; color: Ui.muted }
-        Text { visible: pa.chatName !== ""; Layout.fillWidth: true; textFormat: Text.PlainText; text: pa.chatName; color: Ui.text; font.pixelSize: Ui.fontSmall + 1; elide: Text.ElideRight }
+        Text { visible: pa.chatName !== ""; Layout.fillWidth: true; textFormat: Text.PlainText; text: pa.chatName; color: Ui.text; font.pixelSize: Ui.fontBody; elide: Text.ElideRight }
         Item { visible: pa.chatName === ""; Layout.fillWidth: true }
     }
 
@@ -69,7 +69,7 @@ PaletteFrame {
         textFormat: Text.PlainText
         text: section
         font.capitalization: Font.AllUppercase
-        font.pixelSize: Ui.fontSmall - 1
+        font.pixelSize: Ui.fontSmall
         font.bold: true
         font.letterSpacing: 1.1
         color: Ui.muted
@@ -109,7 +109,7 @@ PaletteFrame {
                 elide: Text.ElideRight
             }
             Item { visible: (row.modelData.detail || "") === ""; Layout.fillWidth: true }
-            KeyCap { visible: row.ListView.isCurrentItem; text: ""; icon: "corner-down-left"; tint: Ui.strong; pixelSize: Ui.fontSmall - 1 }
+            KeyCap { visible: row.ListView.isCurrentItem; text: ""; icon: "corner-down-left"; tint: Ui.strong; pixelSize: Ui.fontSmall }
         }
         HoverHandler { cursorShape: Qt.PointingHandCursor; onHoveredChanged: if (hovered) row.ListView.view.currentIndex = row.index }
         TapHandler { onTapped: pa.choose(row.index) }

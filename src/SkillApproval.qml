@@ -92,7 +92,7 @@ Rectangle {
     }
     SkillFileViewer { id: viewer }
     implicitHeight: col.implicitHeight + 28
-    radius: Math.max(Ui.radius, 12)
+    radius: Ui.cardCorner
     color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, pending ? 0.08 : 0.035)
     border.color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, pending ? 0.5 : 0.2)
     Behavior on color { ColorAnimation { duration: Ui.normal } }
@@ -121,7 +121,7 @@ Rectangle {
                 textFormat: Text.PlainText // agent-written
                 text: card.m.description || ""
                 color: Ui.text
-                font.pixelSize: Ui.fontSmall + 1
+                font.pixelSize: Ui.fontBody
                 wrapMode: Text.Wrap
             }
         }
@@ -132,7 +132,7 @@ Rectangle {
             elide: Text.ElideMiddle // (keeps the commit)
             icon: "link"
             text: (card.m.origin || "").replace(/^github\.com\//, "").replace(/@([0-9a-f]{7})[0-9a-f]*$/, " @ $1") + (card.adapted ? qsTr(" · adapted by the agent") : "")
-            tint: Ui.accent
+            tint: Ui.accentInk
             clickable: !!card.m.url
             tip: qsTr("Open this folder at this commit on GitHub")
             onClicked: backend.openLink(card.m.url)
@@ -155,7 +155,7 @@ Rectangle {
             text: (n > 0 ? (n === 1 ? qsTr("Its one file goes too.") : qsTr("Its %1 files go too.").arg(n)) + " " : "")
                   + (card.m.restores === true || card.m.restores === "1" ? qsTr("The built-in skill of that name comes back.") : qsTr("Git on the server keeps its history."))
             color: Ui.text
-            font.pixelSize: Ui.fontSmall + 1
+            font.pixelSize: Ui.fontBody
         }
         RowLayout { // an inbox import whose details didn't load: nothing to approve yet
             visible: card.needsDetail && !card.detail
@@ -176,7 +176,7 @@ Rectangle {
             visible: card.action === "skill_import" && !!card.m.review
             Layout.fillWidth: true
             implicitHeight: revCol.implicitHeight + 16
-            radius: Math.max(Ui.smallRadius, 6)
+            radius: Ui.rowCorner
             color: Ui.sidebar
             border.color: Ui.line
             ColumnLayout {
@@ -195,7 +195,7 @@ Rectangle {
                     wrapMode: Text.Wrap
                     text: card.m.review || ""
                     color: Ui.text
-                    font.pixelSize: Ui.fontSmall + 1
+                    font.pixelSize: Ui.fontBody
                 }
             }
         }
@@ -212,7 +212,7 @@ Rectangle {
             visible: card.scripts
             Layout.fillWidth: true
             implicitHeight: scriptWarn.implicitHeight + 14
-            radius: Math.max(Ui.smallRadius, 6)
+            radius: Ui.rowCorner
             color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.1)
             border.color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.45)
             RowLayout {
@@ -248,7 +248,7 @@ Rectangle {
             readonly property real full: bodyText.implicitHeight + 20
             readonly property bool tall: full > 168
             implicitHeight: card.expanded || !tall ? full : 168
-            radius: Math.max(Ui.smallRadius, 8)
+            radius: Ui.rowCorner
             color: Ui.sidebar
             border.color: Ui.line
             clip: true
@@ -265,7 +265,7 @@ Rectangle {
                 wrapMode: TextEdit.Wrap
                 color: Ui.text
                 font.family: Ui.mono
-                font.pixelSize: Ui.fontSmall + 1
+                font.pixelSize: Ui.fontBody
             }
             Rectangle { // fade into the fold
                 visible: parent.tall && !card.expanded
@@ -282,7 +282,7 @@ Rectangle {
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: 8
-                width: moreRow.implicitWidth + 20; height: 24; radius: 12
+                width: moreRow.implicitWidth + 20; height: 24; radius: height / 2
                 color: moreHover.hovered ? Ui.selection : Ui.surface
                 border.color: Ui.line
                 Behavior on color { ColorAnimation { duration: Ui.fast } }
@@ -295,7 +295,7 @@ Rectangle {
                 }
                 HoverHandler { id: moreHover; cursorShape: Qt.PointingHandCursor }
                 TapHandler { onTapped: card.expanded = !card.expanded }
-                KeyPress { inset: false; corner: 12; onPressed: card.expanded = !card.expanded }
+                KeyPress { inset: false; corner: parent.radius; onPressed: card.expanded = !card.expanded }
             }
         }
         SkillFileList {
@@ -340,7 +340,7 @@ Rectangle {
                 text: card.status === "approved" ? (card.action === "skill_import" ? qsTr("Installed") : card.action === "skill_delete" ? qsTr("Deleted") : qsTr("Saved"))
                     : card.status === "declined" ? qsTr("Declined") : qsTr("Answered")
                 color: card.status === "approved" ? Ui.ok : Ui.muted
-                font.pixelSize: Ui.fontSmall + 1
+                font.pixelSize: Ui.fontBody
             }
         }
     }

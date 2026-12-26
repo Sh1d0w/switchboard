@@ -18,7 +18,7 @@ Rectangle {
         id: row
         anchors.centerIn: parent
         spacing: 5
-        Icon { name: "wand-sparkles"; size: 11; color: Ui.accent; anchors.verticalCenter: parent.verticalCenter }
+        Icon { name: "wand-sparkles"; size: 11; color: Ui.accentInk; anchors.verticalCenter: parent.verticalCenter }
         Text {
             textFormat: Text.PlainText
             anchors.verticalCenter: parent.verticalCenter
@@ -31,7 +31,7 @@ Rectangle {
             textFormat: Text.PlainText
             anchors.verticalCenter: parent.verticalCenter
             text: "/" + chip.name
-            color: Ui.accent
+            color: Ui.accentInk
             font.pixelSize: Ui.fontSmall
             font.family: Ui.mono
             font.weight: Font.DemiBold

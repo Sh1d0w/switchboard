@@ -24,7 +24,7 @@ Rectangle {
     width: Math.min(maxWidth, 560)
     implicitWidth: width
     implicitHeight: posterBox.height + 54
-    radius: Ui.cardRadiusFor(height)
+    radius: Ui.cardCorner
     color: hover.hovered ? Ui.raised : Ui.surface
     border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, hover.hovered || activeFocus ? 0.6 : 0.3)
     Behavior on color { ColorAnimation { duration: Ui.fast } }
@@ -112,7 +112,7 @@ Rectangle {
         }
         Rectangle { // play: fixed colours, it sits on the picture whatever the theme
             anchors.centerIn: parent
-            width: 48; height: 48; radius: 24
+            width: 48; height: 48; radius: height / 2
             color: Qt.rgba(0, 0, 0, 0.55)
             scale: hover.hovered ? 1.06 : 1
             Behavior on scale { NumberAnimation { duration: Ui.fast; easing.type: Easing.OutCubic } }
@@ -125,7 +125,7 @@ Rectangle {
             anchors.margins: 8
             width: lengthText.implicitWidth + 12
             height: lengthText.implicitHeight + 6
-            radius: 4
+            radius: Ui.thumbCorner
             color: Qt.rgba(0, 0, 0, 0.6)
             Text {
                 id: lengthText
@@ -134,7 +134,7 @@ Rectangle {
                 text: card.man ? Ui.clock(card.man.duration * 1000) : ""
                 color: "white"
                 font.family: Ui.mono
-                font.pixelSize: 11
+                font.pixelSize: Ui.fontSmall
             }
         }
     }
@@ -148,9 +148,9 @@ Rectangle {
         spacing: 12
         Rectangle {
             implicitWidth: 30; implicitHeight: 30
-            radius: Ui.tileRadius
+            radius: Ui.rowCorner
             color: Ui.accentSoft
-            Icon { anchors.centerIn: parent; name: "film"; size: 16; color: Ui.accent }
+            Icon { anchors.centerIn: parent; name: "film"; size: 16; color: Ui.accentInk }
         }
         Column {
             Layout.fillWidth: true
@@ -168,8 +168,8 @@ Rectangle {
         }
         Row {
             spacing: 2
-            Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: qsTr("Open"); color: Ui.accent; font.pixelSize: Ui.fontSmall }
-            Icon { anchors.verticalCenter: parent.verticalCenter; name: "chevron-right"; size: 14; color: Ui.accent }
+            Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: qsTr("Open"); color: Ui.accentInk; font.pixelSize: Ui.fontSmall }
+            Icon { anchors.verticalCenter: parent.verticalCenter; name: "chevron-right"; size: 14; color: Ui.accentInk }
         }
     }
     HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }

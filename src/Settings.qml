@@ -80,7 +80,7 @@ ModalFrame {
                 Layout.leftMargin: 10
                 textFormat: Text.PlainText
                 text: qsTr("Switchboard %1").arg(backend.appVersion)
-                color: Ui.secondary
+                color: Ui.muted
                 font.pixelSize: Ui.fontSmall
                 elide: Text.ElideRight
                 Layout.fillWidth: true
@@ -104,7 +104,7 @@ ModalFrame {
                     textFormat: Text.PlainText
                     text: dlg.current.name
                     color: Ui.strong
-                    font.pixelSize: 15
+                    font.pixelSize: Ui.fontLarge
                     font.weight: Font.DemiBold
                 }
                 Item { Layout.fillWidth: true }
@@ -119,8 +119,8 @@ ModalFrame {
                 textFormat: Text.PlainText
                 elide: Text.ElideRight
                 text: dlg.current.blurb || ""
-                color: Ui.secondary
-                font.pixelSize: Ui.fontSmall + 1
+                color: Ui.muted
+                font.pixelSize: Ui.fontBody
             }
 
             Item {

@@ -41,7 +41,7 @@ ColumnLayout {
                         Layout.maximumWidth: Math.ceil(implicitWidth)
                         text: backend.serverUrl
                         color: Ui.text
-                        font.pixelSize: Ui.fontSmall + 1
+                        font.pixelSize: Ui.fontBody
                         font.family: Ui.mono
                         elide: Text.ElideMiddle
                     }
@@ -63,25 +63,25 @@ ColumnLayout {
             columns: 2
             columnSpacing: 24
             rowSpacing: 8
-            Text { textFormat: Text.PlainText; text: qsTr("Server version"); color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1 }
+            Text { textFormat: Text.PlainText; text: qsTr("Server version"); color: Ui.muted; font.pixelSize: Ui.fontBody }
             Text {
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
                 text: backend.server.version || "—"
-                color: backend.server.version ? Ui.text : Ui.secondary
-                font.pixelSize: Ui.fontSmall + 1
+                color: backend.server.version ? Ui.text : Ui.muted
+                font.pixelSize: Ui.fontBody
                 font.family: backend.server.version ? Ui.mono : Qt.application.font.family
                 elide: Text.ElideRight
             }
-            Text { textFormat: Text.PlainText; text: qsTr("This app"); color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1 }
-            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: backend.appVersion; color: Ui.text; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono; elide: Text.ElideRight }
-            Text { textFormat: Text.PlainText; text: qsTr("Installs"); color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1; visible: swbctl.version !== "" }
+            Text { textFormat: Text.PlainText; text: qsTr("This app"); color: Ui.muted; font.pixelSize: Ui.fontBody }
+            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: backend.appVersion; color: Ui.text; font.pixelSize: Ui.fontBody; font.family: Ui.mono; elide: Text.ElideRight }
+            Text { textFormat: Text.PlainText; text: qsTr("Installs"); color: Ui.muted; font.pixelSize: Ui.fontBody; visible: swbctl.version !== "" }
             Text { // the release Update server puts on the server: the swbctl this app pins
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
                 visible: swbctl.version !== ""
                 text: qsTr("Switchboard %1").arg(swbctl.version)
-                color: Ui.text; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono; elide: Text.ElideRight
+                color: Ui.text; font.pixelSize: Ui.fontBody; font.family: Ui.mono; elide: Text.ElideRight
             }
         }
         Text { // the server speaks a newer API level: everything works; a newer app has more
@@ -91,7 +91,7 @@ ColumnLayout {
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
             text: qsTr("The server is newer than this app: everything works, and an app update brings what's new.")
-            color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1
+            color: Ui.muted; font.pixelSize: Ui.fontBody
         }
     }
 
@@ -119,7 +119,7 @@ ColumnLayout {
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap // (a long path still breaks where it must)
                     text: swbctl.devNotice
-                    color: Ui.text; font.pixelSize: Ui.fontSmall + 1
+                    color: Ui.text; font.pixelSize: Ui.fontBody
                 }
             }
         }
@@ -136,7 +136,7 @@ ColumnLayout {
                 readonly property bool offer: ["update", "package", "by-hand"].indexOf(backend.serverUpdate) >= 0
                 name: offer ? "download" : "triangle-alert"
                 size: 18
-                color: offer ? Ui.accent : Ui.bad
+                color: offer ? Ui.accentInk : Ui.bad
                 Layout.alignment: Qt.AlignVCenter
             }
             Text {
@@ -220,7 +220,7 @@ ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 2
                             Icon { name: "globe"; size: 13; color: Ui.muted; Layout.rightMargin: 6 }
-                            Text { textFormat: Text.PlainText; Layout.fillWidth: true; Layout.maximumWidth: Math.ceil(implicitWidth); text: modelData; color: Ui.text; font.family: Ui.mono; font.pixelSize: Ui.fontSmall + 1; elide: Text.ElideMiddle }
+                            Text { textFormat: Text.PlainText; Layout.fillWidth: true; Layout.maximumWidth: Math.ceil(implicitWidth); text: modelData; color: Ui.text; font.family: Ui.mono; font.pixelSize: Ui.fontBody; elide: Text.ElideMiddle }
                             CopyButton { text: modelData; tip: qsTr("Copy the address") }
                             Item { Layout.fillWidth: true }
                         }
@@ -255,7 +255,7 @@ ColumnLayout {
                                     textFormat: Text.PlainText
                                     Layout.fillWidth: true
                                     text: modelData.kind === "loopback" ? qsTr("Loopback (this computer)") : qsTr("Interface %1").arg(modelData.interface)
-                                    color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.Medium
+                                    color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.Medium
                                 }
                                 Text {
                                     textFormat: Text.PlainText
@@ -270,7 +270,7 @@ ColumnLayout {
                                     Layout.fillWidth: true
                                     visible: (modelData.sources || []).length > 0
                                     text: qsTr("From %1 only").arg((modelData.sources || []).join(", "))
-                                    color: Ui.secondary; font.pixelSize: Ui.fontSmall
+                                    color: Ui.muted; font.pixelSize: Ui.fontSmall
                                     wrapMode: Text.Wrap
                                 }
                                 Text {

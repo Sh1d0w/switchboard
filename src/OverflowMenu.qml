@@ -106,7 +106,7 @@ Item {
             NumberAnimation { property: "scale"; from: 0.95; to: 1; duration: Ui.normal; easing.type: Easing.OutCubic }
         }
         exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Ui.fast } }
-        background: Rectangle { radius: Math.max(Ui.radius, 8); color: Ui.raised; border.color: Ui.line }
+        background: Glass {}
 
         // a row: icon, label, then its detail (a count, the effort), and a trouble glyph. passive: a line of information (WHERE IT RUNS) — no hover, no click.
         component Row32: Rectangle {
@@ -129,7 +129,7 @@ Item {
             opacity: dimmed ? 0.45 : 1
             width: menu.availableWidth
             height: 32
-            radius: Math.max(Ui.smallRadius, 5)
+            radius: Ui.rowCorner
             color: row.current ? Ui.selection : "transparent"
             Behavior on color { ColorAnimation { duration: Ui.fast } }
             HoverHandler {
@@ -162,7 +162,7 @@ Item {
                     textFormat: Text.PlainText
                     text: row.label
                     color: row.danger ? Ui.bad : row.passive ? Ui.text : Ui.strong
-                    font.pixelSize: row.mono ? Ui.fontSmall + 1 : Ui.fontBody
+                    font.pixelSize: Ui.fontBody
                     font.family: row.mono ? Ui.mono : Qt.application.font.family
                     elide: Text.ElideRight
                 }
@@ -193,7 +193,7 @@ Item {
             textFormat: Text.PlainText
             text: title
             font.capitalization: Font.AllUppercase
-            font.pixelSize: Ui.fontSmall - 1
+            font.pixelSize: Ui.fontSmall
             font.bold: true
             color: Ui.muted
         }

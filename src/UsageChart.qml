@@ -39,13 +39,13 @@ Item {
             Rectangle { // the one pointed at
                 visible: chart.hovered === bar.index
                 y: chart.headroom - 20; width: parent.width; height: chart.base - y
-                color: Ui.selection; opacity: 0.45; radius: 4
+                color: Ui.selection; opacity: 0.45; radius: Ui.rowCorner
             }
             Rectangle {
                 visible: chart.ghost && bar.modelData.all > 0
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: chart.barWidth; height: Math.max(1, chart.h(bar.modelData.all)); y: chart.base - height
-                radius: Math.min(4, width / 3)
+                radius: Math.min(Ui.thumbCorner, width / 3)
                 color: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.22)
             }
             Column {
@@ -106,7 +106,7 @@ Item {
         height: lines.implicitHeight + 20
         x: middle + chart.barWidth / 2 + 8 + width <= chart.width ? middle + chart.barWidth / 2 + 8 : Math.max(0, middle - chart.barWidth / 2 - 8 - width)
         y: 4
-        radius: Math.max(Ui.radius, 6)
+        radius: Ui.rowCorner
         color: Ui.raised
         border.color: Ui.line
         Column {
@@ -119,7 +119,7 @@ Item {
                 Row {
                     required property var modelData
                     spacing: 6
-                    Rectangle { anchors.verticalCenter: parent.verticalCenter; width: 8; height: 8; radius: 2; color: chart.colorOf(modelData.account) }
+                    Rectangle { anchors.verticalCenter: parent.verticalCenter; width: 8; height: 8; radius: height / 2; color: chart.colorOf(modelData.account) }
                     Text { textFormat: Text.PlainText; text: chart.nameOf(modelData.account) + "   " + chart.valueOf(modelData.value); color: Ui.text; font.pixelSize: Ui.fontSmall }
                 }
             }

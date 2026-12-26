@@ -242,14 +242,14 @@ Item {
                 visible: tile.picture
                 y: 8
                 width: 64; height: 64
-                radius: 12
+                radius: Ui.cardCorner
                 color: Ui.raised
                 border.color: Ui.line
                 RoundedImage {
                     id: pic
                     anchors.fill: parent
                     anchors.margins: 1
-                    radius: 11
+                    radius: Ui.thumbCorner
                     source: tile.image ? tile.url : ""
                     decodeWidth: 160
                     scale: tile.hovered ? 1.04 : 1
@@ -258,7 +258,7 @@ Item {
                 Spinner { anchors.centerIn: parent; size: 16; running: tile.image && pic.status === Image.Loading }
                 Rectangle { // uploading: a veil with a filling ring
                     anchors.fill: parent
-                    radius: 12
+                    radius: Ui.cardCorner
                     color: Qt.rgba(0, 0, 0, 0.45)
                     opacity: tile.busy ? 1 : 0
                     visible: opacity > 0
@@ -309,7 +309,7 @@ Item {
                 x: tile.width - 15
                 y: 2
                 width: 20; height: 20
-                radius: 10
+                radius: height / 2
                 color: xTap.pressed ? Qt.darker(Ui.bad, 1.2) : xHover.hovered ? Ui.bad : Ui.raised // (no press scale: it would move the release out of bounds)
                 border.color: xHover.hovered ? Ui.bad : Ui.line
                 opacity: tile.hovered || tile.error !== "" ? 1 : 0

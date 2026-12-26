@@ -59,7 +59,7 @@ Item {
             visible: df.note !== "" && df.files.length > 0
             spacing: 8
             Icon { name: "info"; size: 14; color: Ui.muted }
-            Text { objectName: "diffNote"; Layout.fillWidth: true; textFormat: Text.PlainText; wrapMode: Text.Wrap; text: df.note; color: Ui.muted; font.pixelSize: Ui.fontSmall + 1 }
+            Text { objectName: "diffNote"; Layout.fillWidth: true; textFormat: Text.PlainText; wrapMode: Text.Wrap; text: df.note; color: Ui.muted; font.pixelSize: Ui.fontBody }
         }
         Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Ui.line; visible: df.note !== "" && df.files.length > 0 }
 
@@ -124,10 +124,10 @@ Item {
                         text: !df.file ? "" : df.file.old_path && df.file.old_path !== df.file.path ? df.file.old_path + " → " + df.file.path : df.file.path
                         color: Ui.strong
                         font.family: Ui.mono
-                        font.pixelSize: Ui.fontSmall + 1
+                        font.pixelSize: Ui.fontBody
                     }
-                    Text { visible: !!df.file && df.file.added > 0; textFormat: Text.PlainText; text: df.file ? "+" + df.file.added : ""; color: Ui.ok; font.family: Ui.mono; font.pixelSize: Ui.fontSmall + 1 }
-                    Text { visible: !!df.file && df.file.removed > 0; textFormat: Text.PlainText; text: df.file ? "−" + df.file.removed : ""; color: Ui.bad; font.family: Ui.mono; font.pixelSize: Ui.fontSmall + 1 }
+                    Text { visible: !!df.file && df.file.added > 0; textFormat: Text.PlainText; text: df.file ? "+" + df.file.added : ""; color: Ui.ok; font.family: Ui.mono; font.pixelSize: Ui.fontBody }
+                    Text { visible: !!df.file && df.file.removed > 0; textFormat: Text.PlainText; text: df.file ? "−" + df.file.removed : ""; color: Ui.bad; font.family: Ui.mono; font.pixelSize: Ui.fontBody }
                 }
                 Rectangle { anchors.top: head.bottom; width: parent.width; height: 1; color: Ui.line }
                 DiffView {

@@ -177,7 +177,7 @@ ModalFrame {
                     contentItem: Rectangle {
                         visible: readBar.size < 1
                         implicitWidth: 6
-                        radius: 3
+                        radius: width / 2
                         color: Qt.rgba(Ui.text.r, Ui.text.g, Ui.text.b, readBar.pressed ? 0.55 : readBar.hovered ? 0.42 : 0.28)
                     }
                 }

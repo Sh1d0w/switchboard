@@ -73,7 +73,7 @@ Item {
             x: sc.xAt(modelData.at)
             width: Math.max(2, sc.xAt(modelData.to || 0) - x)
             anchors.verticalCenter: parent.verticalCenter
-            height: 4; radius: 2
+            height: 4; radius: height / 2
             color: Ui.accent
             opacity: 0.8
         }
@@ -84,7 +84,7 @@ Item {
         x: sc.xAt(sc.rangeFrom)
         width: Math.max(2, sc.xAt(sc.rangeTo) - x)
         anchors.verticalCenter: parent.verticalCenter
-        height: 10; radius: 3
+        height: 10; radius: height / 2
         color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.35)
     }
 
@@ -126,7 +126,7 @@ Item {
             objectName: modelData === "from" ? "videoRangeStart" : "videoRangeEnd"
             x: sc.xAt(modelData === "from" ? sc.rangeFrom : sc.rangeTo) - width / 2
             anchors.verticalCenter: parent.verticalCenter
-            width: 2; height: 14; radius: 1
+            width: 2; height: 14; radius: width / 2
             color: Ui.accent
             MouseArea {
                 anchors.fill: parent
@@ -145,7 +145,7 @@ Item {
         objectName: "videoKnob"
         x: sc.xAt(sc.position) - width / 2
         anchors.verticalCenter: parent.verticalCenter
-        width: 12; height: 12; radius: 6
+        width: 12; height: 12; radius: height / 2
         color: Ui.accent
         border.color: Qt.rgba(0, 0, 0, 0.25)
         scale: hover.hovered || drag.active ? 1.1 : 1
@@ -160,7 +160,7 @@ Item {
             objectName: "videoNoteDot"
             x: sc.xAt(modelData.at) - width / 2
             anchors.verticalCenter: parent.verticalCenter
-            width: 10; height: 10; radius: 5
+            width: 10; height: 10; radius: height / 2
             color: Ui.accent
             border.color: Ui.sidebar
             border.width: 1.5
@@ -184,7 +184,7 @@ Item {
         y: -height - 6
         width: bubble.implicitWidth + 14
         height: bubble.implicitHeight + 8
-        radius: Ui.smallRadius
+        radius: Ui.rowCorner
         color: Ui.raised
         border.color: Ui.line
         Text {

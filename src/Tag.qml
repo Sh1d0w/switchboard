@@ -7,7 +7,7 @@ Rectangle {
     property string text: ""
     property color tone: Ui.muted
     property bool mono: false
-    radius: Ui.smallRadius
+    radius: Ui.thumbCorner
     color: Qt.rgba(tone.r, tone.g, tone.b, 0.14)
     implicitWidth: tagText.implicitWidth + 12
     implicitHeight: 20
@@ -16,7 +16,7 @@ Rectangle {
         anchors.centerIn: parent
         textFormat: Text.PlainText
         text: tag.text
-        color: Ui.ink(tag.tone)
+        color: tag.tone
         font.pixelSize: Ui.fontSmall; font.family: tag.mono ? Ui.mono : font.family
     }
 }

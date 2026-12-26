@@ -135,7 +135,7 @@ Item {
         y: 8
         width: Math.min(800, parent.width - 40)
         height: Math.min(Math.max(field.implicitHeight, 24), 200) + 56 + (fileStrip.count > 0 ? fileStrip.implicitHeight + 6 : 0)
-        radius: Math.max(Ui.radius, 16)
+        radius: Ui.windowCorner
         color: Ui.surface
         border.color: field.activeFocus ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.75) : Ui.line
         Behavior on border.color { ColorAnimation { duration: Ui.normal } }
@@ -179,7 +179,7 @@ Item {
                     font: field.font
                 }
                 color: Ui.strong
-                font.pixelSize: Ui.fontBody + 1
+                font.pixelSize: Ui.fontLarge
                 wrapMode: TextEdit.Wrap
                 readOnly: box.sendQueued // what goes is what was there when Enter was pressed
                 background: null
@@ -195,7 +195,7 @@ Item {
                     linkMuted: Ui.muted
                     known: backend.models.map(m => m.id)
                     checkKnown: backend.modelsLoaded // (not before they're loaded)
-                    tint: Ui.accent
+                    tint: Ui.accentInk
                     fill: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.18)
                     goneTint: Ui.bad
                     goneUnderline: Ui.bad // its model is gone: the message won't go until it's replaced (goneMention)
@@ -335,8 +335,8 @@ Item {
                             required property var modelData
                             spacing: 4
                             rightPadding: 6
-                            KeyCap { text: modelData.k; tint: Ui.muted; pixelSize: Ui.fontSmall - 1 }
-                            Text { textFormat: Text.PlainText; anchors.verticalCenter: parent.verticalCenter; text: modelData.t; color: Ui.muted; font.pixelSize: Ui.fontSmall - 1 }
+                            KeyCap { text: modelData.k; tint: Ui.muted; pixelSize: Ui.fontSmall }
+                            Text { textFormat: Text.PlainText; anchors.verticalCenter: parent.verticalCenter; text: modelData.t; color: Ui.muted; font.pixelSize: Ui.fontSmall }
                         }
                     }
                 }
@@ -348,7 +348,7 @@ Item {
                     text: parent.note
                     elide: Text.ElideRight
                     color: fileStrip.failed > 0 || box.goneMention ? Ui.bad : Ui.muted
-                    font.pixelSize: Ui.fontSmall - 1
+                    font.pixelSize: Ui.fontSmall
                 }
             }
             SendButton {

@@ -13,7 +13,7 @@ Rectangle {
     readonly property string posterSha: video && media.poster && /^[0-9a-f]{64}$/.test(String(media.poster.sha || "")) ? String(media.poster.sha) : ""
     readonly property bool drawn: (image || posterSha !== "") && pic.status !== Image.Error
     signal tapped()
-    radius: Math.max(Ui.smallRadius, 4)
+    radius: Ui.thumbCorner
     color: Ui.raised
     border.color: Ui.line
     RoundedImage {

@@ -27,7 +27,7 @@ Item {
         Icon {
             name: ev.kind === "paused" ? "pause" : ev.kind === "deleted" ? "trash-2" : "calendar-clock"
             size: 13
-            color: ev.kind === "deleted" ? Ui.bad : Ui.accent
+            color: ev.kind === "deleted" ? Ui.bad : Ui.accentInk
         }
         Text {
             textFormat: Text.PlainText
@@ -39,7 +39,7 @@ Item {
         Text { // the name: opens it
             textFormat: Text.PlainText
             text: ev.name
-            color: nameHover.hovered && ev.live.id ? Ui.accent : Ui.text
+            color: nameHover.hovered && ev.live.id ? Ui.accentInk : Ui.text
             font.pixelSize: Ui.fontSmall
             font.weight: Font.DemiBold
             font.underline: nameHover.hovered && !!ev.live.id

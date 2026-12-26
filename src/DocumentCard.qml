@@ -133,7 +133,7 @@ Rectangle {
 
     implicitWidth: thumbW + 2
     implicitHeight: thumbArea.height + footer.height + 1
-    radius: 12
+    radius: Ui.cardCorner
     color: hover.hovered ? Ui.selection : Ui.raised
     border.color: hover.hovered ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.45) : Ui.line
     clip: true
@@ -200,7 +200,7 @@ Rectangle {
                 visible: card.phase === "failed" || card.phase === "big"
                 name: card.phase === "failed" ? "circle-alert" : "download"
                 size: 18
-                color: card.phase === "failed" ? Ui.muted : Ui.accent
+                color: card.phase === "failed" ? Ui.muted : Ui.accentInk
             }
             Text {
                 objectName: "documentState"
@@ -211,7 +211,7 @@ Rectangle {
                 text: card.phase === "pending" ? qsTr("Preparing preview…")
                     : card.phase === "failed" ? card.failure
                     : card.phase === "big" ? qsTr("Show the preview (%1)").arg(Ui.fileSize(card.preview.size)) : ""
-                color: card.phase === "big" ? Ui.accent : Ui.muted
+                color: card.phase === "big" ? Ui.accentInk : Ui.muted
                 font.pixelSize: Ui.fontSmall
                 wrapMode: Text.Wrap
                 maximumLineCount: 3
@@ -231,7 +231,7 @@ Rectangle {
             x: 10
             anchors.verticalCenter: parent.verticalCenter
             width: 32; height: 32
-            radius: 8
+            radius: Ui.rowCorner
             readonly property color tint: card.slides ? Ui.warn : Ui.link
             color: Qt.rgba(tint.r, tint.g, tint.b, 0.16)
             Icon { anchors.centerIn: parent; name: card.slides ? "presentation" : "file-text"; size: 16; color: badge.tint }
@@ -250,7 +250,7 @@ Rectangle {
                 text: card.file.name || ""
                 elide: Text.ElideMiddle
                 color: Ui.strong
-                font.pixelSize: Ui.fontSmall + 1
+                font.pixelSize: Ui.fontBody
                 font.weight: Font.Medium
             }
             Text {

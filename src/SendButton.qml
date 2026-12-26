@@ -26,7 +26,7 @@ Item {
         Behavior on scale { NumberAnimation { duration: Ui.fast; easing.type: Easing.OutBack } }
     }
     Spinner { anchors.centerIn: parent; size: 32; running: sb.stopMode && !sb.queued; tint: Ui.bad }
-    Spinner { anchors.centerIn: parent; size: 32; running: sb.queued; tint: Ui.accent }
+    Spinner { anchors.centerIn: parent; size: 32; running: sb.queued; tint: Ui.accentInk }
     Icon { // arrow
         anchors.centerIn: parent
         name: "arrow-up"
@@ -39,7 +39,7 @@ Item {
     }
     Rectangle { // stop square
         anchors.centerIn: parent
-        width: 10; height: 10; radius: 2
+        width: 10; height: 10; radius: height / 2
         color: Ui.bad
         opacity: sb.stopMode ? 1 : 0
         scale: sb.stopMode ? 1 : 0.3

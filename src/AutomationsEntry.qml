@@ -12,7 +12,7 @@ Rectangle {
     readonly property bool running: backend.automations.some(a => (a.running_thread || "") !== "")
     readonly property int failing: backend.automations.filter(a => a.failing).length
     implicitHeight: 36
-    radius: Math.max(Ui.smallRadius, 6)
+    radius: Ui.rowCorner
     color: hover.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
     Behavior on color { ColorAnimation { duration: Ui.fast } }
 
@@ -40,7 +40,7 @@ Rectangle {
         Rectangle { // failed or couldn't start
             visible: entry.failing > 0
             anchors.verticalCenter: parent.verticalCenter
-            implicitWidth: fr.implicitWidth + 12; implicitHeight: 18; radius: 9
+            implicitWidth: fr.implicitWidth + 12; implicitHeight: 18; radius: height / 2
             width: implicitWidth; height: implicitHeight
             color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.18)
             Row {
@@ -48,7 +48,7 @@ Rectangle {
                 anchors.centerIn: parent
                 spacing: 3
                 Icon { anchors.verticalCenter: parent.verticalCenter; name: "circle-alert"; size: 12; color: Ui.bad }
-                Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: entry.failing; color: Ui.bad; font.pixelSize: Ui.fontSmall - 1; font.bold: true }
+                Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: entry.failing; color: Ui.bad; font.pixelSize: Ui.fontSmall; font.bold: true }
             }
         }
         Text {
@@ -57,7 +57,7 @@ Rectangle {
             textFormat: Text.PlainText
             text: entry.on
             color: Ui.muted
-            font.pixelSize: Ui.fontSmall + 1
+            font.pixelSize: Ui.fontBody
         }
     }
     HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }

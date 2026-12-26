@@ -27,7 +27,7 @@ ColumnLayout {
             Rectangle {
                 id: badge
                 anchors.centerIn: parent
-                width: 36; height: 36; radius: 18
+                width: 36; height: 36; radius: height / 2
                 color: sp.state === "failed" ? Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.16)
                      : sp.state === "done" ? Ui.accent : Ui.accentSoft
                 Behavior on color { ColorAnimation { duration: Ui.slow } }
@@ -72,24 +72,24 @@ ColumnLayout {
             Text {
                 textFormat: Text.PlainText
                 text: sp.state === "done" ? qsTr("All set") : sp.state === "failed" ? qsTr("Setup stopped") : sp.title
-                color: Ui.strong; font.pixelSize: Ui.fontLarge + 2; font.weight: Font.DemiBold
+                color: Ui.strong; font.pixelSize: Ui.fontTitle; font.weight: Font.DemiBold
             }
             Text {
                 textFormat: Text.PlainText
                 text: sp.state === "done" ? qsTr("%1 is ready.").arg(sp.target)
                     : qsTr("On %1: %2 of %3 steps done").arg(sp.target).arg(sp.finishedCount).arg(sp.steps.length)
-                color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+                color: Ui.muted; font.pixelSize: Ui.fontBody
             }
         }
     }
     Rectangle { // overall progress, with a sheen travelling over it while work goes on
         Layout.fillWidth: true
-        height: 4; radius: 2
+        height: 4; radius: height / 2
         color: Ui.line
         clip: true
         Rectangle {
             id: fill
-            height: parent.height; radius: 2
+            height: parent.height; radius: height / 2
             width: parent.width * sp.progress
             color: sp.state === "failed" ? Ui.bad : Ui.accent
             Behavior on width { NumberAnimation { duration: 600; easing.type: Easing.OutCubic } }
@@ -142,10 +142,10 @@ ColumnLayout {
                     visible: !row.last
                     x: 11; y: 24
                     width: 2; height: row.height - 14
-                    radius: 1
+                    radius: width / 2
                     color: Ui.line
                     Rectangle {
-                        width: parent.width; radius: 1
+                        width: parent.width; radius: width / 2
                         height: row.done ? parent.height : 0
                         color: Ui.accent
                         Behavior on height { NumberAnimation { duration: 420; easing.type: Easing.InOutCubic } }
@@ -159,7 +159,7 @@ ColumnLayout {
                     Rectangle { // a halo breathing around the step under way
                         id: halo
                         anchors.centerIn: parent
-                        width: 24; height: 24; radius: 12
+                        width: 24; height: 24; radius: height / 2
                         color: Ui.accent
                         opacity: 0
                         visible: row.st === "run"
@@ -187,7 +187,7 @@ ColumnLayout {
                             anchors.centerIn: parent
                             shown: row.done || row.st === "fail"
                             cross: row.st === "fail"
-                            tint: row.st === "skip" ? Ui.accent : row.st === "fail" ? "white" : Ui.accentText
+                            tint: row.st === "skip" ? Ui.accentInk : row.st === "fail" ? Ui.bg : Ui.accentText
                         }
                     }
                     SequentialAnimation { // a failed step shakes once
@@ -220,7 +220,7 @@ ColumnLayout {
                         visible: text !== "" && row.st !== "wait"
                         text: row.modelData.detail && row.modelData.detail.toLowerCase() !== row.modelData.title.toLowerCase() ? row.modelData.detail : ""
                         color: Ui.muted
-                        font.pixelSize: Ui.fontSmall + 1
+                        font.pixelSize: Ui.fontBody
                         wrapMode: Text.Wrap
                         opacity: visible ? 1 : 0
                         Behavior on opacity { NumberAnimation { duration: Ui.normal } }
@@ -236,7 +236,7 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: sp.state === "sudo"
         implicitHeight: sudoCol.implicitHeight + 28
-        radius: Math.max(Ui.radius, 10)
+        radius: Ui.cardCorner
         color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.08)
         border.color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.45)
         onVisibleChanged: if (visible) { appear.start(); pw.text = ""; pw.forceActiveFocus() }
@@ -271,7 +271,7 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: hostSetup.authUrl !== ""
         implicitHeight: authRow.implicitHeight + 24
-        radius: Math.max(Ui.radius, 10)
+        radius: Ui.cardCorner
         color: Ui.accentSoft
         border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.5)
         RowLayout {
@@ -281,7 +281,7 @@ ColumnLayout {
             spacing: 12
             Rectangle {
                 id: authDot
-                width: 10; height: 10; radius: 5
+                width: 10; height: 10; radius: height / 2
                 color: Ui.accent
                 SequentialAnimation on opacity { running: authDot.visible; loops: Animation.Infinite; NumberAnimation { to: 0.25; duration: 700 } NumberAnimation { to: 1; duration: 700 } }
             }
@@ -300,7 +300,7 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: hostSetup.signCommand !== ""
         implicitHeight: signCol.implicitHeight + 24
-        radius: Math.max(Ui.radius, 10)
+        radius: Ui.cardCorner
         color: Ui.accentSoft
         border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.5)
         ColumnLayout {
@@ -313,7 +313,7 @@ ColumnLayout {
                 spacing: 12
                 Rectangle {
                     id: signDot
-                    width: 10; height: 10; radius: 5
+                    width: 10; height: 10; radius: height / 2
                     color: Ui.accent
                     SequentialAnimation on opacity { running: signDot.visible; loops: Animation.Infinite; NumberAnimation { to: 0.25; duration: 700 } NumberAnimation { to: 1; duration: 700 } }
                 }
@@ -366,7 +366,7 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: sp.state === "failed"
         implicitHeight: errCol.implicitHeight + 24
-        radius: Math.max(Ui.radius, 10)
+        radius: Ui.cardCorner
         color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.08)
         border.color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.45)
         ColumnLayout {
@@ -380,7 +380,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 visible: swbctl.state === "failed" && swbctl.error !== hostSetup.error
                 text: swbctl.error
-                color: Ui.bad; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+                color: Ui.bad; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap
             }
             RowLayout {
                 spacing: 8

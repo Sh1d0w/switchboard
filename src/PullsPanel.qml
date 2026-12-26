@@ -175,7 +175,7 @@ Item {
                                 textFormat: Text.PlainText
                                 text: pp.who(grp.modelData.thread)
                                 elide: Text.ElideRight
-                                color: hh.hovered && pp.known(grp.modelData.thread) ? Ui.link : Ui.secondary
+                                color: hh.hovered && pp.known(grp.modelData.thread) ? Ui.link : Ui.muted
                                 font.pixelSize: Ui.fontBody
                                 HoverHandler { id: hh; cursorShape: pp.known(grp.modelData.thread) ? Qt.PointingHandCursor : Qt.ArrowCursor }
                                 TapHandler { enabled: pp.known(grp.modelData.thread); onTapped: { backend.selectThread(grp.modelData.thread); pp.chatOpened() } }
@@ -186,7 +186,7 @@ Item {
                                 textFormat: Text.PlainText
                                 visible: grp.modelData.thread === backend.threadId
                                 text: qsTr("this chat")
-                                color: Ui.secondary
+                                color: Ui.muted
                                 font.pixelSize: Ui.fontSmall
                             }
                         }
@@ -244,7 +244,7 @@ Item {
                                             icon: rowItem.status.icon
                                             text: rowItem.status.text
                                             tint: rowItem.status.tint
-                                            ink: Ui.light ? Ui.ink(tint) : filled ? Qt.lighter(tint, 1.15) : tint
+                                            ink: Ui.light ? tint : filled ? Qt.lighter(tint, 1.15) : tint
                                         }
                                         actionsWidth: rowItem.lit ? 84 : 0 // (the chip keeps the row's edge until the actions show)
                                         actions: [
@@ -290,7 +290,7 @@ Item {
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
                     text: qsTr("Merged and closed requests stay here for a week (the latest 20).")
-                    color: Ui.secondary
+                    color: Ui.muted
                     font.pixelSize: Ui.fontSmall
                 }
                 ColumnLayout { // what the chat committed that no request shows
@@ -304,7 +304,7 @@ Item {
                         Layout.bottomMargin: 2
                         textFormat: Text.PlainText
                         text: qsTr("On this chat's branch")
-                        color: Ui.secondary
+                        color: Ui.muted
                         font.pixelSize: Ui.fontBody
                     }
                     ColumnLayout {

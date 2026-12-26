@@ -25,7 +25,7 @@ Rectangle {
     readonly property real besides: 20 + 6 + mrow.spacing + (effortRow.visible ? effortRow.implicitWidth + mrow.spacing : 0) + (locked ? 0 : 14 + mrow.spacing)
     implicitWidth: besides + modelText.implicitWidth
     implicitHeight: 28
-    radius: 14
+    radius: height / 2
     color: (mHover.hovered || open) && !locked ? Ui.selection : "transparent"
     border.color: open ? Ui.accent : mHover.hovered && !locked ? Ui.line : "transparent"
     Behavior on color { ColorAnimation { duration: Ui.fast } }
@@ -34,13 +34,13 @@ Rectangle {
         x: 10
         anchors.verticalCenter: parent.verticalCenter
         spacing: 7
-        Rectangle { width: 6; height: 6; radius: 3; color: Ui.ok; anchors.verticalCenter: parent.verticalCenter }
+        Rectangle { width: 6; height: 6; radius: height / 2; color: Ui.ok; anchors.verticalCenter: parent.verticalCenter }
         ModelText {
             id: modelText
             nameObject: "modelChipText"
             anchors.verticalCenter: parent.verticalCenter
             width: fit(Math.max(0, Math.min(implicitWidth, modelChip.width - modelChip.besides)))
-            pixelSize: Ui.fontSmall + 1
+            pixelSize: Ui.fontBody
             readonly property string modelId: modelChip.t.model_id || backend.project.default_model || ""
             readonly property var parts: (backend.models, backend.providers, backend.modelParts(modelId))
             name: modelId === "" ? qsTr("Default model") : parts.name
@@ -51,14 +51,14 @@ Rectangle {
             visible: modelChip.hasEffort
             anchors.verticalCenter: parent.verticalCenter
             spacing: 6
-            EffortMeter { anchors.verticalCenter: parent.verticalCenter; level: modelChip.effortShown; tint: modelChip.effortOwn ? Ui.accent : Ui.muted }
+            EffortMeter { anchors.verticalCenter: parent.verticalCenter; level: modelChip.effortShown; tint: modelChip.effortOwn ? Ui.accentInk : Ui.muted }
             Text {
                 objectName: "modelEffortText"
                 anchors.verticalCenter: parent.verticalCenter
                 textFormat: Text.PlainText
                 text: modelChip.effortText
                 color: Ui.muted
-                font.pixelSize: Ui.fontSmall + 1
+                font.pixelSize: Ui.fontBody
             }
         }
         Icon { visible: !modelChip.locked; anchors.verticalCenter: parent.verticalCenter; name: "chevron-down"; size: 14; color: mHover.hovered || modelChip.open ? Ui.strong : Ui.muted; rotation: modelChip.open ? 180 : 0; Behavior on rotation { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } } }

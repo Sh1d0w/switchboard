@@ -151,7 +151,7 @@ ModalFrame {
         wrapMode: Text.Wrap
         text: dlg.projectId !== "" ? qsTr("An outside service only this project's agents can use, such as its own Jira or Sentry. The sign-in stays on the Switchboard machine.")
                                    : qsTr("An outside service agents can use, such as Jira or Linear. The sign-in stays on the Switchboard machine.")
-        color: Ui.secondary; font.pixelSize: Ui.fontBody
+        color: Ui.muted; font.pixelSize: Ui.fontBody
     }
 
     // ---- presets ----
@@ -166,7 +166,7 @@ ModalFrame {
                 readonly property bool sel: dlg.preset === modelData.id
                 implicitWidth: pl.implicitWidth + 28
                 implicitHeight: 32
-                radius: 16
+                radius: height / 2
                 color: sel ? Ui.accentSoft : ph.hovered ? Ui.surface : "transparent"
                 border.color: sel ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.7) : Ui.line
                 Behavior on color { ColorAnimation { duration: Ui.fast } }
@@ -175,12 +175,12 @@ ModalFrame {
                     id: pl
                     anchors.centerIn: parent
                     spacing: 6
-                    Icon { anchors.verticalCenter: parent.verticalCenter; name: modelData.id === "" ? "plus" : "plug"; size: 13; color: sel ? Ui.accent : Ui.muted }
-                    Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: modelData.name; color: sel ? Ui.strong : Ui.text; font.pixelSize: Ui.fontSmall + 1 }
+                    Icon { anchors.verticalCenter: parent.verticalCenter; name: modelData.id === "" ? "plus" : "plug"; size: 13; color: sel ? Ui.accentInk : Ui.muted }
+                    Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: modelData.name; color: sel ? Ui.strong : Ui.text; font.pixelSize: Ui.fontBody }
                 }
                 HoverHandler { id: ph; cursorShape: Qt.PointingHandCursor }
                 TapHandler { enabled: dlg.serverId === ""; onTapped: dlg.pick(modelData.id) }
-                KeyPress { inset: false; corner: 16; enabled: dlg.serverId === ""; onPressed: dlg.pick(modelData.id) }
+                KeyPress { inset: false; corner: parent.radius; enabled: dlg.serverId === ""; onPressed: dlg.pick(modelData.id) }
             }
         }
     }
@@ -190,14 +190,14 @@ ModalFrame {
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
         text: dlg.presetInfo ? (dlg.presetInfo.notes || "") : ""
-        color: Ui.secondary; font.pixelSize: Ui.fontBody
+        color: Ui.muted; font.pixelSize: Ui.fontBody
     }
 
     // ---- the form: one column of names, one of fields ----
     component RowName: Text {
         Layout.preferredWidth: 96
         textFormat: Text.PlainText
-        color: Ui.secondary
+        color: Ui.muted
         font.pixelSize: Ui.fontBody
     }
     GridLayout {
@@ -227,16 +227,16 @@ ModalFrame {
                     readonly property bool sel: address.text === modelData.url
                     Layout.fillWidth: true
                     implicitHeight: 40
-                    radius: Math.min(Ui.radius, Ui.cardRadiusFor(height))
+                    radius: Ui.rowCorner
                     color: sel ? Ui.accentSoft : ah.hovered ? Ui.surface : "transparent"
                     border.color: sel ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.5) : Ui.line
                     RowLayout {
                         anchors.fill: parent
                         anchors.leftMargin: 10; anchors.rightMargin: 10
                         spacing: 8
-                        Icon { name: sel ? "circle-check" : "circle"; size: 14; color: sel ? Ui.accent : Ui.muted }
-                        Text { textFormat: Text.PlainText; text: modelData.url; color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono }
-                        Text { Layout.fillWidth: true; textFormat: Text.PlainText; text: modelData.note; color: Ui.secondary; font.pixelSize: Ui.fontSmall; elide: Text.ElideRight }
+                        Icon { name: sel ? "circle-check" : "circle"; size: 14; color: sel ? Ui.accentInk : Ui.muted }
+                        Text { textFormat: Text.PlainText; text: modelData.url; color: Ui.strong; font.pixelSize: Ui.fontBody; font.family: Ui.mono }
+                        Text { Layout.fillWidth: true; textFormat: Text.PlainText; text: modelData.note; color: Ui.muted; font.pixelSize: Ui.fontSmall; elide: Text.ElideRight }
                     }
                     HoverHandler { id: ah; cursorShape: Qt.PointingHandCursor }
                     TapHandler { onTapped: address.text = modelData.url }
@@ -320,7 +320,7 @@ ModalFrame {
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
             text: dlg.presetInfo && dlg.presetInfo.key_help ? qsTr("Where to make one: %1").arg(dlg.presetInfo.key_help) : ""
-            color: Ui.secondary; font.pixelSize: Ui.fontBody
+            color: Ui.muted; font.pixelSize: Ui.fontBody
         }
     }
 
@@ -345,7 +345,7 @@ ModalFrame {
                 text: dlg.projectId !== "" ? qsTr("Only this project's agents can use it, and it's removed with the project. Tools for every project are added in Settings → Connections.")
                     : dlg.everywhere ? qsTr("Every project's agents get it; a project can switch it off for itself. Its tool names go in every agent's instructions.")
                     : qsTr("Only the projects that switch it on in their settings get it.")
-                color: Ui.secondary; font.pixelSize: Ui.fontBody
+                color: Ui.muted; font.pixelSize: Ui.fontBody
             }
         }
         MiniSwitch {
@@ -362,7 +362,7 @@ ModalFrame {
         Layout.fillWidth: true
         visible: dlg.step !== ""
         implicitHeight: visible ? flow.implicitHeight + 24 : 0
-        radius: Math.max(Ui.radius, 10)
+        radius: Ui.cardCorner
         color: Ui.accentSoft
         border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.4)
         opacity: visible ? 1 : 0
@@ -375,7 +375,7 @@ ModalFrame {
             RowLayout {
                 spacing: 10
                 Spinner { size: 16; running: dlg.step === "starting" || dlg.step === "browser" || dlg.step === "finishing"; visible: running }
-                Icon { visible: dlg.step === "scopes"; name: "shield-check"; size: 16; color: Ui.accent }
+                Icon { visible: dlg.step === "scopes"; name: "shield-check"; size: 16; color: Ui.accentInk }
                 Text {
                     textFormat: Text.PlainText
                     text: dlg.step === "starting" ? qsTr("Finding how to sign in…")
@@ -396,7 +396,7 @@ ModalFrame {
                     visible: dlg.scopes.length > 8
                     textFormat: Text.PlainText
                     text: dlg.showAllScopes ? qsTr("Show fewer") : qsTr("… Show all %1").arg(dlg.scopes.length)
-                    color: Ui.link; font.pixelSize: Ui.fontSmall + 1
+                    color: Ui.link; font.pixelSize: Ui.fontBody
                     HoverHandler { cursorShape: Qt.PointingHandCursor }
                     TapHandler { onTapped: dlg.showAllScopes = !dlg.showAllScopes }
                     KeyPress { inset: false; onPressed: dlg.showAllScopes = !dlg.showAllScopes }
@@ -408,7 +408,7 @@ ModalFrame {
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
                 text: qsTr("Sign in and approve Switchboard in the browser; this carries on by itself. On another device, or if the browser can't come back, paste the address it ended on.")
-                color: Ui.secondary; font.pixelSize: Ui.fontBody
+                color: Ui.muted; font.pixelSize: Ui.fontBody
             }
             RowLayout {
                 visible: dlg.step === "scopes" || dlg.step === "browser"
@@ -450,7 +450,7 @@ ModalFrame {
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
         text: dlg.err
-        color: Ui.bad; font.pixelSize: Ui.fontSmall + 1
+        color: Ui.bad; font.pixelSize: Ui.fontBody
     }
 
     footer: [

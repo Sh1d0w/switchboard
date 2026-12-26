@@ -22,7 +22,7 @@ Column {
         visible: ch.changes.length > 0
         width: ch.width
         implicitHeight: whatCol.implicitHeight + 20
-        radius: Ui.cardRadiusFor(height)
+        radius: Ui.cardCorner
         color: Qt.tint(Ui.raised, Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.06))
         border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.35)
         Column {
@@ -43,7 +43,7 @@ Column {
                 textFormat: Text.PlainText
                 text: ch.man && ch.man.summary ? ch.man.summary : ""
                 color: Ui.text
-                font.pixelSize: Ui.fontSmall + 1
+                font.pixelSize: Ui.fontBody
                 wrapMode: Text.Wrap
             }
             Repeater {
@@ -57,7 +57,7 @@ Column {
                     readonly property string status: modelData.status || ""
                     Rectangle {
                         Layout.alignment: Qt.AlignTop
-                        implicitWidth: 20; implicitHeight: 20; radius: 10
+                        implicitWidth: 20; implicitHeight: 20; radius: height / 2
                         color: Ui.accentSoft
                         Text { anchors.centerIn: parent; textFormat: Text.PlainText; text: row.modelData.n || ""; color: Ui.accentInk; font.pixelSize: Ui.fontSmall; font.bold: true }
                     }
@@ -66,7 +66,7 @@ Column {
                         Layout.topMargin: 3
                         name: row.status === "done" ? "check" : row.status === "partly" ? "circle-alert" : "x"
                         size: 14
-                        color: row.status === "done" ? Ui.ok : row.status === "partly" ? Ui.ink(Ui.warn) : Ui.bad
+                        color: row.status === "done" ? Ui.ok : row.status === "partly" ? Ui.warn : Ui.bad
                         Accessible.name: row.status === "done" ? qsTr("Done") : row.status === "partly" ? qsTr("Partly done") : qsTr("Not done")
                     }
                     Text {
@@ -74,7 +74,7 @@ Column {
                         textFormat: Text.PlainText
                         text: row.modelData.text || ""
                         color: Ui.strong
-                        font.pixelSize: Ui.fontSmall + 1
+                        font.pixelSize: Ui.fontBody
                         wrapMode: Text.Wrap
                     }
                     Rectangle { // where it is in this version: a button
@@ -82,7 +82,7 @@ Column {
                         Layout.alignment: Qt.AlignTop
                         implicitWidth: atText.implicitWidth + 12
                         implicitHeight: atText.implicitHeight + 4
-                        radius: 4
+                        radius: Ui.thumbCorner
                         color: atHover.hovered ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.26) : Ui.accentSoft
                         Text { id: atText; anchors.centerIn: parent; textFormat: Text.PlainText; text: Ui.videoClock(row.modelData.at || 0); color: Ui.accentInk; font.family: Ui.mono; font.pixelSize: Ui.fontSmall }
                         function go() {
@@ -116,7 +116,7 @@ Column {
             Accessible.onPressAction: open = !open
             width: ch.width
             implicitHeight: sentCol.implicitHeight + 16
-            radius: Ui.cardRadiusFor(height)
+            radius: Ui.cardCorner
             color: "transparent"
             border.color: Ui.line
             Column {
@@ -135,7 +135,7 @@ Column {
                         text: qsTr("Sent · %n change(s)", "", (group.modelData.notes || []).length)
                               + (group.modelData.at ? " · " + Qt.formatDateTime(new Date(group.modelData.at), "d MMM, HH:mm") : "")
                         color: Ui.text
-                        font.pixelSize: Ui.fontSmall + 1
+                        font.pixelSize: Ui.fontBody
                         elide: Text.ElideRight
                     }
                     Icon { name: group.open ? "chevron-up" : "chevron-down"; size: 14; color: Ui.muted }

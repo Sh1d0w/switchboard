@@ -6,7 +6,7 @@ import QtQuick
 Rectangle {
     property Item target: parent
     property bool inset: false
-    property real corner: Ui.smallRadius
+    property real corner: Ui.rowCorner
     visible: target.activeFocus && Ui.showsFocus
     anchors.fill: parent
     anchors.margins: inset ? 2 : -4

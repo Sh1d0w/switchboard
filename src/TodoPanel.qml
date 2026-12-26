@@ -88,7 +88,7 @@ Item {
         id: ring
         property real value: 0
         property real shown: value
-        property color tint: Ui.accent
+        property color tint: Ui.accentInk
         Behavior on shown { NumberAnimation { duration: Ui.slow; easing.type: Easing.OutCubic } }
         onShownChanged: requestPaint()
         onTintChanged: requestPaint()
@@ -123,7 +123,7 @@ Item {
         anchors.horizontalCenter: parent.horizontalCenter
         width: Math.min(800, parent.width - 40) // (as the composer's card)
         height: 46
-        radius: 12
+        radius: Ui.cardCorner
         color: rHover.hovered || panel.expanded ? Ui.raised : Ui.surface
         border.color: Ui.line
         Behavior on color { ColorAnimation { duration: Ui.fast } }
@@ -140,7 +140,7 @@ Item {
                 textFormat: Text.PlainText // (titles for chat ids, not links: the whole ribbon opens the stepper)
                 text: panel.stepText
                 color: Ui.strong
-                font.pixelSize: 14
+                font.pixelSize: Ui.fontLarge
                 font.weight: Font.DemiBold
                 elide: Text.ElideRight
             }
@@ -150,7 +150,7 @@ Item {
                 textFormat: Text.PlainText
                 text: panel.statusText
                 color: panel.allDone ? Ui.ok : Ui.muted
-                font.pixelSize: 12
+                font.pixelSize: Ui.fontSmall
                 font.features: { "tnum": 1 }
                 elide: Text.ElideRight
             }
@@ -192,7 +192,7 @@ Item {
         y: ribbon.y - height - 8
         height: Math.min(list.contentHeight + 62 + (foot.visible ? foot.height : 8), panel.maxHeight)
         Behavior on height { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
-        radius: 12
+        radius: Ui.cardCorner
         color: Ui.surface
         border.color: Ui.line
         clip: true
@@ -210,13 +210,13 @@ Item {
             x: 14; y: 12
             width: parent.width - 28
             height: 44
-            Text { textFormat: Text.PlainText; text: panel.team ? qsTr("Agents") : qsTr("Plan"); color: Ui.strong; font.pixelSize: 14; font.weight: Font.DemiBold }
+            Text { textFormat: Text.PlainText; text: panel.team ? qsTr("Agents") : qsTr("Plan"); color: Ui.strong; font.pixelSize: Ui.fontLarge; font.weight: Font.DemiBold }
             Text {
                 anchors.right: parent.right
                 textFormat: Text.PlainText
                 text: qsTr("%1 of %2 done").arg(panel.completed).arg(panel.steps.length)
                 color: panel.allDone ? Ui.ok : Ui.muted
-                font.pixelSize: 12
+                font.pixelSize: Ui.fontSmall
                 font.features: { "tnum": 1 }
             }
             Row { // one segment a step: done, now, to do
@@ -229,7 +229,7 @@ Item {
                     Rectangle {
                         required property int index
                         width: (head.width - 4 * (panel.steps.length - 1)) / Math.max(1, panel.steps.length)
-                        height: 5; radius: 2.5
+                        height: 5; radius: height / 2
                         color: index < panel.steps.length && panel.steps[index].status === "completed" ? Ui.ok
                              : index === panel.currentIndex ? Ui.accent : Ui.lineBase
                         Behavior on color { ColorAnimation { duration: Ui.slow } }
@@ -292,7 +292,7 @@ Item {
                     anchors.rightMargin: 6
                     anchors.topMargin: 1
                     anchors.bottomMargin: 1
-                    radius: 7
+                    radius: Ui.rowCorner
                     color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.08)
                     opacity: row.active ? 1 : 0
                     Behavior on opacity { NumberAnimation { duration: Ui.normal } }
@@ -313,7 +313,7 @@ Item {
                     }
                     Rectangle { // now: a ring with a breathing core
                         anchors.fill: parent
-                        radius: 8
+                        radius: Ui.rowCorner
                         color: "transparent"
                         border.width: 1.5
                         border.color: Ui.accent
@@ -322,7 +322,7 @@ Item {
                         Rectangle {
                             id: breathe
                             anchors.centerIn: parent
-                            width: 6; height: 6; radius: 3
+                            width: 6; height: 6; radius: height / 2
                             color: Ui.accent
                             SequentialAnimation on scale {
                                 running: row.active && panel.expanded && breathe.visible
@@ -356,7 +356,7 @@ Item {
                     elide: Text.ElideRight
                     lineHeight: 1.1
                     color: row.active ? Ui.strong : row.finished || row.dropped ? Ui.muted : Ui.text
-                    font.pixelSize: 13
+                    font.pixelSize: Ui.fontBody
                     font.weight: row.active ? Font.DemiBold : Font.Normal
                     font.strikeout: row.dropped
                     Behavior on color { ColorAnimation { duration: Ui.normal } }
@@ -370,8 +370,8 @@ Item {
                     visible: row.active
                     textFormat: Text.PlainText
                     text: qsTr("now")
-                    color: Ui.accent
-                    font.pixelSize: 12
+                    color: Ui.accentInk
+                    font.pixelSize: Ui.fontSmall
                     font.weight: Font.DemiBold
                 }
             }
@@ -393,8 +393,8 @@ Item {
                 textFormat: Text.PlainText
                 text: panel.showDropped ? (panel.dropped === 1 ? qsTr("Fold the dropped step") : qsTr("Fold the dropped steps"))
                                         : panel.dropped === 1 ? qsTr("1 dropped step folded") : qsTr("%1 dropped steps folded").arg(panel.dropped)
-                color: dHover.hovered ? Ui.accent : Ui.muted
-                font.pixelSize: 12
+                color: dHover.hovered ? Ui.accentInk : Ui.muted
+                font.pixelSize: Ui.fontSmall
                 Behavior on color { ColorAnimation { duration: Ui.fast } }
                 HoverHandler { id: dHover; cursorShape: Qt.PointingHandCursor }
                 TapHandler { onTapped: panel.showDropped = !panel.showDropped }

@@ -20,7 +20,7 @@ Rectangle {
     signal tapped()
     Layout.fillWidth: true
     implicitHeight: 44
-    radius: Ui.smallRadius
+    radius: Ui.rowCorner
     color: rowHover.hovered ? Ui.selection : "transparent"
     Behavior on color { ColorAnimation { duration: Ui.fast } }
     activeFocusOnTab: false

@@ -238,7 +238,7 @@ Rectangle {
                             NumberAnimation { property: "scale"; from: 0.95; to: 1; duration: Ui.normal; easing.type: Easing.OutCubic }
                         }
                         exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Ui.fast } }
-                        background: Rectangle { radius: Math.max(Ui.radius, 8); color: Ui.raised; border.color: Ui.line }
+                        background: Glass {}
                         Connections { target: backend; function onArtifactChanged() { imageMenu.close() } }
                         contentItem: Column {
                             spacing: 2
@@ -253,7 +253,7 @@ Rectangle {
                                     objectName: modelData.brand ? "copyImageBranded" : "copyImagePlain"
                                     width: imageMenu.availableWidth
                                     height: 32
-                                    radius: Math.max(Ui.smallRadius, 5)
+                                    radius: Ui.rowCorner
                                     color: iih.hovered ? Ui.selection : "transparent"
                                     Accessible.role: Accessible.MenuItem
                                     Accessible.name: modelData.label
@@ -278,7 +278,7 @@ Rectangle {
                                             textFormat: Text.PlainText
                                             text: imageItem.modelData.label
                                             color: Ui.strong
-                                            font.pixelSize: Ui.fontSmall + 1
+                                            font.pixelSize: Ui.fontBody
                                         }
                                     }
                                 }
@@ -308,7 +308,7 @@ Rectangle {
                             NumberAnimation { property: "scale"; from: 0.95; to: 1; duration: Ui.normal; easing.type: Easing.OutCubic }
                         }
                         exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Ui.fast } }
-                        background: Rectangle { radius: Math.max(Ui.radius, 8); color: Ui.raised; border.color: Ui.line }
+                        background: Glass {}
                         // (its formats are the artifact's it was opened for)
                         Connections { target: backend; function onArtifactChanged() { downloadMenu.close() } }
                         contentItem: Column {
@@ -324,7 +324,7 @@ Rectangle {
                                     objectName: saveAs ? "downloadSaveAs" : "downloadFormat"
                                     width: downloadMenu.availableWidth
                                     height: 32
-                                    radius: Math.max(Ui.smallRadius, 5)
+                                    radius: Ui.rowCorner
                                     color: ih.hovered ? Ui.selection : "transparent"
                                     Accessible.role: Accessible.MenuItem
                                     Accessible.name: label
@@ -354,7 +354,7 @@ Rectangle {
                                             textFormat: Text.PlainText
                                             text: item.label
                                             color: Ui.strong
-                                            font.pixelSize: Ui.fontSmall + 1
+                                            font.pixelSize: Ui.fontBody
                                         }
                                     }
                                 }
@@ -489,7 +489,7 @@ Rectangle {
                 Column {
                     Layout.fillWidth: true
                     Text { textFormat: Text.PlainText; text: qsTr("The page wants to open:"); color: Ui.muted; font.pixelSize: Ui.fontSmall }
-                    Text { width: parent.width; text: panel.pendingLink; color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono; elide: Text.ElideMiddle; textFormat: Text.PlainText }
+                    Text { width: parent.width; text: panel.pendingLink; color: Ui.strong; font.pixelSize: Ui.fontBody; font.family: Ui.mono; elide: Text.ElideMiddle; textFormat: Text.PlainText }
                 }
                 PrimaryButton { text: qsTr("Open in browser"); onClicked: { backend.openLink(panel.pendingLink); panel.pendingLink = "" } }
                 IconButton { icon: "x"; tip: qsTr("Ignore"); onClicked: panel.pendingLink = "" }
@@ -514,7 +514,7 @@ Rectangle {
                 contentItem: Rectangle {
                     visible: readBar.size < 1
                     implicitWidth: 6
-                    radius: 3
+                    radius: width / 2
                     color: Qt.rgba(Ui.text.r, Ui.text.g, Ui.text.b, readBar.pressed ? 0.55 : readBar.hovered ? 0.42 : 0.28)
                 }
             }
@@ -605,7 +605,7 @@ Rectangle {
                     anchors.centerIn: parent
                     spacing: 8
                     Icon { name: "circle-alert"; size: 14; color: Ui.bad }
-                    Text { textFormat: Text.PlainText; text: panel.keptCommentCue; color: Ui.strong; font.pixelSize: Ui.fontSmall + 1 }
+                    Text { textFormat: Text.PlainText; text: panel.keptCommentCue; color: Ui.strong; font.pixelSize: Ui.fontBody }
                 }
                 HoverHandler { cursorShape: Qt.PointingHandCursor }
                 TapHandler { onTapped: panel.restoreKeptComment() }
@@ -617,7 +617,7 @@ Rectangle {
             implicitHeight: 34
             visible: panel.a.version < panel.a.latest && !panel.editing
             color: Ui.accentSoft
-            Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: qsTr("Viewing an older version — newest is v%1").arg(panel.a.latest); color: Ui.accent; font.pixelSize: Ui.fontSmall }
+            Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: qsTr("Viewing an older version — newest is v%1").arg(panel.a.latest); color: Ui.accentInk; font.pixelSize: Ui.fontSmall }
             TapHandler { onTapped: backend.openArtifact(panel.a.id) }
             KeyPress { onPressed: backend.openArtifact(panel.a.id) }
         }

@@ -149,7 +149,7 @@ Item {
             width: parent.width
             height: foot.y + foot.height
             Behavior on height { NumberAnimation { duration: Ui.fast; easing.type: Easing.OutCubic } }
-            radius: Math.max(Ui.radius, 14)
+            radius: Ui.cardCorner
             color: Ui.raised
             border.color: Ui.line
             clip: true
@@ -160,13 +160,13 @@ Item {
                 width: parent.width - 28
                 height: 22
                 spacing: 6
-                Icon { name: "hash"; size: 13; color: Ui.accent }
-                Text { textFormat: Text.PlainText; text: qsTr("Artifacts"); color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.DemiBold }
+                Icon { name: "hash"; size: 13; color: Ui.accentInk }
+                Text { textFormat: Text.PlainText; text: qsTr("Artifacts"); color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
                 Item { Layout.fillWidth: true }
-                KeyCap { text: qsTr("Enter"); tint: Ui.muted; pixelSize: Ui.fontSmall - 1 }
-                Text { textFormat: Text.PlainText; text: qsTr("insert"); color: Ui.muted; font.pixelSize: Ui.fontSmall - 1; Layout.rightMargin: 6 }
-                KeyCap { text: qsTr("Esc"); tint: Ui.muted; pixelSize: Ui.fontSmall - 1 }
-                Text { textFormat: Text.PlainText; text: qsTr("close"); color: Ui.muted; font.pixelSize: Ui.fontSmall - 1 }
+                KeyCap { text: qsTr("Enter"); tint: Ui.muted; pixelSize: Ui.fontSmall }
+                Text { textFormat: Text.PlainText; text: qsTr("insert"); color: Ui.muted; font.pixelSize: Ui.fontSmall; Layout.rightMargin: 6 }
+                KeyCap { text: qsTr("Esc"); tint: Ui.muted; pixelSize: Ui.fontSmall }
+                Text { textFormat: Text.PlainText; text: qsTr("close"); color: Ui.muted; font.pixelSize: Ui.fontSmall }
             }
 
             ListView {
@@ -188,7 +188,7 @@ Item {
                 highlightMoveVelocity: -1
                 highlightFollowsCurrentItem: true
                 highlight: Rectangle {
-                    radius: Math.max(Ui.smallRadius, 9)
+                    radius: Ui.rowCorner
                     color: Ui.selection
                     border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.35)
                 }
@@ -207,10 +207,10 @@ Item {
                         spacing: 10
                         Rectangle { // its kind
                             implicitWidth: 30; implicitHeight: 30
-                            radius: Math.max(Ui.smallRadius, 8)
+                            radius: Ui.rowCorner
                             color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, row.current ? 0.24 : 0.12)
                             Behavior on color { ColorAnimation { duration: Ui.fast } }
-                            Icon { anchors.centerIn: parent; name: Ui.artifactIcon(row.modelData.kind); size: 15; color: Ui.accent }
+                            Icon { anchors.centerIn: parent; name: Ui.artifactIcon(row.modelData.kind); size: 15; color: Ui.accentInk }
                         }
                         Text {
                             Layout.fillWidth: true

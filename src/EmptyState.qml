@@ -20,16 +20,16 @@ ColumnLayout {
         Layout.alignment: Qt.AlignHCenter
         Layout.bottomMargin: 6
         implicitWidth: 44; implicitHeight: 44
-        radius: 22
+        radius: height / 2
         color: Ui.accentSoft
-        Icon { anchors.centerIn: parent; name: es.icon; size: 20; color: Ui.accent }
+        Icon { anchors.centerIn: parent; name: es.icon; size: 20; color: Ui.accentInk }
     }
     Text {
         textFormat: Text.PlainText
         Layout.alignment: Qt.AlignHCenter
         text: es.title
         color: Ui.strong
-        font.pixelSize: Ui.fontBody + 1
+        font.pixelSize: Ui.fontLarge
         font.weight: Font.DemiBold
     }
     Text {
@@ -40,8 +40,8 @@ ColumnLayout {
         visible: text !== ""
         horizontalAlignment: Text.AlignHCenter
         text: es.text
-        color: Ui.secondary
-        font.pixelSize: Ui.fontSmall + 1
+        color: Ui.muted
+        font.pixelSize: Ui.fontBody
         wrapMode: Text.Wrap
         lineHeight: 1.1
     }

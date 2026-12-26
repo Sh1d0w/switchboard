@@ -82,13 +82,13 @@ Column {
                     readonly property real aspect: Math.max(0.4, Math.min(3, known[0] > 0 ? known[1] / known[0] : pic.aspect > 0 ? pic.aspect : 0.66))
                     width: grid.single ? (aspect > 1 ? grid.thumb / aspect : grid.thumb) : grid.tile
                     height: grid.single ? (aspect > 1 ? grid.thumb : grid.thumb * aspect) : width
-                    radius: 14
+                    radius: Ui.cardCorner
                     color: Ui.surface
                     border.color: Ui.line
                     RoundedImage {
                         id: pic
                         anchors.fill: parent
-                        radius: 14
+                        radius: Ui.cardCorner
                         visible: !cellBox.video || (cellBox.posterSha !== "" && pic.status !== Image.Error)
                         source: cellBox.video ? (cellBox.posterSha !== "" ? backend.posterUrl(cellBox.posterSha) : "") : cell.url
                         decodeWidth: Ui.tileDecode
@@ -98,7 +98,7 @@ Column {
                         objectName: "attachmentDisc"
                         anchors.centerIn: parent
                         visible: cellBox.video && cellBox.posterSha !== "" && pic.status !== Image.Error
-                        width: 36; height: 36; radius: 18
+                        width: 36; height: 36; radius: height / 2
                         color: Qt.rgba(0, 0, 0, 0.55)
                         Icon { anchors.centerIn: parent; anchors.horizontalCenterOffset: 2; name: "play"; size: 16; color: "white" }
                     }
@@ -124,7 +124,7 @@ Column {
                     }
                     Rectangle { // hover wash
                         anchors.fill: parent
-                        radius: 14
+                        radius: Ui.cardCorner
                         color: "white"
                         opacity: cellHover.hovered ? 0.07 : 0
                         Behavior on opacity { NumberAnimation { duration: Ui.fast } }
@@ -143,7 +143,7 @@ Column {
                         anchors.top: parent.top
                         anchors.right: parent.right
                         anchors.margins: 6
-                        width: 28; height: 28; radius: 14
+                        width: 28; height: 28; radius: height / 2
                         // (only a file the server has, as the viewer's button)
                         visible: cell.width >= 64 && (cellBox.video || pic.status !== Image.Error) && !!cellBox.modelData.sha
                         opacity: shown ? 1 : 0

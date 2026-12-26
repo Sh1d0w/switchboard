@@ -19,7 +19,7 @@ Rectangle {
         anchors.centerIn: parent
         spacing: 14
         Rectangle {
-            Layout.preferredWidth: 48; Layout.preferredHeight: 48; radius: 24
+            Layout.preferredWidth: 48; Layout.preferredHeight: 48; radius: height / 2
             color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.14)
             Icon { anchors.centerIn: parent; name: "triangle-alert"; size: 24; color: Ui.warn }
         }
@@ -28,14 +28,14 @@ Rectangle {
             Layout.fillWidth: true
             wrapMode: Text.Wrap
             text: vb.kind === "app-too-old" ? qsTr("This app is too old for this server") : qsTr("This server is too old for this app")
-            color: Ui.strong; font.pixelSize: Ui.fontTitle + 3; font.weight: Font.DemiBold
+            color: Ui.strong; font.pixelSize: Ui.fontHead; font.weight: Font.DemiBold
         }
         Text {
             textFormat: Text.PlainText
             Layout.fillWidth: true
             wrapMode: Text.Wrap
             lineHeight: 1.2
-            color: Ui.muted; font.pixelSize: Ui.fontBody + 1
+            color: Ui.muted; font.pixelSize: Ui.fontLarge
             text: vb.kind === "app-too-old"
                   ? qsTr("The server (%1) no longer works with this version of the app. Update the app — after it updates, you'll be walked through pairing this app with the server. Your work on the server is untouched.").arg(backend.server.version || "")
                   : vb.canUpdate ? qsTr("The server (%1) is older than this app works with. Update it to Switchboard %2: chats keep running, and machines follow on their own.").arg(backend.server.version || "").arg(swbctl.version)
@@ -48,7 +48,7 @@ Rectangle {
             visible: backend.updating !== "" || vb.err !== ""
             wrapMode: Text.Wrap
             text: vb.err !== "" ? vb.err : backend.updating
-            color: vb.err !== "" ? Ui.bad : Ui.strong; font.pixelSize: Ui.fontSmall + 1
+            color: vb.err !== "" ? Ui.bad : Ui.strong; font.pixelSize: Ui.fontBody
         }
         RowLayout {
             spacing: 10

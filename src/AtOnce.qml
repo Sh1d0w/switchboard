@@ -5,5 +5,5 @@ import QtQuick
 Row {
     spacing: 5
     Icon { anchors.verticalCenter: parent.verticalCenter; name: "zap"; size: 12; color: Ui.muted }
-    Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: qsTr("Applies at once"); color: Ui.secondary; font.pixelSize: Ui.fontSmall }
+    Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: qsTr("Applies at once"); color: Ui.muted; font.pixelSize: Ui.fontSmall }
 }

@@ -324,13 +324,13 @@ ModalFrame {
         property string title: ""
         property string text: ""
         property bool on: false
-        property color tint: Ui.accent
+        property color tint: Ui.accentInk
         signal picked()
         Layout.fillWidth: true
         Layout.fillHeight: true
         Layout.preferredWidth: 1
         implicitHeight: chCol.implicitHeight + 28
-        radius: Math.max(Ui.radius, 10)
+        radius: Ui.cardCorner
         color: on ? Qt.rgba(tint.r, tint.g, tint.b, 0.09) : chHover.hovered ? Qt.tint(Ui.surface, Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.45)) : Ui.surface
         border.color: on ? Qt.rgba(tint.r, tint.g, tint.b, 0.6) : chHover.hovered ? Qt.rgba(Ui.lineBase.r, Ui.lineBase.g, Ui.lineBase.b, 0.95) : Ui.line
         Behavior on color { ColorAnimation { duration: Ui.normal } }
@@ -347,14 +347,14 @@ ModalFrame {
                 Item { Layout.fillWidth: true }
                 Rectangle { // the radio
                     Layout.alignment: Qt.AlignTop
-                    implicitWidth: 18; implicitHeight: 18; radius: 9
+                    implicitWidth: 18; implicitHeight: 18; radius: height / 2
                     color: "transparent"
                     border.width: 1.5
                     border.color: ch.on ? ch.tint : Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.7)
                     Behavior on border.color { ColorAnimation { duration: Ui.normal } }
                     Rectangle {
                         anchors.centerIn: parent
-                        width: 8; height: 8; radius: 4
+                        width: 8; height: 8; radius: height / 2
                         color: ch.tint
                         scale: ch.on ? 1 : 0
                         Behavior on scale { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutBack } }
@@ -362,7 +362,7 @@ ModalFrame {
                 }
             }
             Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: ch.title; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold; elide: Text.ElideRight }
-            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: ch.text; color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap; lineHeight: 1.1 }
+            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: ch.text; color: Ui.muted; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap; lineHeight: 1.1 }
         }
         HoverHandler { id: chHover; cursorShape: Qt.PointingHandCursor }
         TapHandler { onTapped: if (!ch.on) ch.picked() }
@@ -449,7 +449,7 @@ ModalFrame {
                     textFormat: Text.PlainText
                     text: dlg.current.name
                     color: Ui.strong
-                    font.pixelSize: 15
+                    font.pixelSize: Ui.fontLarge
                     font.weight: Font.DemiBold
                 }
                 Text {
@@ -457,7 +457,7 @@ ModalFrame {
                     Layout.fillWidth: true
                     visible: text !== ""
                     text: dlg.current.blurb
-                    color: Ui.secondary
+                    color: Ui.muted
                     font.pixelSize: Ui.fontBody
                     wrapMode: Text.Wrap
                 }
@@ -595,7 +595,7 @@ ModalFrame {
                                             leftPadding: 8
                                             rightPadding: 8
                                             font.family: Ui.mono
-                                            font.pixelSize: Ui.fontSmall + 1
+                                            font.pixelSize: Ui.fontBody
                                             placeholderText: qsTr("Default branch")
                                             text: repo.branch
                                             Accessible.name: qsTr("Branch of %1").arg(repo.rname)
@@ -605,7 +605,7 @@ ModalFrame {
                                             textFormat: Text.PlainText
                                             Layout.fillWidth: true
                                             text: repo.branch.trim() === "" ? qsTr("The default branch") : qsTr("Agents start from it; pull requests go into it")
-                                            color: Ui.secondary
+                                            color: Ui.muted
                                             font.pixelSize: Ui.fontSmall
                                             elide: Text.ElideRight
                                         }
@@ -619,7 +619,7 @@ ModalFrame {
                                             Layout.preferredWidth: 13
                                             Layout.preferredHeight: 16
                                             Layout.alignment: Qt.AlignTop
-                                            Spinner { anchors.centerIn: parent; visible: running; running: repo.resynced.busy === true; size: 13; tint: Ui.accent }
+                                            Spinner { anchors.centerIn: parent; visible: running; running: repo.resynced.busy === true; size: 13; tint: Ui.accentInk }
                                             Icon {
                                                 anchors.centerIn: parent
                                                 visible: !repo.resynced.busy
@@ -636,7 +636,7 @@ ModalFrame {
                                                 : !repo.resynced.ok ? qsTr("Resync failed: %1").arg(repo.resynced.message || "")
                                                 : (repo.resynced.message ? qsTr("Resynced: %1").arg(repo.resynced.message) : qsTr("Resynced: The server's copy is complete"))
                                                   + (repo.resynced.problems ? "\n" + repo.resynced.problems : "")
-                                            color: repo.resynced.ok === false ? Ui.bad : Ui.secondary
+                                            color: repo.resynced.ok === false ? Ui.bad : Ui.muted
                                             font.pixelSize: Ui.fontSmall
                                             wrapMode: Text.Wrap
                                         }
@@ -691,7 +691,7 @@ ModalFrame {
                         SettingsCard {
                             readonly property var look: ({
                                 ready: { tint: Ui.ok, icon: "package", word: qsTr("Image ready") },
-                                building: { tint: Ui.accent, icon: "package", word: dlg.buildWhere ? qsTr("Building on %1…").arg(dlg.buildWhere) : qsTr("Building…") },
+                                building: { tint: Ui.accentInk, icon: "package", word: dlg.buildWhere ? qsTr("Building on %1…").arg(dlg.buildWhere) : qsTr("Building…") },
                                 failed: { tint: Ui.bad, icon: "circle-x", word: qsTr("Last build failed") },
                                 none: dlg.noMachine ? { tint: Ui.warn, icon: "unplug", word: qsTr("Not built yet: no machine is online") }
                                                     : { tint: Ui.muted, icon: "package", word: qsTr("Not built yet") }
@@ -722,7 +722,7 @@ ModalFrame {
                                         tint: buildCard.look.tint
                                         status: dlg.build === "ready" ? Ui.ok : "transparent"
                                     }
-                                    Spinner { anchors.centerIn: parent; running: dlg.build === "building"; size: 16; tint: Ui.accent }
+                                    Spinner { anchors.centerIn: parent; running: dlg.build === "building"; size: 16; tint: Ui.accentInk }
                                 }
                                 badges: Chip {
                                     visible: dlg.build === "ready"
@@ -752,7 +752,7 @@ ModalFrame {
                                     visible: dlg.logOpen && backend.buildLog !== ""
                                     Layout.fillWidth: true
                                     implicitHeight: 240
-                                    radius: Math.max(Ui.smallRadius, 6)
+                                    radius: Ui.rowCorner
                                     color: Ui.sidebar
                                     border.color: Ui.line
                                     ScrollView {
@@ -795,7 +795,7 @@ ModalFrame {
                                     wrapMode: Text.Wrap
                                     text: qsTr("Let an agent write it: it reads the repositories (docs, CI, version pins, build files), writes a pinned, checked script and verifies what it can. You approve it from a card in the chat, and it's saved here.")
                                     color: Ui.text
-                                    font.pixelSize: Ui.fontSmall + 1
+                                    font.pixelSize: Ui.fontBody
                                     lineHeight: 1.1
                                 }
                                 PrimaryButton {
@@ -853,7 +853,7 @@ ModalFrame {
                                 textFormat: Text.PlainText
                                 text: qsTr("Not NAME=value: %1").arg(dlg.envProblem)
                                 color: Ui.warn
-                                font.pixelSize: Ui.fontSmall + 1
+                                font.pixelSize: Ui.fontBody
                                 elide: Text.ElideRight
                             }
                         }
@@ -895,10 +895,10 @@ ModalFrame {
                                     title: modelData.name
                                     subtitle: secretsCard.scopes[modelData.scope] || ""
                                     leadingWidth: 34
-                                    leading: IconTile { icon: "key-round"; tint: Ui.accent }
-                                    badges: Chip { text: srow.modelData.scope; tint: Ui.accent }
+                                    leading: IconTile { icon: "key-round"; tint: Ui.accentInk }
+                                    badges: Chip { text: srow.modelData.scope; tint: Ui.accentInk }
                                     metaWidth: 70
-                                    meta: Text { Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; textFormat: Text.PlainText; text: "•••••••"; color: Ui.secondary }
+                                    meta: Text { Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; textFormat: Text.PlainText; text: "•••••••"; color: Ui.muted }
                                     actionsWidth: 32
                                     actions: IconButton {
                                         icon: "trash-2"
@@ -915,8 +915,8 @@ ModalFrame {
                                 Layout.bottomMargin: 4
                                 textFormat: Text.PlainText
                                 text: qsTr("No secrets yet. Add tokens and keys here instead of in the variables.")
-                                color: Ui.secondary
-                                font.pixelSize: Ui.fontSmall + 1
+                                color: Ui.muted
+                                font.pixelSize: Ui.fontBody
                                 wrapMode: Text.Wrap
                             }
                             Rectangle { visible: (dlg.p.secrets || []).length > 0; Layout.fillWidth: true; implicitHeight: 1; color: Ui.line }
@@ -1066,8 +1066,8 @@ ModalFrame {
                             textFormat: Text.PlainText
                             Layout.fillWidth: true
                             text: qsTr("Default effort is the default model's, set above, when the stage's model has that level, else its model's own.")
-                            color: Ui.secondary
-                            font.pixelSize: Ui.fontSmall + 1
+                            color: Ui.muted
+                            font.pixelSize: Ui.fontBody
                             wrapMode: Text.Wrap
                         }
                     }
@@ -1148,7 +1148,7 @@ ModalFrame {
                                 Text {
                                     textFormat: Text.PlainText
                                     text: allowCard.picked === 0 ? qsTr("None picked") : allowCard.picked === 1 ? qsTr("1 picked") : qsTr("%1 picked").arg(allowCard.picked)
-                                    color: Ui.secondary
+                                    color: Ui.muted
                                     font.pixelSize: Ui.fontSmall
                                 }
                             }
@@ -1164,7 +1164,7 @@ ModalFrame {
                                         icon: on ? "check" : "plus"
                                         text: modelData.slice(1)
                                         tip: (dlg.presetHosts[modelData] || []).join(", ")
-                                        tint: on ? Ui.accent : Ui.muted
+                                        tint: on ? Ui.accentInk : Ui.muted
                                         filled: on
                                         clickable: true
                                         onClicked: {
@@ -1180,8 +1180,8 @@ ModalFrame {
                                 visible: dlg.presets.length === 0
                                 textFormat: Text.PlainText
                                 text: qsTr("The server's presets couldn't be loaded.")
-                                color: Ui.secondary
-                                font.pixelSize: Ui.fontSmall + 1
+                                color: Ui.muted
+                                font.pixelSize: Ui.fontBody
                             }
                             Rectangle { Layout.fillWidth: true; Layout.topMargin: 4; implicitHeight: 1; color: Ui.line }
                             Text { textFormat: Text.PlainText; Layout.topMargin: 2; text: qsTr("Other hosts"); color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
@@ -1203,7 +1203,7 @@ ModalFrame {
                                 textFormat: Text.PlainText // server names are the user's, hosts from their addresses
                                 wrapMode: Text.Wrap
                                 text: qsTr("Also reachable through Switchboard: %1").arg(mcpSection.reach.map(r => qsTr("%1 (%2)").arg(r.host).arg(r.name)).join(", "))
-                                color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1
+                                color: Ui.muted; font.pixelSize: Ui.fontBody
                             }
                         }
                     }
@@ -1258,7 +1258,7 @@ ModalFrame {
                                     Layout.fillWidth: true
                                     text: qsTr("No machine has these labels yet: chats won't start until one does (Settings → Machines).")
                                     color: Ui.strong
-                                    font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap; textFormat: Text.PlainText
+                                    font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap; textFormat: Text.PlainText
                                 }
                             }
                         }
@@ -1286,7 +1286,7 @@ ModalFrame {
                                     leadingWidth: 34
                                     leading: IconTile {
                                         icon: mrow.modelData.id === "local" ? "server" : "monitor"
-                                        tint: mrow.fits ? Ui.accent : Ui.muted
+                                        tint: mrow.fits ? Ui.accentInk : Ui.muted
                                         status: mrow.modelData.online ? Ui.ok : Ui.bad
                                     }
                                     badges: Repeater {
@@ -1294,7 +1294,7 @@ ModalFrame {
                                         Chip {
                                             required property string modelData
                                             text: modelData
-                                            tint: fitSection.want.includes(modelData) ? Ui.accent : Ui.muted
+                                            tint: fitSection.want.includes(modelData) ? Ui.accentInk : Ui.muted
                                             filled: fitSection.want.includes(modelData)
                                         }
                                     }
@@ -1357,7 +1357,7 @@ ModalFrame {
                                     title: a.name || ""
                                     subtitle: a.once_at > 0 || a.cron ? schedule.describe(a.cron || "", a.once_at || 0, a.tz || backend.serverTz) : (a.describe || "")
                                     leadingWidth: 34
-                                    leading: IconTile { icon: "calendar-clock"; tint: arow.a.enabled ? Ui.accent : Ui.muted }
+                                    leading: IconTile { icon: "calendar-clock"; tint: arow.a.enabled ? Ui.accentInk : Ui.muted }
                                     badges: Chip { visible: !arow.a.enabled; text: qsTr("paused"); tint: Ui.muted }
                                     metaWidth: 150
                                     meta: Text {
@@ -1365,8 +1365,8 @@ ModalFrame {
                                         horizontalAlignment: Text.AlignRight
                                         textFormat: Text.PlainText
                                         text: arow.a.enabled && arow.a.next && arow.a.next.length ? schedule.nextText(arow.a.next[0], Date.now()) : ""
-                                        color: Ui.secondary
-                                        font.pixelSize: Ui.fontSmall + 1
+                                        color: Ui.muted
+                                        font.pixelSize: Ui.fontBody
                                         elide: Text.ElideRight
                                     }
                                     actionsWidth: 32
@@ -1427,12 +1427,12 @@ ModalFrame {
     // ===== save or not (a project being edited: once something changed) =====
     footerShown: !editing || dirty || saving
     footerStart: [
-        Rectangle { visible: dlg.editing; implicitWidth: 8; implicitHeight: 8; radius: 4; color: Ui.accent },
+        Rectangle { visible: dlg.editing; implicitWidth: 8; implicitHeight: 8; radius: height / 2; color: Ui.accent },
         Text {
             Layout.fillWidth: true
             textFormat: Text.PlainText
             text: dlg.editing ? qsTr("Unsaved changes") : qsTr("Only a name is needed; the rest can wait.")
-            color: dlg.editing ? Ui.strong : Ui.secondary
+            color: dlg.editing ? Ui.strong : Ui.muted
             font.pixelSize: Ui.fontBody
             elide: Text.ElideRight
         }
@@ -1461,7 +1461,7 @@ ModalFrame {
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
             text: qsTr("Its chats, repositories, memory, secrets and image go too, here and on every machine. This can't be undone.")
-            color: Ui.secondary
+            color: Ui.muted
             font.pixelSize: Ui.fontBody
         }
         footer: [

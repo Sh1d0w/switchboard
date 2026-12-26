@@ -107,10 +107,10 @@ ColumnLayout {
                 title: qsTr("Machine")
                 leadingWidth: 34
                 metaWidth: pane.loadW
-                meta: Text { Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; textFormat: Text.PlainText; text: qsTr("Chats"); color: Ui.secondary; font.pixelSize: Ui.fontSmall; font.weight: Font.Medium }
+                meta: Text { Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; textFormat: Text.PlainText; text: qsTr("Chats"); color: Ui.muted; font.pixelSize: Ui.fontSmall; font.weight: Font.Medium }
                 actionsWidth: pane.actW
                 trailingWidth: pane.runsW
-                trailing: Text { textFormat: Text.PlainText; text: qsTr("Runs chats"); color: Ui.secondary; font.pixelSize: Ui.fontSmall; font.weight: Font.Medium }
+                trailing: Text { textFormat: Text.PlainText; text: qsTr("Runs chats"); color: Ui.muted; font.pixelSize: Ui.fontSmall; font.weight: Font.Medium }
             }
             Repeater {
                 model: backend.machines
@@ -137,7 +137,7 @@ ColumnLayout {
                             Layout.fillWidth: true
                             textFormat: Text.PlainText
                             text: (backend.resources, backend.machines, pane.resLine(row.m))
-                            color: resHover.hovered ? Ui.accent : Ui.secondary
+                            color: resHover.hovered ? Ui.accentInk : Ui.muted
                             font.pixelSize: Ui.fontSmall
                             elide: Text.ElideRight
                             HoverHandler { id: resHover; cursorShape: Qt.PointingHandCursor }
@@ -172,7 +172,7 @@ ColumnLayout {
                                         Tip.text: text
                                         HoverHandler { id: noticeTip }
                                         text: notice.modelData.text
-                                        color: Ui.secondary
+                                        color: Ui.muted
                                         font.pixelSize: Ui.fontSmall
                                     }
                                 }
@@ -187,7 +187,7 @@ ColumnLayout {
                             }
                         }
                     }
-                    leading: IconTile { icon: row.m.id === "local" ? "server" : "monitor"; tint: Ui.accent; status: pane.stateTint(row.m) }
+                    leading: IconTile { icon: row.m.id === "local" ? "server" : "monitor"; tint: Ui.accentInk; status: pane.stateTint(row.m) }
                     badges: [
                         Chip {
                             visible: !!row.m.outdated || !row.m.online || row.m.state === "draining"
@@ -197,7 +197,7 @@ ColumnLayout {
                         },
                         Repeater {
                             model: row.m.labels || []
-                            Chip { required property string modelData; text: modelData; tint: Ui.accent }
+                            Chip { required property string modelData; text: modelData; tint: Ui.accentInk }
                         }
                     ]
                     // load: running chats out of its capacity
@@ -209,7 +209,7 @@ ColumnLayout {
                         textFormat: Text.PlainText
                         text: row.m.capacity > 0 ? qsTr("%1 of %2 chats").arg(row.m.running).arg(row.m.capacity) : qsTr("%n chat(s)", "", row.m.running || 0)
                         color: row.m.capacity > 0 && row.m.running >= row.m.capacity ? Ui.warn : Ui.text
-                        font.pixelSize: Ui.fontSmall + 1
+                        font.pixelSize: Ui.fontBody
                     }
                     actionsWidth: pane.actW
                     actions: [
@@ -248,7 +248,7 @@ ColumnLayout {
                         Layout.fillWidth: true
                         Layout.leftMargin: 48
                         implicitHeight: remRow.implicitHeight + 16
-                        radius: Math.max(Ui.smallRadius, 8)
+                        radius: Ui.rowCorner
                         color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.08)
                         border.color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.35)
                         RowLayout {
@@ -257,7 +257,7 @@ ColumnLayout {
                             width: parent.width - 20
                             spacing: 8
                             Icon { name: "clock"; size: 14; color: Ui.warn }
-                            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: qsTr("Removed once its chats finish. Remove now loses uncommitted work there."); color: Ui.text; font.pixelSize: Ui.fontSmall + 1; elide: Text.ElideRight }
+                            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: qsTr("Removed once its chats finish. Remove now loses uncommitted work there."); color: Ui.text; font.pixelSize: Ui.fontBody; elide: Text.ElideRight }
                             PrimaryButton { quiet: true; flat: true; implicitHeight: 28; text: qsTr("Keep"); onClicked: pane.patch(row.m.id, { state: "active" }) }
                             ConfirmButton { // its chats stop now; their committed work is safe here
                                 implicitHeight: 28
@@ -272,7 +272,7 @@ ColumnLayout {
                         Layout.fillWidth: true
                         Layout.leftMargin: 48
                         implicitHeight: editCol.implicitHeight + 24
-                        radius: Math.max(Ui.smallRadius, 8)
+                        radius: Ui.rowCorner
                         color: Qt.rgba(Ui.bg.r, Ui.bg.g, Ui.bg.b, 0.35)
                         border.color: Ui.line
                         ColumnLayout {
@@ -336,7 +336,7 @@ ColumnLayout {
                                         wrapMode: Text.Wrap
                                         text: parent.parent.ac.tier === "device" ? qsTr("Can run Android devices.") : qsTr("Can't run Android devices: %1").arg(Res.androidCantLine(parent.parent.ac))
                                         color: parent.parent.ac.tier === "device" ? Ui.text : Ui.warn
-                                        font.pixelSize: Ui.fontSmall + 1
+                                        font.pixelSize: Ui.fontBody
                                     }
                                     Text {
                                         visible: parent.parent.ac.tier === "device"
@@ -344,7 +344,7 @@ ColumnLayout {
                                         textFormat: Text.PlainText
                                         wrapMode: Text.Wrap
                                         text: qsTr("How many may run here at once; 0 means no limit.")
-                                        color: Ui.secondary
+                                        color: Ui.muted
                                         font.pixelSize: Ui.fontSmall
                                     }
                                 }
@@ -382,7 +382,7 @@ ColumnLayout {
                                         wrapMode: Text.Wrap
                                         text: parent.parent.bc.tier === "browser" ? qsTr("Can run agents' browsers.") : qsTr("Can't run a browser: %1").arg(parent.parent.bc.reason || qsTr("not supported"))
                                         color: parent.parent.bc.tier === "browser" ? Ui.text : Ui.warn
-                                        font.pixelSize: Ui.fontSmall + 1
+                                        font.pixelSize: Ui.fontBody
                                     }
                                     Text {
                                         visible: parent.parent.bc.tier === "browser"
@@ -390,7 +390,7 @@ ColumnLayout {
                                         textFormat: Text.PlainText
                                         wrapMode: Text.Wrap
                                         text: qsTr("How many may run here at once; 0 means no limit.")
-                                        color: Ui.secondary
+                                        color: Ui.muted
                                         font.pixelSize: Ui.fontSmall
                                     }
                                 }
@@ -417,7 +417,7 @@ ColumnLayout {
                                 wrapMode: Text.Wrap
                                 textFormat: Text.PlainText
                                 text: qsTr("Removing uninstalls Switchboard from it. Uncommitted work there is lost.")
-                                color: Ui.secondary
+                                color: Ui.muted
                                 font.pixelSize: Ui.fontSmall
                             }
                             RowLayout {
@@ -487,7 +487,7 @@ ColumnLayout {
                     textFormat: Text.PlainText
                     Layout.fillWidth: true
                     text: qsTr("Installs what's missing there over SSH, with your keys, and joins the pool.")
-                    color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1
+                    color: Ui.muted; font.pixelSize: Ui.fontBody
                     elide: Text.ElideRight
                 }
                 Text {
@@ -495,7 +495,7 @@ ColumnLayout {
                     text: qsTr("Install it by hand")
                     color: byHand.hovered ? Ui.strong : Ui.link
                     opacity: mname.text.trim() !== "" ? 1 : 0.6
-                    font.pixelSize: Ui.fontSmall + 1
+                    font.pixelSize: Ui.fontBody
                     HoverHandler { id: byHand; cursorShape: Qt.PointingHandCursor }
                     TapHandler { enabled: mname.text.trim() !== ""; onTapped: pane.create((r) => { pane.added = r }) }
                     KeyPress { inset: false; enabled: mname.text.trim() !== ""; onPressed: pane.create((r) => { pane.added = r }) }
@@ -527,7 +527,7 @@ ColumnLayout {
             RowLayout {
                 required property var modelData
                 Layout.fillWidth: true
-                Text { textFormat: Text.PlainText; Layout.preferredWidth: 70; text: modelData[0]; color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1 }
+                Text { textFormat: Text.PlainText; Layout.preferredWidth: 70; text: modelData[0]; color: Ui.muted; font.pixelSize: Ui.fontBody }
                 Field { Layout.fillWidth: true; text: modelData[1]; readOnly: true; selectByMouse: true; font.family: Ui.mono; font.pixelSize: Ui.fontSmall }
                 IconButton { icon: "copy"; tip: qsTr("Copy"); onClicked: { clip.text = modelData[1]; clip.selectAll(); clip.copy() } }
             }
@@ -537,11 +537,11 @@ ColumnLayout {
             Layout.fillWidth: true
             visible: pane.added && pane.added.server.indexOf("127.0.0.1") >= 0
             text: qsTr("This server only knows its local address, which other machines can't reach: forward its port to the machine over SSH (ssh -N -L 7777:127.0.0.1:7777 on the machine), or set the server up on a network and add the machine again.")
-            color: Ui.warn; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+            color: Ui.warn; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap
         }
         RowLayout {
             Layout.fillWidth: true
-            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: qsTr("The token is shown only now. The machine appears above as soon as it connects."); color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap }
+            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: qsTr("The token is shown only now. The machine appears above as soon as it connects."); color: Ui.muted; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap }
             PrimaryButton { quiet: true; text: qsTr("Done"); onClicked: pane.added = null }
         }
     }

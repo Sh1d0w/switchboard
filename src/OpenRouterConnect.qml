@@ -75,7 +75,7 @@ ColumnLayout {
         Layout.fillWidth: true
         spacing: 12
         Rectangle {
-            implicitWidth: 40; implicitHeight: 40; radius: 11
+            implicitWidth: 40; implicitHeight: 40; radius: Ui.cardCorner
             gradient: Gradient {
                 orientation: Gradient.Horizontal
                 GradientStop { position: 0; color: Qt.darker(Ui.accent, 1.25) }
@@ -92,14 +92,14 @@ ColumnLayout {
                 width: parent.width
                 wrapMode: Text.Wrap
                 text: qsTr("One account for hundreds of models from many vendors. You pay OpenRouter; Usage shows what every request cost.")
-                color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1
+                color: Ui.muted; font.pixelSize: Ui.fontBody
             }
         }
     }
     Rectangle { // where the key lives
         Layout.fillWidth: true
         implicitHeight: trust.implicitHeight + 18
-        radius: Math.max(Ui.radius, 10)
+        radius: Ui.cardCorner
         color: Qt.rgba(Ui.ok.r, Ui.ok.g, Ui.ok.b, 0.08)
         border.color: Qt.rgba(Ui.ok.r, Ui.ok.g, Ui.ok.b, 0.3)
         RowLayout {
@@ -113,7 +113,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 text: qsTr("The key is kept on the Switchboard server with your other keys. Agents never see it: their requests reach OpenRouter only through Switchboard.")
-                color: Ui.text; font.pixelSize: Ui.fontSmall + 1
+                color: Ui.text; font.pixelSize: Ui.fontBody
             }
         }
     }
@@ -144,7 +144,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 lineHeight: 1.2
-                color: Ui.text; font.pixelSize: Ui.fontSmall + 1
+                color: Ui.text; font.pixelSize: Ui.fontBody
                 text: qsTr("Your browser opens OpenRouter. Sign in and approve, and OpenRouter makes a key for Switchboard (you can give it a credit limit there). Then come back here.")
             }
             // waiting for the browser
@@ -152,7 +152,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 visible: orc.step !== ""
                 implicitHeight: visible ? wait.implicitHeight + 20 : 0
-                radius: Math.max(Ui.radius, 10)
+                radius: Ui.cardCorner
                 color: Ui.accentSoft
                 border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.4)
                 opacity: visible ? 1 : 0
@@ -178,7 +178,7 @@ ColumnLayout {
                             wrapMode: Text.Wrap
                             visible: orc.step === "browser"
                             text: qsTr("Approve Switchboard on openrouter.ai. This page carries on by itself when you do.")
-                            color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1
+                            color: Ui.muted; font.pixelSize: Ui.fontBody
                         }
                     }
                     PrimaryButton { visible: orc.step === "browser"; text: qsTr("Cancel"); quiet: true; onClicked: backend.cancelOpenRouter() }
@@ -234,7 +234,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 lineHeight: 1.2
-                color: Ui.text; font.pixelSize: Ui.fontSmall + 1
+                color: Ui.text; font.pixelSize: Ui.fontBody
                 text: qsTr("Search the catalog and tick the models you want. Only models that call tools can run agents; the others are shown with the reason.")
             }
             PrimaryButton { text: qsTr("Choose models"); icon: "list-checks"; onClicked: orc.chooseModels(orc.provider.id) }
@@ -250,7 +250,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 lineHeight: 1.2
-                color: Ui.text; font.pixelSize: Ui.fontSmall + 1
+                color: Ui.text; font.pixelSize: Ui.fontBody
                 text: qsTr("Pick one for a chat (its model chip) or as a project's default. Chats can give the agents they start any of them by name: ask for “a reviewer on Opus 5.5”.")
             }
             RowLayout {

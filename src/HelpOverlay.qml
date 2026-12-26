@@ -67,7 +67,7 @@ ModalFrame {
                             objectName: "helpGroup"
                             textFormat: Text.PlainText
                             text: parent.modelData[0]
-                            color: Ui.secondary
+                            color: Ui.muted
                             font.pixelSize: Ui.fontBody
                         }
                         Repeater {

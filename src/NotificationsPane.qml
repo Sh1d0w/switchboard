@@ -42,8 +42,8 @@ ColumnLayout {
                             textFormat: Text.PlainText
                             wrapMode: Text.Wrap
                             text: qsTr("No notification service answers on this desktop, so only the sound plays.")
-                            color: Ui.secondary
-                            font.pixelSize: Ui.fontSmall + 1
+                            color: Ui.muted
+                            font.pixelSize: Ui.fontBody
                         }
                     }
                 ]
@@ -112,8 +112,8 @@ ColumnLayout {
             text: notifier.mode === "off" ? qsTr("Notifications are off.")
                 : notifier.mode === "sound" || !notifier.available ? qsTr("Plays the chime.")
                 : qsTr("Shows a notification and plays the chime.")
-            color: Ui.secondary
-            font.pixelSize: Ui.fontSmall + 1
+            color: Ui.muted
+            font.pixelSize: Ui.fontBody
         }
     }
 }

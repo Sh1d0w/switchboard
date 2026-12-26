@@ -442,7 +442,7 @@ Rectangle {
             anchors.verticalCenter: parent.verticalCenter
             spacing: 10
             Rectangle {
-                width: 28; height: 28; radius: 7
+                width: 28; height: 28; radius: Ui.rowCorner
                 anchors.verticalCenter: parent.verticalCenter
                 readonly property color tint: viewer.slides ? Ui.warn : Ui.link
                 color: Qt.rgba(tint.r, tint.g, tint.b, 0.16)
@@ -542,14 +542,14 @@ Rectangle {
         Row {
             anchors.centerIn: parent
             spacing: 6
-            Icon { name: "message-square-plus"; size: 13; color: Ui.accent; anchors.verticalCenter: parent.verticalCenter }
+            Icon { name: "message-square-plus"; size: 13; color: Ui.accentInk; anchors.verticalCenter: parent.verticalCenter }
             Text {
                 anchors.verticalCenter: parent.verticalCenter
                 textFormat: Text.PlainText
                 text: (viewer.slides ? qsTr("Click a slide to comment on it, or drag a box around a part of it. The comment goes to %1.")
                                      : qsTr("Click a page to comment on it, or drag a box around a part of it. The comment goes to %1.")).arg(viewer.target().title || qsTr("this chat"))
                 color: Ui.text
-                font.pixelSize: Ui.fontSmall + 1
+                font.pixelSize: Ui.fontBody
             }
         }
     }
@@ -602,9 +602,9 @@ Rectangle {
                     anchors.right: parent.right
                     anchors.top: parent.top
                     anchors.margins: -5
-                    width: 16; height: 16; radius: 8
+                    width: 16; height: 16; radius: height / 2
                     color: Ui.accent
-                    Text { anchors.centerIn: parent; textFormat: Text.PlainText; text: parent.count; color: Ui.accentText; font.pixelSize: 9; font.weight: Font.Bold }
+                    Text { anchors.centerIn: parent; textFormat: Text.PlainText; text: parent.count; color: Ui.accentText; font.pixelSize: Ui.fontSmall; font.weight: Font.Bold }
                 }
                 HoverHandler { cursorShape: Qt.PointingHandCursor }
                 TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: viewer.goTo(th.index) }
@@ -804,11 +804,11 @@ Rectangle {
                                         readonly property bool draft: (pinItem.modelData.history || []).length === 0
                                         x: pinItem.b ? pinItem.b[0] * paper.width - 11 : paper.width - 34
                                         y: pinItem.b ? pinItem.b[1] * paper.height - 11 : 12
-                                        width: 22; height: 22; radius: 11
+                                        width: 22; height: 22; radius: height / 2
                                         color: draft ? Ui.raised : Ui.accent
                                         border.color: Ui.accent
                                         border.width: draft ? 2 : 0
-                                        Text { anchors.centerIn: parent; textFormat: Text.PlainText; text: parent.n; color: parent.draft ? Ui.accent : Ui.accentText; font.pixelSize: 11; font.weight: Font.Bold }
+                                        Text { anchors.centerIn: parent; textFormat: Text.PlainText; text: parent.n; color: parent.draft ? Ui.accentInk : Ui.accentText; font.pixelSize: Ui.fontSmall; font.weight: Font.Bold }
                                         HoverHandler { cursorShape: Qt.PointingHandCursor }
                                         // (ReleaseWithinBounds: the tap is the pin's, not the page's under it too)
                                         TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: viewer.openPin(pinItem.modelData) }

@@ -44,9 +44,9 @@ ColumnLayout {
         spacing: 12
         Rectangle {
             Layout.alignment: Qt.AlignTop
-            implicitWidth: 28; implicitHeight: 28; radius: 14
+            implicitWidth: 28; implicitHeight: 28; radius: height / 2
             color: Ui.raised
-            Text { anchors.centerIn: parent; text: (said.author || "?").charAt(0).toUpperCase(); color: Ui.text; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.DemiBold; textFormat: Text.PlainText }
+            Text { anchors.centerIn: parent; text: (said.author || "?").charAt(0).toUpperCase(); color: Ui.text; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold; textFormat: Text.PlainText }
         }
         ColumnLayout {
             Layout.fillWidth: true
@@ -54,7 +54,7 @@ ColumnLayout {
             RowLayout {
                 spacing: 8
                 Text { text: said.author; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold; textFormat: Text.PlainText }
-                Text { text: [said.did, (pc.now, pc.ago(said.at))].filter(x => x).join(" · "); color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; textFormat: Text.PlainText }
+                Text { text: [said.did, (pc.now, pc.ago(said.at))].filter(x => x).join(" · "); color: Ui.muted; font.pixelSize: Ui.fontBody; textFormat: Text.PlainText }
             }
             TextEdit {
                 Layout.fillWidth: true
@@ -98,8 +98,8 @@ ColumnLayout {
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText
                 text: pc.pv ? [pc.pv.comments_note, pc.pv.threads_note, pc.pv.reviews_note].filter(x => x).join("; ") : ""
-                color: Ui.ink(Ui.warn)
-                font.pixelSize: Ui.fontSmall + 1
+                color: Ui.warn
+                font.pixelSize: Ui.fontBody
             }
             EmptyState {
                 Layout.alignment: Qt.AlignHCenter
@@ -146,7 +146,7 @@ ColumnLayout {
                                     elide: Text.ElideMiddle
                                     color: links ? Ui.link : Ui.muted
                                     font.family: Ui.mono
-                                    font.pixelSize: Ui.fontSmall + 1
+                                    font.pixelSize: Ui.fontBody
                                     font.underline: links && lh.hovered
                                     textFormat: Text.PlainText
                                     HoverHandler { id: lh; cursorShape: parent.links ? Qt.PointingHandCursor : Qt.ArrowCursor }
@@ -188,12 +188,12 @@ ColumnLayout {
             textFormat: Text.PlainText
             text: pc.error
             color: Ui.bad
-            font.pixelSize: Ui.fontSmall + 1
+            font.pixelSize: Ui.fontBody
         }
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: Math.min(Math.max(area.implicitHeight, 40), 160) + 16
-            radius: Math.max(Ui.smallRadius, 6)
+            radius: Ui.rowCorner
             color: Ui.surface
             border.color: area.activeFocus ? Ui.accent : Ui.line
             Flickable {
@@ -238,7 +238,7 @@ ColumnLayout {
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText
                 color: Ui.muted
-                font.pixelSize: Ui.fontSmall + 1
+                font.pixelSize: Ui.fontBody
                 text: !pc.canComment ? qsTr("Update the server to comment on %1 from here.").arg(pc.host)
                     : pc.pv && pc.pv.comment_as ? qsTr("Comments on %1 are posted as %2.").arg(pc.host).arg(pc.pv.comment_as) : ""
             }

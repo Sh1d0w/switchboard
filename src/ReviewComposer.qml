@@ -61,7 +61,7 @@ Item {
         y: 8
         width: parent.width - 24
         height: col.implicitHeight + 24
-        radius: Math.max(Ui.radius, 8)
+        radius: Ui.cardCorner
         color: Ui.surface
         border.color: area.activeFocus ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.7) : Ui.line
         Behavior on border.color { ColorAnimation { duration: Ui.normal } }
@@ -84,14 +84,14 @@ Item {
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
                     color: Ui.warn
-                    font.pixelSize: Ui.fontSmall + 1
+                    font.pixelSize: Ui.fontBody
                     text: qsTr("The code moved; this comment will attach to the old lines. Cancel it, or press + on a line to move it there (your text stays).")
                 }
             }
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 8
-                Icon { name: "message-square-plus"; size: 14; color: Ui.accent }
+                Icon { name: "message-square-plus"; size: 14; color: Ui.accentInk }
                 Text {
                     Layout.fillWidth: true
                     textFormat: Text.PlainText
@@ -115,7 +115,7 @@ Item {
             Rectangle { // the field
                 Layout.fillWidth: true
                 Layout.preferredHeight: Math.min(Math.max(area.implicitHeight, 64), 240) + 16
-                radius: Math.max(Ui.smallRadius, 5)
+                radius: Ui.rowCorner
                 color: Qt.rgba(Ui.bg.r, Ui.bg.g, Ui.bg.b, 0.6)
                 border.color: Ui.line
                 Flickable {
@@ -201,7 +201,7 @@ Item {
                                 required property var modelData
                                 spacing: 4
                                 rightPadding: 6
-                                KeyCap { text: modelData.k; tint: box.armedCancel ? Ui.warn : Ui.muted; pixelSize: Ui.fontSmall - 1 }
+                                KeyCap { text: modelData.k; tint: box.armedCancel ? Ui.warn : Ui.muted; pixelSize: Ui.fontSmall }
                                 Text {
                                     textFormat: Text.PlainText
                                     anchors.verticalCenter: parent.verticalCenter

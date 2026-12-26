@@ -143,7 +143,7 @@ ModalFrame {
                         readonly property bool on: om[modelData.key]
                         text: modelData.text
                         icon: modelData.icon
-                        tint: on ? Ui.accent : Ui.muted
+                        tint: on ? Ui.accentInk : Ui.muted
                         filled: on
                         clickable: true
                         tip: modelData.tip
@@ -164,7 +164,7 @@ ModalFrame {
                             text: modelData[1]
                             clickable: true
                             filled: om.sort === modelData[0]
-                            tint: filled ? Ui.accent : Ui.muted
+                            tint: filled ? Ui.accentInk : Ui.muted
                             onClicked: om.sort = modelData[0]
                         }
                     }
@@ -220,7 +220,7 @@ ModalFrame {
                         spacing: 12
                         Rectangle { // the tick
                             Layout.alignment: Qt.AlignVCenter
-                            width: 18; height: 18; radius: 5
+                            width: 18; height: 18; radius: Ui.thumbCorner
                             color: row.on ? Ui.accent : "transparent"
                             border.color: row.on ? Ui.accent : row.usable ? Ui.lineBase : Ui.line
                             border.width: 1.5
@@ -260,7 +260,7 @@ ModalFrame {
                                 textFormat: Text.PlainText
                                 Layout.fillWidth: true
                                 text: row.modelData.id
-                                color: Ui.secondary; font.pixelSize: Ui.fontSmall; font.family: Ui.mono
+                                color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono
                                 elide: Text.ElideMiddle
                             }
                             RowLayout { // why it can't drive an agent
@@ -280,13 +280,13 @@ ModalFrame {
                                     : (row.modelData.price_in + row.modelData.price_out === 0) ? qsTr("free")
                                     : "$" + om.price(row.modelData.price_in) + " / $" + om.price(row.modelData.price_out)
                                 color: row.modelData.price_in + row.modelData.price_out === 0 && !row.modelData.variable_price ? Ui.ok : Ui.text
-                                font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono
+                                font.pixelSize: Ui.fontBody; font.family: Ui.mono
                             }
                             Text {
                                 anchors.right: parent.right
                                 textFormat: Text.PlainText
                                 text: qsTr("%1 context").arg(om.ctx(row.modelData.context))
-                                color: Ui.secondary; font.pixelSize: Ui.fontSmall
+                                color: Ui.muted; font.pixelSize: Ui.fontSmall
                             }
                         }
                     }
@@ -304,7 +304,7 @@ ModalFrame {
                     textFormat: Text.PlainText
                     anchors.horizontalCenter: parent.horizontalCenter
                     text: om.err ? qsTr("Couldn't load OpenRouter's models") : qsTr("No model matches")
-                    color: Ui.secondary; font.pixelSize: Ui.fontBody
+                    color: Ui.muted; font.pixelSize: Ui.fontBody
                 }
                 PrimaryButton {
                     anchors.horizontalCenter: parent.horizontalCenter
@@ -326,7 +326,7 @@ ModalFrame {
         elide: Text.ElideRight
         text: om.loading ? qsTr("Loading the catalog…")
              : qsTr("%n chosen", "", om.pickedCount) + "  ·  " + qsTr("%1 of %2 shown").arg(om.shown.length).arg(om.catalog.length)
-        color: Ui.secondary; font.pixelSize: Ui.fontBody
+        color: Ui.muted; font.pixelSize: Ui.fontBody
     }
     footer: [
         PrimaryButton { text: qsTr("Cancel"); quiet: true; onClicked: om.close() },

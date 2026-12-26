@@ -18,13 +18,13 @@ ColumnLayout {
         spacing: 10
         Rectangle {
             Layout.alignment: Qt.AlignTop
-            Layout.preferredWidth: 28; Layout.preferredHeight: 28; radius: 14
+            Layout.preferredWidth: 28; Layout.preferredHeight: 28; radius: height / 2
             color: ts.st === "failed" ? Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.14) : Ui.accentSoft
             Icon {
                 anchors.centerIn: parent
                 name: ts.st === "failed" ? "triangle-alert" : "download"
                 size: 15
-                color: ts.st === "failed" ? Ui.bad : Ui.accent
+                color: ts.st === "failed" ? Ui.bad : Ui.accentInk
             }
         }
         ColumnLayout {
@@ -41,7 +41,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 color: ts.st === "failed" ? Ui.strong : Ui.muted
-                font.pixelSize: Ui.fontSmall + 1
+                font.pixelSize: Ui.fontBody
                 text: ts.st === "failed" ? swbctl.error
                     : swbctl.total > 0 ? qsTr("swbctl %1, once: %2 of %3 MB").arg(swbctl.version).arg((swbctl.received / 1048576).toFixed(1)).arg((swbctl.total / 1048576).toFixed(1))
                     : qsTr("swbctl %1, once").arg(swbctl.version)
@@ -53,10 +53,10 @@ ColumnLayout {
                 spacing: 10
                 Rectangle { // how far the download is
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 4; radius: 2
+                    Layout.preferredHeight: 4; radius: height / 2
                     color: Ui.line
                     Rectangle {
-                        height: parent.height; radius: 2
+                        height: parent.height; radius: height / 2
                         color: Ui.accent
                         width: swbctl.total > 0 ? parent.width * Math.min(1, swbctl.received / swbctl.total) : 0
                         Behavior on width { NumberAnimation { duration: Ui.normal } }

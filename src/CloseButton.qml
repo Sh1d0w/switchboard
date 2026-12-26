@@ -23,7 +23,7 @@ Item {
     Rectangle {
         objectName: btn.partBase + "Wash"
         anchors.fill: parent
-        radius: Ui.smallRadius
+        radius: height / 2
         color: hover.hovered ? Ui.accentSoft : "transparent"
         Behavior on color { ColorAnimation { duration: Ui.fast } }
     }
@@ -40,7 +40,7 @@ Item {
     Keys.onReturnPressed: (e) => press(e)
     Keys.onEnterPressed: (e) => press(e)
     Keys.onSpacePressed: (e) => press(e)
-    FocusRing { inset: true }
+    FocusRing { inset: true; corner: height / 2 }
     // ReleaseWithinBounds takes the tap, so a handler on a row around the button doesn't fire too
     TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: btn.clicked() }
 }

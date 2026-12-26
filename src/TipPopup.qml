@@ -37,7 +37,7 @@ T.ToolTip {
             width: tip.note ? room : Math.min(implicitWidth, room, wrapped.contentWidth + 1)
             text: tip.text
             textFormat: Text.PlainText // (titles, names and errors: never markup)
-            font.pixelSize: tip.note ? 13 : 12
+            font.pixelSize: tip.note ? Ui.fontBody : Ui.fontSmall
             lineHeight: tip.note ? 18 : 16
             lineHeightMode: Text.FixedHeight
             wrapMode: Text.Wrap
@@ -65,10 +65,10 @@ T.ToolTip {
                     required property string modelData
                     width: Math.max(16, cap.implicitWidth + 8)
                     height: 16
-                    radius: 3
+                    radius: Ui.thumbCorner
                     color: Qt.rgba(Ui.tipInk.r, Ui.tipInk.g, Ui.tipInk.b, 0.1)
                     border.color: Ui.line
-                    Text { id: cap; objectName: "tipKey"; anchors.centerIn: parent; text: parent.modelData; textFormat: Text.PlainText; font.pixelSize: 11; color: Ui.tipInk }
+                    Text { id: cap; objectName: "tipKey"; anchors.centerIn: parent; text: parent.modelData; textFormat: Text.PlainText; font.pixelSize: Ui.fontSmall; color: Ui.tipInk }
                 }
             }
         }
@@ -79,7 +79,7 @@ T.ToolTip {
             y: line.height + 6
             text: qsTr("Learn more")
             textFormat: Text.PlainText
-            font.pixelSize: 13
+            font.pixelSize: Ui.fontBody
             font.underline: moreArea.containsMouse
             color: Ui.link
             // (a TapHandler gets no tap in a tooltip's popup)
@@ -99,7 +99,7 @@ T.ToolTip {
             id: box
             objectName: "tipBox"
             anchors.fill: parent
-            radius: 6
+            radius: Ui.rowCorner
             color: Ui.tipGround
             border.color: Ui.line
         }

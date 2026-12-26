@@ -54,7 +54,7 @@ Rectangle {
                 : backend.securityGateNote.startsWith(qsTr("This device was signed out")) ? qsTr("This device was signed out")
                 : qsTr("Pair this app")
             color: Ui.strong
-            font.pixelSize: Ui.fontTitle + 3
+            font.pixelSize: Ui.fontHead
             font.weight: Font.DemiBold
         }
         Text {

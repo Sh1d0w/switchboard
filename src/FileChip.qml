@@ -16,7 +16,7 @@ Rectangle {
 
     implicitWidth: Math.min(240, Math.max(150, 74 + Math.max(nameText.implicitWidth, subText.implicitWidth)))
     implicitHeight: 56
-    radius: 12
+    radius: Ui.cardCorner
     color: clickable && hover.hovered ? Ui.selection : Ui.raised
     border.color: failed ? Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.7) : clickable && hover.hovered ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.45) : Ui.line
     scale: tap.pressed ? 0.98 : 1
@@ -50,7 +50,7 @@ Rectangle {
         x: 10
         anchors.verticalCenter: parent.verticalCenter
         width: 36; height: 36
-        radius: 9
+        radius: Ui.rowCorner
         color: Qt.rgba(chip.tint.r, chip.tint.g, chip.tint.b, 0.16)
         Behavior on color { ColorAnimation { duration: Ui.normal } }
         Icon { anchors.centerIn: parent; name: chip.kind; size: 18; color: chip.tint }
@@ -69,7 +69,7 @@ Rectangle {
             text: chip.name
             elide: Text.ElideMiddle
             color: Ui.strong
-            font.pixelSize: Ui.fontSmall + 1
+            font.pixelSize: Ui.fontBody
             font.weight: Font.Medium
         }
         Text {
@@ -88,7 +88,7 @@ Rectangle {
         anchors.leftMargin: 12
         anchors.bottomMargin: 5
         height: 2
-        radius: 1
+        radius: height / 2
         width: Math.max(0, (parent.width - 24) * Math.max(0, chip.progress))
         color: Ui.accent
         opacity: chip.progress >= 0 && chip.progress < 1 ? 1 : 0

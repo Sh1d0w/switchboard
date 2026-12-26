@@ -290,7 +290,7 @@ Rectangle {
             visible: box.count > 1
             width: counter.implicitWidth + 20
             height: 26
-            radius: 13
+            radius: height / 2
             color: Qt.rgba(0, 0, 0, 0.5)
             Text {
                 id: counter
@@ -298,7 +298,7 @@ Rectangle {
                 anchors.centerIn: parent
                 text: qsTr("%1 / %2").arg(box.index + 1).arg(box.count)
                 color: "white" // (over the dark backdrop, whatever the theme)
-                font.pixelSize: Ui.fontSmall + 1
+                font.pixelSize: Ui.fontBody
                 font.weight: Font.DemiBold
             }
         }
@@ -320,7 +320,7 @@ Rectangle {
             visible: !box.isVideo
             width: zoomRow.width
             height: 40
-            radius: 20
+            radius: height / 2
             color: closeBtn.rest
             Row {
                 id: zoomRow
@@ -427,7 +427,7 @@ Rectangle {
                 horizontalAlignment: Text.AlignHCenter
                 elide: Text.ElideMiddle
                 color: "white"
-                font.pixelSize: Ui.fontSmall + 1
+                font.pixelSize: Ui.fontBody
                 font.weight: Font.DemiBold
             }
             Flickable { // a long caption scrolls, within 30% of the window
@@ -446,7 +446,7 @@ Rectangle {
                     wrapMode: Text.Wrap
                     horizontalAlignment: lineCount > 1 ? Text.AlignLeft : Text.AlignHCenter
                     color: Qt.rgba(1, 1, 1, 0.82)
-                    font.pixelSize: Ui.fontSmall + 1
+                    font.pixelSize: Ui.fontBody
                 }
             }
         }
@@ -484,7 +484,7 @@ Rectangle {
         property bool flat: false // (one of a group on its own ground)
         readonly property color rest: Qt.rgba(0.17, 0.17, 0.17, 0.85) // (shows on a white picture too)
         signal clicked()
-        width: 40; height: 40; radius: 20
+        width: 40; height: 40; radius: height / 2
         color: rbHover.hovered && rb.enabled ? Qt.rgba(0.32, 0.32, 0.32, 0.95) : flat ? "transparent" : rest
         opacity: enabled ? 1 : 0.35
         Behavior on color { ColorAnimation { duration: Ui.fast } }
@@ -494,7 +494,7 @@ Rectangle {
             textFormat: Text.PlainText
             text: rb.label
             color: "white"
-            font.pixelSize: Ui.fontSmall + 1
+            font.pixelSize: Ui.fontBody
         }
         HoverHandler { id: rbHover; cursorShape: rb.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor }
         TapHandler { enabled: rb.enabled; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: rb.clicked() }

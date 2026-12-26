@@ -40,7 +40,7 @@ SettingsCard {
             elide: Text.ElideRight
             color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold
         }
-        Icon { name: !card.read ? "circle-dashed" : card.stale ? "history" : "circle-check"; size: 13; color: card.read && !card.stale ? Ui.ink(Ui.ok) : Ui.text }
+        Icon { name: !card.read ? "circle-dashed" : card.stale ? "history" : "circle-check"; size: 13; color: card.read && !card.stale ? Ui.ok : Ui.text }
         Text {
             objectName: "planSource"
             textFormat: Text.PlainText
@@ -74,8 +74,8 @@ SettingsCard {
                         textFormat: Text.PlainText
                         // (no rounding up to a limit that isn't reached)
                         text: win.modelData.reset ? qsTr("Reset %1").arg(card.clock(win.modelData.resetsAt)) : Math.floor(win.modelData.percent) + "%"
-                        color: win.modelData.reset ? Ui.text : win.modelData.level === "" ? Ui.strong : Ui.ink(win.tint)
-                        font.pixelSize: win.modelData.reset ? Ui.fontBody : Ui.fontLarge + 1
+                        color: win.modelData.reset ? Ui.text : win.modelData.level === "" ? Ui.strong : win.tint
+                        font.pixelSize: win.modelData.reset ? Ui.fontBody : Ui.fontTitle
                         font.weight: win.modelData.reset ? Font.Normal : Font.DemiBold
                     }
                     Text { visible: !win.modelData.reset; Layout.alignment: Qt.AlignBaseline; textFormat: Text.PlainText; text: qsTr("used"); color: Ui.text; font.pixelSize: Ui.fontSmall }
@@ -83,11 +83,11 @@ SettingsCard {
                 Item {
                     Layout.fillWidth: true
                     implicitHeight: 12
-                    Meter { y: 2; width: parent.width; implicitHeight: 8; radius: 4; share: win.modelData.reset ? 0 : win.modelData.percent / 100; fill: win.tint }
+                    Meter { y: 2; width: parent.width; implicitHeight: 8; radius: height / 2; share: win.modelData.reset ? 0 : win.modelData.percent / 100; fill: win.tint }
                     Rectangle { // how much of the window has passed
                         visible: !win.modelData.reset
                         x: Math.round(parent.width * win.modelData.passed) - 1
-                        width: 2; height: 12; radius: 1
+                        width: 2; height: 12; radius: width / 2
                         color: Ui.strong
                     }
                 }
@@ -114,7 +114,7 @@ SettingsCard {
             Row {
                 required property var modelData
                 spacing: 6
-                Text { id: figure; textFormat: Text.PlainText; text: modelData[0]; color: Ui.strong; font.pixelSize: Ui.fontLarge + 1; font.weight: Font.DemiBold }
+                Text { id: figure; textFormat: Text.PlainText; text: modelData[0]; color: Ui.strong; font.pixelSize: Ui.fontTitle; font.weight: Font.DemiBold }
                 Text { anchors.baseline: figure.baseline; textFormat: Text.PlainText; text: modelData[1]; color: Ui.text; font.pixelSize: Ui.fontBody; rightPadding: 12 }
             }
         }

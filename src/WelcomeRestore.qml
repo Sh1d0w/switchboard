@@ -117,22 +117,22 @@ Flickable {
             spacing: 6
             visible: flow.step !== "progress" && flow.step !== "done"
             Icon { name: "arrow-left"; size: 14; color: bHover.hovered ? Ui.strong : Ui.link; anchors.verticalCenter: parent.verticalCenter }
-            Text { textFormat: Text.PlainText; text: wr.target ? qsTr("Somewhere else") : qsTr("Back"); color: bHover.hovered ? Ui.strong : Ui.link; font.pixelSize: Ui.fontSmall + 1 }
+            Text { textFormat: Text.PlainText; text: wr.target ? qsTr("Somewhere else") : qsTr("Back"); color: bHover.hovered ? Ui.strong : Ui.link; font.pixelSize: Ui.fontBody }
             HoverHandler { id: bHover; cursorShape: Qt.PointingHandCursor }
             TapHandler { onTapped: if (wr.target) { wr.target = ""; wr.step = ""; wr.err = ""; flow.reset() } else wr.back() }
         }
         Rectangle {
             width: 44; height: 44
-            radius: Math.max(Ui.radius, 10)
+            radius: Ui.cardCorner
             color: Ui.accentSoft
-            Icon { anchors.centerIn: parent; name: "archive-restore"; size: 22; color: Ui.accent }
+            Icon { anchors.centerIn: parent; name: "archive-restore"; size: 22; color: Ui.accentInk }
         }
-        Text { textFormat: Text.PlainText; text: qsTr("Restore from a backup"); color: Ui.strong; font.pixelSize: 24; font.weight: Font.DemiBold }
+        Text { textFormat: Text.PlainText; text: qsTr("Restore from a backup"); color: Ui.strong; font.pixelSize: Ui.fontHead; font.weight: Font.DemiBold }
         Text {
             textFormat: Text.PlainText
             Layout.fillWidth: true
             text: qsTr("A new Switchboard takes the place of the one you lost: projects, chats, memory, artifacts, settings, model keys and Git connections come back as they were at the backup.")
-            color: Ui.muted; font.pixelSize: Ui.fontBody + 1; wrapMode: Text.Wrap; lineHeight: 1.2
+            color: Ui.muted; font.pixelSize: Ui.fontLarge; wrapMode: Text.Wrap; lineHeight: 1.2
         }
 
         // ---- where it runs ----
@@ -153,7 +153,7 @@ Flickable {
                     readonly property bool chosen: wr.where === modelData.key
                     Layout.fillWidth: true
                     implicitHeight: oc.implicitHeight + 24
-                    radius: Math.max(Ui.radius, 10)
+                    radius: Ui.cardCorner
                     color: chosen ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.08) : oh.hovered ? Ui.surface : "transparent"
                     border.color: chosen ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.6) : Ui.line
                     Behavior on color { ColorAnimation { duration: Ui.fast } }
@@ -171,16 +171,16 @@ Flickable {
                             Rectangle {
                                 Layout.alignment: Qt.AlignTop
                                 Layout.topMargin: 2
-                                width: 16; height: 16; radius: 8
+                                width: 16; height: 16; radius: height / 2
                                 color: opt.chosen ? Ui.accent : "transparent"
                                 border.color: opt.chosen ? Ui.accent : Ui.muted
                                 border.width: 1.5
-                                Rectangle { anchors.centerIn: parent; visible: opt.chosen; width: 6; height: 6; radius: 3; color: Ui.accentText }
+                                Rectangle { anchors.centerIn: parent; visible: opt.chosen; width: 6; height: 6; radius: height / 2; color: Ui.accentText }
                             }
                             ColumnLayout {
                                 Layout.fillWidth: true
                                 spacing: 3
-                                Text { textFormat: Text.PlainText; text: opt.modelData.title; color: Ui.strong; font.pixelSize: Ui.fontBody + 1; font.weight: Font.DemiBold }
+                                Text { textFormat: Text.PlainText; text: opt.modelData.title; color: Ui.strong; font.pixelSize: Ui.fontLarge; font.weight: Font.DemiBold }
                                 Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: opt.modelData.body; color: Ui.muted; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap }
                             }
                         }
@@ -218,7 +218,7 @@ Flickable {
                 wrapMode: Text.Wrap
                 text: qsTr("This server has no device yet. Claim it with its bootstrap secret: this app becomes its first device, the Owner, and the backup is restored into it.")
                 color: Ui.muted
-                font.pixelSize: Ui.fontSmall + 1
+                font.pixelSize: Ui.fontBody
             }
             FieldLabel { text: qsTr("Bootstrap secret") }
             Field {
@@ -236,7 +236,7 @@ Flickable {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 color: Ui.muted
-                font.pixelSize: Ui.fontSmall + 1
+                font.pixelSize: Ui.fontBody
                 text: qsTr("The server prints it at its first start and keeps it 0600 in its data directory (bootstrap-secret). It never appears in the log again.")
             }
             RowLayout {
@@ -262,7 +262,7 @@ Flickable {
                 wrapMode: Text.Wrap
                 text: qsTr("This server already has devices. Pair this app with a one-time code from an Owner device — Settings → Security → Add a device there — then the backup is restored into it.")
                 color: Ui.muted
-                font.pixelSize: Ui.fontSmall + 1
+                font.pixelSize: Ui.fontBody
             }
             FieldLabel { text: qsTr("Pairing code") }
             Field {
@@ -279,7 +279,7 @@ Flickable {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 color: Ui.muted
-                font.pixelSize: Ui.fontSmall + 1
+                font.pixelSize: Ui.fontBody
                 text: qsTr("The code works once and expires after ten minutes. Make a fresh one on the Owner device if this one has lapsed.")
             }
             RowLayout {
@@ -313,7 +313,7 @@ Flickable {
             visible: wr.err !== ""
             Layout.fillWidth: true
             text: wr.err
-            color: Ui.bad; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+            color: Ui.bad; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap
         }
     }
 }

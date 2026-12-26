@@ -8,59 +8,56 @@ QtObject {
     readonly property color sidebar: theme.sunken
     readonly property color surface: theme.surface
     readonly property color raised: Qt.lighter(theme.surface, 1.12)
-    readonly property color selection: theme.selection
+    // (a mid-tone one, on which the theme's own text doesn't read, taken towards the ground)
+    readonly property color selection: {
+        const c = Qt.alpha(theme.selection, 1), words = Qt.alpha(theme.foreground, 1)
+        let m = c
+        if (contrast(c, words) >= 4.5 || contrast(bg, words) < 6) return c // (faint words are raised instead)
+        for (let t = 0.1; t <= 0.8 && contrast(m, words) < 6; t += 0.1)
+            m = Qt.rgba(c.r + (bg.r - c.r) * t, c.g + (bg.g - c.g) * t, c.b + (bg.b - c.b) * t, 1)
+        return m
+    }
     readonly property color lit: Qt.rgba(text.r, text.g, text.b, 0.08) // a row under the pointer, on raised (selection is nearly that colour)
     readonly property color line: Qt.rgba(lineBase.r, lineBase.g, lineBase.b, 0.55)
     readonly property color lineBase: theme.line
-    readonly property color text: theme.foreground
-    readonly property color strong: theme.strong
-    readonly property color muted: theme.muted
-    // muted, mixed towards the text until it reads on a modal (4.5:1): what a modal says in small print
-    readonly property color secondary: {
-        const mix = (t) => Qt.rgba(muted.r + (text.r - muted.r) * t, muted.g + (text.g - muted.g) * t, muted.b + (text.b - muted.b) * t, 1)
-        let t = 0
-        while (t < 1 && contrast(mix(t), raised) < 4.6) t += 0.05
-        return mix(Math.min(1, t))
-    }
-    // the tooltip's ground (a step above a modal; white in a light theme) and its text, taken
-    // towards black or white until it reads (4.5:1)
+    // What is read: the theme's own colours, taken towards black or white until they read (4.5:1)
+    // on every ground the app puts them on. Themes differ widely; most are left as they are.
+    readonly property var grounds: [bg, surface, raised, selection]
+    readonly property color text: readable(theme.foreground, grounds)
+    readonly property color strong: readable(theme.strong, grounds)
+    readonly property color muted: readable(theme.muted, grounds, text)
+    // the tooltip's ground (a step above a modal; white in a light theme) and its text
     readonly property color tipGround: light ? "#ffffff" : Qt.lighter(theme.surface, 1.35)
-    readonly property color tipInk: {
-        const end = light ? 0 : 1
-        const mix = (t) => Qt.rgba(text.r + (end - text.r) * t, text.g + (end - text.g) * t, text.b + (end - text.b) * t, 1)
-        let t = 0
-        while (t < 1 && contrast(mix(t), tipGround) < 4.5) t += 0.05
-        return mix(Math.min(1, t))
-    }
+    readonly property color tipInk: readable(theme.foreground, [tipGround])
     readonly property string docs: "https://github.com/Sh1d0w/switchboard-core/blob/main/docs/site/"
     readonly property color accent: theme.accent
     readonly property color accentSoft: Qt.rgba(accent.r, accent.g, accent.b, 0.14)
     readonly property color accentText: theme.accentForeground
-    readonly property color ok: theme.green
-    readonly property color warn: theme.yellow
-    readonly property color bad: theme.red
-    readonly property color link: theme.cyan
-    readonly property color agent: theme.magenta
+    readonly property color accentInk: tinted(accent) // the accent as words and icons (a yellow on white doesn't read)
+    readonly property color ok: tinted(theme.green)
+    readonly property color warn: tinted(theme.yellow)
+    readonly property color bad: tinted(theme.red)
+    readonly property color link: tinted(theme.cyan)
+    readonly property color agent: tinted(theme.magenta)
 
-    readonly property int radius: theme.radius
-    readonly property int smallRadius: Math.min(4, theme.radius)
-    // transcript cards, blocks and icon tiles stay rounded on a theme with sharp corners (radius 0)
-    readonly property int cardRadius: Math.max(radius, 10)
-    readonly property int blockRadius: Math.max(radius, 8)
-    readonly property int tileRadius: 8
-    // a short card (one line) keeps a card's corners on a very round theme, not a pill's
-    function cardRadiusFor(h) { return Math.round(Math.min(cardRadius, Math.max(10, h / 3))) }
+    // the corners: these four, or a capsule (height / 2) for buttons, tabs and pills
+    readonly property int thumbCorner: 6   // thumbnails, tags, keys
+    readonly property int rowCorner: 8     // rows and fields
+    readonly property int cardCorner: 14   // cards and menus
+    readonly property int windowCorner: 16 // dialogs
+
+    function cornerFor(height) { return height < 44 ? rowCorner : cardCorner } // (a card of one line is a row)
 
     readonly property int fontSmall: 12
     readonly property int fontBody: 13
     readonly property int fontLarge: 15
-    readonly property int fontTitle: 19
+    readonly property int fontTitle: 17
+    readonly property int fontHead: 22
     readonly property string mono: "monospace"
 
     // ---- modals (ModalFrame.qml) ----
     readonly property int modalMargin: 24
     readonly property int modalHeight: 720
-    readonly property int modalRadius: Math.max(radius, 10)
     readonly property int modalIn: 200
     readonly property int modalOut: 120
     function modalWidth(size) { return ({ small: 440, medium: 640, large: 960, viewer: 1600 })[size] || 640 }
@@ -80,6 +77,15 @@ QtObject {
         for (let p = focused; p; p = p.parent) if (p === item) return true
         return false
     }
+
+    // ---- translucency ----
+    // Menus and dialogs show the window's content blurred (Glass.qml), until two in a row opened
+    // too slowly here. The sidebar shows the desktop, while the compositor blurs it (theme.blur).
+    property int slowGlass: 0
+    readonly property bool glass: slowGlass < 2
+    readonly property real glassTint: 0.84
+    function glassPace(ms) { slowGlass = ms > 40 ? slowGlass + 1 : 0 }
+    readonly property color sidebarGlass: Qt.alpha(sidebar, theme.blur ? 0.8 : 1)
 
     readonly property int fast: 120
     readonly property int normal: 200
@@ -251,29 +257,31 @@ QtObject {
         if (draft) return { text: qsTr("Draft"), icon: "git-pull-request-draft", tint: text }
         return { text: qsTr("Open"), icon: "git-pull-request", tint: ok }
     }
-    // A status tint (ok, warn, bad, a request's state) as text or an icon on the theme's
-    // background: on a light one the tints' own colours read too pale, so a shade darker.
     readonly property bool light: bg.hslLightness > 0.5
-    function ink(tint) { return light ? Qt.darker(tint, 1.3) : tint }
     // whether two colours are too close to tell two things apart by (themes share some)
     function alike(a, b) { return Math.abs(a.r - b.r) + Math.abs(a.g - b.g) + Math.abs(a.b - b.b) < 0.3 }
-    // the accent as text and icons on its soft fill (a selected pill): darkened on a light
-    // theme until it reads (a yellow accent on white doesn't), lightened on a dark one
     function contrast(a, b) {
         const lum = (c) => {
-            const f = (x) => x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4)
+            const f = (x) => x <= 0.04045 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4)
             return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b)
         }
         const la = lum(a), lb = lum(b)
         return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05)
     }
-    readonly property color accentInk: {
-        const fill = Qt.tint(bg, accentSoft)
-        let c = accent
-        for (let i = 0; i < 8 && contrast(c, fill) < 3.5; ++i)
-            c = light ? Qt.darker(c, 1.15) : Qt.lighter(c, 1.12)
-        return c
+    // c, mixed towards `end` (black or white, by the theme) until it reads on every ground
+    function readable(color, on, end) {
+        const c = Qt.alpha(color, 1) // (a theme's are strings)
+        const to = end || Qt.color(light ? "black" : "white")
+        for (let t = 0; t < 1; t += 0.05) {
+            const m = Qt.rgba(c.r + (to.r - c.r) * t, c.g + (to.g - c.g) * t, c.b + (to.b - c.b) * t, 1)
+            if (on.every(g => contrast(m, g) >= 4.5)) return m
+        }
+        return to
     }
+    // a fill under the pointer or pressed: a step away from the words on it, so they still read
+    function stepped(fill, ink, by) { return ink.hslLightness > fill.hslLightness ? Qt.darker(fill, by) : Qt.lighter(fill, by) }
+    // a colour of the theme as words and icons, on the plain grounds and on its own soft fill
+    function tinted(c) { return readable(c, grounds.concat([Qt.tint(raised, Qt.alpha(c, 0.18))])) }
     // A request's status as one glyph, first match wins (also the severity order: rank), with
     // its word; null for none. The dock's pill and the coordinator's Overview panel say the same.
     function prGlyph(pr) {
@@ -297,6 +305,37 @@ QtObject {
         if (item.kind === "automation") return { icon: "calendar-clock", tint: warn, action: qsTr("Open") }
         if (item.kind === "resource") return { icon: "triangle-alert", tint: warn, action: qsTr("Open") }
         return { icon: "shield-check", tint: warn, action: qsTr("Review") }
+    }
+    // What needs you: in a project, on the server, and all of it (one count for the sidebar and the Dashboard)
+    readonly property var workItems: backend.inbox.filter(i => i.kind !== "mcp_auth" && i.kind !== "resource")
+    readonly property int needCount: workItems.length + serverItems.length + backend.approvalRequests.length
+    // What waits on the server itself, not in a project: a tool's sign-in (one a tool, however many
+    // projects use it) and a machine's notice.
+    readonly property var serverItems: {
+        const seen = {}
+        return backend.inbox.filter(i => {
+            if (i.kind !== "mcp_auth") return i.kind === "resource"
+            const id = JSON.parse(i.body || "{}").server_id || i.id
+            return seen[id] ? false : (seen[id] = true)
+        })
+    }
+    // Where one of those is settled
+    function openServerItem(item) {
+        const req = JSON.parse(item.body || "{}")
+        if (item.kind === "mcp_auth") { // a project's own server is signed in to in that project's settings
+            const srv = backend.mcpServers.find(s => s.id === req.server_id)
+            if (srv && srv.project_id) backend.openProjectSettings(srv.project_id, "network")
+            else backend.openSettings(1)
+        } else if (req.cause === "token") { // a refused token rotation: the Owner's rotate settles it (Security → Machine tokens)
+            backend.openSettings(12)
+        } else { // a machine's notice: its Resources
+            backend.openMachine(req.machine_id || "", "resources")
+        }
+    }
+    // The time left to answer, "4:12"
+    function countdown(ms) {
+        const s = Math.max(0, Math.ceil(ms / 1000))
+        return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0")
     }
     // A Needs you item in one line (the Dashboard's and the Overview panel's rows): a question's
     // first line (its body is prose; an artifact link by its name), an approval's action (its body

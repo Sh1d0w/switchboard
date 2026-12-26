@@ -50,7 +50,7 @@ Rectangle {
     Component.onCompleted: restore()
 
     implicitHeight: header.height + view.height + (tall ? footer.height : 0)
-    radius: 8
+    radius: Ui.rowCorner
     color: Ui.sidebar
     border.color: Qt.rgba(Ui.lineBase.r, Ui.lineBase.g, Ui.lineBase.b, 0.4)
 
@@ -69,7 +69,7 @@ Rectangle {
             textFormat: Text.PlainText // the language comes from the agent
             text: block.label
             color: Ui.muted
-            font.pixelSize: Ui.fontBody + 1
+            font.pixelSize: Ui.fontLarge
             font.capitalization: Font.SmallCaps
             font.letterSpacing: 0.8
             font.weight: Font.Medium

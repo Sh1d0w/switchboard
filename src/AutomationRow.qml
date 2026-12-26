@@ -36,12 +36,12 @@ Item {
         anchors.fill: parent
         anchors.topMargin: 2
         anchors.bottomMargin: 2
-        radius: Math.max(Ui.smallRadius, 7)
+        radius: Ui.rowCorner
         color: row.selected ? Qt.rgba(Ui.text.r, Ui.text.g, Ui.text.b, 0.12) : hover.hovered || row.current ? Ui.lit : "transparent"
         border.color: row.current && !row.selected ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.4) : "transparent"
         Behavior on color { ColorAnimation { duration: Ui.fast } }
         Rectangle { // the selected row's mark
-            width: 3; radius: 1.5; x: 1
+            width: 3; radius: width / 2; x: 1
             height: row.selected ? 26 : 0
             anchors.verticalCenter: parent.verticalCenter
             color: Ui.accent
@@ -116,7 +116,7 @@ Item {
                         : !row.a.enabled ? qsTr("Paused")
                         : row.a.next && row.a.next.length ? schedule.nextText(row.a.next[0], row.now)
                         : qsTr("Not scheduled")
-                    color: row.running ? Ui.accent : Ui.secondary
+                    color: row.running ? Ui.accentInk : Ui.muted
                     font.pixelSize: Ui.fontSmall
                     font.weight: row.running ? Font.DemiBold : Font.Normal
                 }
@@ -128,7 +128,7 @@ Item {
                     Layout.fillWidth: true
                     textFormat: Text.PlainText
                     text: row.a.once_at > 0 || row.a.cron ? schedule.describe(row.a.cron || "", row.a.once_at || 0, row.a.tz || backend.serverTz) : (row.a.describe || "")
-                    color: Ui.secondary
+                    color: Ui.muted
                     font.pixelSize: Ui.fontSmall
                     elide: Text.ElideRight
                 }
@@ -137,7 +137,7 @@ Item {
                     visible: !!row.lastLook && !row.running
                     textFormat: Text.PlainText
                     text: row.lastLook ? row.lastLook.text : ""
-                    color: row.lastLook ? row.lastLook.color : Ui.secondary
+                    color: row.lastLook ? row.lastLook.color : Ui.muted
                     font.pixelSize: Ui.fontSmall
                     // under the hovered Run now button
                     opacity: hover.hovered && !row.running ? 0 : 1
@@ -154,7 +154,7 @@ Item {
         implicitWidth: 26; implicitHeight: 24
         icon: "play"
         iconSize: 14
-        tint: Ui.accent
+        tint: Ui.accentInk
         tip: qsTr("Run now")
         opacity: hover.hovered && !row.running ? 1 : 0
         visible: opacity > 0

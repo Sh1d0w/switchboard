@@ -145,7 +145,7 @@ ColumnLayout {
                     textFormat: Text.PlainText
                     Layout.fillWidth: true
                     text: qsTr("Back up everything on this server, encrypted with a key only you keep, to storage you own: AWS S3, Cloudflare R2, Backblaze B2, Wasabi or MinIO. If this server is ever lost, a new one picks up where it left off.")
-                    color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap; lineHeight: 1.1
+                    color: Ui.muted; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap; lineHeight: 1.1
                 }
             }
         }
@@ -154,7 +154,7 @@ ColumnLayout {
             Layout.leftMargin: 60
             spacing: 12
             PrimaryButton { text: qsTr("Set up backups"); icon: "cloud-upload"; onClicked: { pane.mode = "setup"; pane.err = ""; pane.testResult = "" } }
-            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: qsTr("Nothing is uploaded until you set it up."); color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1; elide: Text.ElideRight }
+            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: qsTr("Nothing is uploaded until you set it up."); color: Ui.muted; font.pixelSize: Ui.fontBody; elide: Text.ElideRight }
         }
     }
 
@@ -181,7 +181,7 @@ ColumnLayout {
                 visible: pane.mode === "change" && !!pane.s.key_saved
                 Layout.fillWidth: true
                 text: qsTr("Backups hold every secret on this server, so sending them somewhere else needs the key: a stolen Owner device could otherwise redirect them.")
-                color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+                color: Ui.muted; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap
             }
             RowLayout {
                 visible: pane.testResult !== ""
@@ -193,7 +193,7 @@ ColumnLayout {
                     textFormat: Text.PlainText
                     Layout.fillWidth: true
                     text: pane.testResult === "ok" ? qsTr("Connected: it can write, list, read and delete there.") : pane.testResult
-                    color: pane.testResult === "ok" ? Ui.ok : Ui.bad; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+                    color: pane.testResult === "ok" ? Ui.ok : Ui.bad; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap
                 }
             }
             RowLayout {
@@ -218,7 +218,7 @@ ColumnLayout {
             Rectangle {
                 Layout.fillWidth: true
                 implicitHeight: keyText.implicitHeight + 28
-                radius: Math.max(Ui.radius, 8)
+                radius: Ui.cardCorner
                 color: Qt.rgba(Ui.bg.r, Ui.bg.g, Ui.bg.b, 0.35)
                 border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.5)
                 Text {
@@ -229,7 +229,7 @@ ColumnLayout {
                     text: pane.newKey
                     color: Ui.strong
                     font.family: Ui.mono
-                    font.pixelSize: Ui.fontBody + 1
+                    font.pixelSize: Ui.fontLarge
                     wrapMode: Text.WrapAnywhere
                 }
                 IconButton {
@@ -248,7 +248,7 @@ ColumnLayout {
                     textFormat: Text.PlainText
                     Layout.fillWidth: true
                     text: qsTr("To restore you need this key and the storage's details, nothing else. Whoever has both this key and the backups has everything on this server: chats, model keys, Git tokens, secrets.")
-                    color: Ui.text; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+                    color: Ui.text; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap
                 }
             }
             RowLayout {
@@ -269,7 +269,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 8
                 Icon { name: "circle-x"; size: 15; color: Ui.bad }
-                Text { textFormat: Text.PlainText; Layout.fillWidth: true; wrapMode: Text.Wrap; text: pane.vaultErr; color: Ui.bad; font.pixelSize: Ui.fontSmall + 1 }
+                Text { textFormat: Text.PlainText; Layout.fillWidth: true; wrapMode: Text.Wrap; text: pane.vaultErr; color: Ui.bad; font.pixelSize: Ui.fontBody }
                 // (a server that checks devices reads its vault key to a paired Owner only: the
                 //  way there, in place of a Continue that can't succeed)
                 PrimaryButton {
@@ -309,7 +309,7 @@ ColumnLayout {
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap
                         text: qsTr("switchboard-vault-key-%1.sbvk · hidden until you confirm the export").arg(backend.vaultStatus.key_id || "")
-                        color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono
+                        color: Ui.muted; font.pixelSize: Ui.fontBody; font.family: Ui.mono
                     }
                 }
                 PrimaryButton {
@@ -324,7 +324,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 8
                 Icon { name: "circle-x"; size: 15; color: Ui.bad }
-                Text { textFormat: Text.PlainText; Layout.fillWidth: true; wrapMode: Text.Wrap; text: pane.vaultErr; color: Ui.bad; font.pixelSize: Ui.fontSmall + 1 }
+                Text { textFormat: Text.PlainText; Layout.fillWidth: true; wrapMode: Text.Wrap; text: pane.vaultErr; color: Ui.bad; font.pixelSize: Ui.fontBody }
             }
             RowLayout {
                 Layout.fillWidth: true
@@ -334,7 +334,7 @@ ColumnLayout {
                     textFormat: Text.PlainText
                     Layout.fillWidth: true
                     text: qsTr("Keep the file away from this server: anyone with the vault key and a copy of the database or a backup can read every secret. Store it in a password manager or print it. Rotating the key (Settings → Security) writes a new one; an old .sbvk stays the only key for archives made before the rotation, so keep those until they leave retention.")
-                    color: Ui.text; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+                    color: Ui.text; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap
                 }
             }
             RowLayout {
@@ -400,8 +400,8 @@ ColumnLayout {
                         : pane.st.last_success ? qsTr("%1 · %2 files · %3").arg(pane.size(pane.st.last_success.size)).arg(pane.st.last_success.files).arg(pane.when(pane.st.last_success.at))
                             + (pane.v.next ? "\n" + qsTr("Next: %1").arg(pane.when(pane.v.next)) : "")
                         : pane.v.next ? qsTr("The first one starts within a minute.") : ""
-                    color: pane.v.warning && pane.s.enabled ? Ui.text : Ui.secondary
-                    font.pixelSize: Ui.fontSmall + 1
+                    color: pane.v.warning && pane.s.enabled ? Ui.text : Ui.muted
+                    font.pixelSize: Ui.fontBody
                 }
             }
         }
@@ -409,10 +409,10 @@ ColumnLayout {
             visible: pane.running && pane.job.kind === "backup"
             Layout.fillWidth: true
             Layout.leftMargin: 54
-            implicitHeight: 6; radius: 3
+            implicitHeight: 6; radius: height / 2
             color: Ui.selection
             Rectangle {
-                height: parent.height; radius: 3; color: Ui.accent
+                height: parent.height; radius: height / 2; color: Ui.accent
                 width: parent.width * (pane.job && pane.job.total > 0 ? Math.min(1, pane.job.done / pane.job.total) : 0.04)
                 Behavior on width { NumberAnimation { duration: 500; easing.type: Easing.OutCubic } }
             }
@@ -516,7 +516,7 @@ ColumnLayout {
                         color: lrow.checked ? (lrow.checked.error ? Ui.bad : Ui.ok) : Ui.muted
                     }
                     metaWidth: 80
-                    meta: Text { Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; textFormat: Text.PlainText; text: pane.size(lrow.modelData.size); color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono }
+                    meta: Text { Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; textFormat: Text.PlainText; text: pane.size(lrow.modelData.size); color: Ui.muted; font.pixelSize: Ui.fontBody; font.family: Ui.mono }
                     actionsWidth: 90
                     actions: PrimaryButton {
                         text: qsTr("Verify"); quiet: true; flat: true
@@ -573,7 +573,7 @@ ColumnLayout {
                     spacing: 10
                     Layout.fillWidth: true
                     Icon { name: modelData.icon; size: 14; color: modelData.tone; Layout.alignment: Qt.AlignTop; Layout.topMargin: 1 }
-                    Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: modelData.text; color: Ui.text; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap; lineHeight: 1.1 }
+                    Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: modelData.text; color: Ui.text; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap; lineHeight: 1.1 }
                 }
             }
             RowLayout {
@@ -585,7 +585,7 @@ ColumnLayout {
                     textFormat: Text.PlainText
                     Layout.fillWidth: true
                     text: qsTr("To restore: set up a new Switchboard and choose Restore from a backup on its first screen, or run swbctl restore on the server (switchboard-core: docs/disaster-recovery.md).")
-                    color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap; lineHeight: 1.1
+                    color: Ui.muted; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap; lineHeight: 1.1
                 }
             }
         }

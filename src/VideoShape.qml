@@ -75,7 +75,7 @@ Item {
         readonly property real ay: vs.kind === "point" ? vs.pt[1] * vs.height - vs.ring * 1.7 : vs.by
         x: vs.clamp(ax - width / 2, 0, vs.width - width)
         y: vs.clamp(ay - height / 2, 0, vs.height - height)
-        width: 20; height: 20; radius: 10
+        width: 20; height: 20; radius: height / 2
         color: Ui.accent
         border.color: Qt.rgba(0, 0, 0, 0.5)
         Text { anchors.centerIn: parent; textFormat: Text.PlainText; text: vs.number; color: Ui.accentText; font.pixelSize: Ui.fontSmall; font.bold: true }
@@ -105,7 +105,7 @@ Item {
             readonly property bool atBottom: index >= 2
             x: (atRight ? vs.bx + vs.bw : vs.bx) - 4
             y: (atBottom ? vs.by + vs.bh : vs.by) - 4
-            width: 8; height: 8; radius: 2
+            width: 8; height: 8; radius: height / 2
             color: "white"
             border.color: Ui.accent
             property var start: null

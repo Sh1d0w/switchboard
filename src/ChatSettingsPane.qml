@@ -78,7 +78,7 @@ ColumnLayout {
                         visible: retSel.currentIndex === pane.retentionDays.length
                         Layout.alignment: Qt.AlignRight
                         spacing: 8
-                        Text { textFormat: Text.PlainText; text: qsTr("Days (1 to 365)"); color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1 }
+                        Text { textFormat: Text.PlainText; text: qsTr("Days (1 to 365)"); color: Ui.muted; font.pixelSize: Ui.fontBody }
                         Field {
                             id: retCustom
                             Layout.preferredWidth: 80

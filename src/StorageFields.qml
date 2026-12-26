@@ -61,7 +61,7 @@ ColumnLayout {
                 textFormat: Text.PlainText
                 width: parent.width
                 text: qsTr("On for MinIO and most self-hosted storage; off for AWS, R2, B2 and Wasabi.")
-                color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+                color: Ui.muted; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap
             }
         }
     }

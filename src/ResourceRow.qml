@@ -60,7 +60,7 @@ Item {
         anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
         spacing: 10
-        Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 2; name: Res.kindIcon(row.r.kind); size: 14; color: row.r.state === "failed" ? Ui.warn : Ui.accent }
+        Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 2; name: Res.kindIcon(row.r.kind); size: 14; color: row.r.state === "failed" ? Ui.warn : Ui.accentInk }
         ColumnLayout {
             Layout.fillWidth: true
             spacing: 3
@@ -73,7 +73,7 @@ Item {
                     Layout.fillWidth: true
                     textFormat: Text.PlainText
                     text: row.title
-                    color: row.titleLink && titleHover.hovered ? Ui.accent : Ui.strong
+                    color: row.titleLink && titleHover.hovered ? Ui.accentInk : Ui.strong
                     font.pixelSize: Ui.fontBody
                     font.weight: Font.Medium
                     elide: Text.ElideRight

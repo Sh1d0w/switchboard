@@ -143,7 +143,7 @@ ColumnLayout {
         readonly property bool chosen: !older && modelData.id === ml.value
         readonly property bool lit: ml.at === index + offset
         height: 32
-        radius: Math.max(Ui.smallRadius, 5)
+        radius: Ui.rowCorner
         color: lit ? Ui.accentSoft : "transparent"
         Accessible.role: Accessible.ListItem
         Accessible.name: older ? olderText.text : [modelData.name, modelData.account || "", modelData.untested ? qsTr("untested") : "", modelData.chatOnly ? qsTr("chat only") : "", modelData.note || modelData.context || ""].filter(s => s).join(", ")
@@ -157,7 +157,7 @@ ColumnLayout {
             Item {
                 Layout.preferredWidth: 16
                 Layout.preferredHeight: 16
-                Icon { anchors.centerIn: parent; visible: mr.chosen; name: "check"; size: 15; color: Ui.accent }
+                Icon { anchors.centerIn: parent; visible: mr.chosen; name: "check"; size: 15; color: Ui.accentInk }
                 Icon { anchors.centerIn: parent; visible: mr.older; name: "chevron-right"; size: 14; color: Ui.muted; rotation: mr.modelData.open ? 90 : 0 }
             }
             Text {
@@ -332,7 +332,7 @@ ColumnLayout {
             id: bar
             policy: list.contentHeight > list.height + 1 ? B.ScrollBar.AsNeeded : B.ScrollBar.AlwaysOff
             padding: 1
-            contentItem: Rectangle { implicitWidth: 4; radius: 2; color: Ui.muted; opacity: bar.active || bar.hovered ? 0.7 : 0.35 }
+            contentItem: Rectangle { implicitWidth: 4; radius: width / 2; color: Ui.muted; opacity: bar.active || bar.hovered ? 0.7 : 0.35 }
         }
         Text {
             id: nothing
@@ -375,12 +375,12 @@ ColumnLayout {
             anchors.verticalCenter: parent.verticalCenter
             spacing: 4
             component Say: Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; color: Ui.muted; font.pixelSize: Ui.fontSmall; rightPadding: 8 }
-            KeyCap { text: ""; icon: "arrow-up"; tint: Ui.muted; pixelSize: Ui.fontSmall - 1 }
-            KeyCap { text: ""; icon: "arrow-down"; tint: Ui.muted; pixelSize: Ui.fontSmall - 1 }
+            KeyCap { text: ""; icon: "arrow-up"; tint: Ui.muted; pixelSize: Ui.fontSmall }
+            KeyCap { text: ""; icon: "arrow-down"; tint: Ui.muted; pixelSize: Ui.fontSmall }
             Say { text: qsTr("Move") }
-            KeyCap { text: ""; icon: "corner-down-left"; tint: Ui.muted; pixelSize: Ui.fontSmall - 1 }
+            KeyCap { text: ""; icon: "corner-down-left"; tint: Ui.muted; pixelSize: Ui.fontSmall }
             Say { text: qsTr("Choose") }
-            KeyCap { text: "Esc"; tint: Ui.muted; pixelSize: Ui.fontSmall - 1 }
+            KeyCap { text: "Esc"; tint: Ui.muted; pixelSize: Ui.fontSmall }
             Say { text: qsTr("Close") }
         }
     }

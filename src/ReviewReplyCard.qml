@@ -16,7 +16,7 @@ Item {
         RowLayout {
             spacing: 8
             Icon { name: "message-square-reply"; size: 15; color: Ui.agent }
-            Text { textFormat: Text.PlainText; text: qsTr("Replied on"); color: Ui.muted; font.pixelSize: Ui.fontSmall + 1 }
+            Text { textFormat: Text.PlainText; text: qsTr("Replied on"); color: Ui.muted; font.pixelSize: Ui.fontBody }
             ReviewCard {
                 replyTo: rr.meta
                 chipOnly: true
@@ -49,8 +49,8 @@ Item {
             textFormat: TextEdit.RichText
             wrapMode: Text.Wrap
             color: Ui.text
-            font.pixelSize: Ui.fontBody + 1
-            text: (theme.accent, markdown.revision, markdown.render(rr.text, Ui.fontBody + 1))
+            font.pixelSize: Ui.fontLarge
+            text: (theme.accent, markdown.revision, markdown.render(rr.text, Ui.fontLarge))
             onLinkActivated: (link) => backend.openLink(link)
             LinkCursor {}
         }

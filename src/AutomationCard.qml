@@ -22,7 +22,7 @@ Rectangle {
     readonly property bool canPush: !!(p.allow_push || p.allow_pr || (before && (before.allow_push || before.allow_pr)))
     readonly property bool canPR: !!(p.allow_pr || (before && before.allow_pr))
     implicitHeight: col.implicitHeight + 28
-    radius: Math.max(Ui.radius, 12)
+    radius: Ui.cardCorner
     color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, pending ? 0.08 : 0.03)
     border.color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, pending ? 0.5 : 0.18)
     opacity: pending ? 1 : 0.85
@@ -92,7 +92,7 @@ Rectangle {
         // when, and the next run
         RowLayout {
             spacing: 7
-            Icon { name: "clock"; size: 14; color: Ui.accent }
+            Icon { name: "clock"; size: 14; color: Ui.accentInk }
             Text {
                 Layout.fillWidth: true
                 textFormat: Text.PlainText
@@ -100,7 +100,7 @@ Rectangle {
                 text: card.when(card.p) + "  (" + card.zone + ")"
                       + (card.meta.next && card.meta.next.length ? "  ·  " + qsTr("next %1").arg(schedule.when(card.meta.next[0], card.zone)) : "")
                 color: Ui.text
-                font.pixelSize: Ui.fontSmall + 1
+                font.pixelSize: Ui.fontBody
             }
         }
         Flow { // what else it sets
@@ -126,13 +126,13 @@ Rectangle {
                 required property var modelData
                 Layout.fillWidth: true
                 spacing: 6
-                Text { textFormat: Text.PlainText; text: modelData.label; color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; Layout.preferredWidth: 92 }
+                Text { textFormat: Text.PlainText; text: modelData.label; color: Ui.muted; font.pixelSize: Ui.fontBody; Layout.preferredWidth: 92 }
                 Text {
                     Layout.maximumWidth: (card.width - 160) / 2
                     textFormat: Text.PlainText
                     text: modelData.old
                     color: Ui.muted
-                    font.pixelSize: Ui.fontSmall + 1
+                    font.pixelSize: Ui.fontBody
                     font.strikeout: true
                     elide: Text.ElideRight
                 }
@@ -142,7 +142,7 @@ Rectangle {
                     textFormat: Text.PlainText
                     text: modelData.now
                     color: Ui.strong
-                    font.pixelSize: Ui.fontSmall + 1
+                    font.pixelSize: Ui.fontBody
                     elide: Text.ElideRight
                 }
             }
@@ -154,13 +154,13 @@ Rectangle {
             textFormat: Text.PlainText
             text: qsTr("Instructions, before and after")
             color: Ui.muted
-            font.pixelSize: Ui.fontSmall + 1
+            font.pixelSize: Ui.fontBody
         }
         Rectangle {
             visible: card.editing && card.changed.indexOf("task") >= 0 && !!card.before
             Layout.fillWidth: true
             implicitHeight: Math.min(oldTask.implicitHeight, 80) + 16
-            radius: Math.max(Ui.smallRadius, 8)
+            radius: Ui.rowCorner
             color: Ui.sidebar
             border.color: Ui.line
             clip: true
@@ -173,7 +173,7 @@ Rectangle {
                 text: card.before ? card.before.task || "" : ""
                 color: Ui.muted
                 font.strikeout: true
-                font.pixelSize: Ui.fontSmall + 1
+                font.pixelSize: Ui.fontBody
             }
         }
         Rectangle {
@@ -184,7 +184,7 @@ Rectangle {
             readonly property bool tall: textHeight > folded
             readonly property real full: textHeight + (tall ? 36 : 0) // (room for the Fold pill)
             implicitHeight: card.expanded || !tall ? full : folded
-            radius: Math.max(Ui.smallRadius, 8)
+            radius: Ui.rowCorner
             color: Ui.sidebar
             border.color: Ui.line
             clip: true
@@ -200,7 +200,7 @@ Rectangle {
                 selectionColor: Ui.selection
                 wrapMode: TextEdit.Wrap
                 color: Ui.text
-                font.pixelSize: Ui.fontSmall + 1
+                font.pixelSize: Ui.fontBody
             }
             Rectangle {
                 visible: box.tall && !card.expanded
@@ -217,7 +217,7 @@ Rectangle {
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: 8
-                width: moreRow.implicitWidth + 20; height: 24; radius: 12
+                width: moreRow.implicitWidth + 20; height: 24; radius: height / 2
                 color: moreHover.hovered ? Ui.selection : Ui.surface
                 border.color: Ui.line
                 Row {
@@ -238,7 +238,7 @@ Rectangle {
             wrapMode: Text.Wrap
             text: qsTr("Why: %1").arg(card.meta.reason || "")
             color: Ui.muted
-            font.pixelSize: Ui.fontSmall + 1
+            font.pixelSize: Ui.fontBody
         }
         RowLayout {
             spacing: 6
@@ -257,7 +257,7 @@ Rectangle {
             visible: card.canPush
             Layout.fillWidth: true
             implicitHeight: pushRow.implicitHeight + 14
-            radius: Math.max(Ui.smallRadius, 8)
+            radius: Ui.rowCorner
             color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.08)
             border.color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.35)
             RowLayout {
@@ -273,7 +273,7 @@ Rectangle {
                     text: card.canPR ? qsTr("This automation can push its branch and open pull requests: the new instructions will run with that.")
                         : qsTr("This automation can push its branch: the new instructions will run with that.")
                     color: Ui.strong
-                    font.pixelSize: Ui.fontSmall + 1
+                    font.pixelSize: Ui.fontBody
                 }
             }
         }
@@ -305,7 +305,7 @@ Rectangle {
                     : card.outcome === "failed" ? qsTr("Approved, but not saved: %1").arg(card.meta.message || "")
                     : card.status === "approved" ? qsTr("Approved") : card.status === "declined" ? qsTr("Declined") : qsTr("Answered")
                 color: card.status === "approved" && card.outcome !== "stale" && card.outcome !== "failed" ? Ui.ok : Ui.muted
-                font.pixelSize: Ui.fontSmall + 1
+                font.pixelSize: Ui.fontBody
             }
             PrimaryButton {
                 readonly property string target: card.meta.automation_id || ""

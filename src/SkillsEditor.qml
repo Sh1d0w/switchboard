@@ -204,13 +204,13 @@ Item {
                         spacing: 12
                         Rectangle {
                             implicitWidth: 32; implicitHeight: 32
-                            radius: Math.max(Ui.smallRadius, 9)
+                            radius: Ui.rowCorner
                             color: srow.modelData.source === "project" ? Qt.rgba(Ui.ok.r, Ui.ok.g, Ui.ok.b, 0.14) : Ui.accentSoft
                             Icon {
                                 anchors.centerIn: parent
                                 name: srow.modelData.source === "project" ? "notebook-pen" : "wand-sparkles"
                                 size: 15
-                                color: srow.modelData.source === "project" ? Ui.ok : Ui.accent
+                                color: srow.modelData.source === "project" ? Ui.ok : Ui.accentInk
                             }
                         }
                         ColumnLayout {
@@ -247,8 +247,8 @@ Item {
                                 Layout.fillWidth: true
                                 textFormat: Text.PlainText
                                 text: srow.modelData.description
-                                color: Ui.secondary
-                                font.pixelSize: Ui.fontSmall + 1
+                                color: Ui.muted
+                                font.pixelSize: Ui.fontBody
                                 elide: Text.ElideRight
                             }
                         }
@@ -310,7 +310,7 @@ Item {
             anchors.verticalCenterOffset: -30
             textFormat: Text.PlainText
             text: qsTr("No skill matches.")
-            color: Ui.secondary
+            color: Ui.muted
             font.pixelSize: Ui.fontBody
         }
     }
@@ -393,7 +393,7 @@ Item {
                         visible: !!parent.s.origin
                         icon: "link"
                         text: qsTr("from GitHub") + (parent.s.adapted ? qsTr(" · adapted") : "")
-                        tint: Ui.accent
+                        tint: Ui.accentInk
                         clickable: se.originUrl(parent.s.origin) !== ""
                         tip: parent.s.adapted ? qsTr("Changed since. Opens the original on GitHub") : qsTr("Opens it on GitHub")
                         onClicked: backend.openLink(se.originUrl(parent.s.origin))
@@ -492,7 +492,7 @@ Item {
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
                 text: qsTr("Keep the name to replace the built-in skill in this project, or pick a new one for a skill of your own.")
-                color: Ui.secondary
+                color: Ui.muted
                 font.pixelSize: Ui.fontSmall
             }
             FieldLabel { text: qsTr("Name") }
@@ -521,8 +521,8 @@ Item {
             Text {
                 Layout.alignment: Qt.AlignRight
                 text: qsTr("%1/1024").arg(descField.text.length)
-                color: descField.text.length > 180 ? Ui.warn : Ui.secondary
-                font.pixelSize: Ui.fontSmall - 1
+                color: descField.text.length > 180 ? Ui.warn : Ui.muted
+                font.pixelSize: Ui.fontSmall
                 textFormat: Text.PlainText
             }
             FieldLabel { text: qsTr("Arguments (optional)") }
@@ -546,7 +546,7 @@ Item {
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
                 text: qsTr("Plain text agents follow like your own words. Never put secrets here; refer to them by name.")
-                color: Ui.secondary
+                color: Ui.muted
                 font.pixelSize: Ui.fontSmall
             }
             Text {
@@ -622,8 +622,8 @@ Item {
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
                         text: qsTr("Paste the link to the skill's folder (or its SKILL.md). Only that folder is fetched, at its current commit; you see every file before installing it.")
-                        color: Ui.secondary
-                        font.pixelSize: Ui.fontSmall + 1
+                        color: Ui.muted
+                        font.pixelSize: Ui.fontBody
                     }
                     RowLayout {
                         Layout.fillWidth: true
@@ -660,7 +660,7 @@ Item {
                         visible: !!se.imp
                         Layout.fillWidth: true
                         implicitHeight: pcol.implicitHeight + 24
-                        radius: Math.max(Ui.radius, 10)
+                        radius: Ui.cardCorner
                         color: Ui.surface
                         border.color: Ui.line
                         readonly property var i: se.imp || ({})
@@ -681,13 +681,13 @@ Item {
                                 wrapMode: Text.Wrap
                                 text: preview.i.description || ""
                                 color: Ui.text
-                                font.pixelSize: Ui.fontSmall + 1
+                                font.pixelSize: Ui.fontBody
                             }
                             Chip {
                                 implicitHeight: 18
                                 icon: "link"
                                 text: se.originText(preview.i.origin || "")
-                                tint: Ui.accent
+                                tint: Ui.accentInk
                                 clickable: true
                                 tip: qsTr("Open this folder at this commit on GitHub")
                                 onClicked: backend.openLink(preview.i.url)
@@ -703,7 +703,7 @@ Item {
                                 visible: !!preview.i.scripts
                                 Layout.fillWidth: true
                                 implicitHeight: warnText.implicitHeight + 14
-                                radius: Math.max(Ui.smallRadius, 6)
+                                radius: Ui.rowCorner
                                 color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.1)
                                 border.color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.45)
                                 RowLayout {
@@ -734,7 +734,7 @@ Item {
                                 textFormat: Text.PlainText
                                 wrapMode: Text.Wrap
                                 text: qsTr("Left out (hidden files): %1").arg((preview.i.skipped || []).join(", "))
-                                color: Ui.secondary
+                                color: Ui.muted
                                 font.pixelSize: Ui.fontSmall
                             }
                         }

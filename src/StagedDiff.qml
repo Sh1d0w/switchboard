@@ -58,7 +58,7 @@ ColumnLayout {
                     textFormat: Text.PlainText
                     text: sd.open ? qsTr("Hide changes") : qsTr("Show changes")
                     color: Ui.link
-                    font.pixelSize: Ui.fontSmall + 1
+                    font.pixelSize: Ui.fontBody
                 }
             }
             HoverHandler { cursorShape: Qt.PointingHandCursor }
@@ -76,7 +76,7 @@ ColumnLayout {
         wrapMode: Text.Wrap
         text: sd.error
         color: Ui.bad
-        font.pixelSize: Ui.fontSmall + 1
+        font.pixelSize: Ui.fontBody
     }
 
     ColumnLayout {
@@ -90,7 +90,7 @@ ColumnLayout {
             text: !sd.diff ? "" : sd.files.length === 0 ? qsTr("No changes compared with %1.").arg(sd.diff.base || qsTr("the default branch"))
                 : qsTr("%n files", "", sd.files.length) + qsTr(", +%1 −%2 · compared with %3").arg(sd.added).arg(sd.removed).arg(sd.diff.base || qsTr("the default branch"))
             color: Ui.text
-            font.pixelSize: Ui.fontSmall + 1
+            font.pixelSize: Ui.fontBody
         }
         Text { // the commits it publishes
             Layout.fillWidth: true
@@ -107,7 +107,7 @@ ColumnLayout {
             Layout.fillWidth: true
             visible: sd.files.length > 0
             implicitHeight: col.implicitHeight
-            radius: Ui.radius
+            radius: Ui.cardCorner
             color: Ui.surface
             border.color: Ui.line
             clip: true

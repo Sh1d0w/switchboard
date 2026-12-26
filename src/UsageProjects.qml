@@ -90,7 +90,7 @@ SettingsCard {
                     Layout.topMargin: index === 0 ? 8 : 0
                     Layout.bottomMargin: 10
                     spacing: 8
-                    Rectangle { implicitWidth: 8; implicitHeight: 8; radius: 2; color: table.colorOf(line.modelData.account) }
+                    Rectangle { implicitWidth: 8; implicitHeight: 8; radius: height / 2; color: table.colorOf(line.modelData.account) }
                     Text {
                         Layout.fillWidth: true
                         textFormat: Text.PlainText
