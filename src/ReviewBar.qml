@@ -94,8 +94,8 @@ Item {
                         bar.nextDraft++
                     }
                     TapHandler { onTapped: parent.jump() }
-                    KeyPress { corner: 13; onPressed: parent.jump() }
-                    Tip.shown: ch.hovered
+                    KeyPress { id: countKey; corner: 13; onPressed: parent.jump() }
+                    Tip.shown: ch.hovered || countKey.activeFocus && Ui.showsFocus
                     Tip.text: qsTr("Not sent yet. Click to go to each.")
                 }
                 Text {
@@ -120,7 +120,7 @@ Item {
                     implicitHeight: 30
                     busy: bar.busy
                     onClicked: bar.send()
-                    Tip.shown: hovered
+                    Tip.shown: pointed
                     Tip.text: qsTr("Send all %1 as one message").arg(bar.count); Tip.keys: "Ctrl+Enter"
                 }
             }

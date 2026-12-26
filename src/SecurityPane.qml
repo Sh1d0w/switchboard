@@ -604,7 +604,7 @@ ColumnLayout {
                             text: qsTr("Rotate")
                             // (the armed label stays inside the row; the rest waits in the tooltip)
                             confirmText: qsTr("Rotate? Its token ends at once")
-                            Tip.shown: hovered
+                            Tip.shown: pointed
                             Tip.text: qsTr("The machine waits until it has the new token")
                             enabled: !pane.busy
                             onConfirmed: {

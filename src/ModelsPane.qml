@@ -343,7 +343,7 @@ ColumnLayout {
                         IconTile { x: 22; icon: card.info.icon }
                         HoverHandler { id: discloseHover; cursorShape: Qt.PointingHandCursor }
                         TapHandler { onTapped: pane.setOpen(card.modelData.id, !disclose.open) }
-                        Tip.shown: discloseHover.hovered
+                        Tip.shown: discloseHover.hovered || disclose.activeFocus && Ui.showsFocus
                         Tip.text: Accessible.name
                     }
                     badges: [

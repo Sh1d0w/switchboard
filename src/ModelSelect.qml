@@ -30,7 +30,7 @@ B.AbstractButton {
     Keys.onReturnPressed: pop.open()
     Keys.onEnterPressed: pop.open()
     Keys.onDownPressed: pop.open()
-    Tip.shown: hovered && label.cut && !pop.visible
+    Tip.shown: (hovered || activeFocus && Ui.showsFocus) && label.cut && !pop.visible
     Tip.text: displayText
     contentItem: Item {
         Icon { id: warn; visible: label.gone; anchors.verticalCenter: parent.verticalCenter; name: "triangle-alert"; size: 14; color: Ui.warn }

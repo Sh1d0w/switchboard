@@ -187,7 +187,7 @@ Item {
                         quiet: true
                         text: qsTr("Watch")
                         icon: "eye"
-                        Tip.shown: hovered
+                        Tip.shown: pointed
                         Tip.text: row.r.kind === "browser" ? qsTr("Its page, live (view only)") : qsTr("Its screen, live (view only)")
                         onClicked: backend.watchScreen(row.r.thread_id, row.r.kind)
                     }
@@ -200,7 +200,7 @@ Item {
                         icon: "play"
                         busy: row.acting && row.starting
                         enabled: !row.acting
-                        Tip.shown: hovered
+                        Tip.shown: pointed
                         Tip.text: qsTr("Starts it with the project's options.")
                         onClicked: row.act("POST", row.base + "/start", null, true)
                     }
@@ -214,7 +214,7 @@ Item {
                         confirmText: Res.stopConfirm(row.r)
                         busy: row.acting
                         enabled: !row.acting
-                        Tip.shown: hovered && !armed && Res.stopTip(row.r) !== ""
+                        Tip.shown: pointed && !armed && Res.stopTip(row.r) !== ""
                         Tip.text: Res.stopTip(row.r)
                         onConfirmed: row.act("POST", row.base + "/stop", null, true)
                     }
@@ -228,7 +228,7 @@ Item {
                         confirmText: Res.freeConfirm(row.r)
                         busy: row.acting && !row.starting && row.r.state !== "failed"
                         enabled: !row.acting && row.r.state !== "stopping"
-                        Tip.shown: hovered && row.r.state === "stopping"
+                        Tip.shown: pointed && row.r.state === "stopping"
                         Tip.text: qsTr("Stop it first.")
                         onConfirmed: row.act("DELETE", row.base + "/disk", null, true)
                     }

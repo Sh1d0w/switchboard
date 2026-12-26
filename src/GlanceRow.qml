@@ -9,6 +9,7 @@ import QtQuick.Layouts
 Rectangle {
     id: rowItem
     readonly property bool lit: rowHover.hovered
+    readonly property bool pointed: lit || (rowItem.activeFocus || key.activeFocus) && Ui.showsFocus // (for tooltips on it)
     // a stop for the Overview panel's arrow keys (a row that does nothing on a tap still is one)
     readonly property bool glanceStop: true
     property bool actionable: true // false: no pointing hand, and a tap does nothing

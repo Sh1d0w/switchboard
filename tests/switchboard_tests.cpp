@@ -39623,6 +39623,10 @@ Rectangle {
         QTest::mouseMove(&h.view, away);
         QTest::mouseMove(&h.view, onCard);
         QTRY_COMPARE(tipSays(h), QString("The card"));
+        // it goes with its item, the pointer on it or not
+        QTest::mouseMove(&h.view, tipRect(tipPopup(h)).center().toPoint());
+        card->setVisible(false);
+        QTRY_COMPARE(tipSays(h), QString());
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
@@ -39633,7 +39637,12 @@ Rectangle {
         QVERIFY2(h.load("import QtQuick\nimport Switchboard\nimport \"qrc:/\"\nItem { Row { x: 200; y: 150; spacing: 20;"
                         " IconButton { objectName: \"gear\"; icon: \"settings\"; tip: \"Settings\"; keys: \"Ctrl+,\"; activeFocusOnTab: true }"
                         " InfoTip { objectName: \"help\"; text: \"What it does.\"; doc: \"concepts/skills.md\" }"
-                        " PrimaryButton { objectName: \"off\"; text: \"Remove\"; enabled: false; Tip.shown: hovered; Tip.text: \"Stop it first.\" } } }"),
+                        " PrimaryButton { objectName: \"off\"; text: \"Remove\"; enabled: false; Tip.shown: pointed; Tip.text: \"Stop it first.\" } }"
+                        " Column { x: 20; y: 190; spacing: 4;"
+                        " CopyButton { objectName: \"copy\"; text: \"x\"; word: \"Copy the address\" }"
+                        " Row { PrimaryButton { objectName: \"on\"; text: \"Run\"; Tip.shown: pointed; Tip.text: \"Runs it now\" }"
+                        " ConfirmButton { objectName: \"sure\"; text: \"Delete\"; Tip.shown: pointed; Tip.text: \"It can't come back\" } }"
+                        " SettingsListRow { objectName: \"row\"; width: 150; title: \"Name\"; subtitle: \"A long subtitle that is cut off\"; compact: true; clickable: true } } }"),
                  qPrintable(h.warnings.join("\n")));
         QTest::keyClick(&h.view, Qt::Key_Tab);
         QTRY_COMPARE(tipSays(h), QString("Settings"));
@@ -39659,6 +39668,12 @@ Rectangle {
         QTRY_COMPARE(m_opened.size(), 2);
         QTest::mouseMove(&h.view, middleOf(h.find("off")));
         QTRY_COMPARE(tipSays(h), QString("Stop it first."));
+        // every other kind of control too
+        QTest::mouseMove(&h.view, QPoint(10, 10));
+        for (const auto &[name, says] : {std::pair("copy", "Copy the address"), std::pair("on", "Runs it now"), std::pair("sure", "It can't come back"), std::pair("row", "A long subtitle that is cut off")}) {
+            qobject_cast<QQuickItem *>(h.find(name))->forceActiveFocus(Qt::TabFocusReason);
+            QTRY_COMPARE(tipSays(h), QString(says));
+        }
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 

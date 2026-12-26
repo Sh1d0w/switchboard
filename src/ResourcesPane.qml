@@ -616,7 +616,7 @@ ColumnLayout {
                                     readonly property bool removing: !!pane.removing[brow.m.machine_id + "/browser-root"]
                                     busy: removing
                                     enabled: !removing && !(brow.l.root && brow.l.root.used_by > 0)
-                                    Tip.shown: hovered && !enabled && !removing
+                                    Tip.shown: pointed && !enabled && !removing
                                     Tip.text: qsTr("A browser runs from it: stop it first.")
                                     onConfirmed: pane.removeItem(brow.m, { id: "browser-root" })
                                 }
@@ -688,7 +688,7 @@ ColumnLayout {
             busy: pane.settingUpAndroid === "*" || pane.androidBusy
             // (as Docker's: only with something to do: the licence, a changed tick, or a version a machine lacks)
             enabled: pane.settingUpAndroid === "" && pane.ticked.length > 0 && pane.androidToSetUp
-            Tip.shown: hovered && !pane.licenseAccepted
+            Tip.shown: pointed && !pane.licenseAccepted
             Tip.text: qsTr("Setting up accepts the licence above.")
             onClicked: pane.setUpAndroid("")
         }
@@ -949,7 +949,7 @@ ColumnLayout {
                                     readonly property bool removing: !!pane.removing[arow.m.machine_id + "/android-emulator"]
                                     busy: removing
                                     enabled: !removing && !(arow.emulator && arow.emulator.used_by > 0)
-                                    Tip.shown: hovered && !enabled
+                                    Tip.shown: pointed && !enabled
                                     Tip.text: qsTr("A device runs: stop it first.")
                                     onConfirmed: pane.removeItem(arow.m, { id: "android-emulator" })
                                 }
@@ -998,7 +998,7 @@ ColumnLayout {
                                             readonly property bool removing: !!pane.removing[arow.m.machine_id + "/android-" + verRow.api]
                                             busy: removing
                                             enabled: !removing && !(verRow.it.used_by > 0)
-                                            Tip.shown: hovered && !enabled
+                                            Tip.shown: pointed && !enabled
                                             Tip.text: qsTr("A device of it runs: stop it first.")
                                             onConfirmed: pane.removeItem(arow.m, { id: "android-" + verRow.api })
                                         }
@@ -1187,7 +1187,7 @@ ColumnLayout {
                                         readonly property bool removing: !!pane.removing[mrow.m.machine_id + "/" + irow.it.id]
                                         busy: removing
                                         enabled: !removing && (cache || !(irow.it.used_by > 0))
-                                        Tip.shown: hovered && !cache && irow.it.used_by > 0
+                                        Tip.shown: pointed && !cache && irow.it.used_by > 0
                                         Tip.text: qsTr("In use by a running chat: stop it first.")
                                         onConfirmed: pane.removeItem(mrow.m, irow.it)
                                     }

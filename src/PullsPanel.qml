@@ -270,7 +270,7 @@ Item {
                                             }
                                         ]
                                     }
-                                    Tip.shown: lr.hovered && rowItem.tip !== ""
+                                    Tip.shown: (lr.hovered || rowKey.activeFocus && Ui.showsFocus) && rowItem.tip !== ""
                                     Tip.text: rowItem.tip
                                     HoverHandler { cursorShape: Qt.PointingHandCursor }
                                     TapHandler { onTapped: rowItem.openIt() }

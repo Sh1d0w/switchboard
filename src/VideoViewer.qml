@@ -874,7 +874,7 @@ Popup {
                                     if (vv.rangeMode || vv.hasRange) vv.clearRange()
                                     else vv.rangeMode = true
                                 }
-                                Tip.shown: hovered
+                                Tip.shown: pointed
                                 Tip.text: qsTr("Drag on the scrubber, or press I and O. X clears it.")
                             }
                             Text {
@@ -1256,7 +1256,7 @@ Popup {
                                     }
                                     onClicked: vv.send()
                                     Spinner { anchors.left: parent.left; anchors.leftMargin: 14; anchors.verticalCenter: parent.verticalCenter; size: 14; running: vv.sending; tint: Ui.accentText }
-                                    Tip.shown: hovered && !vv.sending
+                                    Tip.shown: pointed && !vv.sending
                                     Tip.keys: "Ctrl+Enter"
                                 }
                             }

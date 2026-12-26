@@ -1457,7 +1457,7 @@ Item {
                     Accessible.onPressAction: go()
                     HoverHandler { id: anywayHover; cursorShape: sys.interrupting ? Qt.ArrowCursor : Qt.PointingHandCursor }
                     TapHandler { onTapped: anyway.go() }
-                    Tip.shown: anywayHover.hovered
+                    Tip.shown: anywayHover.hovered || anyway.activeFocus && Ui.showsFocus
                     Tip.text: qsTr("Stops the current step so this is read now")
                     Rectangle { // keyboard focus
                         anchors.fill: parent

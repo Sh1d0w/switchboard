@@ -424,7 +424,7 @@ FocusScope {
                                 color: Ui.accentInk; font.pixelSize: Ui.fontSmall; font.weight: Font.DemiBold
                             }
                         }
-                        Tip.shown: needRow.lit && needTitle.truncated
+                        Tip.shown: needRow.pointed && needTitle.truncated
                         Tip.text: needRow.title
                     }
                 }
@@ -520,7 +520,7 @@ FocusScope {
                                 Text { textFormat: Text.PlainText; text: workRow.c.steps ? workRow.c.steps.done + "/" + workRow.c.steps.total : ""; color: Ui.muted; font.pixelSize: Ui.fontSmall - 1; font.family: Ui.mono }
                             }
                         }
-                        Tip.shown: workRow.lit && workTitle.truncated
+                        Tip.shown: workRow.pointed && workTitle.truncated
                         Tip.text: workRow.title
                     }
                 }
@@ -541,7 +541,7 @@ FocusScope {
                             Text { Layout.fillWidth: true; textFormat: Text.PlainText; text: (waitRow.modelData.task || "").trim().split("\n")[0]; color: Ui.muted; font.pixelSize: Ui.fontSmall; elide: Text.ElideRight }
                         }
                         Text { textFormat: Text.PlainText; text: qsTr("waiting · %1").arg(schedule.ago(waitRow.modelData.created || 0, panel.now)); color: Ui.muted; font.pixelSize: Ui.fontSmall - 1 }
-                        Tip.shown: lit
+                        Tip.shown: pointed
                         Tip.text: qsTr("Can start when another agent finishes")
                     }
                 }
@@ -675,7 +675,7 @@ FocusScope {
                                 }
                             }
                         }
-                        Tip.shown: agentRow.lit && (agentRow.pending || agentTitle.truncated)
+                        Tip.shown: agentRow.pointed && (agentRow.pending || agentTitle.truncated)
                         Tip.text: agentRow.pending ? qsTr("Can start when another agent finishes") : agentRow.title
                     }
                 }
@@ -775,7 +775,7 @@ FocusScope {
                                 onClicked: backend.selectThread(prRow.pr.thread_id)
                             }
                         }
-                        Tip.shown: prRow.lit && prTitle.truncated
+                        Tip.shown: prRow.pointed && prTitle.truncated
                         Tip.text: prRow.title
                     }
                 }
@@ -824,9 +824,9 @@ FocusScope {
                             color: resRow.res.state === "failed" ? Ui.ink(Ui.warn) : Ui.muted
                             font.pixelSize: Ui.fontSmall; font.family: Ui.mono
                         }
-                        Tip.shown: resRow.lit
+                        Tip.shown: resRow.pointed
                         // (read as the pointer comes: when it stops is counted from now, not from when the panel was made)
-                        Tip.text: resRow.lit ? Res.stopLine(resRow.res, Date.now() + backend.resourceOffset) : ""
+                        Tip.text: resRow.pointed ? Res.stopLine(resRow.res, Date.now() + backend.resourceOffset) : ""
                     }
                 }
             }
@@ -871,7 +871,7 @@ FocusScope {
                             text: ((artRow.a.version || 1) > 1 ? qsTr("v%1 · ").arg(artRow.a.version) : "") + artRow.when
                             color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono
                         }
-                        Tip.shown: artRow.lit
+                        Tip.shown: artRow.pointed
                         Tip.text: qsTr("%1 · version %2 · updated %3 ago").arg(artRow.a.kind).arg(artRow.a.version || 1).arg(artRow.when)
                     }
                 }

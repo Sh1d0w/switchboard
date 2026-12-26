@@ -928,12 +928,13 @@ ModalFrame {
                                 Field { id: secName; Layout.preferredWidth: 150; placeholderText: "NAME"; font.family: Ui.mono }
                                 Field { id: secValue; Layout.fillWidth: true; Layout.minimumWidth: 80; placeholderText: qsTr("value"); echoMode: TextInput.Password }
                                 Segmented {
+                                    id: scopePick
                                     small: true
                                     Layout.preferredHeight: 34
                                     options: [{ key: "chat", label: qsTr("Chat") }, { key: "start", label: qsTr("Start") }, { key: "build", label: qsTr("Build") }]
                                     current: dlg.secretScope
                                     onPicked: (k) => dlg.secretScope = k
-                                    Tip.shown: scopeHover.hovered
+                                    Tip.shown: scopeHover.hovered || scopePick.activeFocus && Ui.showsFocus
                                     Tip.text: secretsCard.scopes[dlg.secretScope] || ""
                                     HoverHandler { id: scopeHover }
                                 }
@@ -1444,7 +1445,7 @@ ModalFrame {
             enabled: name.text.trim() !== ""
             busy: dlg.saving
             onClicked: dlg.save()
-            Tip.shown: hovered
+            Tip.shown: pointed
             Tip.keys: "Ctrl+S"
         }
     ]

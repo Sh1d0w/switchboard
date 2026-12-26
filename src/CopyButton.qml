@@ -118,6 +118,6 @@ Item {
     Accessible.role: Accessible.Button
     Accessible.name: btn.copied ? btn.doneWord : btn.word
     Accessible.onPressAction: btn.copy()
-    Tip.shown: hover.hovered && !btn.copied && !btn.labelled && btn.tip !== ""
+    Tip.shown: (hover.hovered || btn.activeFocus && Ui.showsFocus) && !btn.copied && !btn.labelled && btn.tip !== ""
     Tip.text: btn.tip
 }

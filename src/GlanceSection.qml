@@ -117,7 +117,7 @@ Item {
                 }
                 HoverHandler { id: linkHover; cursorShape: Qt.PointingHandCursor }
                 TapHandler { onTapped: sec.linkClicked() }
-                Tip.shown: linkHover.hovered && sec.linkTip !== ""
+                Tip.shown: (linkHover.hovered || linkItem.activeFocus && Ui.showsFocus) && sec.linkTip !== ""
                 Tip.text: sec.linkTip
             }
         }

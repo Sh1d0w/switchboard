@@ -35,7 +35,7 @@ Rectangle {
     property alias rowKey: key
     KeyPress { id: key; corner: wc.radius; onPressed: wc.opened() }
     HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
-    Tip.shown: hover.hovered && titleText.truncated
+    Tip.shown: (hover.hovered || key.activeFocus && Ui.showsFocus) && titleText.truncated
     Tip.text: card.title
     TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: wc.opened() }
 
@@ -176,7 +176,7 @@ Rectangle {
                                 enabled: ask.sent === ""
                                 busy: ask.sent === modelData.label
                                 onClicked: { ask.sent = modelData.label; backend.answer(ask.modelData.id, modelData.label); wc.answered() }
-                                Tip.shown: hovered && !!modelData.description
+                                Tip.shown: pointed && !!modelData.description
                                 Tip.text: modelData.description || ""
                             }
                         }

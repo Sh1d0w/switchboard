@@ -210,7 +210,7 @@ Window {
                     implicitHeight: 28
                     icon: "clipboard-paste"
                     text: qsTr("Paste")
-                    Tip.shown: hovered
+                    Tip.shown: pointed
                     Tip.text: qsTr("Paste your clipboard's text"); Tip.keys: "Ctrl+V"
                     onClicked: { viewer.ctl.pasteClipboard(); dev.forceActiveFocus() }
                 }
@@ -685,7 +685,7 @@ Window {
                 text: viewer.ctl.other ? qsTr("Another viewer is in control") : qsTr("Take control")
                 busy: viewer.ctl.state === "taking" || viewer.ctl.state === "releasing"
                 enabled: !viewer.ctl.other && viewer.ctl.state === "off" && dev.state === "live"
-                Tip.shown: hovered && enabled
+                Tip.shown: pointed && enabled
                 Tip.text: qsTr("Use the page yourself; the agent waits")
                 onClicked: viewer.ctl.take()
             }

@@ -232,7 +232,7 @@ Item {
                     implicitHeight: 30
                     enabled: area.text.trim() !== "" && !box.busy
                     onClicked: box.sendNow()
-                    Tip.shown: hovered
+                    Tip.shown: pointed
                     Tip.text: qsTr("Send only this one"); Tip.keys: "Ctrl+Shift+Enter"
                 }
                 PrimaryButton {
@@ -242,7 +242,7 @@ Item {
                     busy: box.busy
                     enabled: area.text.trim() !== ""
                     onClicked: box.add()
-                    Tip.shown: hovered
+                    Tip.shown: pointed
                     Tip.text: qsTr("Add to your review"); Tip.keys: "Ctrl+Enter"
                 }
             }

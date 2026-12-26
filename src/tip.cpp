@@ -94,8 +94,10 @@ Tip *TipHost::innermost() const {
 }
 
 void TipHost::settle() {
-    if (m_held)
+    // (held on the tip itself, unless its item went away under it)
+    if (m_held && m_current && m_current->item() && m_current->item()->isVisible())
         return;
+    m_held = false;
     Tip *tip = innermost();
     if (tip && tip == m_current) {
         m_next = nullptr;

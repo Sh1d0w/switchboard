@@ -313,7 +313,7 @@ ColumnLayout {
                         text: qsTr("Update")
                         busy: pane.acting
                         enabled: !pane.busyState
-                        Tip.shown: hovered
+                        Tip.shown: pointed
                         Tip.text: qsTr("Restart it on the pinned version (%1)").arg(pane.st.pinned_version || "")
                         onClicked: pane.restart(true)
                     },

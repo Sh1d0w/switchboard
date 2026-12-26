@@ -116,7 +116,7 @@ Item {
                 trailingIcon: phase === "started" ? "chevron-right" : ""
                 busy: phase === "starting"
                 enabled: !br.isNew && (!br.dirty || phase === "started")
-                Tip.shown: hovered && br.dirty && phase === ""
+                Tip.shown: pointed && br.dirty && phase === ""
                 Tip.text: qsTr("Save first"); Tip.keys: "Ctrl+S"
                 Behavior on implicitWidth { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
                 onClicked: {

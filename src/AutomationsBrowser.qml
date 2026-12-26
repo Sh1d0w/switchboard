@@ -693,7 +693,7 @@ ModalFrame {
             text: br.conflict ? qsTr("Overwrite") : br.isNew ? qsTr("Create") : qsTr("Save")
             enabled: br.canSave; busy: br.saving
             onClicked: br.conflict ? br.overwrite() : br.save()
-            Tip.shown: hovered
+            Tip.shown: pointed
             Tip.keys: "Ctrl+S"
         }
     ]

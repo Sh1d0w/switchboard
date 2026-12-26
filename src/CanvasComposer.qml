@@ -442,7 +442,7 @@ Item {
                     }
                     HoverHandler { id: sendHover; cursorShape: send.can ? Qt.PointingHandCursor : Qt.ArrowCursor }
                     TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: { cc.userActed(); cc.trySend() } }
-                    Tip.shown: sendHover.hovered && send.can
+                    Tip.shown: (sendHover.hovered || send.activeFocus && Ui.showsFocus) && send.can
                     Tip.text: qsTr("Send"); Tip.keys: "Enter"
                 }
             }
