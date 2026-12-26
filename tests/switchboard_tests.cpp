@@ -37601,11 +37601,11 @@ Rectangle {
                 }, 4000);
                 return tip ? tip->property("text").toString() : QString();
             };
-            QCOMPARE(tipOf(rows()[0]), QString::fromUtf8("Opus 5.6\nInput 48.2k · cache read 5.1M · cache write 212k · output 61.8k\n96 requests · $6.42"));
+            QCOMPARE(tipOf(rows()[0]), QString::fromUtf8("Opus 5.6\nInput 48.2k · output 61.8k\nCache read 5.1M · cache write 212k\n96 requests · $6.42"));
             g.h.shot("context-panel-usage-cost-" + look);
             QTest::qWait(700);
             QVERIFY(g.tip()->property("opened").toBool());
-            QCOMPARE(tipOf(rows()[2]), QString::fromUtf8("Haiku 5.5\nInput 9.4k · cache read 212k · cache write 18.3k · output 6.3k\n12 requests · no cost recorded"));
+            QCOMPARE(tipOf(rows()[2]), QString::fromUtf8("Haiku 5.5\nInput 9.4k · output 6.3k\nCache read 212k · cache write 18.3k\n12 requests · no cost recorded"));
             // it ticks: the age is of now, not of the answer
             g.gauge()->setProperty("created", g.gauge()->property("created").toDouble() - 60000);
             QTRY_COMPARE(g.h.find("chatElapsed")->property("text").toString(), QString("3h 25m"));

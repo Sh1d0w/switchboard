@@ -103,8 +103,8 @@ Row {
     function usageTip(name, models) {
         const n = sumOf(models, "requests"), cost = sumOf(models, "cost")
         return name + "\n"
-             + qsTr("Input %1 · cache read %2 · cache write %3 · output %4").arg(total(sumOf(models, "input"))).arg(total(sumOf(models, "cached")))
-                   .arg(total(sumOf(models, "cache_write"))).arg(total(sumOf(models, "output"))) + "\n"
+             + qsTr("Input %1 · output %2").arg(total(sumOf(models, "input"))).arg(total(sumOf(models, "output"))) + "\n"
+             + qsTr("Cache read %1 · cache write %2").arg(total(sumOf(models, "cached"))).arg(total(sumOf(models, "cache_write"))) + "\n"
              + (n === 1 ? qsTr("1 request") : qsTr("%1 requests").arg(full(n))) + " · "
              + (cost <= 0 ? qsTr("no cost recorded") : cost < 0.01 ? "<$0.01" : "$" + cost.toLocaleString(Qt.locale(), 'f', 2))
     }
