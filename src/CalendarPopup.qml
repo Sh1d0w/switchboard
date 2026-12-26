@@ -61,7 +61,7 @@ Popup {
             Layout.fillWidth: true
             IconButton {
                 icon: "chevron-left"
-                tip: qsTr("Previous month (Page Up)")
+                tip: qsTr("Previous month"); keys: "Page Up"
                 enabled: cal.allowPast || new Date(cal.shownYear, cal.shownMonth, 1) > cal.today
                 opacity: enabled ? 1 : 0.35
                 onClicked: cal.shift(-1)
@@ -75,7 +75,7 @@ Popup {
                 font.pixelSize: Ui.fontBody
                 font.weight: Font.DemiBold
             }
-            IconButton { icon: "chevron-right"; tip: qsTr("Next month (Page Down)"); onClicked: cal.shift(1) }
+            IconButton { icon: "chevron-right"; tip: qsTr("Next month"); keys: "Page Down"; onClicked: cal.shift(1) }
         }
         DayOfWeekRow {
             Layout.fillWidth: true

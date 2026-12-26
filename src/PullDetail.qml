@@ -583,6 +583,16 @@ Item {
                             color: Ui.muted
                             font.pixelSize: Ui.fontBody
                         }
+                        Text { // (how to fix it, where it shows)
+                            objectName: "pullChecksFix"
+                            visible: !!pd.pv && pd.pv.checks.state === "unknown" && pd.pv.kind !== "merge_request"
+                            Layout.fillWidth: true
+                            wrapMode: Text.Wrap
+                            textFormat: Text.PlainText
+                            text: qsTr("A GitHub App needs read access to Checks and Commit statuses: on GitHub, Settings → Developer settings → GitHub Apps → Permissions & events.")
+                            color: Ui.muted
+                            font.pixelSize: Ui.fontSmall + 1
+                        }
                         Repeater {
                             model: pd.failing
                             delegate: SettingsCard {

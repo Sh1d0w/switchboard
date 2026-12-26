@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import Switchboard
 
 // The right pane of the Automations popup: one automation's header (switch, Run now, more)
 // and its two tabs, Setup (what runs, when, what happens) and Runs. It edits the browser's
@@ -101,7 +102,7 @@ Item {
                 MiniSwitch {
                     anchors.verticalCenter: parent.verticalCenter
                     checked: !!(br.isNew ? ed.d.enabled : ed.live.enabled)
-                    tip: qsTr("Space on a row in the list switches it too")
+                    tip: checked ? qsTr("Pause it") : qsTr("Turn it on"); keys: "Space"
                     onToggled: (on) => br.isNew ? br.setField("enabled", on) : br.setEnabled(br.selectedId, on)
                 }
             }
@@ -115,9 +116,8 @@ Item {
                 trailingIcon: phase === "started" ? "chevron-right" : ""
                 busy: phase === "starting"
                 enabled: !br.isNew && (!br.dirty || phase === "started")
-                ToolTip.visible: hovered && br.dirty && phase === ""
-                ToolTip.text: qsTr("Save first (Ctrl+S)")
-                ToolTip.delay: 300
+                Tip.shown: hovered && br.dirty && phase === ""
+                Tip.text: qsTr("Save first"); Tip.keys: "Ctrl+S"
                 Behavior on implicitWidth { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
                 onClicked: {
                     if (phase === "started") { br.openChat(thread); return }
@@ -411,9 +411,8 @@ Item {
                             currentIndex: backend.projects.findIndex(p => p.id === ed.d.project_id)
                             onActivated: (i) => br.setProject(backend.projects[i].id)
                             HoverHandler { id: projHover }
-                            ToolTip.visible: projHover.hovered && !br.isNew
-                            ToolTip.text: qsTr("An automation stays in its project. Duplicate it (its menu) to copy it to another.")
-                            ToolTip.delay: 400
+                            Tip.shown: projHover.hovered && !br.isNew
+                            Tip.text: qsTr("It stays in this project. Duplicate it to use it in another.")
                         }
                         ModelSelect { // (a model it names that's gone, or can't use tools, stays chosen)
                             objectName: "automationModel"

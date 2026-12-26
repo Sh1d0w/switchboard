@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls.Basic as B
+import Switchboard
 
 // A setting whose value is a model, styled like Select: the closed field names the model, then
 // its account when more than one has it (ModelText); a click opens ModelList under it.
@@ -29,9 +30,8 @@ B.AbstractButton {
     Keys.onReturnPressed: pop.open()
     Keys.onEnterPressed: pop.open()
     Keys.onDownPressed: pop.open()
-    B.ToolTip.visible: hovered && label.cut && !pop.visible
-    B.ToolTip.delay: 400
-    B.ToolTip.text: displayText
+    Tip.shown: hovered && label.cut && !pop.visible
+    Tip.text: displayText
     contentItem: Item {
         Icon { id: warn; visible: label.gone; anchors.verticalCenter: parent.verticalCenter; name: "triangle-alert"; size: 14; color: Ui.warn }
         ModelText {

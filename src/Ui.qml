@@ -22,6 +22,17 @@ QtObject {
         while (t < 1 && contrast(mix(t), raised) < 4.6) t += 0.05
         return mix(Math.min(1, t))
     }
+    // the tooltip's ground (a step above a modal; white in a light theme) and its text, taken
+    // towards black or white until it reads (4.5:1)
+    readonly property color tipGround: light ? "#ffffff" : Qt.lighter(theme.surface, 1.35)
+    readonly property color tipInk: {
+        const end = light ? 0 : 1
+        const mix = (t) => Qt.rgba(text.r + (end - text.r) * t, text.g + (end - text.g) * t, text.b + (end - text.b) * t, 1)
+        let t = 0
+        while (t < 1 && contrast(mix(t), tipGround) < 4.5) t += 0.05
+        return mix(Math.min(1, t))
+    }
+    readonly property string docs: "https://github.com/Sh1d0w/switchboard-core/blob/main/docs/site/"
     readonly property color accent: theme.accent
     readonly property color accentSoft: Qt.rgba(accent.r, accent.g, accent.b, 0.14)
     readonly property color accentText: theme.accentForeground

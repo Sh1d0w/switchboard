@@ -290,9 +290,8 @@ Popup {
                             onTapped: { cp.setColor(tile.modelData); field.text = tile.modelData }
                             onDoubleTapped: { field.text = tile.modelData; cp.accept() }
                         }
-                        ToolTip.visible: tileHover.hovered
-                        ToolTip.delay: 500
-                        ToolTip.text: tile.modelData
+                        Tip.shown: tileHover.hovered
+                        Tip.text: tile.modelData
                         Accessible.role: Accessible.Button
                         Accessible.name: qsTr("Recent color %1").arg(tile.modelData)
                         Accessible.onPressAction: { cp.setColor(tile.modelData); field.text = tile.modelData }

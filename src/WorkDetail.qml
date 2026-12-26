@@ -67,9 +67,8 @@ Item {
         KeyPress { enabled: ln.clickable; onPressed: ln.tapped() }
         HoverHandler { id: lnHover; cursorShape: ln.clickable ? Qt.PointingHandCursor : Qt.ArrowCursor }
         TapHandler { enabled: ln.clickable; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: ln.tapped() }
-        ToolTip.visible: lnHover.hovered && (tip !== "" || lnText.truncated)
-        ToolTip.text: tip || text
-        ToolTip.delay: 500
+        Tip.shown: lnHover.hovered && (tip !== "" || lnText.truncated)
+        Tip.text: tip || text
         Accessible.role: clickable ? Accessible.Button : Accessible.StaticText
         Accessible.name: text + (end ? ", " + end : "")
         Accessible.onPressAction: if (clickable) tapped()

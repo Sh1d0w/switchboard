@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import Switchboard
 
 // Settings → Models: the model providers (your own servers and vendors' APIs) with their
 // models, memory search's embedding model, and adding a provider. Keys stay on the
@@ -305,8 +306,8 @@ ColumnLayout {
                               : card.modelData.kind === "claude-subscription" ? qsTr("Claude subscription") + " · " + count
                                  // (its date here only when it's near: otherwise in the token chip's tip)
                                  + (!pane.tokenEnd(card.modelData) ? ""
-                                 : pane.tokenState(card.modelData) === "expired" ? " · " + qsTr("token expired on %1").arg(pane.dateOf(pane.tokenEnd(card.modelData)))
-                                 : pane.tokenState(card.modelData) === "soon" ? " · " + qsTr("token valid until %1").arg(pane.dateOf(pane.tokenEnd(card.modelData))) : "")
+                                 : pane.tokenState(card.modelData) === "expired" ? " · " + qsTr("token expired on %1: run claude setup-token, then Replace token").arg(pane.dateOf(pane.tokenEnd(card.modelData)))
+                                 : pane.tokenState(card.modelData) === "soon" ? " · " + qsTr("token valid until %1: run claude setup-token, then Replace token").arg(pane.dateOf(pane.tokenEnd(card.modelData))) : "")
                               : qsTr("API key"))
                               + (card.modelData.kind === "claude-subscription" ? "" : " · " + count)
                     leadingWidth: 56
@@ -342,9 +343,8 @@ ColumnLayout {
                         IconTile { x: 22; icon: card.info.icon }
                         HoverHandler { id: discloseHover; cursorShape: Qt.PointingHandCursor }
                         TapHandler { onTapped: pane.setOpen(card.modelData.id, !disclose.open) }
-                        ToolTip.visible: discloseHover.hovered
-                        ToolTip.text: Accessible.name
-                        ToolTip.delay: 500
+                        Tip.shown: discloseHover.hovered
+                        Tip.text: Accessible.name
                     }
                     badges: [
                         Chip {
@@ -356,8 +356,8 @@ ColumnLayout {
                                 : card.modelData.kind === "claude-subscription" ? (card.modelData.has_key ? qsTr("token set") : qsTr("no token"))
                                 : card.modelData.has_key ? qsTr("key set") : qsTr("no key")
                             tint: tok === "expired" ? Ui.bad : tok === "soon" ? Ui.warn : card.modelData.has_key ? Ui.ok : Ui.muted
-                            tip: tok === "expired" ? qsTr("Agents on this subscription stopped working: run claude setup-token again and use Replace token.")
-                                : tok === "soon" ? qsTr("Run claude setup-token again and use Replace token: agents on this subscription stop working when it runs out.")
+                            tip: tok === "expired" ? qsTr("Agents on it stopped working")
+                                : tok === "soon" ? qsTr("Agents on it stop working when it runs out")
                                 : pane.tokenEnd(card.modelData) ? qsTr("Token valid until %1").arg(pane.dateOf(pane.tokenEnd(card.modelData))) : ""
                         }
                     ]
@@ -510,7 +510,7 @@ ColumnLayout {
                             RowLayout {
                                 spacing: 6
                                 Text { textFormat: Text.PlainText; text: qsTr("Service tier"); color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.Medium }
-                                InfoTip { text: qsTr("Sent with every request to this account. Flex is cheaper but slower, and OpenRouter may refuse it when busy; Priority is faster and costs more. A tier your workspace doesn't allow fails the request.") }
+                                InfoTip { text: qsTr("Sent with every request to this account. Flex is cheaper, slower and may be refused when busy. Priority is faster and costs more. A tier your workspace doesn't allow fails.") }
                             }
                             Text {
                                 Layout.fillWidth: true
@@ -578,7 +578,7 @@ ColumnLayout {
                                 tint: mrow.ctx ? Ui.link : Ui.warn
                                 clickable: true
                                 tabStop: true
-                                tip: qsTr("Context size: set it with the prices")
+                                tip: qsTr("Context size")
                                 onClicked: pane.editPrices(mrow.modelData)
                             }
                         ]
@@ -589,15 +589,14 @@ ColumnLayout {
                                 objectName: mrow.modelData.untested === true && !mrow.fail ? "untestedChip" : "modelTested"
                                 visible: !mrow.sub && !mrow.fail
                                 readonly property string tip: mrow.busy ? qsTr("Testing what this model can do…")
-                                     : qsTr("Not tested yet, so chats on it can't see images. Switchboard tests it on its own; Test runs it now.")
+                                     : qsTr("Not tested: no images yet")
                                 textFormat: Text.PlainText
                                 text: mrow.busy ? qsTr("testing") : mrow.modelData.tested ? pane.agoText(mrow.modelData.tested) : qsTr("untested")
                                 color: mrow.busy || !mrow.modelData.tested ? Ui.warn : Ui.secondary
                                 font.pixelSize: Ui.fontSmall
                                 HoverHandler { id: testedHover }
-                                ToolTip.visible: testedHover.hovered && !mrow.modelData.tested
-                                ToolTip.text: tip
-                                ToolTip.delay: 500
+                                Tip.shown: testedHover.hovered && !mrow.modelData.tested
+                                Tip.text: tip
                             }
                         ]
                         actionsWidth: 124
@@ -647,8 +646,6 @@ ColumnLayout {
                                     maximumLength: 60
                                     text: pane.prices.label || ""
                                     onTextEdited: pane.prices.label = text
-                                    ToolTip.visible: hovered
-                                    ToolTip.text: qsTr("The name the app shows for this model; empty shows the provider's.")
                                 }
                                 Item { visible: pane.labelsSupported; implicitWidth: 1 }
                                 FieldLabel { text: qsTr("Context (tokens)"); topPadding: 0 }
@@ -662,8 +659,6 @@ ColumnLayout {
                                     text: pane.prices.ctx || ""
                                     onTextEdited: pane.prices.ctx = text
                                     validator: RegularExpressionValidator { regularExpression: /^\d{0,8}$/ }
-                                    ToolTip.visible: hovered
-                                    ToolTip.text: qsTr("Context size in tokens; empty uses what the endpoint reports. Agents summarise the conversation before reaching it.")
                                 }
                                 Repeater {
                                     model: ["in", "cached", "out"]
@@ -744,7 +739,8 @@ ColumnLayout {
             SettingRow {
                 title: qsTr("Second opinions")
                 description: qsTr("Reviews agents' plans and finished work.")
-                hint: qsTr("A model agents and plain chats consult on their plan, when stuck, or when you ask — and that reviews their finished work before they hand it over. Projects can choose their own or turn it off.") + "\n\n" + qsTr("The coordinator never consults it: it only delegates. Each consultation shows in the chat as a card and counts in Usage under its model. Pick a stronger model than the ones doing the work.")
+                hint: qsTr("Agents and plain chats ask it about their plan or when stuck, and it reviews finished work. The coordinator never does. Pick a stronger model than the ones doing the work.")
+                hintDoc: "concepts/advisor.md"
                 controlWidth: 300
                 ModelSelect {
                     id: advisorModel
@@ -789,7 +785,8 @@ ColumnLayout {
             SettingRow {
                 title: qsTr("Search by meaning")
                 description: qsTr("Also finds memory by meaning, not only keywords.")
-                hint: qsTr("Agents always search project memory by keywords. An embedding model also finds passages by meaning.") + "\n\n" + qsTr("Any provider that serves embeddings works. Switchboard tests the model before saving it; switching models embeds memory again in the background.")
+                hint: qsTr("Keyword search always works. An embedding model also finds passages by meaning. Any provider that serves embeddings will do.")
+                hintDoc: "concepts/memory.md"
                 controlWidth: 300
                 ModelSelect {
                     id: embModel

@@ -36,6 +36,7 @@
 #include "soundchime.h"
 #include "swbctl.h"
 #include "theme.h"
+#include "tip.h"
 #include "translator.h"
 
 int main(int argc, char *argv[]) {
@@ -88,6 +89,7 @@ int main(int argc, char *argv[]) {
     qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel"); // lists that keep their rows while their data is rebuilt
     qmlRegisterType<Mentions>("Switchboard", 1, 0, "Mentions");   // @model tokens in the composer and the transcript
     qmlRegisterType<DeviceScreen>("Switchboard", 1, 0, "DeviceScreen"); // an Android device's live screen (view only)
+    Tip::registerType(); // the tooltips (tip.h)
     HexColorTools::registerType(); // the colour picker's and the swatches' rules (hexcolors.h)
 
     // Objects QML uses are declared before the engine, so they outlive it.

@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import Switchboard
 
 // A section of the coordinator's Overview panel (OverviewPanel.qml): a rule, a header (a tinted
 // tile, the title, a count badge, a link at the far end) and its rows, or one quiet line when it
@@ -116,9 +117,8 @@ Item {
                 }
                 HoverHandler { id: linkHover; cursorShape: Qt.PointingHandCursor }
                 TapHandler { onTapped: sec.linkClicked() }
-                ToolTip.visible: linkHover.hovered && sec.linkTip !== ""
-                ToolTip.text: sec.linkTip
-                ToolTip.delay: 500
+                Tip.shown: linkHover.hovered && sec.linkTip !== ""
+                Tip.text: sec.linkTip
             }
         }
         Column {

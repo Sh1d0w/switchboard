@@ -65,11 +65,8 @@ Rectangle {
     }
     HoverHandler { id: mHover; cursorShape: modelChip.locked ? Qt.ArrowCursor : Qt.PointingHandCursor }
     TapHandler { enabled: !modelChip.locked; onTapped: modelChip.clicked() }
-    ToolTip.visible: mHover.hovered && !open
-    ToolTip.text: (modelText.cut ? modelText.full + "\n" : "") + (modelChip.locked ? qsTr("The model this consult agent was asked of")
-                     : modelChip.effortLevels.length === 0 ? qsTr("Switch model")
-                     : qsTr("Switch model or effort"))
-    ToolTip.delay: 500
+    Tip.shown: mHover.hovered && !open
+    Tip.text: modelText.cut ? modelText.full : ""
     Accessible.role: locked ? Accessible.StaticText : Accessible.Button
     Accessible.name: !hasEffort ? qsTr("Model: %1").arg(modelText.full)
                                 : qsTr("Model: %1, reasoning effort: %2").arg(modelText.full).arg(effortText)

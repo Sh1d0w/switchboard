@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import Switchboard
 
 // The sidebar's way into Automations, above the projects: how many are on, a lamp while one
 // runs, and a red count of those whose last run failed or couldn't start.
@@ -61,7 +62,6 @@ Rectangle {
     }
     HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
     TapHandler { onTapped: entry.open() }
-    ToolTip.visible: hover.hovered
-    ToolTip.text: qsTr("Scheduled work across your projects (Ctrl+A)")
-    ToolTip.delay: 600
+    Tip.shown: hover.hovered
+    Tip.keys: "Ctrl+A"
 }

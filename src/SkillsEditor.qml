@@ -395,7 +395,7 @@ Item {
                         text: qsTr("from GitHub") + (parent.s.adapted ? qsTr(" · adapted") : "")
                         tint: Ui.accent
                         clickable: se.originUrl(parent.s.origin) !== ""
-                        tip: (parent.s.adapted ? qsTr("Imported from %1, and changed since. Open the original on GitHub") : qsTr("Imported from %1. Open it on GitHub")).arg(parent.s.origin || "")
+                        tip: parent.s.adapted ? qsTr("Changed since. Opens the original on GitHub") : qsTr("Opens it on GitHub")
                         onClicked: backend.openLink(se.originUrl(parent.s.origin))
                     }
                     CopyButton { // (the long source folds into the chip; its full link copies from here)

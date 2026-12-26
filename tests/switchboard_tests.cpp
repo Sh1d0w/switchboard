@@ -71,6 +71,7 @@
 #include <QTimeZone>
 #include "theme.h"
 #include "threadmodel.h"
+#include "tip.h"
 #include <QSignalSpy>
 #include <QPainter>
 #include <QBuffer>
@@ -2653,6 +2654,7 @@ private slots:
         qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel");
         qmlRegisterType<DeviceScreen>("Switchboard", 1, 0, "DeviceScreen");
         HexColorTools::registerType();
+        Tip::registerType();
         // Nothing reaches GitHub, a browser or the user's data: a stand-in swbctl (the shared
         // Swbctl reads SB_SWBCTL when it's made), links caught here, data in a temporary home
         QVERIFY(m_data.isValid() && m_swbctlDir.isValid() && m_cfg.isValid());
@@ -9655,18 +9657,15 @@ private slots:
         QVERIFY(t.contains("Closed"));
         QVERIFY(t.contains("portal #42  ·  Checks failing")); // repo · checks
         QVERIFY(t.contains("portal #44  ·  Checks unknown  ·  3 reviews"));
-        QVERIFY(!t.contains("sb/fix-login → main")); // the branch and the last look: the row's tooltip
+        QVERIFY(!t.contains("sb/fix-login → main")); // the branch: the row's tooltip
         QVERIFY(t.contains("Merged and closed requests stay here for a week")); // (what the server lists of them)
         QCOMPARE(itemsNamed(h.view.contentItem(), "pullRow").size(), 4);
         QCOMPARE(itemsNamed(h.view.contentItem(), "pullChip").size(), 4);
-        // unknown checks say why, once Switchboard has looked; copy and open show on hover only
-        bool why = false, when = false;
-        for (QQuickItem *r : itemsNamed(h.view.contentItem(), "pullRow")) {
-            why |= r->property("tip").toString().contains("Checks and Commit statuses");
-            when |= r->property("tip").toString().contains("sb/fix-login → main\nchecked 3 min ago");
-        }
-        QVERIFY(why);
-        QVERIFY(when);
+        // the tip names the branches, on one line; copy and open show on hover only
+        bool branches = false;
+        for (QQuickItem *r : itemsNamed(h.view.contentItem(), "pullRow"))
+            branches |= r->property("tip").toString() == "sb/fix-login → main";
+        QVERIFY(branches);
         for (QQuickItem *c : itemsNamed(h.view.contentItem(), "pullCopyLink"))
             QVERIFY(!c->isVisible());
         // a helper's chat: its own requests only (not its siblings'), and they come first in either view
@@ -11014,9 +11013,9 @@ private slots:
         QCOMPARE(rowText("card", "resourceCardStep"), QString("Android emulator|Android 15 (API 35)|First boot (once)"));
         QVERIFY2(rowText("card", "resourceCardTime").contains("1.1 of 1.6 GB"), qPrintable(rowText("card", "resourceCardTime")));
         h.shot("android-resource-rows");
-        // the chip's words name it
-        QCOMPARE(h.eval(h.view.rootObject(), "Res.chipTip(backend.chatResources(\"th\", false), false)").toString(),
-                 QString("Running beside this chat: Android device (Android 15 · Phone, 2 watching, 2.6 GB)"));
+        // the chip counts it
+        QCOMPARE(h.eval(h.view.rootObject(), "Res.chipTip(backend.chatResources(\"th\", false))").toString(),
+                 QString("1 running · 2.6 GB memory"));
         QCOMPARE(h.eval(h.view.rootObject(), "Res.countsLine(backend.resources)").toString(), QString("3 devices"));
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
@@ -12017,9 +12016,9 @@ private slots:
         QCOMPARE(rowText("card", "resourceCardTitle"), QString("Getting the browser ready on gmktec"));
         QCOMPARE(rowText("card", "resourceCardStep"), QString("Browser root (once per machine)|Chrome download|Starting the browser"));
         h.shot("browser-resource-rows");
-        // several kinds' words
-        QCOMPARE(h.eval(h.view.rootObject(), "Res.chipTip(backend.chatResources(\"th\", false), false)").toString(),
-                 QString("Running beside this chat: Browser (Chrome 159, 2 watching, 412 MB)"));
+        // the chip counts it; several kinds' words
+        QCOMPARE(h.eval(h.view.rootObject(), "Res.chipTip(backend.chatResources(\"th\", false))").toString(),
+                 QString("1 running · 412 MB memory"));
         QCOMPARE(h.eval(h.view.rootObject(), "Res.countsLine(backend.resources)").toString(), QString("3 browsers"));
         QCOMPARE(h.eval(h.view.rootObject(), "Res.kindsWord(['docker', 'android', 'browser'])").toString(), QString("Docker + 2"));
         QCOMPARE(h.eval(h.view.rootObject(), "Res.kindsWord(['docker', 'browser'])").toString(), QString("Docker + browser"));
@@ -14978,7 +14977,7 @@ private slots:
         QVERIFY(!chip->property("turning").toBool());
         QCOMPARE(chip->property("widestWidth").toReal(), widest); // (the header's measure doesn't follow the state)
         QVERIFY(widest >= chip->implicitWidth());
-        QCOMPARE(chip->property("tip").toString(), QString("Running beside this chat: Docker (3 containers, 2.1 GB)"));
+        QCOMPARE(chip->property("tip").toString(), QString("1 running · 2.1 GB memory"));
         h.view.rootObject()->setProperty("tight", true);
         QTRY_COMPARE(chip->property("text").toString(), QString());
         QVERIFY(chip->isVisible()); // (it never leaves the bar while something runs)
@@ -15058,7 +15057,7 @@ private slots:
         QTRY_VERIFY(chip->isVisible());
         QCOMPARE(chip->property("icon").toString(), QString("triangle-alert"));
         QCOMPARE(chip->property("tint").value<QColor>(), h.eval(chip, "Ui.warn").value<QColor>());
-        QCOMPARE(chip->property("tip").toString(), QString("Running beside this chat: Docker (couldn't start)"));
+        QCOMPARE(chip->property("tip").toString(), QString("1 couldn't start"));
         h.click(chip);
         QTRY_VERIFY(list->property("visible").toBool());
         QTRY_COMPARE(lines("resourceStops"), QStringList{"The VM image couldn't be built: no space left on device"});
@@ -15097,7 +15096,7 @@ private slots:
         emit h.backend.threadSelected();
         h.view.rootObject()->setProperty("tree", true);
         QTRY_COMPARE(chip->property("text").toString(), QString("2"));
-        QTRY_VERIFY2(chip->property("tip").toString().startsWith("Running beside this chat's agents: Docker for Fix checkout flow (3 containers, 2.1 GB)"), qPrintable(chip->property("tip").toString()));
+        QTRY_VERIFY2(chip->property("tip").toString().startsWith("2 running · "), qPrintable(chip->property("tip").toString()));
         h.click(chip);
         QTRY_VERIFY(list->property("visible").toBool());
         QCOMPARE(lines("resourcesGroup"), (QStringList{"Fix checkout flow", "Migrate CI"}));
@@ -15240,8 +15239,7 @@ private slots:
         QVERIFY(chip->isVisible());
         QCOMPARE(chip->property("text").toString(), QString("in 12m · 2"));
         const QString tip = chip->property("tip").toString();
-        QVERIFY2(tip.contains("«Check that the staging deploy finished and its smoke tests pass»\nin 12m"), qPrintable(tip));
-        QVERIFY2(tip.contains("in 2h 5m, then every 10m · fired 2 of 12"), qPrintable(tip));
+        QVERIFY2(tip.startsWith("2 timer") && tip.endsWith("next in 12m"), qPrintable(tip));
         h.shot("timers-chip");
 
         // timer events: the open chat's are read again, once for a burst; another chat's aren't
@@ -15338,7 +15336,7 @@ private slots:
             }
             QCOMPARE(compact, QStringList({"<plug>", "2", "<triangle-alert>"})); // (the compact forms drop the word, as Memory and Skills)
         }
-        QVERIFY2(chip->property("tip").toString().contains("Linear: Sign in again"), qPrintable(chip->property("tip").toString()));
+        QVERIFY2(chip->property("tip").toString().contains("1 of 2 connected tools need attention"), qPrintable(chip->property("tip").toString()));
         h.shot("connected-tools-chip");
 
         h.click(chip);
@@ -15371,7 +15369,7 @@ private slots:
         linear = "error";
         h.backend.handleEvent({{"type", "project_mcp"}, {"project_id", "pj"}, {"payload", QVariantMap{}}});
         QTRY_COMPARE(glyph(), h.theme.property("red").value<QColor>());
-        QVERIFY2(chip->property("tip").toString().contains("Linear: Can't be reached"), qPrintable(chip->property("tip").toString()));
+        QVERIFY2(chip->property("tip").toString().contains("need attention"), qPrintable(chip->property("tip").toString()));
         linear = "connected";
         // a burst of changes (a switch in project settings is heard several ways): one read
         QTest::qWait(80);
@@ -15426,7 +15424,7 @@ private slots:
             QAccessibleInterface *a = QAccessible::queryAccessibleInterface(chip);
             QVERIFY(a);
             QCOMPARE(a->role(), QAccessible::Button);
-            QVERIFY(a->text(QAccessible::Name).startsWith("Connected tools"));
+            QVERIFY(a->text(QAccessible::Name).contains("connected tool"));
         }
         // none on for it: still there, dimmed; its list says so and leads to project settings
         network = "open";
@@ -15440,7 +15438,7 @@ private slots:
         QTRY_COMPARE(dockParts(chip), QStringList({"<plug>", "Tools"}));
         QVERIFY(chip->isVisible());
         QVERIFY(chip->property("dim").toBool());
-        QVERIFY(chip->property("tip").toString().contains("none on"));
+        QVERIFY(chip->property("tip").toString().contains("No connected tools"));
         h.click(chip);
         QTRY_VERIFY(list->property("visible").toBool());
         QVERIFY(chip->property("active").toBool()); // (marked while its list shows)
@@ -22920,11 +22918,9 @@ private slots:
             QTRY_VERIFY(dock->isVisible());
             QCOMPARE(dockParts(pulls), QStringList({"<git-pull-request>", "1", "<triangle-alert>"}));
             const QString pullsTip = pulls->property("tip").toString();
-            QVERIFY2(pullsTip.contains("portal #42 · Draft · Checks failing"), qPrintable(pullsTip));
-            QVERIFY2(pullsTip.contains("1 open elsewhere in the project"), qPrintable(pullsTip));
-            QVERIFY2(!pullsTip.contains("Ctrl+"), qPrintable(pullsTip)); // (no key of its own: Ctrl+P names it)
+            QCOMPARE(pullsTip, QString("1 open pull request · 1 failing"));
             QCOMPARE(dockParts(arts), QStringList({"<layers>", "12"}));
-            QVERIFY(arts->property("tip").toString().contains("the search in the Artifacts view"));
+            QCOMPARE(arts->property("tip").toString(), QString("12 artifacts in this project"));
             shot("coordinator");
             shot("coordinator-hover", pulls);
             QTest::qWait(400);
@@ -22980,7 +22976,7 @@ private slots:
             // ---- an agent ----
             mw.backend.selectThread("h1");
             QTRY_COMPARE(dockParts(pulls), QStringList({"<git-pull-request-draft>", "#42", "<circle-x>"}));
-            QVERIFY(pulls->property("tip").toString().contains("1 open elsewhere in the project"));
+            QCOMPARE(pulls->property("tip").toString(), QString("1 open pull request · 1 failing"));
             QTest::qWait(300);
             QCOMPARE(mw.host.count("GET", "/threads/h1/changes"), 0); // (read only when the requests show)
             // an agent's pull requests: every state, its title as before
@@ -23000,7 +22996,7 @@ private slots:
             // its Artifacts: the three made in its chat; Show all widens to the project's, until
             // the view closes
             QTRY_VERIFY2(dockParts(arts).contains("3") && !dockParts(arts).contains("12"), qPrintable(dockParts(arts).join(" ")));
-            QVERIFY2(arts->property("tip").toString().contains("Artifacts: 3 made in this chat"), qPrintable(arts->property("tip").toString()));
+            QVERIFY2(arts->property("tip").toString().contains("3 artifacts from this chat"), qPrintable(arts->property("tip").toString()));
             click(arts);
             QTRY_COMPARE(view(), QString("artifacts"));
             QTRY_COMPARE(itemsNamed(w->contentItem(), "artifactRow").size(), 3);
@@ -23044,7 +23040,7 @@ private slots:
             // ---- the other agent: merged, nothing committed; its sibling's failing ----
             mw.backend.selectThread("h2");
             QTRY_COMPARE(dockParts(pulls), QStringList({"<git-merge>", "#44", "<circle-x>"}));
-            QVERIFY(pulls->property("tip").toString().contains("Needs attention elsewhere in the project:\nportal #42 · Draft · Checks failing"));
+            QVERIFY(pulls->property("tip").toString().contains("1 elsewhere needs attention"));
             shot("agent-trouble-elsewhere", pulls);
             QVERIFY(!pulls->property("dim").toBool());
             // a turn ends while h1's requests show: what its branch has is read again
@@ -23102,17 +23098,16 @@ private slots:
         pick({});
         QTRY_COMPARE(dockParts(pulls), QStringList({"<git-pull-request>"}));
         QVERIFY(dim());
-        QVERIFY(tip().contains("No pull request yet. Agents open a draft when their work is ready."));
+        QCOMPARE(tip(), QString("No open pull requests"));
         pick({44}, [](QVariantMap &p) { p["changes_requested"] = false; }); // (another agent's, fine)
-        QTRY_VERIFY(tip().contains("None from this chat. 1 open elsewhere in the project."));
+        QTRY_COMPARE(tip(), QString("No open pull requests · 1 open elsewhere"));
         QCOMPARE(dockParts(pulls), QStringList({"<git-pull-request>"}));
         QVERIFY(dim());
-        QVERIFY(!tip().contains("Needs attention"));
-        // ... with changes requested: its glyph shows here too (not counted), and the tip says which
+        // ... with changes requested: its glyph shows here too (not counted), and the tip says so
         pick({44});
         QTRY_COMPARE(dockParts(pulls), QStringList({"<git-pull-request>", "<message-square-diff>"}));
         QVERIFY(!dim());
-        QVERIFY2(tip().contains("Needs attention elsewhere in the project:\nportal #44 · Open · Changes requested"), qPrintable(tip()));
+        QCOMPARE(tip(), QString("No open pull requests · 1 elsewhere needs attention"));
         pick({38}); // closed only
         QTRY_COMPARE(dockParts(pulls), QStringList({"<git-pull-request-closed>", "#38"}));
         QVERIFY(dim());
@@ -23125,7 +23120,7 @@ private slots:
         pick({42}, [](QVariantMap &p) { p["draft"] = false; p["conflict"] = false; p["checks"] = "passing"; });
         QTRY_COMPARE(dockParts(pulls), QStringList({"<git-pull-request>", "#42", "<circle-check>"}));
         QVERIFY(!dim());
-        QVERIFY(tip().contains("portal #42 · Open · Checks passing"));
+        QCOMPARE(tip(), QString("1 open pull request"));
         QCOMPARE(pulls->property("parts").toList().value(0).toMap().value("tint").value<QColor>(), h.theme.property("green").value<QColor>()); // (open: the ok tint)
         // its own fine, a sibling's failing and another's in conflict: the worst of theirs is added
         pick({42, 44, 45}, [](QVariantMap &p) {
@@ -23134,12 +23129,11 @@ private slots:
             p["conflict"] = n == 45; p["checks"] = n == 42 ? "passing" : "failing";
         });
         QTRY_COMPARE(dockParts(pulls), QStringList({"<git-pull-request>", "#42", "<circle-check>", "<triangle-alert>"}));
-        QVERIFY2(tip().contains("2 open elsewhere in the project"), qPrintable(tip()));
-        QVERIFY(tip().contains("portal #44 · Open · Checks failing") && tip().contains("portal #45 · Open · Checks failing · Conflicts"));
-        // its own in trouble: that glyph alone (one trouble signal), the tip still names the others
+        QCOMPARE(tip(), QString("1 open pull request · 2 elsewhere need attention"));
+        // its own in trouble: that glyph alone (one trouble signal), in the tip too
         pick({42, 44}, [](QVariantMap &p) { p["draft"] = false; p["changes_requested"] = false; p["conflict"] = false; p["checks"] = "failing"; });
         QTRY_COMPARE(dockParts(pulls), QStringList({"<git-pull-request>", "#42", "<circle-x>"}));
-        QVERIFY(tip().contains("Needs attention elsewhere in the project:\nportal #44"));
+        QCOMPARE(tip(), QString("1 open pull request · 1 failing"));
         // merged here, trouble elsewhere
         pick({9, 44}, [](QVariantMap &p) { if (p["number"].toInt() == 9) p["thread_id"] = "th_a"; });
         QTRY_COMPARE(dockParts(pulls), QStringList({"<git-merge>", "#9", "<message-square-diff>"}));
@@ -23152,7 +23146,7 @@ private slots:
         QTRY_COMPARE(dockParts(pulls).last(), QString("<message-square-diff>"));
         pick({42}); // a conflict (and failing checks): the conflict
         QTRY_COMPARE(dockParts(pulls).last(), QString("<triangle-alert>"));
-        QVERIFY(tip().contains("portal #42 · Draft · Checks failing · Conflicts"));
+        QCOMPARE(tip(), QString("1 open pull request · 1 failing · 1 conflict"));
         pick({42}, [](QVariantMap &p) { p["checks"] = "unknown"; p["conflict"] = false; });
         QTRY_COMPARE(dockParts(pulls), QStringList({"<git-pull-request-draft>", "#42"})); // (no glyph)
         // several open: how many, and the worst glyph across them
@@ -23164,20 +23158,19 @@ private slots:
         emit h.backend.threadChanged();
         pick({42, 44, 45}, [](QVariantMap &p) { p["conflict"] = false; p["changes_requested"] = false; p["checks"] = "passing"; });
         QTRY_COMPARE(dockParts(pulls), QStringList({"<git-pull-request>", "2"}));
-        QVERIFY(tip().contains("1 open elsewhere in the project"));
+        QCOMPARE(tip(), QString("2 open pull requests"));
         pick({42, 44, 45});
         QTRY_COMPARE(dockParts(pulls), QStringList({"<git-pull-request>", "2", "<triangle-alert>"}));
         // its agents' fine, another chat's failing: the glyph, not in the count
         pick({42, 44, 45}, [](QVariantMap &p) { p["conflict"] = false; p["changes_requested"] = false; p["checks"] = p["number"].toInt() == 45 ? "failing" : "passing"; });
         QTRY_COMPARE(dockParts(pulls), QStringList({"<git-pull-request>", "2", "<triangle-alert>"}));
-        QVERIFY(tip().contains("Needs attention elsewhere in the project:\nportal #45 · Draft · Checks failing"));
+        QCOMPARE(tip(), QString("2 open pull requests · 1 elsewhere needs attention"));
         pick({9, 45}, [](QVariantMap &p) { p["checks"] = p["number"].toInt() == 45 ? "pending" : "passing"; p["changes_requested"] = p["number"].toInt() == 45; });
         // (its agents' merged request isn't shown: the coordinator counts what's open; the red alert
         //  for trouble elsewhere, whatever the trouble)
         QTRY_COMPARE(dockParts(pulls), QStringList({"<git-pull-request>", "<triangle-alert>"}));
         QVERIFY(!dim());
-        QVERIFY2(tip().contains("None open from this chat's agents. 1 open elsewhere in the project."), qPrintable(tip()));
-        QVERIFY(!tip().contains("#9"));
+        QCOMPARE(tip(), QString("No open pull requests · 1 elsewhere needs attention"));
         pick({});
         QTRY_COMPARE(dockParts(pulls), QStringList({"<git-pull-request>"}));
         QVERIFY(dim());
@@ -23197,7 +23190,7 @@ private slots:
         const QStringList before = dockParts(chip);
         h.eval(dock, "Review.comments = [{id: 'c1', state: 'draft'}, {id: 'c2', state: 'draft'}, {id: 'c3', state: 'open'}]");
         QTRY_COMPARE(dockParts(chip), before + QStringList({"<message-square-diff>", "2"}));
-        QVERIFY(chip->property("tip").toString().contains("2 comments in your review, not sent yet"));
+        QVERIFY(chip->property("tip").toString().endsWith("2 comments not sent"));
         h.backend.m_pulls.clear();
         emit h.backend.pullsChanged();
         QTRY_COMPARE(dockParts(chip), QStringList({"<git-pull-request>", "<message-square-diff>", "2"}));
@@ -34941,7 +34934,7 @@ Rectangle {
         const QPoint p = bubble->mapToScene(r.center()).toPoint();
         h.shot("artifact-ref-bubble");
         QTest::mouseMove(&h.view, p);
-        QTRY_VERIFY2(bubble->property("linkTip").toString().startsWith("Auth plan  ·  plan  ·  v3"), qPrintable(bubble->property("linkTip").toString())); // its tooltip
+        QTRY_COMPARE(bubble->property("linkTip").toString(), QString("Auth plan")); // its tooltip
         QTest::mouseClick(&h.view, Qt::LeftButton, {}, p);
         QTRY_COMPARE(host.count("GET", "/artifacts/ar_0000000001"), 1);
         // off the link: nothing opens
@@ -35678,7 +35671,7 @@ Rectangle {
         QVERIFY(shown("ovMachine"));
         QCOMPARE(text("ovMachine", "label"), QString("on box"));
         QVERIFY(row("ovMachine")->property("trouble").toBool()); // (the warning)
-        QCOMPARE(text("ovMachine", "tip"), QString("Started here: the most free memory\nbox is low on disk"));
+        QCOMPARE(text("ovMachine", "tip"), QString("box is low on disk"));
         h.click(row("ovStop"));
         QTRY_VERIFY(posted("/threads/ta/stop", ""));
         QTRY_VERIFY(!menu->property("visible").toBool());
@@ -35691,7 +35684,7 @@ Rectangle {
         QTRY_VERIFY(menu->property("visible").toBool());
         QTRY_VERIFY(shown("ovMarkDone"));
         QVERIFY(!shown("ovStop"));
-        QVERIFY2(text("ovMarkDone", "tip").startsWith("Archive this agent and free its container and files."), qPrintable(text("ovMarkDone", "tip")));
+        QVERIFY2(text("ovMarkDone", "tip").startsWith("Frees its container"), qPrintable(text("ovMarkDone", "tip")));
         h.click(row("ovMarkDone"));
         QTRY_VERIFY(posted("/threads/ta/done", ""));
         QTRY_VERIFY(!menu->property("visible").toBool());
@@ -39261,11 +39254,30 @@ Rectangle {
         }
     }
 
-    // The app's tooltip (src/style/ToolTip.qml, the style main.cpp sets over Material) takes the
-    // theme's own colours for its text and its ground, in the light theme as in the dark one.
-    void toolTipFollowsTheTheme() {
-        auto lum = [](const QColor &c) { return 0.2126 * c.redF() + 0.7152 * c.greenF() + 0.0722 * c.blueF(); };
-        for (const QString look : {QStringLiteral("dark"), QStringLiteral("light")}) {
+    // ---- the tooltips (src/tip.h) ----
+    // One popup shows every Tip: its box where it lies in the window, for the checks below.
+    static QObject *tipPopup(QmlHarness &h) {
+        const auto all = h.view.engine()->findChildren<QObject *>("tip");
+        return all.size() == 1 ? all.first() : nullptr;
+    }
+    static QRectF tipRect(QObject *tip) {
+        auto *bg = qvariant_cast<QQuickItem *>(tip->property("background"));
+        return bg ? QRectF(bg->mapToScene(QPointF(0, 0)), bg->size()) : QRectF();
+    }
+    static QString tipSays(QmlHarness &h) { // "" when none is open
+        QObject *tip = tipPopup(h);
+        return tip && tip->property("opened").toBool() ? tip->property("text").toString() : QString();
+    }
+    static QPoint middleOf(QObject *o) {
+        auto *i = qobject_cast<QQuickItem *>(o);
+        return i->mapToScene(QPointF(i->width() / 2, i->height() / 2)).toPoint();
+    }
+
+    // Its colours come from the theme, and its text reads on them in any palette (4.5:1).
+    void tipFollowsTheTheme() {
+        auto channel = [](double c) { return c <= 0.03928 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4); };
+        auto lum = [&](const QColor &c) { return 0.2126 * channel(c.redF()) + 0.7152 * channel(c.greenF()) + 0.0722 * channel(c.blueF()); };
+        for (const QString &look : {QStringLiteral("dark"), QStringLiteral("light")}) {
             QTemporaryDir dir;
             QDir(dir.path()).mkpath("theme");
             QFile colors(dir.path() + "/theme/colors.toml");
@@ -39275,53 +39287,159 @@ Rectangle {
             Theme theme(dir.path());
             QmlHarness h(400, 200);
             h.view.rootContext()->setContextProperty("theme", &theme);
-            QVERIFY2(h.load("import QtQuick\nimport \"qrc:/qt/qml/SwitchboardStyle\" as Sb\nItem { Sb.ToolTip { objectName: \"tt\"; text: \"Mute (M)\"; visible: true } }"),
+            QVERIFY2(h.load("import QtQuick\nimport Switchboard\nimport \"qrc:/\"\nItem { Item { x: 200; y: 100; width: 20; height: 20; Tip.shown: true; Tip.text: \"Mute\"; Tip.keys: \"M\" } }"),
                      qPrintable(h.warnings.join("\n")));
-            QObject *tt = h.find("tt");
-            QVERIFY(tt);
-            const QColor ink = h.eval(tt, "contentItem.color").value<QColor>(), ground = h.eval(tt, "background.color").value<QColor>();
-            QCOMPARE(ink, QColor(theme.strong()));
-            QCOMPARE(ground, h.eval(tt, "Ui.raised").value<QColor>());
+            QTRY_COMPARE(tipSays(h), QString("Mute"));
+            QObject *tip = tipPopup(h);
+            const QColor ground = tip->findChild<QObject *>("tipBox")->property("color").value<QColor>();
+            const QColor ink = tip->findChild<QObject *>("tipText")->property("color").value<QColor>();
+            const double hi = std::max(lum(ink), lum(ground)), lo = std::min(lum(ink), lum(ground));
+            QVERIFY2((hi + 0.05) / (lo + 0.05) >= 4.5, qPrintable(ink.name() + " on " + ground.name()));
             QCOMPARE(lum(ground) > 0.5, look == "light");
-            QVERIFY2(std::abs(lum(ink) - lum(ground)) > 0.45, qPrintable(QString("%1 on %2").arg(ink.name(), ground.name())));
-            QCOMPARE(h.eval(tt, "contentItem.text").toString(), QString("Mute (M)"));
+            QCOMPARE(tip->findChild<QObject *>("tipText")->property("textFormat").toInt(), int(Qt::PlainText)); // (a title's "<" shows as typed)
             QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
         }
     }
 
-    // The app's tooltip sits just above its item, centred on it: a long one wraps at its cap
-    // (no tip across the window), centred by its wrapped width, not by its one-line width.
-    void toolTipSitsOverItsItem() {
-        const QString longText = QString("Removes what this machine no longer needs: ").repeated(8);
-        struct Case { QString text; int x, y; QString width; };
-        // (the last: Tidy now's, a 360 px cap at the window's top-right: no room above, so below)
-        const QList<Case> cases{{"Mute (M)", 500, 300, ""}, {longText, 500, 300, ""}, {longText, 860, 10, "width: Math.min(implicitWidth, 360);"}};
-        for (const Case &c : cases) {
-            QmlHarness h(1000, 500);
-            QVERIFY2(h.load(QString("import QtQuick\nimport \"qrc:/qt/qml/SwitchboardStyle\" as Sb\nItem { Item { objectName: \"btn\"; x: %2; y: %3; width: 100; height: 28;"
-                                    " Sb.ToolTip { objectName: \"tt\"; %4 text: \"%1\"; visible: true } } }").arg(c.text).arg(c.x).arg(c.y).arg(c.width).toUtf8()),
-                     qPrintable(h.warnings.join("\n")));
-            auto *btn = qobject_cast<QQuickItem *>(h.find("btn"));
-            QObject *tt = h.find("tt");
-            QVERIFY(btn && tt);
-            QTRY_VERIFY(tt->property("opened").toBool());
-            auto *bg = qvariant_cast<QQuickItem *>(tt->property("background"));
-            QVERIFY(bg);
-            const QRectF tip(bg->mapToScene(QPointF(0, 0)), bg->size()), at(btn->mapToScene(QPointF(0, 0)), btn->size());
-            const QString where = QString("tip %1,%2 %3x%4").arg(tip.x()).arg(tip.y()).arg(tip.width()).arg(tip.height());
-            QVERIFY2(tip.width() <= (c.width.isEmpty() ? 440 : 360), qPrintable(where));
-            if (c.y > 100) {
-                QVERIFY2(std::abs(tip.center().x() - at.center().x()) < 1, qPrintable(where));
-                QVERIFY2(tip.bottom() < at.top() && tip.bottom() > at.top() - 32, qPrintable(where));
-            } else {
-                QVERIFY2(tip.left() <= at.center().x() && tip.right() >= at.center().x() && tip.right() <= 1000, qPrintable(where));
-                QVERIFY2(tip.top() > at.bottom() && tip.top() < at.bottom() + 40, qPrintable(where));
+    // 6 px above its item and centred on it, below it without room above, 8 px from the window's
+    // edge; as wide as its text up to 280 px, the second time as the first.
+    void tipSitsOverItsItem() {
+        QmlHarness h(1000, 500);
+        QVERIFY2(h.load("import QtQuick\nimport Switchboard\nItem {"
+                        " Item { objectName: \"mid\"; x: 500; y: 300; width: 100; height: 28; property bool on: false; property string says: \"\"; Tip.shown: on; Tip.text: says }"
+                        " Item { objectName: \"corner\"; x: 960; y: 4; width: 28; height: 28; property bool on: false; property string says: \"\"; Tip.shown: on; Tip.text: says } }"),
+                 qPrintable(h.warnings.join("\n")));
+        const QString longText = QString("Fix the empty cart after signing in on the checkout page ").repeated(12).trimmed();
+        for (const char *name : {"mid", "corner"})
+            for (const QString &text : {QStringLiteral("Mute"), longText, longText, QStringLiteral("Mute")}) {
+                auto *item = qobject_cast<QQuickItem *>(h.find(name));
+                item->setProperty("says", text);
+                item->setProperty("on", true);
+                QTRY_COMPARE(tipSays(h), text);
+                QObject *tip = tipPopup(h);
+                const QRectF at(item->mapToScene(QPointF(0, 0)), item->size());
+                QTRY_COMPARE(tip->property("parent").value<QQuickItem *>(), item);
+                const QRectF box = tipRect(tip);
+                const QString where = QString("%1: %2,%3 %4x%5").arg(name).arg(box.x()).arg(box.y()).arg(box.width()).arg(box.height());
+                QVERIFY2(box.width() <= 280, qPrintable(where));
+                QVERIFY2(text == longText ? box.width() > 200 && box.height() == 4 * 16 + 10 : box.width() < 60 && box.height() == 26, qPrintable(where));
+                if (item->y() > 100) {
+                    QVERIFY2(std::abs(box.center().x() - at.center().x()) <= 1, qPrintable(where));
+                    QCOMPARE(box.bottom(), at.top() - 6);
+                } else {
+                    QVERIFY2(box.right() <= 992 && box.top() == at.bottom() + 6, qPrintable(where));
+                }
+                item->setProperty("on", false);
+                QTRY_COMPARE(tipSays(h), QString());
             }
-            if (c.text == longText)
-                QVERIFY2(tip.height() > 2 * bg->implicitHeight(), qPrintable(where)); // (wrapped)
-            QCOMPARE(h.eval(tt, "contentItem.textFormat").toInt(), int(Qt::PlainText)); // (a title's "<" shows as typed)
-            QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
+    // One at a time: on a chip in a card the chip's, back on the card the card's. The pointer on
+    // the tooltip itself keeps it; a click closes it until the pointer comes again.
+    void oneTipAtATime() {
+        QmlHarness h(600, 300);
+        QVERIFY2(h.load("import QtQuick\nimport Switchboard\nimport \"qrc:/\"\nItem { Rectangle { objectName: \"card\"; x: 100; y: 150; width: 400; height: 40;"
+                        " HoverHandler { id: ch } Tip.shown: ch.hovered; Tip.text: \"The card\";"
+                        " Chip { objectName: \"chip\"; x: 300; y: 10; text: \"allowed\"; tip: \"The chip\" } } }"),
+                 qPrintable(h.warnings.join("\n")));
+        auto *card = qobject_cast<QQuickItem *>(h.find("card"));
+        const QPoint chip = middleOf(h.find("chip")), onCard = card->mapToScene(QPointF(40, 20)).toPoint(), away(20, 20);
+        QTest::mouseMove(&h.view, away);
+        QTest::mouseMove(&h.view, onCard);
+        QTRY_COMPARE(tipSays(h), QString("The card"));
+        QTest::mouseMove(&h.view, chip);
+        QTRY_COMPARE(tipSays(h), QString("The chip"));
+        QCOMPARE(h.view.engine()->findChildren<QObject *>("tip").size(), 1);
+        QTest::mouseMove(&h.view, onCard);
+        QTRY_COMPARE(tipSays(h), QString("The card"));
+        QTest::mouseMove(&h.view, tipRect(tipPopup(h)).center().toPoint());
+        QTest::qWait(400); // (longer than it stays without the pointer)
+        QCOMPARE(tipSays(h), QString("The card"));
+        QTest::mouseMove(&h.view, away);
+        QTRY_COMPARE(tipSays(h), QString());
+        QTest::mouseMove(&h.view, onCard);
+        QTRY_COMPARE(tipSays(h), QString("The card"));
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, onCard);
+        QTRY_COMPARE(tipSays(h), QString());
+        QTest::mouseMove(&h.view, onCard + QPoint(4, 0));
+        QTest::qWait(700); // (longer than it takes to open)
+        QCOMPARE(tipSays(h), QString());
+        QTest::mouseMove(&h.view, away);
+        QTest::mouseMove(&h.view, onCard);
+        QTRY_COMPARE(tipSays(h), QString("The card"));
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
+    // Tab shows a control's tooltip and Esc closes it; a help note opens the same way, below its
+    // icon, and Enter opens its page of the docs. A disabled button says why.
+    void tipByKeyboard() {
+        QmlHarness h(600, 300);
+        QVERIFY2(h.load("import QtQuick\nimport Switchboard\nimport \"qrc:/\"\nItem { Row { x: 200; y: 150; spacing: 20;"
+                        " IconButton { objectName: \"gear\"; icon: \"settings\"; tip: \"Settings\"; keys: \"Ctrl+,\"; activeFocusOnTab: true }"
+                        " InfoTip { objectName: \"help\"; text: \"What it does.\"; doc: \"concepts/skills.md\" }"
+                        " PrimaryButton { objectName: \"off\"; text: \"Remove\"; enabled: false; Tip.shown: hovered; Tip.text: \"Stop it first.\" } } }"),
+                 qPrintable(h.warnings.join("\n")));
+        QTest::keyClick(&h.view, Qt::Key_Tab);
+        QTRY_COMPARE(tipSays(h), QString("Settings"));
+        QCOMPARE(tipPopup(h)->property("keys").toString(), QString("Ctrl+,"));
+        QTest::keyClick(&h.view, Qt::Key_Escape);
+        QTRY_COMPARE(tipSays(h), QString());
+        QTest::keyClick(&h.view, Qt::Key_Tab);
+        QTRY_COMPARE(tipSays(h), QString("What it does."));
+        QObject *tip = tipPopup(h);
+        QCOMPARE(tipRect(tip).width(), 300.0);
+        auto *help = qobject_cast<QQuickItem *>(h.find("help"));
+        QCOMPARE(tipRect(tip).top(), help->mapToScene(QPointF(0, help->height())).y() + 6);
+        m_opened.clear();
+        QTest::keyClick(&h.view, Qt::Key_Return);
+        QTRY_COMPARE(m_opened.size(), 1);
+        QVERIFY(m_opened.first().toString().endsWith("/docs/site/concepts/skills.md"));
+        // its link takes a click
+        auto *link = tip->findChild<QQuickItem *>("tipLink");
+        QTest::mouseMove(&h.view, middleOf(help));
+        QTRY_COMPARE(tipSays(h), QString("What it does."));
+        QTest::mouseMove(&h.view, middleOf(link));
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, middleOf(link));
+        QTRY_COMPARE(m_opened.size(), 2);
+        QTest::mouseMove(&h.view, middleOf(h.find("off")));
+        QTRY_COMPARE(tipSays(h), QString("Stop it first."));
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
+    // The app's own words stay short: 60 characters in a tooltip, 200 behind a help icon. And
+    // every tooltip is a Tip, but the context gauge's panel.
+    void tipTextsAreShort() {
+        const QDir src(QFileInfo(QFINDTESTDATA("../src/tip.h")).path());
+        static const QRegularExpression start("^\\s*(?:.*?[;{]\\s*)?(tip|Tip\\.text|linkTip|hint|help|blurb):\\s(.*)$"), infoText("InfoTip \\{.*?\\btext: (.*)$"),
+            more("^\\s*[:?+]\\s"), said("qsTr\\(\"((?:[^\"\\\\]|\\\\.)*)\""), own("\\bToolTip\\b");
+        QStringList wrong;
+        int seen = 0;
+        for (const QString &name : src.entryList({"*.qml"})) {
+            QFile f(src.filePath(name));
+            QVERIFY(f.open(QIODevice::ReadOnly));
+            const QStringList lines = QString::fromUtf8(f.readAll()).split('\n');
+            for (int i = 0; i < lines.size(); ++i) {
+                if (name != "ContextGauge.qml" && name != "TipPopup.qml" && own.match(lines[i]).hasMatch())
+                    wrong << QString("%1:%2: a ToolTip of its own").arg(name).arg(i + 1);
+                const auto info = infoText.match(lines[i]);
+                const auto m = info.hasMatch() ? info : start.match(lines[i]);
+                if (!m.hasMatch())
+                    continue;
+                const bool note = info.hasMatch() || QStringList{"hint", "help"}.contains(m.captured(1));
+                QString value = m.captured(info.hasMatch() ? 1 : 2);
+                for (int j = i + 1; j < lines.size() && more.match(lines[j]).hasMatch(); ++j)
+                    value += lines[j];
+                for (auto it = said.globalMatch(value); it.hasNext();) {
+                    const QString text = it.next().captured(1);
+                    ++seen;
+                    if (text.size() > (note ? 200 : m.captured(1) == "blurb" ? 90 : 60))
+                        wrong << QString("%1:%2: %3 characters: %4").arg(name).arg(i + 1).arg(text.size()).arg(text);
+                }
+            }
         }
+        QVERIFY(seen > 200);
+        QVERIFY2(wrong.isEmpty(), qPrintable(wrong.join("\n")));
     }
 
     // A send that ends after the viewer went on (closed, another version): the notes are sent all

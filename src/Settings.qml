@@ -32,11 +32,11 @@ ModalFrame {
         { key: 3, icon: "server", name: qsTr("Server"), blurb: qsTr("The server this app works with, and its version.") },
         // (a server without device auth — an older one's /whoami has no security object — has no
         //  Security section to show: the pane would claim a mode and a grace that don't exist)
-        { key: 12, icon: "shield-check", name: qsTr("Security"), visible: backend.securityMode !== "" && backend.securityMode !== "none", blurb: qsTr("The devices paired with this server, the recent confirmations, the machine tokens, the vault key and the audit log.") },
+        { key: 12, icon: "shield-check", name: qsTr("Security"), visible: backend.securityMode !== "" && backend.securityMode !== "none", blurb: qsTr("Paired devices, confirmations, machine tokens, the vault key and the audit log.") },
         { key: 4, icon: "cpu", name: qsTr("Machines"), visible: backend.ownerSurface, blurb: qsTr("The computers chats run on.") },
-        { key: 10, icon: "container", name: qsTr("Docker & devices"), visible: backend.resourcesSupported && backend.ownerSurface, blurb: qsTr("What machines set up ahead for agents' Docker, Android devices and browser, and what it takes on each.") },
+        { key: 10, icon: "container", name: qsTr("Docker & devices"), visible: backend.resourcesSupported && backend.ownerSurface, blurb: qsTr("What machines set up ahead for agents, and the room it takes on each.") },
         { key: 6, icon: "cloud-upload", name: qsTr("Backups"), visible: backend.ownerSurface, blurb: qsTr("Encrypted backups of everything on this server, to storage you own.") },
-        { key: 2, icon: "gauge", name: qsTr("Usage"), blurb: qsTr("Tokens and cost over time, by account, model and project, and how much of a Claude plan is used.") },
+        { key: 2, icon: "gauge", name: qsTr("Usage"), blurb: qsTr("Tokens and cost by account, model and project, and how much of a Claude plan is used.") },
         { key: 8, icon: "download", name: qsTr("Export"), visible: backend.ownerSurface, blurb: qsTr("Chats as JSON Lines in a zip, to look into what a model did.") }
     ]
     readonly property var current: sections.find(s => s.key === tab) || sections[1]
@@ -93,7 +93,7 @@ ModalFrame {
             Layout.fillHeight: true
             spacing: 0
 
-            RowLayout { // its name; what it's for is behind a help icon
+            RowLayout { // its name, and what it's for in a line under it
                 Layout.fillWidth: true
                 Layout.leftMargin: 20
                 Layout.rightMargin: 20
@@ -107,8 +107,20 @@ ModalFrame {
                     font.pixelSize: 15
                     font.weight: Font.DemiBold
                 }
-                InfoTip { objectName: "settingsBlurb"; visible: text !== ""; text: dlg.current.blurb || "" }
                 Item { Layout.fillWidth: true }
+            }
+            Text {
+                objectName: "settingsBlurb"
+                Layout.fillWidth: true
+                Layout.leftMargin: 20
+                Layout.rightMargin: 20
+                Layout.topMargin: 4
+                visible: text !== ""
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+                text: dlg.current.blurb || ""
+                color: Ui.secondary
+                font.pixelSize: Ui.fontSmall + 1
             }
 
             Item {

@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import Switchboard
 
 // A machine's live usage (Settings → Machines, the activity button): CPU, memory, its disks and Docker, with
 // facts about the host. It asks again a couple of seconds after each answer while Usage is open.
@@ -166,9 +167,8 @@ ModalFrame {
                     text: dlg.usage ? qsTr("Load %1  %2  %3").arg(dlg.fixed(dlg.u.cpu.load[0], 2)).arg(dlg.fixed(dlg.u.cpu.load[1], 2)).arg(dlg.fixed(dlg.u.cpu.load[2], 2)) : " "
                     color: Ui.secondary; font.pixelSize: Ui.fontSmall; font.family: Ui.mono
                     HoverHandler { id: loadHover }
-                    ToolTip.visible: loadHover.hovered
-                    ToolTip.delay: 400
-                    ToolTip.text: qsTr("Processes waiting for a CPU, on average over the last 1, 5 and 15 minutes. Above the number of cores, work queues up.")
+                    Tip.shown: loadHover.hovered
+                    Tip.text: qsTr("Work waiting for a CPU over 1, 5 and 15 minutes")
                 }
             }
         }

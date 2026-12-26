@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import Switchboard
 
 // Automations across projects: work that starts on a timetable, each run an agent in its
 // own container. The list on the left (this project's by default), the selected one's
@@ -692,9 +693,8 @@ ModalFrame {
             text: br.conflict ? qsTr("Overwrite") : br.isNew ? qsTr("Create") : qsTr("Save")
             enabled: br.canSave; busy: br.saving
             onClicked: br.conflict ? br.overwrite() : br.save()
-            ToolTip.visible: hovered
-            ToolTip.delay: 600
-            ToolTip.text: qsTr("Ctrl+S")
+            Tip.shown: hovered
+            Tip.keys: "Ctrl+S"
         }
     ]
     SequentialAnimation {

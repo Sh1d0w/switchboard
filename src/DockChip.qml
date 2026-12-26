@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
+import Switchboard
 
 // One of the chat's view pills (ChatDock.qml, in the header): a view with its live state on it.
 // What it shows is a list of parts, in order:
@@ -18,6 +19,7 @@ Rectangle {
     property bool active: false // its tab is showing
     property bool dim: false    // nothing there (still clickable)
     property string tip: ""
+    property string name: ""    // for a screen reader, which then hears the tip after it
     property bool flat: false   // no fill or border at rest (in the header's row)
     property bool animate: true // (colours; off while a chat is switched)
     signal clicked()
@@ -130,17 +132,10 @@ Rectangle {
     HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
     TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: chip.clicked() }
     Accessible.role: Accessible.Button
-    Accessible.name: chip.tip
+    Accessible.name: chip.name || chip.tip
+    Accessible.description: chip.name !== "" ? chip.tip : ""
     Accessible.onPressAction: chip.clicked()
     // plain text, whatever it holds (repository names); long ones wrap
-    ToolTip {
-        id: tt
-        visible: chip.hovered && chip.tip !== ""
-        delay: 400
-        text: chip.tip
-        // (in the theme's own colours: in the compact forms this is the only label, so it must
-        //  read on a light theme too)
-        contentItem: Text { text: tt.text; textFormat: Text.PlainText; font: tt.font; wrapMode: Text.Wrap; color: Ui.strong; lineHeight: 1.1 }
-        background: Rectangle { color: Ui.raised; border.color: Ui.line; radius: Math.max(Ui.smallRadius, 4) }
-    }
+    Tip.shown: chip.hovered
+    Tip.text: chip.tip
 }

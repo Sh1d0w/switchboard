@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import Switchboard
 
 // The files of a message in the transcript: images as a tidy grid (click for full size, the
 // viewer then steps through this message's pictures), other files as cards (click to open or
@@ -151,9 +152,8 @@ Column {
                         Icon { anchors.centerIn: parent; name: "download"; size: 15; color: "white" }
                         HoverHandler { id: dlHover; cursorShape: Qt.PointingHandCursor }
                         TapHandler { enabled: dl.shown; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: grid.saveImage(cellBox.modelData) }
-                        ToolTip.visible: dlHover.hovered
-                        ToolTip.text: qsTr("Download")
-                        ToolTip.delay: 500
+                        Tip.shown: dlHover.hovered
+                        Tip.text: qsTr("Download")
                         // (a screen reader reaches it without the hover, and says which file)
                         Accessible.role: Accessible.Button
                         Accessible.name: qsTr("Download %1").arg(cellBox.modelData.name || (cellBox.video ? qsTr("video") : qsTr("picture")))

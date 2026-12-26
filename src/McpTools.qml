@@ -132,7 +132,7 @@ ModalFrame {
                                 Text { textFormat: Text.PlainText; text: trow.modelData.name; color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono; elide: Text.ElideRight; Layout.maximumWidth: 260 }
                                 Chip { visible: !!trow.modelData.destructive; text: qsTr("destructive"); icon: "triangle-alert"; tint: Ui.bad }
                                 Chip { visible: !!trow.modelData.new; text: qsTr("new"); tint: Ui.accent; filled: true }
-                                Chip { visible: !!trow.modelData.changed; text: qsTr("changed"); icon: "refresh-cw"; tint: Ui.warn; tip: qsTr("Its definition changed since you chose: look again, then choose") }
+                                Chip { visible: !!trow.modelData.changed; text: qsTr("changed"); icon: "refresh-cw"; tint: Ui.warn; tip: qsTr("It changed since you chose. Look again.") }
                                 Chip { visible: !!trow.modelData.too_large; text: qsTr("schema too large"); tint: Ui.muted }
                             }
                             Text {

@@ -35,10 +35,10 @@ DockChip {
         else if (!offline && troubled.length > 0) parts.push({ icon: "triangle-alert", size: 13, tint: Ui.warn })
         return { parts: parts, dim: offline || n === 0 }
     }
-    readonly property string says: offline ? qsTr("Connected tools are off: this project has no network access.")
-       : servers.length === 0 ? qsTr("Connected tools: none on for this project.")
-       : troubled.length > 0 ? qsTr("Connected tools:") + "\n" + troubled.map(s => (s.name || String(s.host || "")) + ": " + Ui.mcpLook(s).word).join("\n")
-       : qsTr("Connected tools: %1").arg(servers.map(s => s.name || String(s.host || "")).join(", "))
+    readonly property string says: offline ? qsTr("Connected tools are off: no network access")
+       : servers.length === 0 ? qsTr("No connected tools in this project")
+       : troubled.length > 0 ? qsTr("%1 of %2 connected tools need attention").arg(troubled.length).arg(servers.length)
+       : qsTr("%n connected tool(s)", "", servers.length)
     tip: open ? "" : says // (the hover tip hides while the list shows)
     Accessible.name: says // (kept while the list shows, for a screen reader)
     active: open

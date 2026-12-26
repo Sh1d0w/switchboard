@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import Switchboard
 
 // The inline comment box under a diff line: Markdown, Ctrl+Enter adds it to the review,
 // Ctrl+Shift+Enter sends it to the agent at once, Esc cancels (twice when there's text).
@@ -231,9 +232,8 @@ Item {
                     implicitHeight: 30
                     enabled: area.text.trim() !== "" && !box.busy
                     onClicked: box.sendNow()
-                    ToolTip.visible: hovered
-                    ToolTip.delay: 600
-                    ToolTip.text: qsTr("Send just this comment to the agent now (Ctrl+Shift+Enter)")
+                    Tip.shown: hovered
+                    Tip.text: qsTr("Send only this one"); Tip.keys: "Ctrl+Shift+Enter"
                 }
                 PrimaryButton {
                     text: box.drafts > 0 ? qsTr("Add to review") : qsTr("Start a review")
@@ -242,9 +242,8 @@ Item {
                     busy: box.busy
                     enabled: area.text.trim() !== ""
                     onClicked: box.add()
-                    ToolTip.visible: hovered
-                    ToolTip.delay: 600
-                    ToolTip.text: qsTr("Collect it with your other comments and send them together (Ctrl+Enter)")
+                    Tip.shown: hovered
+                    Tip.text: qsTr("Add to your review"); Tip.keys: "Ctrl+Enter"
                 }
             }
         }

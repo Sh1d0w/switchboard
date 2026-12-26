@@ -124,6 +124,7 @@
         <file>SettingRow.qml</file>
         <file>SettingsListRow.qml</file>
         <file>InfoTip.qml</file>
+        <file>TipPopup.qml</file>
         <file>EmptyState.qml</file>
         <file>IconTile.qml</file>
         <file>AppIcon.qml</file>
@@ -175,6 +176,7 @@
         <file>SendButton.qml</file>
         <file>ProjectDialog.qml</file>
         <file>InboxPopup.qml</file>
+        <file>FieldHelp.qml</file>
         <file>FieldLabel.qml</file>
         <file>Field.qml</file>
         <file>AskCard.qml</file>

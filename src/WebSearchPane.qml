@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
+import Switchboard
 
 // Settings → Web search: how agents search the web (switchboard_web_search). Off, the
 // built-in SearXNG the server runs for itself, or the user's own instance. Only the query
@@ -312,9 +313,8 @@ ColumnLayout {
                         text: qsTr("Update")
                         busy: pane.acting
                         enabled: !pane.busyState
-                        ToolTip.visible: hovered
-                        ToolTip.delay: 400
-                        ToolTip.text: qsTr("Restart it on the pinned version (%1)").arg(pane.st.pinned_version || "")
+                        Tip.shown: hovered
+                        Tip.text: qsTr("Restart it on the pinned version (%1)").arg(pane.st.pinned_version || "")
                         onClicked: pane.restart(true)
                     },
                     IconButton {

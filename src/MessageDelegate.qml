@@ -335,9 +335,8 @@ Item {
                         function linkTipFor(id) {
                             if (id === "") return ""
                             const a = (listRev, backend.artifactBrief(id))
-                            if (!a.id) return qsTr("Artifact %1 (not in this project's list)").arg(id)
-                            const kind = a.kind ? String(a.kind) : qsTr("artifact")
-                            return (a.title !== "" ? a.title : id) + "  ·  " + kind + (a.version > 1 ? "  ·  v" + a.version : "") + "\n" + qsTr("Click to open")
+                            if (!a.id) return qsTr("Artifact %1, not in this project").arg(id)
+                            return a.title !== "" ? a.title : id
                         }
                         readonly property string chipUnder: linkHover.hovered ? linkUnder(linkHover.point.position.x, linkHover.point.position.y) : ""
                         readonly property string linkTip: linkTipFor(chipUnder)
@@ -391,19 +390,18 @@ Item {
                                 sourceSize.height: height
                                 HoverHandler { id: uswHover; cursorShape: Qt.PointingHandCursor }
                                 TapHandler { onTapped: backend.openLink("color:" + usw.modelData.color) } // (copies it, as a swatch in agent text does)
-                                ToolTip.visible: uswHover.hovered
-                                ToolTip.delay: 300
-                                ToolTip.text: usw.modelData.color + "  ·  " + HexColors.css(usw.modelData.color) + "\n" + qsTr("Click to copy")
+                                Tip.shown: uswHover.hovered
+                                Tip.text: usw.modelData.color + " · " + HexColors.css(usw.modelData.color)
                                 Accessible.role: Accessible.Button
                                 Accessible.name: qsTr("Color %1, copy it").arg(usw.modelData.color)
                                 Accessible.onPressAction: backend.openLink("color:" + usw.modelData.color)
                             }
                         }
-                        ToolTip { // plain text: an artifact's title is never markup
-                            id: linkTipBox
-                            visible: userText.linkTip !== ""
-                            delay: 500
-                            text: userText.linkTip
+                        Item { // (at the pointer: the text is as wide as the message)
+                            x: linkHover.point.position.x
+                            y: linkHover.point.position.y - 6
+                            Tip.shown: userText.linkTip !== ""
+                            Tip.text: userText.linkTip
                         }
                     }
                     // its @model tokens, coloured (a removed model's muted), and its artifact links;
@@ -472,9 +470,8 @@ Item {
                         Accessible.onPressAction: backend.interrupt()
                         HoverHandler { id: sendNowHover; cursorShape: Qt.PointingHandCursor }
                         TapHandler { onTapped: backend.interrupt() }
-                        ToolTip.visible: sendNowHover.hovered
-                        ToolTip.delay: 500
-                        ToolTip.text: qsTr("Stop the agent's current step so it reads your message now (Ctrl+Enter when sending)")
+                        Tip.shown: sendNowHover.hovered
+                        Tip.text: qsTr("Stops the current step so this is read now")
                     }
                 }
                 Row { // it reached the busy agent with a tool result (live only: not stored)
@@ -871,9 +868,8 @@ Item {
                         text: wk.summary
                         elide: Text.ElideRight
                         HoverHandler { id: summaryHover }
-                        ToolTip.visible: summaryHover.hovered && summaryText.truncated
-                        ToolTip.text: summaryText.text
-                        ToolTip.delay: 500
+                        Tip.shown: summaryHover.hovered && summaryText.truncated
+                        Tip.text: summaryText.text
                         color: Ui.muted
                         font.pixelSize: Ui.fontSmall + 1
                     }
@@ -1051,7 +1047,7 @@ Item {
         }
     }
 
-    // ---- a helper the agent started: one line; its task, model and price are in its tip ----
+    // ---- a helper the agent started: one line; its tip has the title when cut off, else the model ----
     Component {
         id: helperC
         Rectangle {
@@ -1084,6 +1080,7 @@ Item {
                 spacing: 9
                 AgentState { compact: true; agentState: hc.finished ? "done" : hc.info.state || "idle"; Layout.alignment: Qt.AlignVCenter }
                 Text {
+                    id: helperTitle
                     Layout.fillWidth: true
                     textFormat: Text.PlainText
                     text: hc.info.title || msg.title
@@ -1097,7 +1094,7 @@ Item {
                     text: qsTr("%1 allowed").arg(msg.meta.grant || "")
                     icon: "git-branch"
                     tint: Ui.warn
-                    tip: qsTr("Your message allowed this, so it happens without asking (on this agent's own branch only)")
+                    tip: qsTr("Your message allowed it on its own branch")
                     Layout.alignment: Qt.AlignVCenter
                 }
                 Text {
@@ -1130,11 +1127,8 @@ Item {
             }
             HoverHandler { id: hHover; cursorShape: Qt.PointingHandCursor }
             TapHandler { onTapped: if (msg.meta.thread && !doneHover.hovered) msg.openThread(msg.meta.thread) }
-            ToolTip.visible: hHover.hovered && !doneHover.hovered && ToolTip.text !== ""
-            ToolTip.delay: 600
-            ToolTip.text: [msg.detail, [Ui.agentLabel(msg.meta.role || ""), hc.model,
-                           msg.meta.price ? String(msg.meta.price).replace(" per M tokens", "/M") : ""].filter(x => x).join("  ·  ")]
-                          .filter(x => x).join("\n")
+            Tip.shown: hHover.hovered && !doneHover.hovered
+            Tip.text: helperTitle.truncated ? helperTitle.text : hc.finished || hc.model === "" ? "" : qsTr("Runs on %1").arg(hc.model)
         }
     }
 
@@ -1460,9 +1454,8 @@ Item {
                     Accessible.onPressAction: go()
                     HoverHandler { id: anywayHover; cursorShape: sys.interrupting ? Qt.ArrowCursor : Qt.PointingHandCursor }
                     TapHandler { onTapped: anyway.go() }
-                    ToolTip.visible: anywayHover.hovered
-                    ToolTip.delay: 600
-                    ToolTip.text: qsTr("Stop the agent's command now so it reads your message")
+                    Tip.shown: anywayHover.hovered
+                    Tip.text: qsTr("Stops the current step so this is read now")
                     Rectangle { // keyboard focus
                         anchors.fill: parent
                         anchors.margins: -2
@@ -1511,9 +1504,8 @@ Item {
                         Layout.maximumWidth: msg.colW - 200
                         HoverHandler { id: titleHover; cursorShape: Qt.PointingHandCursor }
                         TapHandler { onTapped: msg.openThread(msg.meta.child) }
-                        ToolTip.visible: titleHover.hovered
-                        ToolTip.delay: 600
-                        ToolTip.text: qsTr("Open the tidy's chat")
+                        Tip.shown: titleHover.hovered
+                        Tip.text: qsTr("Open the tidy's chat")
                     }
                     IconButton {
                         visible: !!msg.detail
@@ -2278,9 +2270,8 @@ Item {
                 Icon { visible: !!msg.meta.url; name: "external-link"; size: 14; color: gHover.hovered ? Ui.link : Ui.muted; Layout.alignment: Qt.AlignVCenter }
             }
             HoverHandler { id: gHover; cursorShape: msg.meta.url ? Qt.PointingHandCursor : Qt.ArrowCursor }
-            ToolTip.visible: gHover.hovered && !byHover.hovered && ToolTip.text !== ""
-            ToolTip.delay: 600
-            ToolTip.text: [msg.title, msg.meta.repo || "", msg.meta.url || ""].filter(x => x).join("\n")
+            Tip.shown: gHover.hovered && !byHover.hovered
+            Tip.text: !msg.meta.url || !msg.meta.repo ? "" : msg.meta.kind === "merge_request" ? qsTr("Opens %1 on GitLab").arg(msg.meta.repo) : qsTr("Opens %1 on GitHub").arg(msg.meta.repo)
             // A tap on Copy link or on "by <agent>" is theirs, not the card's: told by where the
             // tap landed, not by hover, so a touch or a pen (which hover nothing) don't also
             // open the request.

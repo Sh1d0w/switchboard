@@ -41,15 +41,6 @@ Item {
         return worst
     }
     readonly property bool trouble: opens.some(pr => Ui.prTrouble(pr))
-    function prLine(pr) { // portal #42 · Draft · Checks failing · Conflicts
-        const out = [pr.repo + " #" + pr.number, Ui.prLook(pr.state || "open", !!pr.draft).text]
-        if (pr.state === "open") {
-            if (pr.checks === "passing" || pr.checks === "failing" || pr.checks === "pending") out.push(Ui.checksLook(pr.checks).text)
-            if (pr.conflict) out.push(qsTr("Conflicts"))
-            if (pr.changes_requested) out.push(qsTr("Changes requested"))
-        }
-        return out.join(" · ")
-    }
 
     // {parts, dim} of a pill at a form (see DockChip for the parts)
     function look(key, level, bare = false) { // (bare: the floor form — the PR pill keeps icon and count alone)
@@ -122,43 +113,32 @@ Item {
         return { parts: level < 1 ? [{ icon: "wand-sparkles" }, { text: qsTr("Skills") }] : [{ icon: "wand-sparkles" }], dim: false } // skills
     }
 
-    // the name, the detail and the shortcut (in the compact forms the only label)
+    // one line: the count, and what needs a look (a click has the list)
     function tipFor(key) {
         if (key === "pulls") {
-            const lines = [lean ? qsTr("Pull requests from this chat's agents") : qsTr("Pull requests from this chat")]
-            const shown = opens.length > 0 || lean ? opens : merged.length > 0 ? merged.slice(0, 3) : closed.slice(0, 3)
-            for (const pr of shown) lines.push(prLine(pr))
-            if (lean && opens.length === 0)
-                lines.push(elsewhere > 0 ? (elsewhere === 1 ? qsTr("None open from this chat's agents. 1 open elsewhere in the project.")
-                                                            : qsTr("None open from this chat's agents. %1 open elsewhere in the project.").arg(elsewhere))
-                                         : qsTr("None open. Agents open a draft when their work is ready."))
-            else if (tree.length === 0)
-                lines.push(elsewhere > 0 ? (elsewhere === 1 ? qsTr("None from this chat. 1 open elsewhere in the project.")
-                                                            : qsTr("None from this chat. %1 open elsewhere in the project.").arg(elsewhere))
-                                         : qsTr("No pull request yet. Agents open a draft when their work is ready."))
-            else if (elsewhere > 0)
-                lines.push(elsewhere === 1 ? qsTr("1 open elsewhere in the project") : qsTr("%1 open elsewhere in the project").arg(elsewhere))
-            if (troubledElsewhere.length > 0) {
-                lines.push(qsTr("Needs attention elsewhere in the project:"))
-                for (const pr of troubledElsewhere.slice(0, 3)) lines.push(prLine(pr))
-                if (troubledElsewhere.length > 3) lines.push(qsTr("and %1 more").arg(troubledElsewhere.length - 3))
+            const parts = []
+            if (opens.length > 0) {
+                parts.push(opens.length === 1 ? qsTr("1 open pull request") : qsTr("%1 open pull requests").arg(opens.length))
+                const failing = opens.filter(p => p.checks === "failing").length, conflicts = opens.filter(p => p.conflict).length
+                const changes = opens.filter(p => p.changes_requested).length
+                if (failing) parts.push(qsTr("%1 failing").arg(failing))
+                if (conflicts) parts.push(conflicts === 1 ? qsTr("1 conflict") : qsTr("%1 conflicts").arg(conflicts))
+                if (changes) parts.push(changes === 1 ? qsTr("1 with changes requested") : qsTr("%1 with changes requested").arg(changes))
+            } else {
+                parts.push(qsTr("No open pull requests"))
             }
-            if (drafts > 0)
-                lines.push(drafts === 1 ? qsTr("1 comment in your review, not sent yet") : qsTr("%1 comments in your review, not sent yet").arg(drafts))
-            return lines.join("\n")
+            if (troubledElsewhere.length > 0 && !trouble)
+                parts.push(troubledElsewhere.length === 1 ? qsTr("1 elsewhere needs attention") : qsTr("%1 elsewhere need attention").arg(troubledElsewhere.length))
+            else if (elsewhere > 0 && opens.length === 0) parts.push(qsTr("%1 open elsewhere").arg(elsewhere))
+            if (drafts > 0) parts.push(drafts === 1 ? qsTr("1 comment not sent") : qsTr("%1 comments not sent").arg(drafts))
+            return parts.join(" · ")
         }
         if (key === "artifacts") {
             const n = artifactCount
-            if (!wholeProject)
-                return (n === 0 ? qsTr("Artifacts: none made in this chat yet.")
-                      : n === 1 ? qsTr("Artifacts: 1 made in this chat.")
-                      : qsTr("Artifacts: %1 made in this chat.").arg(n)) + " " + qsTr("The whole project's, to search and delete: the search in the Artifacts view")
-            return (n === 0 ? qsTr("Artifacts: none in the project yet.")
-                  : n === 1 ? qsTr("Artifacts: 1 in the project.")
-                  : qsTr("Artifacts: %1 in the project.").arg(n)) + " " + qsTr("Search and delete: the search in the Artifacts view")
+            if (!wholeProject) return n === 0 ? qsTr("No artifacts from this chat yet") : n === 1 ? qsTr("1 artifact from this chat") : qsTr("%1 artifacts from this chat").arg(n)
+            return n === 0 ? qsTr("No artifacts in this project yet") : n === 1 ? qsTr("1 artifact in this project") : qsTr("%1 artifacts in this project").arg(n)
         }
-        if (key === "memory") return qsTr("Project memory: rules, facts and notes agents read")
-        return qsTr("Skills: run one with /name")
+        return key === "memory" ? qsTr("Memory") : qsTr("Skills")
     }
 
     // In the header's row: icons with their counts (Pull requests, Artifacts); the
@@ -201,6 +181,7 @@ Item {
             dim: form.dim && dock.drafts === 0
             active: dock.openTab === "pulls"
             animate: !dock.quiet
+            name: dock.opens.length > 0 ? qsTr("Pull requests, %1 open").arg(dock.opens.length) : qsTr("Pull requests")
             tip: dock.tipFor("pulls")
             onClicked: dock.inspect("pulls")
         }
@@ -213,6 +194,7 @@ Item {
             dim: form.dim
             active: dock.openTab === "artifacts"
             animate: !dock.quiet
+            name: qsTr("Artifacts, %1").arg(dock.artifactCount)
             tip: dock.tipFor("artifacts")
             onClicked: dock.inspect("artifacts")
         }

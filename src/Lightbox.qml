@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import Switchboard
 
 // Full-window picture viewer, on a message's pictures: prev/next (buttons, Left/Right), "2 / 5",
 // the picture's name and caption under it; zoom with the wheel, a pinch, the top bar's buttons
@@ -309,7 +310,7 @@ Rectangle {
             anchors.verticalCenter: parent.verticalCenter
             enabled: box.barsVisible
             icon: "x"
-            tip: qsTr("Close (Esc)")
+            tip: qsTr("Close"); keys: "Esc"
             onClicked: box.hide()
         }
         Rectangle {
@@ -328,7 +329,7 @@ Rectangle {
                     flat: true
                     enabled: box.barsVisible && box.ready && box.zoom > box.minZoom
                     icon: "minus"
-                    tip: qsTr("Zoom out (-)")
+                    tip: qsTr("Zoom out"); keys: "-"
                     onClicked: box.zoomOut()
                 }
                 RoundButton {
@@ -337,7 +338,7 @@ Rectangle {
                     width: 56
                     enabled: box.barsVisible && box.ready
                     label: box.ready ? Math.round(box.zoom * box.fitScale * 100) + "%" : ""
-                    tip: qsTr("Actual size (1)")
+                    tip: qsTr("Actual size"); keys: "1"
                     Accessible.name: qsTr("Zoom %1, actual size").arg(label)
                     onClicked: box.zoomTo(box.actualZoom)
                 }
@@ -346,7 +347,7 @@ Rectangle {
                     flat: true
                     enabled: box.barsVisible && box.ready && box.zoom < box.maxZoom
                     icon: "plus"
-                    tip: qsTr("Zoom in (+)")
+                    tip: qsTr("Zoom in"); keys: "+"
                     onClicked: box.zoomIn()
                 }
                 RoundButton {
@@ -354,7 +355,7 @@ Rectangle {
                     flat: true
                     enabled: box.barsVisible && box.ready && box.zoom !== 1
                     icon: "maximize"
-                    tip: qsTr("Fit (0)")
+                    tip: qsTr("Fit"); keys: "0"
                     onClicked: box.resetZoom()
                 }
             }
@@ -384,7 +385,7 @@ Rectangle {
         opacity: !box.barsVisible ? 0 : (box.index > 0 ? 1 : 0.35)
         Behavior on opacity { NumberAnimation { duration: Ui.fast } }
         icon: "chevron-left"
-        tip: qsTr("Previous (Left)")
+        tip: qsTr("Previous"); keys: "Left"
         onClicked: box.prev()
     }
     RoundButton {
@@ -398,7 +399,7 @@ Rectangle {
         opacity: !box.barsVisible ? 0 : (box.index < box.count - 1 ? 1 : 0.35)
         Behavior on opacity { NumberAnimation { duration: Ui.fast } }
         icon: "chevron-right"
-        tip: qsTr("Next (Right)")
+        tip: qsTr("Next"); keys: "Right"
         onClicked: box.next()
     }
 
@@ -479,6 +480,7 @@ Rectangle {
         property string icon: ""
         property string label: "" // (in the icon's place)
         property string tip: ""
+        property string keys: ""
         property bool flat: false // (one of a group on its own ground)
         readonly property color rest: Qt.rgba(0.17, 0.17, 0.17, 0.85) // (shows on a white picture too)
         signal clicked()
@@ -496,9 +498,9 @@ Rectangle {
         }
         HoverHandler { id: rbHover; cursorShape: rb.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor }
         TapHandler { enabled: rb.enabled; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: rb.clicked() }
-        ToolTip.visible: rbHover.hovered && rb.tip !== ""
-        ToolTip.text: rb.tip
-        ToolTip.delay: 500
+        Tip.shown: rbHover.hovered && rb.tip !== ""
+        Tip.text: rb.tip
+        Tip.keys: rb.keys
         Accessible.role: Accessible.Button
         Accessible.name: rb.tip
         Accessible.onPressAction: if (rb.enabled) rb.clicked()

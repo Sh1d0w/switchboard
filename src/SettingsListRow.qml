@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls
+import Switchboard
 
 // One item in a list card (a machine, a provider's model, a stored backup): something
 // leading (an icon tile, a light), a title with badges and a subtitle, then fixed-width
@@ -85,9 +86,8 @@ ColumnLayout {
                     font.family: lr.mono ? Ui.mono : Qt.application.font.family
                     elide: Text.ElideRight
                     HoverHandler { id: inlineSubHover }
-                    ToolTip.visible: inlineSubHover.hovered && inlineSub.truncated
-                    ToolTip.text: lr.subtitle
-                    ToolTip.delay: 500
+                    Tip.shown: inlineSubHover.hovered && inlineSub.truncated
+                    Tip.text: lr.subtitle
                 }
                 Rectangle { // a clickable row's focus ring, round its words (the layouts leave no room for one round the row)
                     x: -4; y: -3

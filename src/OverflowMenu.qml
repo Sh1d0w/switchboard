@@ -54,18 +54,6 @@ Item {
     // the browser (a server that has it: a machine says whether it can run one; client-contract.md, "Agents' browser")
     readonly property bool browserOn: backend.project.browser === "on" && (backend.machines, backend.machines.some(m => !!(m.capability && m.capability.browser)))
     readonly property bool resourcesShown: backend.resourcesSupported && (backend.project.docker !== "off" || backend.project.android === "on" || browserOn || resources.length > 0)
-    // the dimmed row's words: what starts beside the chat, and when
-    function nothingRunsTip() {
-        const docker = backend.project.docker !== "off", android = backend.project.android === "on"
-        if (!android && !browserOn) return qsTr("Nothing runs beside this chat. Docker starts when an agent first uses it.")
-        if (!browserOn) return docker ? qsTr("Nothing runs beside this chat. Docker starts when an agent first uses it, its Android device when the agent asks for it.")
-                                      : qsTr("Nothing runs beside this chat. Its Android device starts when the agent asks for it.")
-        const parts = []
-        if (docker) parts.push(qsTr("Docker starts when an agent first uses it"))
-        if (android) parts.push(qsTr("its Android device when the agent asks for it"))
-        parts.push(parts.length > 0 ? qsTr("its browser when the agent first opens a page") : qsTr("Its browser starts when the agent first opens a page"))
-        return qsTr("Nothing runs beside this chat. %1.").arg(parts.join(", "))
-    }
     readonly property bool resourcesDetail: resources.length > 0
     readonly property bool chatShown: projectShown || timersShown || resourcesShown || stopShown || markDoneShown || endShown || operatorShown
     // where it runs (as the header's old context line)
@@ -97,7 +85,7 @@ Item {
     IconButton {
         anchors.fill: parent
         icon: "ellipsis"
-        tip: qsTr("More: views, this chat, where it runs")
+        tip: qsTr("More")
         active: menu.visible
         onClicked: menu.visible ? menu.close() : menu.open()
     }
@@ -150,12 +138,8 @@ Item {
                 onHoveredChanged: if (hovered && !row.passive && !row.dimmed) btn.currentName = row.objectName
             }
             TapHandler { enabled: !row.passive && !row.dimmed; onTapped: row.activated() }
-            ToolTip { // (its own: a long reason wraps instead of running off the window)
-                id: rowTip
-                visible: row.tip !== "" && rh.hovered
-                delay: 400
-                text: row.tip
-            }
+            Tip.shown: rh.hovered
+            Tip.text: row.tip
             Accessible.role: row.passive ? Accessible.StaticText : Accessible.MenuItem
             Accessible.name: row.label + (row.detail !== "" ? ", " + row.detail : "")
             Accessible.description: row.tip
@@ -295,7 +279,7 @@ Item {
                 objectName: "ovOperator"
                 icon: "headset"
                 label: qsTr("Ask Operator about this chat")
-                tip: qsTr("A new conversation with Operator about this chat, in its project")
+                tip: qsTr("Starts a new conversation about this chat")
                 shown: btn.operatorShown
                 onActivated: { menu.close(); btn.askOperator() }
             }
@@ -326,7 +310,7 @@ Item {
                 troubleTint: Ui.warn
                 shown: btn.resourcesShown
                 dimmed: !btn.resourcesDetail
-                tip: !dimmed ? "" : btn.nothingRunsTip()
+                tip: !dimmed ? "" : qsTr("Nothing runs yet. Agents start what they need.")
                 onActivated: { menu.close(); resourcesList.open() }
             }
             Row32 {
@@ -336,7 +320,7 @@ Item {
                 // as the bar's Stop: an agent stops alone; another chat with its agents
                 // (ChatPane's backend.stop(!isHelper))
                 label: btn.helper ? qsTr("Stop") : qsTr("Stop chat and its agents")
-                tip: btn.consult ? qsTr("Stop: ends this consult agent") : btn.helper ? qsTr("Stop this agent") : qsTr("Stop this chat and its agents")
+                tip: btn.consult ? qsTr("Ends this consult agent") : ""
                 danger: true
                 shown: btn.stopShown
                 onActivated: { menu.close(); btn.stopChat() }
@@ -346,7 +330,7 @@ Item {
                 objectName: "ovMarkDone"
                 icon: "check"
                 label: qsTr("Mark done")
-                tip: qsTr("Archive this agent and free its container and files. Its transcript, artifacts and committed branch stay.")
+                tip: qsTr("Frees its container; the chat stays")
                 shown: btn.markDoneShown
                 onActivated: { menu.close(); btn.markChatDone() }
             }
@@ -355,7 +339,7 @@ Item {
                 objectName: "ovEnd"
                 icon: "square"
                 label: qsTr("End")
-                tip: qsTr("End this consult agent now: its runner, processes and files are freed, and the chat that asked it hears what it changed. Its chat stays as a read-only record.")
+                tip: qsTr("Frees its container; the chat stays, read-only")
                 shown: btn.endShown
                 onActivated: { menu.close(); btn.endChatConsult() }
             }
@@ -377,7 +361,7 @@ Item {
                     if (!btn.placedHere) return ""
                     const p = btn.placement
                     const why = qsTr("Started here: %1").arg(p.reason || "")
-                    return p.warning ? why + "\n" + p.warning : why
+                    return p.warning || why
                 }
             }
             Row32 {

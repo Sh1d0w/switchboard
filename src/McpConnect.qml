@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import Switchboard
 
 // Settings → Connections → Add a tool server (and Sign in again): a catalog service or any
 // MCP server address; signing in in the browser (the scopes it will ask for are shown
@@ -283,9 +284,8 @@ ModalFrame {
                 text: "http://127.0.0.1:" + dlg.callbackPort + "/callback"
                 color: Ui.strong; font.pixelSize: Ui.fontBody; font.family: Ui.mono
                 HoverHandler { id: callbackHover }
-                ToolTip.visible: callbackHover.hovered
-                ToolTip.delay: 400
-                ToolTip.text: qsTr("Register this address with the client ID")
+                Tip.shown: callbackHover.hovered
+                Tip.text: qsTr("Register this address with the client ID")
             }
             CopyButton { text: "http://127.0.0.1:" + dlg.callbackPort + "/callback"; tip: qsTr("Copy the callback address") }
             Item { Layout.fillWidth: true }

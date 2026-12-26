@@ -228,9 +228,8 @@ Item {
                         Behavior on scale { NumberAnimation { duration: Ui.fast } }
                         HoverHandler { id: swHover; cursorShape: Qt.PointingHandCursor }
                         TapHandler { onTapped: box.pickColor(sw.modelData.color, sw.modelData.start, sw.modelData.end, false) }
-                        ToolTip.visible: swHover.hovered && !colorPopup.opened
-                        ToolTip.delay: 500
-                        ToolTip.text: qsTr("%1 · click to change it").arg(sw.modelData.color)
+                        Tip.shown: swHover.hovered && !colorPopup.opened
+                        Tip.text: qsTr("%1 · click to change it").arg(sw.modelData.color)
                         Accessible.role: Accessible.Button
                         Accessible.name: qsTr("Color %1, change it").arg(sw.modelData.color)
                         Accessible.onPressAction: box.pickColor(sw.modelData.color, sw.modelData.start, sw.modelData.end, false)

@@ -45,8 +45,8 @@ Flow {
         tint: ps.checks.tint
         ink: ps.ink(tint, false)
         tip: (ps.pr.checks || "unknown") !== "unknown" ? ""
-           : ps.pr.kind === "merge_request" ? qsTr("Switchboard can't read this request's pipeline.")
-           : qsTr("Switchboard can't read this request's checks: the GitHub App needs the Checks and Commit statuses read permissions (GitHub → Settings → Developer settings → GitHub Apps → Permissions & events).")
+           : ps.pr.kind === "merge_request" ? qsTr("Switchboard can't read its pipeline")
+           : qsTr("Switchboard can't read its checks")
     }
     Chip {
         objectName: "prConflict"
@@ -55,7 +55,7 @@ Flow {
         text: qsTr("Conflicts")
         tint: Ui.bad
         ink: ps.ink(tint, false)
-        tip: qsTr("The branch conflicts with %1: the agent is asked to merge it in.").arg(ps.pr.base || qsTr("its target"))
+        tip: qsTr("Conflicts with %1. The agent is asked to fix it.").arg(ps.pr.base || qsTr("its target"))
     }
     Chip {
         objectName: "prChanges"
@@ -72,7 +72,6 @@ Flow {
         text: ps.pr.reviews === 1 ? qsTr("1 review") : qsTr("%1 reviews").arg(ps.pr.reviews)
         tint: Ui.muted
         ink: ps.ink(tint, false)
-        tip: qsTr("Reviews and review comments so far")
     }
     Row {
         visible: ps.now > 0 && ps.open

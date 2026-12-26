@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import Switchboard
 
 // The sidebar's way into Operator (the server's own assistant), between the Dashboard and
 // Automations: a lamp while a conversation runs, and how many of its proposals wait for an
@@ -65,8 +66,7 @@ Rectangle {
     }
     HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
     TapHandler { onTapped: entry.open() }
-    ToolTip.visible: hover.hovered
-    ToolTip.text: entry.waiting > 0 ? qsTr("Ask the server's assistant · %n change(s) wait for you (Ctrl+O)", "", entry.waiting)
-                                    : qsTr("Ask the server's assistant about agents, models and machines (Ctrl+O)")
-    ToolTip.delay: 600
+    Tip.shown: hover.hovered
+    Tip.text: entry.waiting > 0 ? qsTr("%n change(s) wait for you", "", entry.waiting) : ""
+    Tip.keys: "Ctrl+O"
 }

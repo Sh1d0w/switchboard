@@ -33,8 +33,8 @@ Chip {
     text: tight ? "" : fullText
     tint: failed ? Ui.warn : busy ? Ui.accent : Ui.text
     clickable: true
-    ariaName: Res.chipTip(shownList, tree)
-    tip: list.visible ? "" : Res.chipTip(shownList, tree)
+    ariaName: qsTr("Resources, %1").arg(Res.chipTip(shownList))
+    tip: list.visible ? "" : Res.chipTip(shownList)
     onClicked: list.visible ? list.close() : list.open()
     function openList() { list.open() }
 

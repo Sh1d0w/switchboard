@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import Switchboard
 
 // One queued review note in the video viewer's list (VideoViewer.qml): its number, its time (a
 // button: seek there; a range: seek to its start and mark it), its mark's icon; on hover or
@@ -117,9 +118,8 @@ Rectangle {
                 Accessible.onPressAction: nc.seekRequested()
                 HoverHandler { id: timeHover; cursorShape: Qt.PointingHandCursor }
                 TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: nc.seekRequested() }
-                ToolTip.visible: timeHover.hovered
-                ToolTip.text: nc.range ? qsTr("Go to the start and mark the range") : qsTr("Go to this moment")
-                ToolTip.delay: 400
+                Tip.shown: timeHover.hovered
+                Tip.text: nc.range ? qsTr("Go to the start and mark the range") : qsTr("Go to this moment")
             }
             Icon {
                 visible: nc.hasMark
@@ -144,7 +144,7 @@ Rectangle {
                 implicitWidth: 24; implicitHeight: 24
                 icon: "trash-2"; iconSize: 13
                 hoverTint: Ui.bad
-                tip: qsTr("Remove the note (Delete)")
+                tip: qsTr("Remove the note"); keys: "Delete"
                 onClicked: nc.removeRequested()
             }
         }

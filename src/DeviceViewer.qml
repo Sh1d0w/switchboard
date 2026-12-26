@@ -139,9 +139,8 @@ Window {
                     elide: Text.ElideRight
                     HoverHandler { id: titleHover; cursorShape: Qt.PointingHandCursor }
                     TapHandler { onTapped: viewer.openChat(viewer.threadId) }
-                    ToolTip.visible: titleHover.hovered
-                    ToolTip.delay: 500
-                    ToolTip.text: qsTr("Open the chat")
+                    Tip.shown: titleHover.hovered
+                    Tip.text: qsTr("Open the chat")
                 }
                 Text {
                     objectName: "deviceViewerWhat"
@@ -211,9 +210,8 @@ Window {
                     implicitHeight: 28
                     icon: "clipboard-paste"
                     text: qsTr("Paste")
-                    ToolTip.visible: hovered
-                    ToolTip.delay: 500
-                    ToolTip.text: qsTr("Sends your clipboard's text to the page (16 KB at most). Ctrl+V does too.")
+                    Tip.shown: hovered
+                    Tip.text: qsTr("Paste your clipboard's text"); Tip.keys: "Ctrl+V"
                     onClicked: { viewer.ctl.pasteClipboard(); dev.forceActiveFocus() }
                 }
                 PrimaryButton {
@@ -687,9 +685,8 @@ Window {
                 text: viewer.ctl.other ? qsTr("Another viewer is in control") : qsTr("Take control")
                 busy: viewer.ctl.state === "taking" || viewer.ctl.state === "releasing"
                 enabled: !viewer.ctl.other && viewer.ctl.state === "off" && dev.state === "live"
-                ToolTip.visible: hovered && enabled
-                ToolTip.delay: 500
-                ToolTip.text: qsTr("Click, scroll and type in the page yourself (a sign-in, a code). The agent waits until you hand it back.")
+                Tip.shown: hovered && enabled
+                Tip.text: qsTr("Use the page yourself; the agent waits")
                 onClicked: viewer.ctl.take()
             }
             ConfirmButton {

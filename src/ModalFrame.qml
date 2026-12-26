@@ -20,6 +20,7 @@ Popup {
     property string note: ""     // a count or a name, beside the title
     property color noteColor: Ui.secondary
     property string help: ""     // the longer story, behind a help icon
+    property string helpDoc: ""  // and its page in the docs
     property bool mono: false    // the title is a file's name
     property bool bare: false    // the content has its own header
     property bool full: false    // the whole window (a design canvas)
@@ -246,7 +247,7 @@ Popup {
                     font.family: frame.mono ? Ui.mono : Qt.application.font.family
                     elide: frame.mono ? Text.ElideMiddle : Text.ElideRight
                 }
-                InfoTip { objectName: "modalHelp"; visible: frame.help !== ""; text: frame.help }
+                InfoTip { objectName: "modalHelp"; visible: frame.help !== ""; text: frame.help; doc: frame.helpDoc }
                 Text {
                     id: noteText
                     objectName: "modalNote"

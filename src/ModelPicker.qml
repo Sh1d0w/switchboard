@@ -106,7 +106,7 @@ Popup {
                         font.pixelSize: Ui.fontSmall
                         elide: Text.ElideRight
                     }
-                    InfoTip { text: qsTr("Default: %1. Changing it re-reads the conversation once.").arg(Ui.effortDefaultHint(picker.projectLevel)) + "\n\n" + qsTr("← and → change it, Alt+← and Alt+→ while searching.") }
+                    InfoTip { text: qsTr("Default: %1. Changing it re-reads the conversation once.").arg(Ui.effortDefaultHint(picker.projectLevel)) + " " + qsTr("← and → change it, with Alt while searching.") }
                 }
                 Segmented {
                     objectName: "effortRow"

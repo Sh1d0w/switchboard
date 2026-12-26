@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import Switchboard
 
 // The video viewer's scrubber: a 4 px track (6 px while hovered), the played part in the accent,
 // a 12 px knob. Hovering shows the time (and the chapter) above the pointer; a click or a drag
@@ -170,9 +171,8 @@ Item {
             Accessible.onPressAction: sc.noteClicked(dot.index)
             HoverHandler { id: dotHover; cursorShape: Qt.PointingHandCursor }
             TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: sc.noteClicked(dot.index) }
-            ToolTip.visible: dotHover.hovered
-            ToolTip.text: qsTr("Note %1 · %2").arg(modelData.n).arg(Ui.videoClock(modelData.at))
-            ToolTip.delay: 200
+            Tip.shown: dotHover.hovered
+            Tip.text: qsTr("Note %1 · %2").arg(modelData.n).arg(Ui.videoClock(modelData.at))
         }
     }
     Rectangle { // the time under the pointer

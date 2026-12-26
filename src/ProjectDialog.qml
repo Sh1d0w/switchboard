@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
+import Switchboard
 
 // Create or edit a project, as a panel like Settings: its sections on the left (General,
 // Image, Environment, Models, Permissions, Network & tools, Machines, Automations, Danger
@@ -112,7 +113,7 @@ ModalFrame {
         { group: qsTr("Project") },
         { key: "general", icon: "folder-git-2", name: qsTr("General"),
           blurb: editing ? qsTr("Its name, and the repositories every chat works on.")
-                         : qsTr("Everything a chat container needs. Each chat gets its own container from this project's image and its own branch in every repository.") },
+                         : qsTr("Each chat gets its own container, and its own branch in every repository.") },
         { key: "image", icon: "package", name: qsTr("Image"), blurb: qsTr("The container image every chat starts from, built by the bootstrap script.") },
         { key: "environment", icon: "terminal", name: qsTr("Environment"), blurb: qsTr("What each chat's container starts with: a start hook, variables and secrets.") },
         { group: qsTr("Agents") },
@@ -488,7 +489,8 @@ ModalFrame {
                     SettingsSection {
                         title: qsTr("Repositories")
                         description: qsTr("Each chat gets its own copy under /work/<name>, on its own branch.")
-                        hint: qsTr("Leave the list empty for a fresh repository. A repository comes from a connected GitHub or GitLab account, or any git URL the server's repository policy allows (Settings → Connections → Repositories). Each works on its default branch unless you name another, develop say: agents start from it, their pull requests go into it, and a chat's changes are compared with it. Removing one here takes effect when you save.")
+                        hint: qsTr("Add one from a connected account or by its git URL. Agents branch from its default branch unless you name another. Removals apply when you save.")
+                        hintDoc: "concepts/branches-and-base.md"
                         actions: PrimaryButton {
                             visible: repoRows.count > 0
                             text: qsTr("Add repository")
@@ -569,7 +571,7 @@ ModalFrame {
                                         enabled: !repo.resynced.busy
                                         opacity: enabled ? 1 : 0.4
                                         icon: "refresh-cw"
-                                        tip: qsTr("Resync: check the server's shared copy and repair it")
+                                        tip: qsTr("Check the server's copy and repair it")
                                         onClicked: dlg.resync(repo.rname)
                                     }, IconButton {
                                         icon: "trash-2"
@@ -679,7 +681,8 @@ ModalFrame {
                         visible: dlg.editing
                         title: qsTr("Build")
                         description: qsTr("Every chat reuses the image until the script changes.")
-                        hint: qsTr("Images are built on the machines that run the chats. Saving a new script builds it on one of them to check it, and the others that ran the project build it ahead; running chats keep their container. Rebuild builds it again everywhere, with the saved script.")
+                        hint: qsTr("Saving a new script builds it once to check it. Running chats keep their container. Rebuild builds it again on every machine.")
+                        hintDoc: "how-to/bootstrap-script.md"
 
                         SettingsCard {
                             readonly property var look: ({
@@ -926,9 +929,8 @@ ModalFrame {
                                     options: [{ key: "chat", label: qsTr("Chat") }, { key: "start", label: qsTr("Start") }, { key: "build", label: qsTr("Build") }]
                                     current: dlg.secretScope
                                     onPicked: (k) => dlg.secretScope = k
-                                    ToolTip.visible: scopeHover.hovered
-                                    ToolTip.delay: 500
-                                    ToolTip.text: secretsCard.scopes[dlg.secretScope] || ""
+                                    Tip.shown: scopeHover.hovered
+                                    Tip.text: secretsCard.scopes[dlg.secretScope] || ""
                                     HoverHandler { id: scopeHover }
                                 }
                                 PrimaryButton {
@@ -964,7 +966,8 @@ ModalFrame {
                             key: "default"
                             title: qsTr("Default model")
                             description: qsTr("New chats use it, at this effort, unless you pick another.")
-                            hint: qsTr("A chat can set its own model and effort: click its model chip, or Switch model in Ctrl+P. The levels are the default model's: picking a model without the level clears it. Chats and agents without an effort of their own use this one when their model has that level, else their model's default. More effort is slower and costs more.")
+                            hint: qsTr("A chat can pick its own from its model chip. The effort applies where a model has that level. More effort is slower and costs more.")
+                            hintDoc: "how-to/agent-model.md"
                             models: backend.models
                             model: (backend.models, dlg.defaultModel()) // (none set: the first that can use tools)
                             effort: dlg.effortChoice
@@ -976,7 +979,8 @@ ModalFrame {
                             divider: true
                             title: qsTr("Agent model")
                             description: qsTr("Agents run on it, unless you name a model in your message.")
-                            hint: qsTr("The model every agent starts on, whoever starts it. A model you name in your message (in words or with @) wins; memory rules don't. Same as the chat that starts them: agents run on the coordinator's model (or their parent agent's).") + (dlg.agentEffort ? " " + qsTr("Default effort: the starting chat's when it runs the same model, else the default model's above.") : "")
+                            hint: qsTr("A model you name in a message (in words or with @) wins. Same as the chat: agents run on the model of the chat that starts them.")
+                            hintDoc: "how-to/agent-model.md"
                             models: dlg.agentModels
                             choices: [{ id: "", name: qsTr("Same as the chat that starts them") }]
                             model: dlg.agentChoice
@@ -1008,7 +1012,8 @@ ModalFrame {
                             divider: true
                             title: qsTr("Advisor")
                             description: qsTr("A model its agents and plain chats consult for a second opinion — and that reviews their finished work before they hand it over.")
-                            hint: qsTr("A model its agents and plain chats consult for a second opinion: on their plan, when stuck, or when you ask — and that reviews their finished work before they hand it over. The coordinator only delegates and has none. Each consultation shows in the chat and counts in Usage.")
+                            hint: qsTr("They ask it about their plan or when stuck. The coordinator only delegates and has none. Each consultation shows in the chat and counts in Usage.")
+                            hintDoc: "concepts/advisor.md"
                             controlWidth: dlg.modelWidth
                             ModelSelect {
                                 objectName: "advisorSelect"
@@ -1435,9 +1440,8 @@ ModalFrame {
             enabled: name.text.trim() !== ""
             busy: dlg.saving
             onClicked: dlg.save()
-            ToolTip.visible: hovered
-            ToolTip.delay: 600
-            ToolTip.text: qsTr("Ctrl+S")
+            Tip.shown: hovered
+            Tip.keys: "Ctrl+S"
         }
     ]
 

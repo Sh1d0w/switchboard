@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import Switchboard
 
 // The chat's state as a small pill, in the sidebar's words: a breathing dot and what it's
 // doing while it works; needs you, queued, idle, done, stopped, error or waiting for the model
@@ -64,9 +65,8 @@ Rectangle {
     clip: true
     HoverHandler { id: hover }
     // (compact: the tooltip carries what the pill doesn't show — the activity, a start's step)
-    ToolTip.visible: hover.hovered && (words.truncated || (compact && label !== shortLabel))
-    ToolTip.text: pill.label
-    ToolTip.delay: 400
+    Tip.shown: hover.hovered && (words.truncated || (compact && label !== shortLabel))
+    Tip.text: pill.label
     // (a screen reader hears the whole state, cut off or not)
     Accessible.role: Accessible.StaticText
     Accessible.name: pill.label

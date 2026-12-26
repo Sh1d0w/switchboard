@@ -9,7 +9,8 @@ ColumnLayout {
     id: sec
     property string title: ""
     property string description: ""
-    property string hint: ""            // longer detail, in a tooltip on an info icon
+    property string hint: ""            // longer detail, behind a help icon
+    property string hintDoc: ""         // and its page in the docs
     property alias actions: act.data
     default property alias content: body.data
     property alias contentSpacing: body.spacing
@@ -35,7 +36,7 @@ ColumnLayout {
                     font.pixelSize: Ui.fontBody + 1
                     font.weight: Font.DemiBold
                 }
-                InfoTip { visible: sec.hint !== ""; text: sec.hint }
+                InfoTip { visible: sec.hint !== ""; text: sec.hint; doc: sec.hintDoc }
                 Item { Layout.fillWidth: true } // (a layout grows only as far as a child of it does: without a description the actions would follow the title)
             }
             Text {

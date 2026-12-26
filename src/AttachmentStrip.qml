@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Shapes
+import Switchboard
 
 // The files waiting to go with the next message, above the composer's text: image
 // thumbnails and file cards. Each uploads as soon as it's added and can be removed (x)
@@ -229,20 +230,21 @@ Item {
                 }
                 return qsTr("Uploading… %1%").arg(Math.round(progress * 100))
             }
+            readonly property bool picture: image && error === "" // (a failed one is a card too: its error under its name)
             readonly property bool hovered: tileHover.hovered
-            width: image ? 64 : chip.width
+            width: picture ? 64 : chip.width
             height: 72
             HoverHandler { id: tileHover }
 
             // ---- an image: a cover-cropped thumbnail ----
             Rectangle {
                 id: thumb
-                visible: tile.image
+                visible: tile.picture
                 y: 8
                 width: 64; height: 64
                 radius: 12
                 color: Ui.raised
-                border.color: tile.error !== "" ? Ui.bad : Ui.line
+                border.color: Ui.line
                 RoundedImage {
                     id: pic
                     anchors.fill: parent
@@ -279,21 +281,14 @@ Item {
                         }
                     }
                 }
-                Rectangle { // failed
-                    anchors.fill: parent
-                    radius: 12
-                    visible: tile.error !== ""
-                    color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.45)
-                    Icon { anchors.centerIn: parent; name: "circle-alert"; size: 22; color: "white" }
-                }
-                HoverHandler { cursorShape: tile.error === "" ? Qt.PointingHandCursor : Qt.ArrowCursor }
-                TapHandler { enabled: tile.error === ""; onTapped: strip.openPictures(tile.url) }
+                HoverHandler { cursorShape: Qt.PointingHandCursor }
+                TapHandler { onTapped: strip.openPictures(tile.url) }
             }
 
             // ---- any other file: a card ----
             FileChip {
                 id: chip
-                visible: !tile.image
+                visible: !tile.picture
                 y: 8
                 name: tile.name
                 size: tile.size
@@ -306,12 +301,8 @@ Item {
                 height: 64
             }
 
-            ToolTip { // plain text: a file's name is never markup
-                id: tip
-                visible: tile.hovered && (tile.image || tile.error !== "")
-                delay: 500
-                text: tile.error !== "" ? tile.name + " — " + tile.error : tile.name + " · " + Ui.fileSize(tile.size)
-            }
+            Tip.shown: tile.hovered && !xHover.hovered && (tile.image || tile.error !== "")
+            Tip.text: tile.error !== "" ? tile.error : tile.name + " · " + Ui.fileSize(tile.size)
 
             // ---- remove ----
             Rectangle {

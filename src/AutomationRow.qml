@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import Switchboard
 
 // One automation in the list: its switch, name and when it runs next (right, so the list
 // answers "when"), then its timetable in words and how its last run went. Run now shows on hover. Names are the user's or an agent's words:
@@ -90,13 +91,9 @@ Item {
                         size: 13
                         color: Ui.agent
                         HoverHandler { id: botHover }
-                        ToolTip {
-                            id: botTip
-                            visible: botHover.hovered
-                            delay: 300
-                            text: row.a.approved_at ? qsTr("Created by the coordinator, approved by you on %1").arg(new Date(row.a.approved_at).toLocaleDateString(Qt.locale(), Locale.ShortFormat))
-                                                    : qsTr("Created by the coordinator, approved by you")
-                        }
+                        Tip.shown: botHover.hovered
+                        Tip.text: row.a.approved_at ? qsTr("Made by the coordinator, approved by you on %1").arg(new Date(row.a.approved_at).toLocaleDateString(Qt.locale(), Locale.ShortFormat))
+                                                         : qsTr("Made by the coordinator, approved by you")
                     }
                     Icon { // its runs may use connected tools set to Ask without asking
                         id: askTools
@@ -107,12 +104,8 @@ Item {
                         size: 13
                         color: Ui.warn
                         HoverHandler { id: askHover }
-                        ToolTip {
-                            id: askTip
-                            visible: askHover.hovered
-                            delay: 300
-                            text: qsTr("May use 'Ask' tools without asking while it runs")
-                        }
+                        Tip.shown: askHover.hovered
+                        Tip.text: qsTr("Uses 'Ask' tools without asking while it runs")
                     }
                 }
                 StatusLamp { visible: row.running; status: "running"; Layout.preferredWidth: 10 }

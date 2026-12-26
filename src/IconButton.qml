@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import Switchboard
 
 // A quiet icon button with a hover wash and tooltip.
 //   IconButton { icon: "settings"; tip: qsTr("Settings") }
@@ -8,6 +9,7 @@ Item {
     property string icon: ""   // a name from the bundled set (see Icon.qml)
     property int iconSize: 16
     property string tip: ""
+    property string keys: ""   // its shortcut, as key caps after the tip ("Ctrl+,")
     property color tint: Ui.text
     property color hoverTint: Ui.strong // (Ui.bad for a destructive action)
     property bool active: false
@@ -38,7 +40,7 @@ Item {
     FocusRing { inset: true }
     // ReleaseWithinBounds takes the tap, so a handler on a row around the button doesn't fire too
     TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: btn.clicked() }
-    ToolTip.visible: btn.visible && (hover.hovered || btn.activeFocus && Ui.showsFocus) && btn.tip !== ""
-    ToolTip.text: btn.tip
-    ToolTip.delay: 500
+    Tip.shown: btn.visible && (hover.hovered || btn.activeFocus && Ui.showsFocus) && btn.tip !== ""
+    Tip.text: btn.tip
+    Tip.keys: btn.keys
 }
