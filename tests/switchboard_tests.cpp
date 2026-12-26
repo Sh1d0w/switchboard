@@ -39594,8 +39594,8 @@ Rectangle {
     // the tooltip itself keeps it; a click closes it until the pointer comes again.
     void oneTipAtATime() {
         QmlHarness h(600, 300);
-        QVERIFY2(h.load("import QtQuick\nimport Switchboard\nimport \"qrc:/\"\nItem { Rectangle { objectName: \"card\"; x: 100; y: 150; width: 400; height: 40;"
-                        " HoverHandler { id: ch } Tip.shown: ch.hovered; Tip.text: \"The card\";"
+        QVERIFY2(h.load("import QtQuick\nimport Switchboard\nimport \"qrc:/\"\nItem { Rectangle { objectName: \"card\"; x: 100; y: 150; width: 400; height: 40; property bool busy: false;"
+                        " HoverHandler { id: ch } Tip.shown: ch.hovered && !busy; Tip.text: \"The card\";"
                         " Chip { objectName: \"chip\"; x: 300; y: 10; text: \"allowed\"; tip: \"The chip\" } } }"),
                  qPrintable(h.warnings.join("\n")));
         auto *card = qobject_cast<QQuickItem *>(h.find("card"));
@@ -39620,7 +39620,19 @@ Rectangle {
         QTest::mouseMove(&h.view, onCard + QPoint(4, 0));
         QTest::qWait(700); // (longer than it takes to open)
         QCOMPARE(tipSays(h), QString());
+        // (nor once the click's own work is done)
+        card->setProperty("busy", true);
+        card->setProperty("busy", false);
+        QTest::qWait(700);
+        QCOMPARE(tipSays(h), QString());
         QTest::mouseMove(&h.view, away);
+        QTest::mouseMove(&h.view, onCard);
+        QTRY_COMPARE(tipSays(h), QString("The card"));
+        // (the pointer left while it worked: it shows again)
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, onCard);
+        card->setProperty("busy", true);
+        QTest::mouseMove(&h.view, away);
+        card->setProperty("busy", false);
         QTest::mouseMove(&h.view, onCard);
         QTRY_COMPARE(tipSays(h), QString("The card"));
         // it goes with its item, the pointer on it or not

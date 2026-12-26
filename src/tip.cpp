@@ -29,7 +29,8 @@ void Tip::setShown(bool on) {
     if (m_shown == on)
         return;
     m_shown = on;
-    if (!on)
+    // (a control that hides its tip while it works still has the pointer: its tip stays closed)
+    if (!on && !(m_host && m_host->pointerOn(this)))
         m_dismissed = false;
     emit changed();
     tell();
@@ -78,11 +79,29 @@ void TipHost::update(Tip *tip) {
 
 void TipHost::drop(Tip *tip) {
     m_wanted.removeOne(tip);
+    m_quiet.removeOne(tip);
     if (m_next == tip)
         m_next = nullptr;
     if (m_current == tip)
         hide();
     settle();
+}
+
+bool TipHost::pointerOn(const Tip *tip) const {
+    QQuickItem *item = tip->item();
+    return item && m_window && item->window() == m_window && item->contains(item->mapFromScene(m_at));
+}
+
+void TipHost::pointerAt(QQuickWindow *window, const QPointF &at) {
+    m_window = window;
+    m_at = at;
+    for (Tip *t : QList<Tip *>(m_quiet)) {
+        if (pointerOn(t))
+            continue;
+        m_quiet.removeOne(t);
+        if (!t->m_shown)
+            t->m_dismissed = false;
+    }
 }
 
 Tip *TipHost::innermost() const {
@@ -167,8 +186,11 @@ void TipHost::dismiss() {
     m_wanted.clear();
     m_next = nullptr;
     m_delay.stop();
-    for (Tip *t : all)
+    for (Tip *t : all) {
         t->m_dismissed = true;
+        if (pointerOn(t) && !m_quiet.contains(t))
+            m_quiet.append(t);
+    }
     hide();
     m_closed.invalidate(); // (the next tip waits its full delay)
 }
@@ -180,6 +202,12 @@ bool TipHost::onPopup(QObject *window, const QPointF &at) const {
 }
 
 bool TipHost::eventFilter(QObject *o, QEvent *e) {
+    if (e->type() == QEvent::MouseMove || e->type() == QEvent::MouseButtonPress) {
+        if (auto *window = qobject_cast<QQuickWindow *>(o))
+            pointerAt(window, static_cast<QMouseEvent *>(e)->position());
+    } else if (e->type() == QEvent::Leave && o == m_window) {
+        pointerAt(nullptr, {});
+    }
     if (m_wanted.isEmpty() && !m_current)
         return false;
     switch (e->type()) {

@@ -5,6 +5,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QQuickItem>
+#include <QQuickWindow>
 #include <QTimer>
 #include <qqml.h>
 
@@ -76,6 +77,7 @@ public:
     static TipHost *of(QQmlEngine *engine);
     void update(Tip *tip);
     void drop(Tip *tip);
+    bool pointerOn(const Tip *tip) const;
     bool eventFilter(QObject *o, QEvent *e) override;
 
 private:
@@ -88,7 +90,11 @@ private:
     bool onPopup(QObject *window, const QPointF &at) const;
     QQmlEngine *m_engine;
     QPointer<QObject> m_popup;
+    void pointerAt(QQuickWindow *window, const QPointF &at);
     QList<Tip *> m_wanted; // the latest last
+    QList<Tip *> m_quiet;  // dismissed, the pointer still on them
+    QPointer<QQuickWindow> m_window; // where the pointer is
+    QPointF m_at;
     Tip *m_current = nullptr, *m_next = nullptr;
     bool m_held = false; // the pointer is on the tip itself
     QTimer m_delay, m_leave;
