@@ -6279,6 +6279,8 @@ void Backend::handleEvent(const QVariantMap &ev) {
         applyAutomation(p);
     if (type == "thread_deleted") {
         const QString id = p.value("id").toString();
+        for (BulkDelete &d : m_bulkDeletes) // (one kept, then taken by the next)
+            d.kept.removeIf([&](const QVariant &k) { return k.toMap().value("id") == id; });
         if (forgetThread(id))
             emit threadsChanged();
         loadInbox(); // its questions went with it

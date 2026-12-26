@@ -34,16 +34,17 @@ Item {
                 function onAfterAnimating() {
                     const at = pane.mapToItem(glass.page, 0, 0), was = behind.sourceRect, now = Date.now()
                     const moved = at.x !== was.x || at.y !== was.y || pane.width !== was.width || pane.height !== was.height
+                    const catchUp = late.drew // (this frame is the timer's own)
+                    late.drew = false
                     // (blurred, what goes on behind needn't be drawn for every frame)
-                    if (moved || now - behind.drawn >= 200) {
+                    if (moved || !catchUp && now - behind.drawn >= 200) {
                         behind.sourceRect = Qt.rect(at.x, at.y, pane.width, pane.height)
                         behind.draw(now)
-                    } else if (late.drew) {
-                        late.drew = false
-                    } else if (!late.running) {
+                    } else if (!catchUp && !late.running) {
                         late.start()
                     }
-                    pace.frame(now)
+                    if (catchUp) pace.last = 0
+                    else pace.frame(now)
                 }
             }
             ShaderEffectSource {

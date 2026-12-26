@@ -19574,6 +19574,13 @@ private slots:
             QVERIFY2(toast.last().at(0).toString().startsWith("3 archived"), qPrintable(toast.last().at(0).toString()));
         }
         alone();
+        // ... and not one the first kept and the second deleted
+        toast.clear();
+        b.deleteArchived("pj", 30);
+        QTRY_COMPARE(toast.size(), 1);
+        b.handleEvent({{"type", "thread_deleted"}, {"project_id", "pj"}, {"payload", QVariantMap{{"id", "c"}}}});
+        b.handleEvent(after);
+        QVERIFY2(toast.last().at(0).toString().startsWith("2 archived"), qPrintable(toast.last().at(0).toString()));
         // the event can come just before the answer or just after it: the last toast tells both
         answer = R"({"deleted":["a","b","d"],"skipped":[{"id":"c","code":"unsaved"}]})";
         toast.clear();
