@@ -93,6 +93,6 @@ Rectangle {
     Accessible.focusable: clickable && tabStop
     Accessible.onPressAction: if (clickable) clicked()
     // the tip shows as plain text, whatever it holds (file names from repositories)
-    Tip.shown: (hover.hovered || chip.activeFocus && Ui.showsFocus)
+    Tip.shown: hover.hovered || chip.activeFocus && Ui.showsFocus
     Tip.text: chip.tip
 }
