@@ -18,7 +18,7 @@ Column {
         x: 12
         width: parent.width - 24
         height: 34
-        radius: Math.max(Ui.smallRadius, 6)
+        radius: Ui.rowCorner
         color: hh.hovered ? Ui.lit : Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.08)
         border.color: Ui.line
         activeFocusOnTab: true

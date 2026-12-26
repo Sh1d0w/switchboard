@@ -13,7 +13,7 @@ Rectangle {
     property alias readOnly: edit.readOnly
     property alias wrapMode: edit.wrapMode // NoWrap for code (scrolls sideways); Wrap for prose
     implicitHeight: Math.min(Math.max(rows * 18, edit.contentHeight) + 20, maxHeight)
-    radius: Ui.smallRadius
+    radius: Ui.rowCorner
     color: Ui.sidebar
     border.color: edit.activeFocus ? Ui.accent : Ui.line
     onActiveFocusChanged: if (activeFocus) edit.forceActiveFocus() // (asked for by the box itself)
@@ -55,7 +55,7 @@ Rectangle {
             width: wrapMode === TextEdit.NoWrap ? Math.max(flick.width, contentWidth + 2) : flick.width
             height: Math.max(flick.height, contentHeight)
             font.family: Ui.mono
-            font.pixelSize: Ui.fontSmall + 1
+            font.pixelSize: Ui.fontBody
             color: Ui.strong
             selectionColor: Ui.selection
             selectByMouse: true

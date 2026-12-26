@@ -185,17 +185,17 @@ Item {
                 property color tint: Ui.muted
                 property string text: ""
                 spacing: 5
-                Icon { visible: parent.icon !== ""; anchors.verticalCenter: parent.verticalCenter; name: parent.icon; size: 13; color: Ui.ink(parent.tint) }
+                Icon { visible: parent.icon !== ""; anchors.verticalCenter: parent.verticalCenter; name: parent.icon; size: 13; color: parent.tint }
                 Item { visible: parent.icon === ""; width: 12; height: 14; anchors.verticalCenter: parent.verticalCenter; StatusLamp { anchors.centerIn: parent; status: "running" } }
-                Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: parent.text; color: Ui.ink(parent.tint); font.pixelSize: Ui.fontSmall + 1 }
+                Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: parent.text; color: parent.tint; font.pixelSize: Ui.fontBody }
             }
             Row {
                 objectName: "workCounts"
                 spacing: 16
                 Count { visible: wp.counts.needs > 0; icon: "circle-alert"; tint: Ui.bad; text: wp.counts.needs === 1 ? qsTr("1 needs you") : qsTr("%1 need you").arg(wp.counts.needs) }
                 Count { visible: wp.counts.ready > 0; icon: "git-merge"; tint: Ui.ok; text: qsTr("%1 ready to merge").arg(wp.counts.ready) }
-                Count { visible: wp.counts.working > 0; tint: Ui.accent; text: qsTr("%1 working").arg(wp.counts.working) }
-                Chip { objectName: "workNewCount"; visible: wp.counts.new > 0; anchors.verticalCenter: parent.verticalCenter; text: qsTr("%1 new").arg(wp.counts.new); tint: Ui.accent; ink: Ui.accentInk; filled: true }
+                Count { visible: wp.counts.working > 0; tint: Ui.accentInk; text: qsTr("%1 working").arg(wp.counts.working) }
+                Chip { objectName: "workNewCount"; visible: wp.counts.new > 0; anchors.verticalCenter: parent.verticalCenter; text: qsTr("%1 new").arg(wp.counts.new); tint: Ui.accentInk; ink: Ui.accentInk; filled: true }
             }
             Text {
                 objectName: "workSeenAt"
@@ -203,7 +203,7 @@ Item {
                 horizontalAlignment: Text.AlignRight
                 textFormat: Text.PlainText
                 text: !wp.cards.length || !wp.work.seen_at ? "" : (wp.counts.new > 0 ? qsTr("You last looked at %1") : qsTr("Nothing new since %1")).arg(Ui.moment(wp.work.seen_at, wp.now))
-                color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+                color: Ui.muted; font.pixelSize: Ui.fontBody
                 elide: Text.ElideRight
             }
             PrimaryButton {
@@ -304,8 +304,8 @@ Item {
                             anchors.verticalCenter: parent.verticalCenter
                             spacing: 6
                             Icon { anchors.verticalCenter: parent.verticalCenter; name: wp.showEarlier ? "chevron-down" : "chevron-right"; size: 14; color: Ui.muted; mirror: !wp.showEarlier && Qt.application.layoutDirection === Qt.RightToLeft }
-                            Text { textFormat: Text.PlainText; text: qsTr("Earlier"); color: earlierHover.hovered || earlierKey.activeFocus ? Ui.strong : Ui.text; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.Medium }
-                            Text { textFormat: Text.PlainText; text: wp.earlier.length; color: Ui.muted; font.pixelSize: Ui.fontSmall + 1 }
+                            Text { textFormat: Text.PlainText; text: qsTr("Earlier"); color: earlierHover.hovered || earlierKey.activeFocus ? Ui.strong : Ui.text; font.pixelSize: Ui.fontBody; font.weight: Font.Medium }
+                            Text { textFormat: Text.PlainText; text: wp.earlier.length; color: Ui.muted; font.pixelSize: Ui.fontBody }
                         }
                         HoverHandler { id: earlierHover; cursorShape: Qt.PointingHandCursor }
                         TapHandler { onTapped: parent.act() }
@@ -314,7 +314,7 @@ Item {
                         visible: wp.showEarlier
                         Layout.fillWidth: true
                         implicitHeight: earlierCol.implicitHeight + 8
-                        radius: Math.max(Ui.smallRadius, 6)
+                        radius: Ui.rowCorner
                         color: Ui.surface
                         border.color: Ui.line
                         Column {
@@ -335,9 +335,9 @@ Item {
                                     implicitHeight: 40
                                     accessibleName: card.title + ", " + card.outcome
                                     onTapped: wp.openCard(card.id)
-                                    Icon { name: er.glyph.icon; size: 14; color: Ui.ink(er.glyph.tint) }
-                                    Text { Layout.fillWidth: true; Layout.maximumWidth: Math.min(Math.ceil(implicitWidth), er.width * 0.4); textFormat: Text.PlainText; text: er.card.title; color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.Medium; elide: Text.ElideRight }
-                                    Text { Layout.fillWidth: true; textFormat: Text.PlainText; text: er.card.outcome; color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; elide: Text.ElideRight }
+                                    Icon { name: er.glyph.icon; size: 14; color: er.glyph.tint }
+                                    Text { Layout.fillWidth: true; Layout.maximumWidth: Math.min(Math.ceil(implicitWidth), er.width * 0.4); textFormat: Text.PlainText; text: er.card.title; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.Medium; elide: Text.ElideRight }
+                                    Text { Layout.fillWidth: true; textFormat: Text.PlainText; text: er.card.outcome; color: Ui.muted; font.pixelSize: Ui.fontBody; elide: Text.ElideRight }
                                     WorkPic { visible: er.card.proof.length > 0; Layout.preferredWidth: 42; Layout.preferredHeight: 26; media: er.card.proof[0] || ({}); interactive: false }
                                     Text { visible: !!er.pr; textFormat: Text.PlainText; text: er.pr ? er.pr.repo + " #" + er.pr.number : ""; color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
                                     Tag { readonly property var look: er.pr ? Ui.prLook(er.pr.state, er.pr.draft) : null; visible: !!er.pr; text: look ? look.text : ""; tone: look ? look.tint : Ui.muted }

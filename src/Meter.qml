@@ -7,7 +7,7 @@ Rectangle {
     property real share: 0
     property color fill: Ui.accent
     implicitHeight: 4
-    radius: Math.min(2, Ui.smallRadius)
+    radius: height / 2
     color: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.22)
     Rectangle {
         width: meter.width * Math.max(0, Math.min(1, meter.share))

@@ -9,7 +9,7 @@ Item {
     readonly property bool software: GraphicsInfo.api === GraphicsInfo.Software
     property alias source: img.source
     property alias status: img.status
-    property real radius: 10
+    property real radius: Ui.cardCorner
     property int decodeWidth: Math.max(64, Math.round(width * 2)) // sharp on HiDPI, small in memory
     // height / width of the picture itself, once known
     readonly property real aspect: img.implicitWidth > 0 ? img.implicitHeight / img.implicitWidth : 0

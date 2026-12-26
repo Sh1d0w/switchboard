@@ -204,8 +204,8 @@ ColumnLayout {
                         Text {
                             width: parent.width; height: 30
                             textFormat: Text.PlainText; text: stat.modelData.value
-                            color: Ui.strong; font.pixelSize: stat.index === 0 ? 26 : 20; font.weight: Font.DemiBold
-                            fontSizeMode: Text.HorizontalFit; minimumPixelSize: 13; elide: Text.ElideRight
+                            color: Ui.strong; font.pixelSize: stat.index === 0 ? Ui.fontHead : Ui.fontTitle; font.weight: Font.DemiBold
+                            fontSizeMode: Text.HorizontalFit; minimumPixelSize: Ui.fontBody; elide: Text.ElideRight
                             verticalAlignment: Text.AlignVCenter
                         }
                         Text { width: parent.width; textFormat: Text.PlainText; text: stat.modelData.note; wrapMode: Text.Wrap; color: Ui.text; font.pixelSize: Ui.fontSmall }
@@ -263,7 +263,7 @@ ColumnLayout {
                     Row {
                         required property var modelData
                         spacing: 5
-                        Rectangle { anchors.verticalCenter: parent.verticalCenter; width: 8; height: 8; radius: 2; color: modelData.color }
+                        Rectangle { anchors.verticalCenter: parent.verticalCenter; width: 8; height: 8; radius: height / 2; color: modelData.color }
                         Text { textFormat: Text.PlainText; text: modelData.name; color: Ui.text; font.pixelSize: Ui.fontSmall }
                     }
                 }
@@ -353,7 +353,7 @@ ColumnLayout {
                 Row {
                     required property var modelData
                     spacing: 6
-                    Rectangle { anchors.verticalCenter: parent.verticalCenter; width: 8; height: 8; radius: 2; color: kinds.tint(modelData.account) }
+                    Rectangle { anchors.verticalCenter: parent.verticalCenter; width: 8; height: 8; radius: height / 2; color: kinds.tint(modelData.account) }
                     Text { textFormat: Text.PlainText; text: modelData.name + " " + pane.tokens(modelData.value); color: Ui.text; font.pixelSize: Ui.fontSmall }
                 }
             }

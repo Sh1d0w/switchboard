@@ -11,13 +11,13 @@ ApplicationWindow {
     minimumHeight: 560
     visible: true
     title: backend.project.name ? backend.project.name + " — Switchboard" : "Switchboard"
-    color: Ui.bg
+    color: theme.blur ? "transparent" : Ui.bg // (the desktop shows through the sidebar)
 
     Material.theme: Material.Dark
     Material.accent: theme.accent
     Material.background: Ui.raised
     Material.foreground: Ui.strong
-    Material.roundedScale: theme.radius
+    Material.roundedScale: Ui.cardCorner
 
     readonly property bool artifactOpen: backend.artifact.id !== undefined
     // Live screens (an Android device's, a browser's page), each in its own window: one per chat
@@ -371,6 +371,10 @@ ApplicationWindow {
         LayoutMirroring.enabled: Qt.application.layoutDirection === Qt.RightToLeft
         LayoutMirroring.childrenInherit: true
 
+        Rectangle { // what's read stands on a solid ground
+            anchors { fill: parent; leftMargin: sidebarSlot.visible ? sidebarSlot.width : 0 }
+            color: Ui.bg
+        }
         RowLayout {
             anchors.fill: parent
             // A tap in a popup also reaches the tap handlers of whatever lies under it (Qt gives
@@ -496,7 +500,7 @@ ApplicationWindow {
                     textFormat: Text.PlainText
                     anchors.horizontalCenter: parent.horizontalCenter
                     text: !backend.connected ? qsTr("Connecting to Switchboard…") : win.needsProvider ? qsTr("Add your first model") : qsTr("Create your first project")
-                    color: Ui.strong; font.pixelSize: Ui.fontTitle + 3; font.weight: Font.DemiBold
+                    color: Ui.strong; font.pixelSize: Ui.fontHead; font.weight: Font.DemiBold
                 }
                 Text {
                     textFormat: Text.PlainText

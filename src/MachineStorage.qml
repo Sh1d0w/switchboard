@@ -119,7 +119,7 @@ ColumnLayout {
              : s === "archived" ? qsTr("archived") : s === "deleted" ? qsTr("deleted") : qsTr("unknown")
     }
     readonly property var segments: [
-        { key: "images", label: qsTr("Images"), tint: Ui.accent },
+        { key: "images", label: qsTr("Images"), tint: Ui.accentInk },
         { key: "build_cache", label: qsTr("Build cache"), tint: Ui.agent },
         { key: "projects", label: qsTr("Projects"), tint: Ui.link },
         { key: "chats", label: qsTr("Chats"), tint: Ui.ok },
@@ -221,7 +221,7 @@ ColumnLayout {
         default property alias actions: acts.data
         Layout.fillWidth: true
         implicitHeight: rl.implicitHeight + 14
-        radius: Ui.smallRadius
+        radius: Ui.rowCorner
         color: rh.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
         HoverHandler { id: rh }
         RowLayout {
@@ -242,8 +242,8 @@ ColumnLayout {
                         width: Math.max(40, Math.min(implicitWidth, parent.width - (chipRow.width > 0 ? chipRow.width + 6 : 0)))
                         textFormat: Text.PlainText
                         text: row.name
-                        color: row.muted ? Ui.secondary : Ui.strong
-                        font.pixelSize: Ui.fontSmall + 2
+                        color: row.muted ? Ui.muted : Ui.strong
+                        font.pixelSize: Ui.fontLarge
                         font.family: row.nameMono ? Ui.mono : Qt.application.font.family
                         elide: Text.ElideRight
                     }
@@ -263,7 +263,7 @@ ColumnLayout {
                     Layout.fillWidth: true
                     visible: text !== ""
                     text: row.detail
-                    color: Ui.secondary
+                    color: Ui.muted
                     font.pixelSize: Ui.fontSmall
                     elide: Text.ElideMiddle
                 }
@@ -272,7 +272,7 @@ ColumnLayout {
                     Layout.fillWidth: true
                     visible: text !== ""
                     text: row.detail2
-                    color: Ui.secondary
+                    color: Ui.muted
                     font.pixelSize: Ui.fontSmall
                     elide: Text.ElideRight
                 }
@@ -284,8 +284,8 @@ ColumnLayout {
                 Layout.minimumWidth: view.sizeW // (a long detail shrinks its column, not this one: the sizes line up)
                 horizontalAlignment: Text.AlignRight
                 text: view.bytes(row.size)
-                color: row.muted ? Ui.secondary : Ui.strong
-                font.pixelSize: Ui.fontSmall + 1
+                color: row.muted ? Ui.muted : Ui.strong
+                font.pixelSize: Ui.fontBody
                 font.family: Ui.mono
                 HoverHandler { id: sh }
                 Tip.shown: sh.hovered && row.sizeTip !== ""
@@ -318,12 +318,12 @@ ColumnLayout {
             FieldLabel { text: sec.title }
             InfoTip { visible: sec.hint !== ""; text: sec.hint; Layout.topMargin: 7 }
             Item { Layout.fillWidth: true }
-            Text { textFormat: Text.PlainText; topPadding: 8; text: view.bytes(sec.total); color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono }
+            Text { textFormat: Text.PlainText; topPadding: 8; text: view.bytes(sec.total); color: Ui.muted; font.pixelSize: Ui.fontBody; font.family: Ui.mono }
         }
         Rectangle {
             Layout.fillWidth: true
             implicitHeight: card.implicitHeight + 8
-            radius: Math.max(Ui.radius, 10)
+            radius: Ui.cardCorner
             color: Ui.surface
             border.color: Ui.line
             ColumnLayout {
@@ -340,7 +340,7 @@ ColumnLayout {
         visible: view.err !== ""
         Layout.fillWidth: true
         implicitHeight: errCol.implicitHeight + 28
-        radius: Math.max(Ui.radius, 10)
+        radius: Ui.cardCorner
         color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.08)
         border.color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.4)
         ColumnLayout {
@@ -349,7 +349,7 @@ ColumnLayout {
             width: parent.width - 32
             spacing: 4
             Text { textFormat: Text.PlainText; text: qsTr("Can't read this machine's storage"); color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
-            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: view.err; color: Ui.text; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap }
+            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: view.err; color: Ui.text; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap }
             // (a tidy-up needs no reading: it still works when measuring doesn't; not on a machine too old for it)
             RowLayout {
                 visible: view.report === null && !view.outdated
@@ -360,7 +360,7 @@ ColumnLayout {
                     textFormat: Text.PlainText
                     Layout.fillWidth: true
                     text: qsTr("Tidy now still frees what this machine no longer needs.")
-                    color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+                    color: Ui.muted; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap
                 }
                 CleanButton {
                     kind: "tidy"
@@ -374,7 +374,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 6
                 Icon { name: view.resultBad ? "circle-alert" : "circle-check"; size: 14; color: view.resultBad ? Ui.bad : Ui.ok }
-                Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: view.result; color: view.resultBad ? Ui.bad : Ui.text; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap }
+                Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: view.result; color: view.resultBad ? Ui.bad : Ui.text; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap }
             }
         }
     }
@@ -388,7 +388,7 @@ ColumnLayout {
         spacing: 10
         Item { Layout.fillWidth: true }
         Spinner { running: parent.visible; size: 16 }
-        Text { textFormat: Text.PlainText; text: qsTr("Measuring what Switchboard keeps here… (up to a minute on a big machine)"); color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1 }
+        Text { textFormat: Text.PlainText; text: qsTr("Measuring what Switchboard keeps here… (up to a minute on a big machine)"); color: Ui.muted; font.pixelSize: Ui.fontBody }
         Item { Layout.fillWidth: true }
     }
 
@@ -397,7 +397,7 @@ ColumnLayout {
         visible: view.report !== null
         Layout.fillWidth: true
         implicitHeight: sumCol.implicitHeight + 28
-        radius: Math.max(Ui.radius, 10)
+        radius: Ui.cardCorner
         color: Ui.surface
         border.color: Ui.line
         ColumnLayout {
@@ -424,7 +424,7 @@ ColumnLayout {
                         textFormat: Text.PlainText
                         Layout.fillWidth: true
                         text: view.r.disk.total ? qsTr("%1 free of %2 on %3").arg(view.bytes(view.r.disk.free)).arg(view.bytes(view.r.disk.total)).arg(view.r.disk.path) : ""
-                        color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1
+                        color: Ui.muted; font.pixelSize: Ui.fontBody
                         elide: Text.ElideRight
                     }
                 }
@@ -446,7 +446,7 @@ ColumnLayout {
             Rectangle {
                 Layout.fillWidth: true
                 implicitHeight: 10
-                radius: 5
+                radius: height / 2
                 color: Ui.line
                 clip: true
                 Row {
@@ -476,7 +476,7 @@ ColumnLayout {
                         id: legendItem
                         required property var modelData
                         spacing: 6
-                        Rectangle { width: 8; height: 8; radius: 4; color: legendItem.modelData.tint; anchors.verticalCenter: parent.verticalCenter }
+                        Rectangle { width: 8; height: 8; radius: height / 2; color: legendItem.modelData.tint; anchors.verticalCenter: parent.verticalCenter }
                         Text {
                             textFormat: Text.PlainText
                             text: legendItem.modelData.key ? legendItem.modelData.label + "  " + view.bytes(view.segBytes(legendItem.modelData.key))
@@ -491,7 +491,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 visible: view.report !== null
                 text: view.freeText(view.r.totals)
-                color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1
+                color: Ui.muted; font.pixelSize: Ui.fontBody
                 wrapMode: Text.Wrap
             }
             RowLayout { // low on disk
@@ -503,7 +503,7 @@ ColumnLayout {
                     textFormat: Text.PlainText
                     Layout.fillWidth: true
                     text: qsTr("Low on disk: below 15% free (5 to 100 GB), Switchboard tidies this machine at once, and new chats start elsewhere when they can.")
-                    color: Ui.warn; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+                    color: Ui.warn; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap
                 }
             }
             RowLayout { // partial
@@ -515,7 +515,7 @@ ColumnLayout {
                     textFormat: Text.PlainText
                     Layout.fillWidth: true
                     text: qsTr("Some folders couldn't be measured in time or read: their sizes are at least these.")
-                    color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+                    color: Ui.muted; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap
                 }
             }
             RowLayout { // what the last clean-up did
@@ -523,7 +523,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 6
                 Icon { name: view.resultBad ? "circle-alert" : "circle-check"; size: 14; color: view.resultBad ? Ui.bad : Ui.ok }
-                Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: view.result; color: view.resultBad ? Ui.bad : Ui.text; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap }
+                Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: view.result; color: view.resultBad ? Ui.bad : Ui.text; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap }
             }
         }
     }

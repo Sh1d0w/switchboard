@@ -23,7 +23,7 @@ Rectangle {
     signal answered()
 
     implicitHeight: Math.max(col.implicitHeight, media.visible ? media.implicitHeight : 0) + 28
-    radius: Math.max(Ui.smallRadius, 6)
+    radius: Ui.rowCorner
     color: hover.hovered ? Qt.tint(Ui.surface, Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.35)) : Ui.surface
     border.color: card.group === "needs" ? Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.55) : Ui.line
     Behavior on color { ColorAnimation { duration: Ui.fast } }
@@ -51,7 +51,7 @@ Rectangle {
             Item {
                 Layout.preferredWidth: 15; Layout.preferredHeight: 15
                 StatusLamp { anchors.centerIn: parent; visible: wc.busy; status: "running" }
-                Icon { anchors.centerIn: parent; visible: !wc.busy; name: wc.glyph.icon; size: 15; color: Ui.ink(wc.glyph.tint) }
+                Icon { anchors.centerIn: parent; visible: !wc.busy; name: wc.glyph.icon; size: 15; color: wc.glyph.tint }
             }
             Text {
                 id: titleText
@@ -63,7 +63,7 @@ Rectangle {
                 font.pixelSize: Ui.fontBody; font.weight: wc.card.new ? Font.DemiBold : Font.Medium
                 elide: Text.ElideRight
             }
-            Chip { objectName: "workNewChip"; visible: wc.card.new; text: Ui.workNew(wc.card.new_kind); tint: Ui.accent; ink: Ui.accentInk; filled: true }
+            Chip { objectName: "workNewChip"; visible: wc.card.new; text: Ui.workNew(wc.card.new_kind); tint: Ui.accentInk; ink: Ui.accentInk; filled: true }
             Text {
                 textFormat: Text.PlainText
                 text: wc.busy && wc.steps ? qsTr("%1 of %2 steps").arg(wc.steps.done).arg(wc.steps.total) : schedule.ago(wc.card.updated || 0, wc.now)
@@ -123,7 +123,7 @@ Rectangle {
                 delegate: WorkFact {
                     required property var modelData
                     objectName: "workArtifact"
-                    icon: Ui.artifactIcon(modelData.kind); tint: Ui.accent; maxWidth: Math.min(facts.width, 320)
+                    icon: Ui.artifactIcon(modelData.kind); tint: Ui.accentInk; maxWidth: Math.min(facts.width, 320)
                     text: modelData.title
                     clickable: true
                     onTapped: backend.openArtifact(modelData.id, 0, false, true)
@@ -145,7 +145,7 @@ Rectangle {
                 Timer { running: ask.sent !== ""; interval: 6000; onTriggered: ask.sent = "" } // (it didn't go through)
                 Layout.fillWidth: true
                 implicitHeight: askCol.implicitHeight + 20
-                radius: Math.max(Ui.smallRadius, 4)
+                radius: Ui.rowCorner
                 color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.07)
                 TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: ask.question ? wc.opened() : wc.openInboxAt(ask.modelData.id) } // (not the card's own tap)
                 ColumnLayout {
@@ -226,7 +226,7 @@ Rectangle {
             objectName: "workMore"
             visible: media.more > 0
             width: 62; height: media.children[0] ? media.children[0].height : 70
-            radius: Math.max(Ui.smallRadius, 4)
+            radius: Ui.thumbCorner
             color: moreHover.hovered ? Ui.raised : "transparent"
             border.color: Ui.line
             Column {

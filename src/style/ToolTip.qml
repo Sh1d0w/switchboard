@@ -40,6 +40,6 @@ T.ToolTip {
         implicitHeight: 28
         color: Ui.raised
         border.color: Ui.line
-        radius: Math.max(Ui.smallRadius, 4)
+        radius: Ui.rowCorner
     }
 }

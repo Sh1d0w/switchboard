@@ -76,7 +76,7 @@ Rectangle {
                 leftPadding: 6; rightPadding: 6; topPadding: 0; bottomPadding: 0
                 verticalAlignment: TextInput.AlignVCenter
                 selectionColor: Ui.selection
-                background: Rectangle { radius: 4; color: Ui.bg; border.color: Ui.accent }
+                background: Rectangle { radius: Ui.rowCorner; color: Ui.bg; border.color: Ui.accent }
                 onActiveFocusChanged: if (!activeFocus) visible = false
                 Keys.onPressed: (e) => {
                     if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter) {
@@ -125,7 +125,7 @@ Rectangle {
             Accessible.role: Accessible.Button
             Accessible.name: qsTr("Speed: %1").arg(speedText.text)
             Accessible.onPressAction: speedMenu.open()
-            Rectangle { anchors.fill: parent; radius: Ui.smallRadius; color: speedHover.hovered || speedMenu.visible ? Ui.selection : "transparent" }
+            Rectangle { anchors.fill: parent; radius: height / 2; color: speedHover.hovered || speedMenu.visible ? Ui.selection : "transparent" }
             Text {
                 id: speedText
                 objectName: "videoSpeed"
@@ -149,7 +149,7 @@ Rectangle {
                 padding: 4
                 focus: true // (its Esc closes it, not the viewer under it)
                 closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
-                background: Rectangle { radius: Math.max(Ui.radius, 8); color: Ui.raised; border.color: Ui.line }
+                background: Glass {}
                 contentItem: Column {
                     spacing: 1
                     Repeater {
@@ -159,7 +159,7 @@ Rectangle {
                             required property real modelData
                             width: speedMenu.availableWidth
                             height: 28
-                            radius: Math.max(Ui.smallRadius, 5)
+                            radius: Ui.rowCorner
                             color: spHover.hovered ? Ui.selection : "transparent"
                             Accessible.role: Accessible.MenuItem
                             Accessible.name: tb.speedLabel(sp.modelData)
@@ -169,12 +169,12 @@ Rectangle {
                                 x: 10
                                 textFormat: Text.PlainText
                                 text: tb.speedLabel(sp.modelData)
-                                color: tb.stage.player.playbackRate === sp.modelData ? Ui.accent : Ui.strong
+                                color: tb.stage.player.playbackRate === sp.modelData ? Ui.accentInk : Ui.strong
                                 font.family: Ui.mono
-                                font.pixelSize: Ui.fontSmall + 1
+                                font.pixelSize: Ui.fontBody
                                 font.weight: tb.stage.player.playbackRate === sp.modelData ? Font.DemiBold : Font.Normal
                             }
-                            Icon { visible: tb.stage.player.playbackRate === sp.modelData; anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter; name: "check"; size: 13; color: Ui.accent }
+                            Icon { visible: tb.stage.player.playbackRate === sp.modelData; anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter; name: "check"; size: 13; color: Ui.accentInk }
                             HoverHandler { id: spHover; cursorShape: Qt.PointingHandCursor }
                             TapHandler { onTapped: { tb.viewer.setSpeed(sp.modelData); speedMenu.close() } }
                         }
@@ -257,7 +257,7 @@ Rectangle {
         Accessible.role: Accessible.Button
         Accessible.name: tip
         Accessible.onPressAction: tb.stage.step(by)
-        Rectangle { anchors.fill: parent; radius: Ui.smallRadius; color: stepArea.pressed ? Ui.accentSoft : stepArea.containsMouse ? Ui.selection : "transparent" }
+        Rectangle { anchors.fill: parent; radius: height / 2; color: stepArea.pressed ? Ui.accentSoft : stepArea.containsMouse ? Ui.selection : "transparent" }
         Icon { anchors.centerIn: parent; name: step.icon; size: 16; color: tb.viewer.fullscreen ? "white" : stepArea.containsMouse ? Ui.strong : Ui.text }
         MouseArea {
             id: stepArea

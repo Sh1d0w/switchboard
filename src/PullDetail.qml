@@ -328,7 +328,7 @@ Item {
                         text: look.text
                         tint: look.tint
                         filled: true
-                        ink: Ui.light ? Ui.ink(tint) : Qt.lighter(tint, 1.15)
+                        ink: Ui.light ? tint : Qt.lighter(tint, 1.15)
                     }
                     Item { Layout.fillWidth: true }
                 }
@@ -337,7 +337,7 @@ Item {
                     textFormat: Text.PlainText
                     elide: Text.ElideRight
                     color: Ui.muted
-                    font.pixelSize: Ui.fontSmall + 1
+                    font.pixelSize: Ui.fontBody
                     text: {
                         const p = pd.pv
                         const out = [qsTr("%1 #%2").arg(pd.repo).arg(pd.number)]
@@ -407,7 +407,7 @@ Item {
                     objectName: "pullTab-" + modelData.key
                     width: boldWidth.implicitWidth + 20 // (the current one is bold: the others stay put)
                     height: 34
-                    radius: Ui.smallRadius
+                    radius: Ui.rowCorner
                     color: jh.hovered ? Ui.lit : "transparent"
                     activeFocusOnTab: true
                     Accessible.role: Accessible.PageTab
@@ -426,7 +426,7 @@ Item {
                         font.pixelSize: Ui.fontBody
                         font.weight: tabItem.current ? Font.DemiBold : Font.Normal
                     }
-                    Rectangle { visible: tabItem.current; anchors.bottom: parent.bottom; anchors.horizontalCenter: parent.horizontalCenter; width: jl.implicitWidth; height: 2; radius: 1; color: Ui.accent }
+                    Rectangle { visible: tabItem.current; anchors.bottom: parent.bottom; anchors.horizontalCenter: parent.horizontalCenter; width: jl.implicitWidth; height: 2; radius: height / 2; color: Ui.accent }
                     HoverHandler { id: jh; cursorShape: Qt.PointingHandCursor }
                     TapHandler { onTapped: pd.tab = tabItem.modelData.key }
                 }
@@ -591,7 +591,7 @@ Item {
                             textFormat: Text.PlainText
                             text: qsTr("A GitHub App needs read access to Checks and Commit statuses: on GitHub, Settings → Developer settings → GitHub Apps → Permissions & events.")
                             color: Ui.muted
-                            font.pixelSize: Ui.fontSmall + 1
+                            font.pixelSize: Ui.fontBody
                         }
                         Repeater {
                             model: pd.failing
@@ -610,7 +610,7 @@ Item {
                                     Text {
                                         Layout.fillWidth: true
                                         text: fc.modelData.seconds ? qsTr("failed after %1").arg(pd.duration(fc.modelData.seconds)) : qsTr("failed")
-                                        color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; textFormat: Text.PlainText
+                                        color: Ui.muted; font.pixelSize: Ui.fontBody; textFormat: Text.PlainText
                                     }
                                     PrimaryButton { visible: !!fc.modelData.url; quiet: true; flat: true; text: qsTr("Log"); trailingIcon: "external-link"; onClicked: backend.openLink(fc.modelData.url) }
                                 }
@@ -620,7 +620,7 @@ Item {
                                         required property var modelData
                                         Layout.fillWidth: true
                                         spacing: 2
-                                        Text { text: modelData.path + (modelData.line ? ":" + modelData.line : ""); color: Ui.link; font.family: Ui.mono; font.pixelSize: Ui.fontSmall + 1; textFormat: Text.PlainText }
+                                        Text { text: modelData.path + (modelData.line ? ":" + modelData.line : ""); color: Ui.link; font.family: Ui.mono; font.pixelSize: Ui.fontBody; textFormat: Text.PlainText }
                                         Text { Layout.fillWidth: true; text: modelData.message; wrapMode: Text.Wrap; color: Ui.text; font.pixelSize: Ui.fontBody; textFormat: Text.PlainText }
                                     }
                                 }
@@ -628,7 +628,7 @@ Item {
                                     visible: !!fc.modelData.log_tail
                                     Layout.fillWidth: true
                                     implicitHeight: Math.min(logText.implicitHeight + 16, 260)
-                                    radius: Ui.blockRadius
+                                    radius: Ui.rowCorner
                                     color: Ui.bg
                                     clip: true
                                     Flickable {
@@ -741,7 +741,7 @@ Item {
                                     Layout.topMargin: 8
                                     Layout.bottomMargin: 8
                                     spacing: 12
-                                    Text { text: pd.short(modelData.sha); color: modelData.sha === pd.pv.head_sha ? Ui.accent : Ui.link; font.family: Ui.mono; font.pixelSize: Ui.fontSmall + 1; textFormat: Text.PlainText }
+                                    Text { text: pd.short(modelData.sha); color: modelData.sha === pd.pv.head_sha ? Ui.accentInk : Ui.link; font.family: Ui.mono; font.pixelSize: Ui.fontBody; textFormat: Text.PlainText }
                                     Text { Layout.fillWidth: true; text: modelData.title; elide: Text.ElideRight; color: Ui.text; font.pixelSize: Ui.fontBody; textFormat: Text.PlainText }
                                     Text {
                                         text: [modelData.author, pd.ago(modelData.at)].filter(x => x).join(" · ") + (modelData.sha === pd.pv.head_sha ? "  ·  " + qsTr("head") : "")
@@ -772,7 +772,7 @@ Item {
                                         elide: Text.ElideRight
                                         textFormat: Text.PlainText
                                         color: Ui.muted
-                                        font.pixelSize: Ui.fontSmall + 1
+                                        font.pixelSize: Ui.fontBody
                                         text: {
                                             if (!pd.pv) return ""
                                             const a = pd.pv.agent
@@ -803,7 +803,7 @@ Item {
                                     required property var modelData
                                     Layout.fillWidth: true
                                     implicitHeight: rl.implicitHeight + 16
-                                    Rectangle { anchors.fill: parent; anchors.margins: 4; radius: Ui.smallRadius; color: rh.hovered && !rr.modelData.current ? Ui.lit : "transparent" }
+                                    Rectangle { anchors.fill: parent; anchors.margins: 4; radius: Ui.rowCorner; color: rh.hovered && !rr.modelData.current ? Ui.lit : "transparent" }
                                     RowLayout {
                                         id: rl
                                         anchors.left: parent.left
@@ -813,16 +813,16 @@ Item {
                                         anchors.rightMargin: 14
                                         spacing: 10
                                         Rectangle {
-                                            width: 22; height: 22; radius: 11
+                                            width: 22; height: 22; radius: height / 2
                                             color: rr.modelData.current ? Ui.accentSoft : Ui.raised
-                                            Text { anchors.centerIn: parent; text: rr.modelData.order; color: rr.modelData.current ? Ui.accent : Ui.muted; font.pixelSize: Ui.fontSmall; font.weight: Font.DemiBold; textFormat: Text.PlainText }
+                                            Text { anchors.centerIn: parent; text: rr.modelData.order; color: rr.modelData.current ? Ui.accentInk : Ui.muted; font.pixelSize: Ui.fontSmall; font.weight: Font.DemiBold; textFormat: Text.PlainText }
                                         }
                                         Text { text: qsTr("%1 #%2").arg(rr.modelData.repo).arg(rr.modelData.number); color: Ui.strong; font.pixelSize: Ui.fontBody; textFormat: Text.PlainText }
                                         Text {
                                             Layout.fillWidth: true
                                             elide: Text.ElideRight
                                             text: (rr.modelData.current ? qsTr("this request") : rr.modelData.title) + "  ·  " + pd.short(rr.modelData.head_sha)
-                                            color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; textFormat: Text.PlainText
+                                            color: Ui.muted; font.pixelSize: Ui.fontBody; textFormat: Text.PlainText
                                         }
                                         Chip {
                                             readonly property var look: rr.modelData.state === "open" ? Ui.checksLook(rr.modelData.checks || "unknown") : Ui.prLook(rr.modelData.state, false)
@@ -888,7 +888,7 @@ Item {
                 anchors.leftMargin: 16
                 anchors.rightMargin: 10
                 spacing: 8
-                Text { Layout.fillWidth: true; text: pd.pendingLink; color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono; elide: Text.ElideMiddle; textFormat: Text.PlainText }
+                Text { Layout.fillWidth: true; text: pd.pendingLink; color: Ui.strong; font.pixelSize: Ui.fontBody; font.family: Ui.mono; elide: Text.ElideMiddle; textFormat: Text.PlainText }
                 PrimaryButton { quiet: true; text: qsTr("Open in browser"); onClicked: { backend.openLink(pd.pendingLink); pd.pendingLink = "" } }
                 IconButton { icon: "x"; tip: qsTr("Ignore"); onClicked: pd.pendingLink = "" }
             }
@@ -954,7 +954,7 @@ Item {
                         visible: text !== ""
                         wrapMode: Text.Wrap
                         textFormat: Text.PlainText
-                        font.pixelSize: Ui.fontSmall + 1
+                        font.pixelSize: Ui.fontBody
                         color: pd.mergeError !== "" ? Ui.bad : Ui.muted
                         text: pd.mergeError !== "" ? pd.mergeError
                             : mb.mode === "moved" ? (pd.pv.checks.state === "pending" ? qsTr("Waiting for checks on %1. You merge what you've seen: look at the new commit first.").arg(pd.short(pd.pv.head_sha)) : qsTr("You merge what you've seen: look at the new commit first."))
@@ -1010,10 +1010,10 @@ Item {
             + "html,body{margin:0;background:" + c(Ui.raised) + ";color:" + c(Ui.text) + ";font:14px/1.55 system-ui,sans-serif;overflow:hidden}"
             + "body{padding:2px 2px 8px}h1,h2,h3,h4{color:" + c(Ui.strong) + ";margin:1.1em 0 .4em;line-height:1.3}h1{font-size:1.35em}h2{font-size:1.15em}h3{font-size:1.05em}"
             + "body>:first-child{margin-top:0}a{color:" + c(Ui.link) + "}p,ul,ol{margin:.4em 0 .7em}li{margin:.15em 0}"
-            + "code{font-family:" + Ui.mono + ";font-size:.9em;background:" + c(Ui.sidebar) + ";padding:.1em .35em;border-radius:4px}"
-            + "pre{background:" + c(Ui.sidebar) + ";padding:10px 12px;border-radius:6px;overflow:auto}pre code{padding:0;background:none}"
-            + "img,video{max-width:100%;height:auto;border-radius:6px;border:1px solid " + c(Ui.line) + "}"
-            + "blockquote{margin:.5em 0;padding:0 1em;border-left:3px solid " + c(Ui.line) + ";color:" + c(Ui.secondary) + "}"
+            + "code{font-family:" + Ui.mono + ";font-size:.9em;background:" + c(Ui.sidebar) + ";padding:.1em .35em;border-radius:" + Ui.thumbCorner + "px}"
+            + "pre{background:" + c(Ui.sidebar) + ";padding:10px 12px;border-radius:" + Ui.rowCorner + "px;overflow:auto}pre code{padding:0;background:none}"
+            + "img,video{max-width:100%;height:auto;border-radius:" + Ui.rowCorner + "px;border:1px solid " + c(Ui.line) + "}"
+            + "blockquote{margin:.5em 0;padding:0 1em;border-left:3px solid " + c(Ui.line) + ";color:" + c(Ui.muted) + "}"
             + "table{border-collapse:collapse}td,th{border:1px solid " + c(Ui.line) + ";padding:4px 8px}hr{border:0;border-top:1px solid " + c(Ui.line) + "}"
             + "</style></head><body>" + html + "</body></html>"
     }

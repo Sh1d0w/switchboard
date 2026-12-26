@@ -20,59 +20,74 @@ Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl)
     connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, [this] { m_debounce.start(); });
     connect(&m_debounce, &QTimer::timeout, this, &Theme::reload);
 
-    // Corners follow Hyprland's effective rounding, which themes and personal
-    // overrides can both set, so ask hyprctl rather than reading its config.
-    // Without Hyprland the corners stay sharp, like Omarchy's default.
+    // The sidebar is translucent only while Hyprland blurs what's behind the window, which themes
+    // and personal overrides can both set, so ask hyprctl rather than reading its config.
     m_hyprctl = !hyprctl.isEmpty() ? hyprctl
               : directory.isEmpty() && !qEnvironmentVariableIsEmpty("HYPRLAND_INSTANCE_SIGNATURE")
                   ? QStandardPaths::findExecutable("hyprctl") : QString();
-    m_roundingTimeout.setSingleShot(true);
-    m_roundingTimeout.setInterval(500);
-    connect(&m_roundingTimeout, &QTimer::timeout, &m_roundingProcess, &QProcess::kill);
-    connect(&m_roundingProcess, &QProcess::errorOccurred, this, [this] { m_roundingTimeout.stop(); });
-    connect(&m_roundingProcess, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
-        m_roundingTimeout.stop();
-        const auto value = QJsonDocument::fromJson(m_roundingProcess.readAllStandardOutput()).object().value("int");
-        if (code != 0 || status != QProcess::NormalExit || !value.isDouble() || value.toInt(-1) < 0)
+    m_blurTimeout.setSingleShot(true);
+    m_blurTimeout.setInterval(500);
+    connect(&m_blurTimeout, &QTimer::timeout, &m_blurProcess, &QProcess::kill);
+    connect(&m_blurProcess, &QProcess::errorOccurred, this, [this] { m_blurTimeout.stop(); });
+    connect(&m_blurProcess, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
+        m_blurTimeout.stop();
+        const auto answer = QJsonDocument::fromJson(m_blurProcess.readAllStandardOutput()).object();
+        const auto value = answer.contains("bool") ? answer.value("bool") : answer.value("int"); // (an older Hyprland says 0 or 1)
+        if (code != 0 || status != QProcess::NormalExit || !(value.isDouble() || value.isBool()))
             return;
-        if (value.toInt() != m_radius) {
-            m_radius = value.toInt();
+        if (value.toVariant().toBool() != m_blur) {
+            m_blur = !m_blur;
             emit changed();
         }
     });
-    m_roundingPoll.setInterval(1000);
-    connect(&m_roundingPoll, &QTimer::timeout, this, &Theme::refreshRounding);
+    m_blurPoll.setInterval(1000);
+    connect(&m_blurPoll, &QTimer::timeout, this, &Theme::refreshBlur);
     if (!m_hyprctl.isEmpty())
-        m_roundingPoll.start();
+        m_blurPoll.start();
     reload();
 }
 
 Theme::~Theme() {
-    if (m_roundingProcess.state() != QProcess::NotRunning) {
-        m_roundingProcess.kill();
-        m_roundingProcess.waitForFinished(1000);
+    if (m_blurProcess.state() != QProcess::NotRunning) {
+        m_blurProcess.kill();
+        m_blurProcess.waitForFinished(1000);
     }
 }
 
-void Theme::refreshRounding() {
-    if (m_hyprctl.isEmpty() || m_roundingProcess.state() != QProcess::NotRunning)
+void Theme::refreshBlur() {
+    if (m_hyprctl.isEmpty() || m_blurProcess.state() != QProcess::NotRunning)
         return;
-    m_roundingProcess.start(m_hyprctl, {"-j", "getoption", "decoration:rounding"});
-    m_roundingTimeout.start();
+    m_blurProcess.start(m_hyprctl, {"-j", "getoption", "decoration:blur:enabled"});
+    m_blurTimeout.start();
 }
 
-// Every `key = "#rrggbb"` line of colors.toml; the app falls back per colour.
+// Every `key = "#rrggbb"` line of colors.toml. An older theme names only its background, foreground
+// and terminal colours: the rest is mixed from those, or its cards would stay dark on a light page.
 QHash<QString, QString> Theme::readPalette(const QString &path) {
     QHash<QString, QString> out;
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
         return out;
-    static const QRegularExpression line(R"re(^\s*([a-z_]+)\s*=\s*["'](#[0-9a-fA-F]{6})["'])re",
+    static const QRegularExpression line(R"re(^\s*([a-z_]+\d*)\s*=\s*["'](#[0-9a-fA-F]{6})["'])re",
                                          QRegularExpression::MultilineOption);
     auto it = line.globalMatch(QString::fromUtf8(file.readAll()));
     while (it.hasNext()) {
         const auto m = it.next();
         out.insert(m.captured(1), m.captured(2));
+    }
+    static const std::pair<const char *, const char *> terminal[] = {{"red", "color1"}, {"green", "color2"}, {"yellow", "color3"},
+                                                                     {"blue", "color4"}, {"magenta", "color5"}, {"cyan", "color6"}};
+    for (const auto &[name, number] : terminal)
+        if (!out.contains(name) && out.contains(number))
+            out.insert(name, out.value(number));
+    if (out.contains("background") && out.contains("foreground")) {
+        const QColor bg(out.value("background")), fg(out.value("foreground"));
+        static const std::pair<const char *, double> mixed[] = {{"lighter_background", .07}, {"dark_background", .04}, {"selection", .14},
+                                                                {"muted", .3}, {"dark_foreground", .6}, {"bright_foreground", 1}};
+        for (const auto &[name, part] : mixed)
+            if (!out.contains(name))
+                out.insert(name, QColor::fromRgbF(bg.redF() + (fg.redF() - bg.redF()) * part, bg.greenF() + (fg.greenF() - bg.greenF()) * part,
+                                                  bg.blueF() + (fg.blueF() - bg.blueF()) * part).name());
     }
     return out;
 }
@@ -89,19 +104,29 @@ QString Theme::readAccent(const QString &path) {
     return "#FFD60A";
 }
 
-// Black or white, whichever reads on the accent (WCAG relative luminance). The plain
-// contrast tie is at 0.179, but black on a mid-tone blue (a Tokyo Night or Tailwind
-// blue) is technically legible yet looks dull and hard to read at small sizes, so white is
-// kept until the accent is clearly light: yellows, greens and pastels still get black.
+static double luminance(const QColor &c) { // (WCAG's)
+    const auto linear = [](double v) { return v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4); };
+    return .2126 * linear(c.redF()) + .7152 * linear(c.greenF()) + .0722 * linear(c.blueF());
+}
+
+// Black on a light accent, white on the others: black on a mid-tone blue is legible yet looks
+// dull and hard to read at small sizes, so such an accent is darkened (readableAccent) instead.
 QString Theme::accentForeground() const {
-    const QColor c(m_accent);
-    auto linear = [](double v) { return v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4); };
-    const double luminance = .2126 * linear(c.redF()) + .7152 * linear(c.greenF()) + .0722 * linear(c.blueF());
-    return luminance > .3 ? "black" : "white";
+    return luminance(QColor(m_accent)) > .3 ? "black" : "white";
+}
+
+// The accent, a mid-tone one just dark enough for white words to read on it (4.5:1).
+static QString readableAccent(const QString &accent) {
+    QColor c(accent);
+    if (luminance(c) > .3)
+        return accent;
+    while (luminance(c) > 1.05 / 4.5 - .05)
+        c = c.darker(102);
+    return c.name() == QColor(accent).name() ? accent : c.name();
 }
 
 void Theme::reload() {
-    refreshRounding();
+    refreshBlur();
     const auto paths = m_watcher.files() + m_watcher.directories();
     if (!paths.isEmpty())
         m_watcher.removePaths(paths);
@@ -119,7 +144,7 @@ void Theme::reload() {
         if (QFileInfo::exists(path))
             m_watcher.addPath(path);
 
-    const auto accent = readAccent(m_directory + "/theme/colors.toml");
+    const auto accent = readableAccent(readAccent(m_directory + "/theme/colors.toml"));
     const auto palette = readPalette(m_directory + "/theme/colors.toml");
     if (accent != m_accent || palette != m_palette) {
         m_accent = accent;

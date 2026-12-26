@@ -176,7 +176,7 @@ FocusScope {
         else if (event.key === Qt.Key_Escape) { panel.leave(); event.accepted = true }
     }
 
-    component NewDot: Rectangle { width: 6; height: 6; implicitWidth: 6; implicitHeight: 6; radius: 3; color: Ui.accent }
+    component NewDot: Rectangle { width: 6; height: 6; implicitWidth: 6; implicitHeight: 6; radius: height / 2; color: Ui.accent }
 
     Rectangle { anchors.fill: parent; color: Ui.sidebar }
     // the rule on the chat's side (mirrored: the right)
@@ -220,7 +220,7 @@ FocusScope {
                         readonly property real dotW: dot ? 6 + tabRow.spacing : 0
                         implicitWidth: nameW + dotW + (tabs.withCounts ? countW : 0) + tabs.pad
                         implicitHeight: 28
-                        radius: Math.max(Ui.smallRadius, 6)
+                        radius: height / 2
                         color: current ? Ui.selection : tabHover.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
                         Behavior on color { ColorAnimation { duration: Ui.fast } }
                         Row {
@@ -232,7 +232,7 @@ FocusScope {
                                 textFormat: Text.PlainText
                                 text: tabItem.text
                                 color: current ? Ui.strong : Ui.muted
-                                font.pixelSize: panel.withWork ? Ui.fontSmall : Ui.fontSmall + 1 // (five tabs in the panel's width)
+                                font.pixelSize: panel.withWork ? Ui.fontSmall : Ui.fontBody // (five tabs in the panel's width)
                                 font.weight: current ? Font.DemiBold : Font.Normal
                             }
                             Text {
@@ -271,23 +271,23 @@ FocusScope {
                 Row {
                     visible: counts.needN > 0
                     spacing: 4
-                    Icon { anchors.verticalCenter: parent.verticalCenter; name: "circle-alert"; size: 12; color: Ui.ink(Ui.bad) }
+                    Icon { anchors.verticalCenter: parent.verticalCenter; name: "circle-alert"; size: 12; color: Ui.bad }
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
                         textFormat: Text.PlainText
                         text: counts.needN === 1 ? qsTr("1 needs you") : qsTr("%1 need you").arg(counts.needN)
-                        color: Ui.ink(Ui.bad); font.pixelSize: Ui.fontSmall
+                        color: Ui.bad; font.pixelSize: Ui.fontSmall
                     }
                 }
                 Row {
                     visible: panel.workCounts.ready > 0
                     spacing: 4
-                    Icon { anchors.verticalCenter: parent.verticalCenter; name: "git-merge"; size: 12; color: Ui.ink(Ui.ok) }
+                    Icon { anchors.verticalCenter: parent.verticalCenter; name: "git-merge"; size: 12; color: Ui.ok }
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
                         textFormat: Text.PlainText
                         text: qsTr("%1 to merge").arg(panel.workCounts.ready)
-                        color: Ui.ink(Ui.ok); font.pixelSize: Ui.fontSmall
+                        color: Ui.ok; font.pixelSize: Ui.fontSmall
                     }
                 }
                 Row {
@@ -298,18 +298,18 @@ FocusScope {
                         anchors.verticalCenter: parent.verticalCenter
                         textFormat: Text.PlainText
                         text: qsTr("%1 working").arg(panel.working)
-                        color: Ui.ink(Ui.accent); font.pixelSize: Ui.fontSmall
+                        color: Ui.accentInk; font.pixelSize: Ui.fontSmall
                     }
                 }
                 Row {
                     visible: panel.queued > 0
                     spacing: 4
-                    Icon { anchors.verticalCenter: parent.verticalCenter; name: "clock"; size: 12; color: Ui.ink(Ui.warn) }
+                    Icon { anchors.verticalCenter: parent.verticalCenter; name: "clock"; size: 12; color: Ui.warn }
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
                         textFormat: Text.PlainText
                         text: qsTr("%1 queued").arg(panel.queued)
-                        color: Ui.ink(Ui.warn); font.pixelSize: Ui.fontSmall
+                        color: Ui.warn; font.pixelSize: Ui.fontSmall
                     }
                 }
                 Text {
@@ -379,9 +379,9 @@ FocusScope {
                         onTapped: panel.openInboxAt(item.id)
                         Rectangle {
                             Layout.preferredWidth: 26; Layout.preferredHeight: 26
-                            radius: Ui.smallRadius
+                            radius: Ui.rowCorner
                             color: Qt.rgba(needRow.look.tint.r, needRow.look.tint.g, needRow.look.tint.b, 0.14)
-                            Icon { anchors.centerIn: parent; name: needRow.look.icon; size: 14; color: Ui.ink(needRow.look.tint) }
+                            Icon { anchors.centerIn: parent; name: needRow.look.icon; size: 14; color: needRow.look.tint }
                         }
                         ColumnLayout {
                             Layout.fillWidth: true
@@ -395,7 +395,7 @@ FocusScope {
                                     Layout.maximumWidth: Math.ceil(implicitWidth)
                                     textFormat: Text.PlainText // (agent-written)
                                     text: needRow.title
-                                    color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.Medium
+                                    color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.Medium
                                     elide: Text.ElideRight
                                 }
                                 NewDot { visible: panel.newAsks.indexOf(needRow.item.id) >= 0 }
@@ -411,7 +411,7 @@ FocusScope {
                         }
                         // the Dashboard's Answer pill: everything is answered in the Needs you sheet
                         Rectangle {
-                            radius: Ui.smallRadius
+                            radius: height / 2
                             color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.14)
                             border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.45)
                             implicitWidth: pillText.implicitWidth + 16
@@ -438,7 +438,7 @@ FocusScope {
                 visible: panel.withWork
                 title: qsTr("Work")
                 icon: "list-checks"
-                tint: Ui.accent
+                tint: Ui.accentInk
                 count: panel.workCounts.new
                 badge: qsTr("%1 new").arg(count)
                 linkText: qsTr("Open")
@@ -462,7 +462,7 @@ FocusScope {
                         Item {
                             Layout.preferredWidth: 14; Layout.preferredHeight: 14
                             StatusLamp { anchors.centerIn: parent; visible: workRow.busy; status: "running" }
-                            Icon { anchors.centerIn: parent; visible: !workRow.busy; name: workRow.glyph.icon; size: 14; color: Ui.ink(workRow.glyph.tint) }
+                            Icon { anchors.centerIn: parent; visible: !workRow.busy; name: workRow.glyph.icon; size: 14; color: workRow.glyph.tint }
                         }
                         ColumnLayout {
                             Layout.fillWidth: true
@@ -476,7 +476,7 @@ FocusScope {
                                     Layout.maximumWidth: Math.ceil(implicitWidth)
                                     textFormat: Text.PlainText
                                     text: workRow.title
-                                    color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.Medium
+                                    color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.Medium
                                     elide: Text.ElideRight
                                 }
                                 NewDot { objectName: "overviewWorkNew"; visible: workRow.c.new }
@@ -494,8 +494,8 @@ FocusScope {
                         Row {
                             visible: workRow.ready > 0
                             spacing: 4
-                            Icon { anchors.verticalCenter: parent.verticalCenter; name: "git-merge"; size: 12; color: Ui.ink(Ui.ok) }
-                            Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: qsTr("%1 to merge").arg(workRow.ready); color: Ui.ink(Ui.ok); font.pixelSize: Ui.fontSmall; font.weight: Font.DemiBold }
+                            Icon { anchors.verticalCenter: parent.verticalCenter; name: "git-merge"; size: 12; color: Ui.ok }
+                            Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: qsTr("%1 to merge").arg(workRow.ready); color: Ui.ok; font.pixelSize: Ui.fontSmall; font.weight: Font.DemiBold }
                         }
                         WorkPic {
                             visible: !workRow.busy && workRow.ready === 0 && workRow.c.proof.length > 0
@@ -517,7 +517,7 @@ FocusScope {
                                 visible: !!workRow.c.steps
                                 spacing: 5
                                 Meter { Layout.preferredWidth: 36; implicitHeight: 3; share: workRow.c.steps ? workRow.c.steps.done / Math.max(1, workRow.c.steps.total) : 0 }
-                                Text { textFormat: Text.PlainText; text: workRow.c.steps ? workRow.c.steps.done + "/" + workRow.c.steps.total : ""; color: Ui.muted; font.pixelSize: Ui.fontSmall - 1; font.family: Ui.mono }
+                                Text { textFormat: Text.PlainText; text: workRow.c.steps ? workRow.c.steps.done + "/" + workRow.c.steps.total : ""; color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
                             }
                         }
                         Tip.shown: workRow.pointed && workTitle.truncated
@@ -537,10 +537,10 @@ FocusScope {
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 2
-                            Text { Layout.fillWidth: true; textFormat: Text.PlainText; text: waitRow.modelData.role; color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.Medium; elide: Text.ElideRight }
+                            Text { Layout.fillWidth: true; textFormat: Text.PlainText; text: waitRow.modelData.role; color: Ui.muted; font.pixelSize: Ui.fontBody; font.weight: Font.Medium; elide: Text.ElideRight }
                             Text { Layout.fillWidth: true; textFormat: Text.PlainText; text: (waitRow.modelData.task || "").trim().split("\n")[0]; color: Ui.muted; font.pixelSize: Ui.fontSmall; elide: Text.ElideRight }
                         }
-                        Text { textFormat: Text.PlainText; text: qsTr("waiting · %1").arg(schedule.ago(waitRow.modelData.created || 0, panel.now)); color: Ui.muted; font.pixelSize: Ui.fontSmall - 1 }
+                        Text { textFormat: Text.PlainText; text: qsTr("waiting · %1").arg(schedule.ago(waitRow.modelData.created || 0, panel.now)); color: Ui.muted; font.pixelSize: Ui.fontSmall }
                         Tip.shown: pointed
                         Tip.text: qsTr("Can start when another agent finishes")
                     }
@@ -566,7 +566,7 @@ FocusScope {
                 visible: !panel.withWork
                 title: qsTr("Agents")
                 icon: "bot"
-                tint: Ui.accent
+                tint: Ui.accentInk
                 count: panel.agentRows.length
                 linkText: panel.agentRows.length <= panel.agentCap ? "" : panel.showAllAgents ? qsTr("Show fewer") : qsTr("Show all")
                 linkIcon: panel.showAllAgents ? "chevron-up" : "chevron-down"
@@ -624,7 +624,7 @@ FocusScope {
                                     textFormat: Text.PlainText
                                     text: agentRow.title
                                     color: agentRow.pending ? Ui.muted : Ui.strong
-                                    font.pixelSize: Ui.fontSmall + 1; font.weight: Font.Medium
+                                    font.pixelSize: Ui.fontBody; font.weight: Font.Medium
                                     elide: Text.ElideRight
                                 }
                             }
@@ -656,7 +656,7 @@ FocusScope {
                                 visible: agentRow.pending
                                 textFormat: Text.PlainText
                                 text: qsTr("waiting · %1").arg(schedule.ago(agentRow.r.created || 0, panel.now))
-                                color: Ui.muted; font.pixelSize: Ui.fontSmall - 1
+                                color: Ui.muted; font.pixelSize: Ui.fontSmall
                             }
                             RowLayout {
                                 Layout.alignment: Qt.AlignRight
@@ -671,7 +671,7 @@ FocusScope {
                                 Text {
                                     textFormat: Text.PlainText
                                     text: agentRow.h.done + "/" + agentRow.h.total
-                                    color: Ui.muted; font.pixelSize: Ui.fontSmall - 1; font.family: Ui.mono
+                                    color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono
                                 }
                             }
                         }
@@ -722,7 +722,7 @@ FocusScope {
                         width: parent ? parent.width : 0
                         accessibleName: prRow.title + ", " + prRow.pr.repo + " #" + prRow.pr.number + (prRow.glyph ? ", " + prRow.glyph.word : "") + (prRow.pr.draft ? ", " + qsTr("Draft") : "")
                         onTapped: panel.openPull(pr)
-                        Icon { name: prRow.look.icon; size: 15; color: Ui.ink(prRow.look.tint) }
+                        Icon { name: prRow.look.icon; size: 15; color: prRow.look.tint }
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 2
@@ -731,7 +731,7 @@ FocusScope {
                                 Layout.fillWidth: true
                                 textFormat: Text.PlainText
                                 text: prRow.title
-                                color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.Medium
+                                color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.Medium
                                 elide: Text.ElideRight
                             }
                             RowLayout {
@@ -744,13 +744,13 @@ FocusScope {
                                     elide: Text.ElideRight
                                     Layout.maximumWidth: prRow.width * 0.45
                                 }
-                                Icon { visible: !!prRow.glyph; name: prRow.glyph ? prRow.glyph.icon : ""; size: 12; color: prRow.glyph ? Ui.ink(prRow.glyph.tint) : Ui.muted }
+                                Icon { visible: !!prRow.glyph; name: prRow.glyph ? prRow.glyph.icon : ""; size: 12; color: prRow.glyph ? prRow.glyph.tint : Ui.muted }
                                 Text {
                                     visible: !!prRow.glyph
                                     Layout.fillWidth: true
                                     textFormat: Text.PlainText
                                     text: prRow.glyph ? prRow.glyph.word : ""
-                                    color: prRow.glyph ? Ui.ink(prRow.glyph.tint) : Ui.muted
+                                    color: prRow.glyph ? prRow.glyph.tint : Ui.muted
                                     font.pixelSize: Ui.fontSmall
                                     elide: Text.ElideRight
                                 }
@@ -808,12 +808,12 @@ FocusScope {
                         implicitHeight: 28
                         accessibleName: qsTr("%1, %2, %3").arg(Res.kindName(res.kind)).arg(title).arg(panel.resWord(res))
                         onTapped: panel.openResources(res.thread_id)
-                        Icon { name: Res.kindIcon(resRow.res.kind); size: 14; color: resRow.res.state === "failed" ? Ui.ink(Ui.warn) : Ui.ink(Ui.accent) }
+                        Icon { name: Res.kindIcon(resRow.res.kind); size: 14; color: resRow.res.state === "failed" ? Ui.warn : Ui.accentInk }
                         Text {
                             Layout.fillWidth: true
                             textFormat: Text.PlainText
                             text: resRow.title
-                            color: Ui.text; font.pixelSize: Ui.fontSmall + 1
+                            color: Ui.text; font.pixelSize: Ui.fontBody
                             elide: Text.ElideRight
                         }
                         Text {
@@ -821,7 +821,7 @@ FocusScope {
                             // the state word (no uptime: the row stays still), and the memory it holds
                             text: [panel.resWord(resRow.res),
                                    Res.memUsed(resRow.res) > 0 ? Res.bytes(Res.memUsed(resRow.res)) : ""].filter(x => x).join(" · ")
-                            color: resRow.res.state === "failed" ? Ui.ink(Ui.warn) : Ui.muted
+                            color: resRow.res.state === "failed" ? Ui.warn : Ui.muted
                             font.pixelSize: Ui.fontSmall; font.family: Ui.mono
                         }
                         Tip.shown: resRow.pointed
@@ -838,7 +838,7 @@ FocusScope {
                 Layout.fillWidth: true
                 title: qsTr("Artifacts")
                 icon: "layers"
-                tint: Ui.accent
+                tint: Ui.accentInk
                 count: backend.artifactsTotal
                 linkText: qsTr("All %1").arg(backend.artifactsTotal)
                 linkTip: qsTr("Every artifact of the project")
@@ -858,12 +858,12 @@ FocusScope {
                         implicitHeight: 28
                         accessibleName: a.title
                         onTapped: backend.openArtifact(a.id, 0, false, true)
-                        Icon { name: artRow.coming ? "loader" : Ui.artifactIcon(artRow.a.kind); size: 14; color: Ui.ink(Ui.accent) }
+                        Icon { name: artRow.coming ? "loader" : Ui.artifactIcon(artRow.a.kind); size: 14; color: Ui.accentInk }
                         Text {
                             Layout.fillWidth: true
                             textFormat: Text.PlainText // (an agent's title)
                             text: artRow.a.title
-                            color: Ui.text; font.pixelSize: Ui.fontSmall + 1
+                            color: Ui.text; font.pixelSize: Ui.fontBody
                             elide: Text.ElideRight
                         }
                         Text {

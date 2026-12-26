@@ -12,7 +12,7 @@ Item {
     id: root
     property string text: ""
     property bool streaming: false
-    property int fontSize: Ui.fontBody + 1
+    property int fontSize: Ui.fontLarge
     // identifies the message, so its code blocks' folding outlives its items
     // ("" = they don't)
     property string stateKey: ""
@@ -114,7 +114,7 @@ Item {
                             height: implicitHeight
                             md: seg.md
                             keep: seg.keep
-                            fontSize: root.fontSize - 1
+                            fontSize: Ui.fontBody
                             noLinks: root.noLinks
                         }
                     }
@@ -162,7 +162,7 @@ Item {
                 readonly property string href: modelData.href
                 text: modelData.label
                 icon: modelData.icon
-                tint: Ui.accent
+                tint: Ui.accentInk
                 filled: true
                 clickable: true
                 implicitHeight: 26
@@ -180,7 +180,7 @@ Item {
         readonly property rect end: root.last ? Qt.rect(root.last.x + root.last.caret.x, root.last.y + root.last.caret.y,
                                                          root.last.caret.width, root.last.caret.height) : Qt.rect(0, 0, 0, 15)
         visible: root.streaming
-        width: 7; height: 15; radius: 1
+        width: 7; height: 15; radius: width / 2
         color: Ui.accent
         x: Math.min(end.x + 3, root.width - 8)
         y: end.y + Math.max(0, end.height - 15)

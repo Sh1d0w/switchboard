@@ -76,12 +76,12 @@ Item {
                 anchors.leftMargin: 22
                 anchors.rightMargin: 18
                 spacing: 10
-                Icon { name: "headset"; size: 18; color: Ui.accent }
+                Icon { name: "headset"; size: 18; color: Ui.accentInk }
                 Text {
                     textFormat: Text.PlainText
                     text: qsTr("Operator")
                     color: Ui.strong
-                    font.pixelSize: Ui.fontBody + 3
+                    font.pixelSize: Ui.fontTitle
                     font.weight: Font.DemiBold
                 }
                 Chip { // the scope: picking another starts a new conversation there
@@ -129,7 +129,7 @@ Item {
             Layout.fillWidth: true
             Layout.margins: 14
             implicitHeight: brow.implicitHeight + 20
-            radius: Math.max(Ui.radius, 10)
+            radius: Ui.cardCorner
             color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.08)
             border.color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.4)
             RowLayout {
@@ -144,7 +144,7 @@ Item {
                     wrapMode: Text.Wrap
                     text: page.blocker
                     color: Ui.text
-                    font.pixelSize: Ui.fontSmall + 1
+                    font.pixelSize: Ui.fontBody
                 }
                 PrimaryButton { objectName: "operatorBlockedOpen"; text: qsTr("Open Settings"); quiet: true; implicitHeight: 30; onClicked: page.openSettings() }
             }
@@ -202,7 +202,7 @@ Item {
                     anchors.horizontalCenter: parent.horizontalCenter
                     name: "headset"
                     size: 28
-                    color: Ui.accent
+                    color: Ui.accentInk
                 }
                 Text {
                     objectName: "operatorGreeting"
@@ -212,7 +212,7 @@ Item {
                     wrapMode: Text.Wrap
                     text: qsTr("Operator here. Which line is giving you trouble?")
                     color: Ui.strong
-                    font.pixelSize: Ui.fontBody + 3
+                    font.pixelSize: Ui.fontTitle
                     font.weight: Font.DemiBold
                 }
                 Text {
@@ -238,7 +238,7 @@ Item {
                             required property string modelData
                             objectName: "operatorSuggestion"
                             text: modelData
-                            tint: Ui.accent
+                            tint: Ui.accentInk
                             // (not while one is on its way: a second tap sends nothing twice)
                             clickable: page.blocker === "" && !backend.operatorSending
                             implicitHeight: 28
@@ -289,12 +289,7 @@ Item {
         function pick(i) { if (i >= 0 && i < rows.length) { picked(rows[i].id); close() } }
         enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast } }
         exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Ui.fast } }
-        background: Rectangle {
-            color: Ui.raised
-            radius: Math.max(Ui.radius, 10)
-            border.color: Ui.line
-            SoftShadow { z: -1; anchors.fill: parent; radius: parent.radius; offsetY: 6; blur: 22 }
-        }
+        background: Glass {}
         contentItem: Column {
             spacing: 2
             focus: true
@@ -325,13 +320,13 @@ Item {
                     height: 40
                     Rectangle {
                         anchors.fill: parent
-                        radius: Ui.smallRadius
+                        radius: Ui.rowCorner
                         color: menu.hi === row.index || rowHover.hovered ? Ui.selection : "transparent"
                     }
                     Rectangle { // the open one
                         visible: menu.current === row.modelData.id
                         anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter
-                        width: 3; height: 18; radius: 1.5
+                        width: 3; height: 18; radius: width / 2
                         color: Ui.accent
                     }
                     HoverHandler { id: rowHover; cursorShape: Qt.PointingHandCursor }
@@ -348,7 +343,7 @@ Item {
                                 textFormat: Text.PlainText
                                 text: row.modelData.title
                                 color: Ui.strong
-                                font.pixelSize: Ui.fontSmall + 1
+                                font.pixelSize: Ui.fontBody
                                 elide: Text.ElideRight
                             }
                             Text {
@@ -357,16 +352,16 @@ Item {
                                 textFormat: Text.PlainText
                                 text: row.modelData.sub || ""
                                 color: Ui.muted
-                                font.pixelSize: Ui.fontSmall - 1
+                                font.pixelSize: Ui.fontSmall
                                 elide: Text.ElideRight
                             }
                         }
                         StatusLamp { visible: !!row.modelData.running; status: "running" }
                         Rectangle { // its proposals waiting for an answer
                             visible: (row.modelData.waiting || 0) > 0
-                            implicitWidth: wn.implicitWidth + 12; implicitHeight: 18; radius: 9
+                            implicitWidth: wn.implicitWidth + 12; implicitHeight: 18; radius: height / 2
                             color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.18)
-                            Text { id: wn; anchors.centerIn: parent; textFormat: Text.PlainText; text: row.modelData.waiting || 0; color: Ui.bad; font.pixelSize: Ui.fontSmall - 1; font.bold: true }
+                            Text { id: wn; anchors.centerIn: parent; textFormat: Text.PlainText; text: row.modelData.waiting || 0; color: Ui.bad; font.pixelSize: Ui.fontSmall; font.bold: true }
                         }
                         ConfirmButton {
                             visible: menu.deletable

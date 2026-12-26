@@ -17,7 +17,7 @@ Item {
     readonly property var news: fresh.length ? fresh.slice(0, 10) : card.news.slice(0, 5)
     readonly property bool narrow: width < 760
     readonly property var stateLook: ({ needs: { text: qsTr("Needs you"), icon: "circle-alert", tint: Ui.bad }, ready: { text: qsTr("Ready to merge"), icon: "git-merge", tint: Ui.ok },
-                                        working: { text: qsTr("Working"), icon: "", tint: Ui.accent } })[card.group] || null
+                                        working: { text: qsTr("Working"), icon: "", tint: Ui.accentInk } })[card.group] || null
     signal back()
     signal closed()
     signal openChat()
@@ -38,7 +38,7 @@ Item {
         default property alias rows: boxCol.data
         Layout.fillWidth: true
         implicitHeight: boxCol.implicitHeight + 8
-        radius: Math.max(Ui.smallRadius, 4)
+        radius: Ui.rowCorner
         color: Ui.surface
         border.color: Ui.line
         Column { id: boxCol; anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; anchors.leftMargin: 4; anchors.rightMargin: 4 }
@@ -54,14 +54,14 @@ Item {
         signal tapped()
         width: parent ? parent.width : 0
         height: 32
-        radius: Ui.smallRadius
+        radius: Ui.rowCorner
         color: clickable && lnHover.hovered ? Ui.selection : "transparent"
         RowLayout {
             anchors.fill: parent
             anchors.leftMargin: 8; anchors.rightMargin: 8
             spacing: 9
-            Icon { name: ln.icon; size: 14; color: Ui.ink(ln.tint) }
-            Text { id: lnText; Layout.fillWidth: true; textFormat: Text.PlainText; text: ln.text; color: Ui.text; font.pixelSize: Ui.fontSmall + 1; elide: Text.ElideRight }
+            Icon { name: ln.icon; size: 14; color: ln.tint }
+            Text { id: lnText; Layout.fillWidth: true; textFormat: Text.PlainText; text: ln.text; color: Ui.text; font.pixelSize: Ui.fontBody; elide: Text.ElideRight }
             Text { textFormat: Text.PlainText; text: ln.end; color: Ui.muted; font.pixelSize: Ui.fontSmall }
         }
         KeyPress { id: lnKey; enabled: ln.clickable; onPressed: ln.tapped() }
@@ -92,10 +92,10 @@ Item {
                     Layout.maximumWidth: Math.ceil(implicitWidth)
                     textFormat: Text.PlainText
                     text: wd.card.title
-                    color: Ui.strong; font.pixelSize: Ui.fontBody + 1; font.weight: Font.DemiBold
+                    color: Ui.strong; font.pixelSize: Ui.fontLarge; font.weight: Font.DemiBold
                     elide: Text.ElideRight
                 }
-                Chip { visible: !!wd.stateLook; text: wd.stateLook ? wd.stateLook.text : ""; icon: wd.stateLook ? wd.stateLook.icon : ""; tint: wd.stateLook ? wd.stateLook.tint : Ui.muted; ink: Ui.ink(tint); filled: true }
+                Chip { visible: !!wd.stateLook; text: wd.stateLook ? wd.stateLook.text : ""; icon: wd.stateLook ? wd.stateLook.icon : ""; tint: wd.stateLook ? wd.stateLook.tint : Ui.muted; ink: tint; filled: true }
                 Item { Layout.fillWidth: true }
             }
             Text {
@@ -141,7 +141,7 @@ Item {
                         readonly property bool question: modelData.kind === "question"
                         Layout.fillWidth: true
                         implicitHeight: (question ? askCard : other).implicitHeight + 28
-                        radius: Math.max(Ui.smallRadius, 6)
+                        radius: Ui.rowCorner
                         color: Ui.surface
                         border.color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.55)
                         AskCard {
@@ -157,7 +157,7 @@ Item {
                             id: other
                             visible: !askBox.question
                             anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 14
-                            Icon { name: "shield-check"; size: 15; color: Ui.ink(Ui.warn) }
+                            Icon { name: "shield-check"; size: 15; color: Ui.warn }
                             Text { Layout.fillWidth: true; textFormat: Text.PlainText; text: Ui.inboxTitle(askBox.modelData); color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold; wrapMode: Text.Wrap }
                             PrimaryButton { Layout.preferredHeight: 30; text: qsTr("Review"); onClicked: wd.openInboxAt(askBox.modelData.id) }
                         }
@@ -192,7 +192,7 @@ Item {
                         Layout.fillWidth: true
                         textFormat: Text.PlainText
                         text: wd.card.error || ""
-                        color: Ui.ink(Ui.bad); font.pixelSize: Ui.fontBody
+                        color: Ui.bad; font.pixelSize: Ui.fontBody
                         wrapMode: Text.Wrap
                     }
                     Text {
@@ -221,7 +221,7 @@ Item {
                         visible: wd.card.report_cut === true
                         textFormat: Text.PlainText
                         text: qsTr("The rest is in its chat")
-                        color: moreHover.hovered ? Ui.strong : Ui.link; font.pixelSize: Ui.fontSmall + 1
+                        color: moreHover.hovered ? Ui.strong : Ui.link; font.pixelSize: Ui.fontBody
                         KeyPress { inset: false; onPressed: wd.openChat() }
                         HoverHandler { id: moreHover; cursorShape: Qt.PointingHandCursor }
                         TapHandler { onTapped: wd.openChat() }
@@ -271,7 +271,7 @@ Item {
                             readonly property var glyph: modelData.state === "open" ? Ui.prGlyph(modelData) : null
                             Layout.fillWidth: true
                             implicitHeight: prCol.implicitHeight + 20
-                            radius: Math.max(Ui.smallRadius, 4)
+                            radius: Ui.rowCorner
                             color: prHover.hovered ? Ui.selection : Ui.surface
                             border.color: Ui.line
                             KeyPress { corner: prBox.radius; onPressed: wd.openPull(prBox.modelData) }
@@ -285,17 +285,17 @@ Item {
                                 anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
                                 anchors.leftMargin: 12; anchors.rightMargin: 10
                                 spacing: 10
-                                Icon { name: prBox.look.icon; size: 15; color: Ui.ink(prBox.look.tint) }
+                                Icon { name: prBox.look.icon; size: 15; color: prBox.look.tint }
                                 ColumnLayout {
                                     Layout.fillWidth: true
                                     spacing: 3
-                                    Text { Layout.fillWidth: true; textFormat: Text.PlainText; text: prBox.modelData.title || qsTr("Untitled request"); color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.Medium; elide: Text.ElideRight }
+                                    Text { Layout.fillWidth: true; textFormat: Text.PlainText; text: prBox.modelData.title || qsTr("Untitled request"); color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.Medium; elide: Text.ElideRight }
                                     RowLayout {
                                         Layout.fillWidth: true
                                         spacing: 5
                                         Text { Layout.fillWidth: true; Layout.maximumWidth: Math.ceil(implicitWidth); textFormat: Text.PlainText; text: prBox.modelData.repo + " #" + prBox.modelData.number; color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono; elide: Text.ElideRight }
-                                        Icon { visible: !!prBox.glyph; name: prBox.glyph ? prBox.glyph.icon : ""; size: 12; color: prBox.glyph ? Ui.ink(prBox.glyph.tint) : Ui.muted }
-                                        Text { visible: !!prBox.glyph; textFormat: Text.PlainText; text: prBox.glyph ? prBox.glyph.word : ""; color: prBox.glyph ? Ui.ink(prBox.glyph.tint) : Ui.muted; font.pixelSize: Ui.fontSmall }
+                                        Icon { visible: !!prBox.glyph; name: prBox.glyph ? prBox.glyph.icon : ""; size: 12; color: prBox.glyph ? prBox.glyph.tint : Ui.muted }
+                                        Text { visible: !!prBox.glyph; textFormat: Text.PlainText; text: prBox.glyph ? prBox.glyph.word : ""; color: prBox.glyph ? prBox.glyph.tint : Ui.muted; font.pixelSize: Ui.fontSmall }
                                         Item { Layout.fillWidth: true }
                                     }
                                 }
@@ -316,7 +316,7 @@ Item {
                             delegate: Line {
                                 required property var modelData
                                 objectName: "workDetailArtifact"
-                                icon: Ui.artifactIcon(modelData.kind); tint: Ui.accent
+                                icon: Ui.artifactIcon(modelData.kind); tint: Ui.accentInk
                                 text: modelData.title
                                 end: ((modelData.version || 1) > 1 ? qsTr("v%1 · ").arg(modelData.version) : "") + schedule.ago(modelData.updated || 0, wd.now)
                                 clickable: true

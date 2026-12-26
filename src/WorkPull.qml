@@ -14,7 +14,7 @@ Rectangle {
     signal tapped()
     implicitWidth: Math.min(line.implicitWidth, maxWidth)
     implicitHeight: wide ? 42 : 20
-    radius: Math.max(Ui.smallRadius, 4)
+    radius: Ui.rowCorner
     color: !wide ? "transparent" : hover.hovered ? Ui.selection : Ui.sidebar
     border.color: wide ? Ui.line : "transparent"
     border.width: wide ? 1 : 0
@@ -26,7 +26,7 @@ Rectangle {
         anchors.fill: parent
         anchors.leftMargin: wp.wide ? 12 : 0; anchors.rightMargin: wp.wide ? 8 : 0
         spacing: wp.wide ? 10 : 6
-        Icon { name: wp.look.icon; size: wp.wide ? 15 : 14; color: Ui.ink(wp.look.tint) }
+        Icon { name: wp.look.icon; size: wp.wide ? 15 : 14; color: wp.look.tint }
         Text {
             visible: wp.wide
             Layout.fillWidth: true
@@ -41,17 +41,17 @@ Rectangle {
             textFormat: Text.PlainText
             text: wp.pr.repo + " #" + wp.pr.number
             color: hover.hovered ? Ui.strong : Ui.muted
-            font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono
+            font.pixelSize: Ui.fontBody; font.family: Ui.mono
             elide: Text.ElideRight
         }
-        Icon { visible: !!wp.glyph; name: wp.glyph ? wp.glyph.icon : ""; size: 12; color: wp.glyph ? Ui.ink(wp.glyph.tint) : Ui.muted }
+        Icon { visible: !!wp.glyph; name: wp.glyph ? wp.glyph.icon : ""; size: 12; color: wp.glyph ? wp.glyph.tint : Ui.muted }
         Text {
             visible: !!wp.glyph
             Layout.leftMargin: wp.wide ? -5 : -2
             textFormat: Text.PlainText
             text: wp.glyph ? wp.glyph.word : ""
-            color: wp.glyph ? Ui.ink(wp.glyph.tint) : Ui.muted
-            font.pixelSize: Ui.fontSmall + 1
+            color: wp.glyph ? wp.glyph.tint : Ui.muted
+            font.pixelSize: Ui.fontBody
         }
         Tag { visible: wp.pr.draft || wp.pr.state !== "open"; text: wp.look.text; tone: wp.pr.state === "open" ? Ui.muted : wp.look.tint }
         Rectangle {
@@ -59,7 +59,7 @@ Rectangle {
             visible: wp.wide && wp.pr.ready === true
             implicitWidth: word.implicitWidth + 20
             implicitHeight: 26
-            radius: Ui.smallRadius
+            radius: height / 2
             color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, hover.hovered ? 0.26 : 0.14)
             border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.45)
             Text {

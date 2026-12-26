@@ -61,7 +61,7 @@ ColumnLayout {
             wrapMode: Text.Wrap
             text: qsTr("Docker without a VM (weaker isolation)")
             color: Ui.strong
-            font.pixelSize: Ui.fontSmall + 1
+            font.pixelSize: Ui.fontBody
             font.weight: Font.Medium
         }
         MiniSwitch {
@@ -78,7 +78,7 @@ ColumnLayout {
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
         text: qsTr("Each chat's Docker runs as a rootless engine on this machine's own kernel, without a VM: a container can't get root here, but a kernel bug would reach the machine, and containers' own memory limits aren't applied.")
-        color: Ui.secondary
+        color: Ui.muted
         font.pixelSize: Ui.fontSmall
     }
     PrimaryButton {

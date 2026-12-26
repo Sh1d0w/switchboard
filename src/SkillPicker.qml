@@ -226,7 +226,7 @@ Item {
             width: parent.width
             height: list.y + list.height + (empty.visible ? empty.implicitHeight + 14 : 6)
             Behavior on height { NumberAnimation { duration: Ui.fast; easing.type: Easing.OutCubic } }
-            radius: Math.max(Ui.radius, 14)
+            radius: Ui.cardCorner
             color: Ui.raised
             border.color: Ui.line
             clip: true
@@ -238,12 +238,12 @@ Item {
                 height: 22
                 spacing: 6
                 Item { Layout.fillWidth: true }
-                KeyCap { text: qsTr("Tab"); tint: Ui.muted; pixelSize: Ui.fontSmall - 1 }
-                Text { textFormat: Text.PlainText; text: qsTr("complete"); color: Ui.muted; font.pixelSize: Ui.fontSmall - 1; Layout.rightMargin: 6 }
-                KeyCap { text: qsTr("Enter"); tint: Ui.muted; pixelSize: Ui.fontSmall - 1 }
-                Text { textFormat: Text.PlainText; text: qsTr("choose"); color: Ui.muted; font.pixelSize: Ui.fontSmall - 1; Layout.rightMargin: 6 }
-                KeyCap { text: qsTr("Esc"); tint: Ui.muted; pixelSize: Ui.fontSmall - 1 }
-                Text { textFormat: Text.PlainText; text: qsTr("close"); color: Ui.muted; font.pixelSize: Ui.fontSmall - 1 }
+                KeyCap { text: qsTr("Tab"); tint: Ui.muted; pixelSize: Ui.fontSmall }
+                Text { textFormat: Text.PlainText; text: qsTr("complete"); color: Ui.muted; font.pixelSize: Ui.fontSmall; Layout.rightMargin: 6 }
+                KeyCap { text: qsTr("Enter"); tint: Ui.muted; pixelSize: Ui.fontSmall }
+                Text { textFormat: Text.PlainText; text: qsTr("choose"); color: Ui.muted; font.pixelSize: Ui.fontSmall; Layout.rightMargin: 6 }
+                KeyCap { text: qsTr("Esc"); tint: Ui.muted; pixelSize: Ui.fontSmall }
+                Text { textFormat: Text.PlainText; text: qsTr("close"); color: Ui.muted; font.pixelSize: Ui.fontSmall }
             }
 
             ListView {
@@ -264,7 +264,7 @@ Item {
                     y: list.currentItem ? list.currentItem.y + list.currentItem.headH : 0
                     width: list.width
                     height: 54
-                    radius: Math.max(Ui.smallRadius, 9)
+                    radius: Ui.rowCorner
                     color: Ui.selection
                     border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.35)
                     Behavior on y { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
@@ -311,7 +311,7 @@ Item {
                         spacing: 11
                         Rectangle {
                             implicitWidth: 32; implicitHeight: 32
-                            radius: Math.max(Ui.smallRadius, 9)
+                            radius: Ui.rowCorner
                             readonly property color tint: row.armed ? Ui.warn : Ui.accent
                             color: row.current || row.armed ? Qt.rgba(tint.r, tint.g, tint.b, 0.24) : Qt.rgba(tint.r, tint.g, tint.b, 0.12)
                             Behavior on color { ColorAnimation { duration: Ui.fast } }
@@ -330,7 +330,7 @@ Item {
                                 spacing: 0
                                 Layout.fillWidth: true
                                 // the typed part in the accent, the rest as usual
-                                Text { textFormat: Text.PlainText; text: "/" + row.typed; color: Ui.accent; font.family: Ui.mono; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
+                                Text { textFormat: Text.PlainText; text: "/" + row.typed; color: Ui.accentInk; font.family: Ui.mono; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
                                 Text { textFormat: Text.PlainText; text: row.modelData.name.slice(row.typed.length); color: Ui.strong; font.family: Ui.mono; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
                                 Text {
                                     visible: !!row.modelData.arguments
@@ -357,7 +357,7 @@ Item {
                                 textFormat: Text.PlainText
                                 text: row.armed ? qsTr("Press Enter again (or click) to clear the agent's context") : row.modelData.description || ""
                                 color: row.armed ? Ui.warn : row.current ? Ui.text : Ui.muted
-                                font.pixelSize: Ui.fontSmall + 1
+                                font.pixelSize: Ui.fontBody
                                 elide: Text.ElideRight
                                 Behavior on color { ColorAnimation { duration: Ui.fast } }
                             }
@@ -384,7 +384,7 @@ Item {
                 text: sp.matches.length > 0 ? qsTr("This project has no skills yet. Add them in the Skills panel (Ctrl+P, then Skills).")
                                             : qsTr("No action or skill “/%1”: sent like this, it's an ordinary message.").arg(sp.query)
                 color: Ui.muted
-                font.pixelSize: Ui.fontSmall + 1
+                font.pixelSize: Ui.fontBody
             }
         }
     }
@@ -398,7 +398,7 @@ Item {
         y: sp.cardAt.y - height - 8
         width: Math.min(pillRow.implicitWidth + 20, sp.card.width - 24)
         height: 28
-        radius: 14
+        radius: height / 2
         color: Ui.raised
         readonly property color tint: sp.armed ? Ui.warn : Ui.accent
         border.color: Qt.rgba(tint.r, tint.g, tint.b, 0.45)
@@ -434,7 +434,7 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 visible: !sp.armed
                 text: pill.last ? "/" + pill.last.name : ""
-                color: Ui.accent
+                color: Ui.accentInk
                 font.family: Ui.mono
                 font.pixelSize: Ui.fontSmall
                 font.weight: Font.DemiBold

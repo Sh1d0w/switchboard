@@ -114,7 +114,7 @@ Item {
             textFormat: TextEdit.PlainText // (without markup's marks, as a caption)
             text: sa.said.replace(/`/g, "").replace(/\*\*|__/g, "")
             color: Ui.muted
-            font.pixelSize: Ui.fontSmall + 1
+            font.pixelSize: Ui.fontBody
             font.italic: true
             wrapMode: TextEdit.Wrap
             readOnly: true
@@ -150,7 +150,7 @@ Item {
             }
             readonly property string situation: msg.meta.situation || ""
             implicitHeight: advCol.implicitHeight + 24
-            radius: Ui.cardRadiusFor(height)
+            radius: Ui.cornerFor(height)
             color: Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.06)
             border.color: Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.25)
             Column {
@@ -162,7 +162,7 @@ Item {
                     spacing: 8
                     width: parent.width
                     Rectangle {
-                        width: 24; height: 24; radius: 12
+                        width: 24; height: 24; radius: height / 2
                         color: Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.2)
                         Icon { anchors.centerIn: parent; name: "sparkles"; size: 14; color: Ui.agent }
                     }
@@ -187,7 +187,7 @@ Item {
                     textFormat: Text.PlainText
                     width: parent.width
                     text: msg.title
-                    color: Ui.text; font.pixelSize: Ui.fontSmall + 1; font.italic: true
+                    color: Ui.text; font.pixelSize: Ui.fontBody; font.italic: true
                     wrapMode: Text.Wrap
                     maximumLineCount: adv.open ? 0 : 2
                     elide: Text.ElideRight
@@ -216,7 +216,7 @@ Item {
                     visible: adviceText.implicitHeight > 96
                     objectName: "adviceToggle"
                     text: adv.open ? qsTr("Show less") : qsTr("Show all advice")
-                    color: Ui.accent; font.pixelSize: Ui.fontSmall
+                    color: Ui.accentInk; font.pixelSize: Ui.fontSmall
                     HoverHandler { cursorShape: Qt.PointingHandCursor }
                     TapHandler { onTapped: adv.toggle() }
                 }
@@ -267,7 +267,7 @@ Item {
                     visible: !!(msg.meta && msg.meta.chat)
                     icon: "message-square"
                     text: visible ? qsTr("About %1").arg((markdown.revision, markdown.chatTitled(msg.meta.chat))) : ""
-                    tint: Ui.accent
+                    tint: Ui.accentInk
                     clickable: true
                     implicitHeight: 24
                     maximumWidth: msg.colW * 0.82
@@ -291,7 +291,7 @@ Item {
                     visible: msg.text !== "" && !(msg.meta && msg.meta.review)
                     width: Math.min(Math.max(userText.implicitWidth, skillChip.width) + 32, msg.colW * 0.82)
                     height: userText.implicitHeight + 20 + (skillChip.visible ? skillChip.height + 6 : 0)
-                    radius: Math.max(Ui.radius, 16)
+                    radius: Ui.windowCorner
                     color: Ui.accentSoft
                     border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.25)
                     opacity: userRow.queued ? 0.6 : 1 // (waiting: not part of the conversation yet)
@@ -351,7 +351,7 @@ Item {
                                 y: at.y + (at.height - height) / 2
                                 size: userText.chipIcon
                                 name: Ui.artifactIcon((userText.listRev, backend.artifactBrief(modelData.id)).kind || "")
-                                color: Ui.accent
+                                color: Ui.accentInk
                             }
                         }
                         HoverHandler {
@@ -417,7 +417,7 @@ Item {
                         mentions: userRow.mentions
                         known: userRow.mentions.length > 0 ? backend.models.map(m => m.id) : []
                         checkKnown: backend.modelsLoaded
-                        tint: Ui.accent
+                        tint: Ui.accentInk
                         fill: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.16)
                         goneTint: Ui.muted
                         goneFill: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.14)
@@ -431,7 +431,7 @@ Item {
                     visible: userRow.viaOperator
                     spacing: 4
                     Icon { anchors.verticalCenter: parent.verticalCenter; name: "headset"; size: 11; color: Ui.muted }
-                    Text { textFormat: Text.PlainText; text: qsTr("via Operator"); color: Ui.muted; font.pixelSize: Ui.fontSmall - 1 }
+                    Text { textFormat: Text.PlainText; text: qsTr("via Operator"); color: Ui.muted; font.pixelSize: Ui.fontSmall }
                     Accessible.role: Accessible.StaticText
                     Accessible.name: qsTr("Sent through Operator, approved by you")
                 }
@@ -444,7 +444,7 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: 4
                         Icon { anchors.verticalCenter: parent.verticalCenter; name: "clock"; size: 11; color: Ui.muted }
-                        Text { textFormat: Text.PlainText; text: qsTr("Queued"); color: Ui.muted; font.pixelSize: Ui.fontSmall - 1 }
+                        Text { textFormat: Text.PlainText; text: qsTr("Queued"); color: Ui.muted; font.pixelSize: Ui.fontSmall }
                     }
                     Rectangle {
                         id: sendNow
@@ -461,8 +461,8 @@ Item {
                             id: sendNowRow
                             anchors.centerIn: parent
                             spacing: 4
-                            Icon { anchors.verticalCenter: parent.verticalCenter; name: "zap"; size: 11; color: Ui.accent }
-                            Text { textFormat: Text.PlainText; text: qsTr("Send now"); color: Ui.accent; font.pixelSize: Ui.fontSmall - 1; font.weight: Font.Medium }
+                            Icon { anchors.verticalCenter: parent.verticalCenter; name: "zap"; size: 11; color: Ui.accentInk }
+                            Text { textFormat: Text.PlainText; text: qsTr("Send now"); color: Ui.accentInk; font.pixelSize: Ui.fontSmall; font.weight: Font.Medium }
                         }
                         Accessible.role: Accessible.Button
                         Accessible.name: qsTr("Send now")
@@ -479,7 +479,7 @@ Item {
                     visible: msg.meta.delivered === true
                     spacing: 4
                     Icon { anchors.verticalCenter: parent.verticalCenter; name: "check"; size: 11; color: Ui.muted }
-                    Text { textFormat: Text.PlainText; text: qsTr("Reached the agent mid-task"); color: Ui.muted; font.pixelSize: Ui.fontSmall - 1 }
+                    Text { textFormat: Text.PlainText; text: qsTr("Reached the agent mid-task"); color: Ui.muted; font.pixelSize: Ui.fontSmall }
                 }
             }
             // copy the message: shown on hover, beside the bubble
@@ -578,7 +578,7 @@ Item {
                             leftPadding: 20
                             text: msg.text
                             color: Ui.muted
-                            font.pixelSize: Ui.fontSmall + 1
+                            font.pixelSize: Ui.fontBody
                             font.italic: true
                             wrapMode: Text.Wrap
                         }
@@ -605,7 +605,7 @@ Item {
                 Rectangle {
                     width: parent.width
                     height: 26
-                    radius: Ui.smallRadius
+                    radius: Ui.rowCorner
                     color: tcHover.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.6) : "transparent"
                     Behavior on color { ColorAnimation { duration: Ui.fast } }
                     // laid out by hand (no RowLayout): a details view makes hundreds of these rows
@@ -631,7 +631,7 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         text: msg.title.replace(/^switchboard_/, "switchboard · ").replace(/\s*\n\s*/g, " ⏎ ")
                         color: Ui.text
-                        font.pixelSize: Ui.fontSmall + 1
+                        font.pixelSize: Ui.fontBody
                         font.family: Ui.mono
                         maximumLineCount: 1
                         elide: Text.ElideRight
@@ -647,7 +647,7 @@ Item {
                         Rectangle {
                             width: parent ? parent.width : 0
                             height: Math.min(out.implicitHeight + 16, 320)
-                            radius: Ui.smallRadius
+                            radius: Ui.rowCorner
                             color: Ui.sidebar
                             border.color: Ui.line
                             clip: true
@@ -763,7 +763,7 @@ Item {
                             width: wk.caption !== "" ? Math.min(implicitWidth, Math.max(0, liveRow.width - liveMeta.implicitWidth - 64)) : implicitWidth
                             text: wk.caption !== "" ? wk.caption : wk.cmdHere ? wk.cmd.stage : (wk.m.stage || qsTr("Working"))
                             color: wk.caption !== "" ? Ui.text : Ui.strong
-                            font.pixelSize: Ui.fontSmall + 1
+                            font.pixelSize: Ui.fontBody
                             font.weight: wk.caption !== "" ? Font.Normal : Font.Medium
                             elide: Text.ElideRight
                             SequentialAnimation on opacity {
@@ -841,7 +841,7 @@ Item {
                 // done: one quiet line, and what the agent last said it was doing
                 Rectangle { // (the row opens: a hover shows it can)
                     anchors.fill: parent
-                    radius: Ui.smallRadius
+                    radius: Ui.rowCorner
                     visible: wk.narrated
                     color: headHover.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
                     Behavior on color { ColorAnimation { duration: Ui.fast } }
@@ -857,7 +857,7 @@ Item {
                     Behavior on opacity { NumberAnimation { duration: Ui.normal } }
                     Rectangle {
                         anchors.verticalCenter: parent.verticalCenter
-                        width: 5; height: 5; radius: 2.5
+                        width: 5; height: 5; radius: height / 2
                         color: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.6)
                     }
                     Text {
@@ -871,7 +871,7 @@ Item {
                         Tip.shown: summaryHover.hovered && summaryText.truncated
                         Tip.text: summaryText.text
                         color: Ui.muted
-                        font.pixelSize: Ui.fontSmall + 1
+                        font.pixelSize: Ui.fontBody
                     }
                     Text {
                         objectName: "workCaption"
@@ -882,7 +882,7 @@ Item {
                         text: wk.caption
                         color: Ui.muted
                         opacity: 0.85 * wk.captionOpacity
-                        font.pixelSize: Ui.fontSmall + 1
+                        font.pixelSize: Ui.fontBody
                         font.italic: true
                         elide: Text.ElideRight
                     }
@@ -913,7 +913,7 @@ Item {
                 Accessible.onPressAction: if (wk.narrated) wk.toggle()
                 Rectangle { // keyboard focus
                     anchors.fill: parent
-                    radius: Ui.smallRadius
+                    radius: Ui.rowCorner
                     color: "transparent"
                     border.color: Ui.accent
                     border.width: 1
@@ -1009,7 +1009,7 @@ Item {
                                 Rectangle {
                                     x: 2; y: 6
                                     width: 2; height: parent.height - 12
-                                    radius: 1
+                                    radius: width / 2
                                     color: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.5)
                                 }
                                 HoverHandler { id: noteHover }
@@ -1024,7 +1024,7 @@ Item {
                                     selectByMouse: true
                                     textFormat: TextEdit.RichText
                                     wrapMode: TextEdit.Wrap
-                                    text: (theme.accent, markdown.revision, markdown.renderCached(entry.note, Ui.fontSmall + 2, msg.noLinks))
+                                    text: (theme.accent, markdown.revision, markdown.renderCached(entry.note, Ui.fontLarge, msg.noLinks))
                                     color: Ui.text
                                     selectionColor: Ui.selection
                                     onLinkActivated: (url) => msg.noLinks ? backend.openInAppLink(url) : backend.openLink(url)
@@ -1067,7 +1067,7 @@ Item {
                 return needsYou ? "" : model
             }
             implicitHeight: 40
-            radius: Ui.cardRadiusFor(height)
+            radius: Ui.cornerFor(height)
             color: hHover.hovered ? Ui.raised : Ui.surface
             border.color: needsYou ? Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.6)
                         : busy ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.45) : Ui.line
@@ -1149,7 +1149,7 @@ Item {
             // its end not confirmed yet (left < 0): Switchboard keeps trying, and a later event says so
             readonly property string freed: msg.meta.left !== undefined && msg.meta.left < 0 ? qsTr("not confirmed it all stopped yet") : qsTr("everything of it freed")
             implicitHeight: ccol.implicitHeight + 24
-            radius: 12
+            radius: Ui.cardCorner
             color: cHover.hovered ? Ui.raised : Ui.surface
             border.color: needsYou ? Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.6)
                         : busy || phase === "handover" ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.45) : Ui.line
@@ -1165,7 +1165,7 @@ Item {
                     width: parent.width
                     spacing: 9
                     Rectangle { // avatar
-                        implicitWidth: 26; implicitHeight: 26; radius: 8
+                        implicitWidth: 26; implicitHeight: 26; radius: Ui.rowCorner
                         color: Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.16)
                         Icon { anchors.centerIn: parent; name: "messages-square"; size: 16; color: Ui.agent }
                     }
@@ -1315,7 +1315,7 @@ Item {
                 property bool open: msg.text.length < 400
                 width: parent.width
                 height: acol.implicitHeight + 24
-                radius: Ui.cardRadiusFor(height)
+                radius: Ui.cornerFor(height)
                 color: Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.07)
                 border.color: Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.35)
                 Column {
@@ -1420,7 +1420,7 @@ Item {
                                                           resource: Res.kindIcon(msg.meta.kind || "") })[msg.meta.icon] || ""
                     readonly property color tint: msg.meta.icon === "done" ? Ui.ok : msg.meta.icon === "warning" ? Ui.warn : msg.meta.icon === "unplug" ? Ui.muted : Ui.accent
                     Icon { anchors.centerIn: parent; visible: parent.iconName !== ""; name: parent.iconName; size: 13; color: parent.tint }
-                    Rectangle { anchors.centerIn: parent; visible: parent.iconName === ""; width: 4; height: 4; radius: 2; color: parent.tint }
+                    Rectangle { anchors.centerIn: parent; visible: parent.iconName === ""; width: 4; height: 4; radius: height / 2; color: parent.tint }
                 }
                 Text {
                     textFormat: Text.PlainText
@@ -1438,7 +1438,7 @@ Item {
                     visible: sys.deferred && !!msg.meta.waiting && msg.working && !msg.noLinks
                     textFormat: Text.PlainText
                     text: qsTr("Interrupt anyway")
-                    color: sys.interrupting ? Ui.muted : Ui.accent
+                    color: sys.interrupting ? Ui.muted : Ui.accentInk
                     font.pixelSize: Ui.fontSmall
                     font.weight: Font.Medium
                     font.underline: anywayHover.hovered && !sys.interrupting
@@ -1462,7 +1462,7 @@ Item {
                     Rectangle { // keyboard focus
                         anchors.fill: parent
                         anchors.margins: -2
-                        radius: 3
+                        radius: Ui.rowCorner
                         color: "transparent"
                         border.color: Ui.accent
                         border.width: 1
@@ -1494,7 +1494,7 @@ Item {
                     spacing: 8
                     Icon { // (rules are the user's: a tidy changing them is a warning)
                         name: msg.meta.rules_changed ? "triangle-alert" : "sparkles"; size: 14
-                        color: msg.status === "reverted" ? Ui.muted : msg.meta.rules_changed ? Ui.warn : Ui.accent
+                        color: msg.status === "reverted" ? Ui.muted : msg.meta.rules_changed ? Ui.warn : Ui.accentInk
                     }
                     Text {
                         textFormat: Text.PlainText
@@ -1557,7 +1557,7 @@ Item {
                 visible: tc.open && !!msg.detail
                 width: parent.width
                 implicitHeight: diffCol.implicitHeight + 24
-                radius: Ui.cardRadiusFor(height)
+                radius: Ui.cornerFor(height)
                 color: Ui.surface
                 border.color: Ui.line
                 Column {
@@ -1621,7 +1621,7 @@ Item {
                         id: crow
                         anchors.centerIn: parent
                         spacing: 7
-                        Icon { anchors.verticalCenter: parent.verticalCenter; name: "fold-vertical"; size: 13; color: Ui.accent }
+                        Icon { anchors.verticalCenter: parent.verticalCenter; name: "fold-vertical"; size: 13; color: Ui.accentInk }
                         Text { textFormat: Text.PlainText; anchors.verticalCenter: parent.verticalCenter; text: msg.title; color: Ui.text; font.pixelSize: Ui.fontSmall; font.weight: Font.DemiBold }
                         Text { textFormat: Text.PlainText; anchors.verticalCenter: parent.verticalCenter; visible: !!msg.text; text: "· " + msg.text; color: Ui.muted; font.pixelSize: Ui.fontSmall }
                         Icon { anchors.verticalCenter: parent.verticalCenter; visible: !!msg.detail; name: "chevron-right"; size: 13; color: Ui.muted; rotation: cc.open ? 90 : 0; Behavior on rotation { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } } }
@@ -1634,18 +1634,18 @@ Item {
                 visible: cc.open && !!msg.detail
                 width: parent.width
                 implicitHeight: sumText.implicitHeight + 24
-                radius: Ui.cardRadiusFor(height)
+                radius: Ui.cornerFor(height)
                 color: Ui.surface
                 border.color: Ui.line
                 Text {
                     id: sumText
                     x: 14; y: 12
                     width: parent.width - 28
-                    text: cc.open ? (theme.accent, markdown.revision, markdown.renderCached(msg.detail || "", Ui.fontSmall + 1, msg.noLinks)) : ""
+                    text: cc.open ? (theme.accent, markdown.revision, markdown.renderCached(msg.detail || "", Ui.fontBody, msg.noLinks)) : ""
                     textFormat: Text.RichText
                     wrapMode: Text.Wrap
                     color: Ui.text
-                    font.pixelSize: Ui.fontSmall + 1
+                    font.pixelSize: Ui.fontBody
                     onLinkActivated: (link) => msg.noLinks ? backend.openInAppLink(link) : backend.openLink(link)
                     LinkCursor {}
                 }
@@ -1696,7 +1696,7 @@ Item {
                 visible: !Ui.isImage(mime) && !Ui.isVideo(mime) && !(!!msg.meta.preview && typeof msg.meta.preview === "object")
                 implicitWidth: fileRow.implicitWidth + 20
                 implicitHeight: 28
-                radius: Math.max(Ui.smallRadius, 6)
+                radius: Ui.rowCorner
                 color: Qt.rgba(Ui.link.r, Ui.link.g, Ui.link.b, fileHover.hovered ? 0.24 : 0.14)
                 Behavior on color { ColorAnimation { duration: Ui.fast } }
                 Row {
@@ -1704,7 +1704,7 @@ Item {
                     anchors.centerIn: parent
                     spacing: 6
                     Icon { anchors.verticalCenter: parent.verticalCenter; name: "file"; size: 14; color: Ui.link }
-                    Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: msg.title; color: Ui.link; font.pixelSize: Ui.fontSmall + 1; elide: Text.ElideMiddle; width: Math.min(implicitWidth, msg.colW - 60) }
+                    Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: msg.title; color: Ui.link; font.pixelSize: Ui.fontBody; elide: Text.ElideMiddle; width: Math.min(implicitWidth, msg.colW - 60) }
                 }
                 HoverHandler { id: fileHover; cursorShape: Qt.PointingHandCursor }
                 TapHandler { onTapped: backend.openBlob(msg.meta.sha, msg.title) }
@@ -1754,7 +1754,7 @@ Item {
             Row {
                 spacing: 7
                 Rectangle { // the helper's avatar, as on its card
-                    width: 20; height: 20; radius: 6
+                    width: 20; height: 20; radius: Ui.thumbCorner
                     anchors.verticalCenter: parent.verticalCenter
                     color: Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.16)
                     Icon { anchors.centerIn: parent; name: "bot"; size: 13; color: Ui.agent }
@@ -1766,7 +1766,7 @@ Item {
                            : hm.allVideos ? (hm.files.length === 1 ? qsTr("Video from %1") : qsTr("Videos from %1"))
                                           : (hm.files.length === 1 ? qsTr("File from %1") : qsTr("Files from %1"))).arg(hm.who)
                     color: whoHover.hovered ? Ui.link : Ui.muted
-                    font.pixelSize: Ui.fontSmall + 1
+                    font.pixelSize: Ui.fontBody
                     font.weight: Font.DemiBold
                     elide: Text.ElideRight
                     width: Math.min(implicitWidth, msg.colW - 60)
@@ -1822,7 +1822,7 @@ Item {
             // (a deleted artifact's card stays as the record of it: nothing to open, no hover)
             readonly property bool gone: msg.status === "deleted"
             implicitHeight: 54
-            radius: Ui.cardRadiusFor(height)
+            radius: Ui.cornerFor(height)
             opacity: gone ? 0.55 : 1
             color: arHover.hovered && !gone ? Ui.raised : Ui.surface
             border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, arHover.hovered && !gone ? 0.6 : 0.3)
@@ -1834,9 +1834,9 @@ Item {
                 spacing: 12
                 Rectangle {
                     implicitWidth: 30; implicitHeight: 30
-                    radius: Ui.tileRadius
+                    radius: Ui.rowCorner
                     color: Ui.accentSoft
-                    Icon { anchors.centerIn: parent; name: Ui.artifactIcon(msg.meta.kind); size: 16; color: Ui.accent }
+                    Icon { anchors.centerIn: parent; name: Ui.artifactIcon(msg.meta.kind); size: 16; color: Ui.accentInk }
                 }
                 Column {
                     Layout.fillWidth: true
@@ -1852,8 +1852,8 @@ Item {
                     objectName: "artifactCardOpen"
                     visible: !gone
                     spacing: 2
-                    Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: qsTr("Open"); color: Ui.accent; font.pixelSize: Ui.fontSmall }
-                    Icon { anchors.verticalCenter: parent.verticalCenter; name: "chevron-right"; size: 14; color: Ui.accent }
+                    Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: qsTr("Open"); color: Ui.accentInk; font.pixelSize: Ui.fontSmall }
+                    Icon { anchors.verticalCenter: parent.verticalCenter; name: "chevron-right"; size: 14; color: Ui.accentInk }
                 }
             }
             HoverHandler { id: arHover; cursorShape: gone ? Qt.ArrowCursor : Qt.PointingHandCursor }
@@ -1875,7 +1875,7 @@ Item {
                 readonly property bool pending: msg.status === "pending" && backend.inbox.some(i => i.id === msg.meta.id)
                 width: parent.width
                 height: qcol.implicitHeight + 26
-                radius: Math.max(Ui.radius, 12)
+                radius: Ui.cardCorner
                 color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, pending ? 0.07 : 0.03)
                 border.color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, pending ? 0.45 : 0.18)
                 Behavior on color { ColorAnimation { duration: Ui.normal } }
@@ -1884,7 +1884,7 @@ Item {
                     x: 16; y: 13
                     width: parent.width - 32
                     spacing: 8
-                    Text { textFormat: Text.PlainText; text: qsTr("The agent asks"); color: Ui.warn; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.DemiBold }
+                    Text { textFormat: Text.PlainText; text: qsTr("The agent asks"); color: Ui.warn; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
                     AskCard {
                         Layout.fillWidth: true
                         itemId: msg.meta.id || ""
@@ -1966,7 +1966,7 @@ Item {
             readonly property var names: ({ server: qsTr("Server"), machines: qsTr("Machines"), models: qsTr("Models"),
                                             agents: qsTr("Agents"), automations: qsTr("Automations"), backups: qsTr("Backups") })
             implicitHeight: hcol.implicitHeight + 24
-            radius: Math.max(Ui.radius, 12)
+            radius: Ui.cardCorner
             color: Ui.surface
             border.color: Ui.line
             ColumnLayout {
@@ -1976,7 +1976,7 @@ Item {
                 spacing: 7
                 RowLayout {
                     spacing: 8
-                    Icon { name: "activity"; size: 16; color: Ui.accent }
+                    Icon { name: "activity"; size: 16; color: Ui.accentInk }
                     Text { textFormat: Text.PlainText; text: qsTr("Health check"); color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
                     Text {
                         visible: (msg.meta.took_ms || 0) > 0
@@ -1999,7 +1999,7 @@ Item {
                         Rectangle { // ok green, warn amber, bad red
                             Layout.alignment: Qt.AlignTop
                             Layout.topMargin: 5
-                            width: 8; height: 8; radius: 4
+                            width: 8; height: 8; radius: height / 2
                             color: area.level === "bad" ? Ui.bad : area.level === "warn" ? Ui.warn : Ui.ok
                         }
                         Text {
@@ -2008,7 +2008,7 @@ Item {
                             textFormat: Text.PlainText
                             text: area.name
                             color: Ui.strong
-                            font.pixelSize: Ui.fontSmall + 1
+                            font.pixelSize: Ui.fontBody
                             font.weight: Font.Medium
                             elide: Text.ElideRight
                         }
@@ -2018,14 +2018,14 @@ Item {
                             wrapMode: Text.Wrap
                             text: area.modelData.text || ""
                             color: Ui.text
-                            font.pixelSize: Ui.fontSmall + 1
+                            font.pixelSize: Ui.fontBody
                         }
                         Text {
                             objectName: "lookIntoIt"
                             Layout.alignment: Qt.AlignTop
                             textFormat: Text.PlainText
                             text: qsTr("look into it")
-                            color: area.level === "ok" ? Ui.muted : Ui.accent
+                            color: area.level === "ok" ? Ui.muted : Ui.accentInk
                             font.pixelSize: Ui.fontSmall
                             font.underline: lookHover.hovered
                             function go() { msg.ask(qsTr("Look into %1: %2").arg(area.modelData.area || "").arg(area.modelData.text || "")) }
@@ -2072,7 +2072,7 @@ Item {
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: Math.min(implicitWidth, parent.width)
                 spacing: 8
-                Icon { name: "layout-dashboard"; size: 13; color: post.undone ? Ui.muted : Ui.accent; Layout.alignment: Qt.AlignTop; Layout.topMargin: 1 }
+                Icon { name: "layout-dashboard"; size: 13; color: post.undone ? Ui.muted : Ui.accentInk; Layout.alignment: Qt.AlignTop; Layout.topMargin: 1 }
                 Text {
                     Layout.maximumWidth: msg.colW - 120
                     textFormat: Text.PlainText
@@ -2088,7 +2088,7 @@ Item {
                     objectName: "operatorUndo"
                     textFormat: Text.PlainText
                     text: post.undone ? qsTr("Undone") : qsTr("Undo")
-                    color: post.undone ? Ui.muted : Ui.accent
+                    color: post.undone ? Ui.muted : Ui.accentInk
                     font.pixelSize: Ui.fontSmall
                     font.weight: Font.Medium
                     font.underline: undoHover.hovered && !post.undone
@@ -2114,7 +2114,7 @@ Item {
             readonly property bool isPR: msg.meta.action === "open_pull_request"
             readonly property bool isTool: msg.meta.action === "tool" // ask mode: a command or edit
             implicitHeight: acol2.implicitHeight + 26
-            radius: Math.max(Ui.radius, 12)
+            radius: Ui.cardCorner
             color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, pending ? 0.09 : 0.04)
             border.color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, pending ? 0.5 : 0.2)
             Behavior on color { ColorAnimation { duration: Ui.normal } }
@@ -2137,7 +2137,7 @@ Item {
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
                     color: Ui.text
-                    font.pixelSize: Ui.fontSmall + 1
+                    font.pixelSize: Ui.fontBody
                     textFormat: Text.PlainText // agent-written
                     font.family: isTool ? Ui.mono : Qt.application.font.family
                     text: isTool ? (msg.meta.detail || msg.meta.title || "")
@@ -2192,7 +2192,7 @@ Item {
                             : msg.status === "declined" ? ((msg.meta || {}).outcome === "done" ? qsTr("Dropped: the chat was marked done") : qsTr("Denied"))
                             : qsTr("Answered")
                         color: msg.status === "approved" ? Ui.ok : Ui.muted
-                        font.pixelSize: Ui.fontSmall + 1
+                        font.pixelSize: Ui.fontBody
                     }
                 }
             }
@@ -2209,7 +2209,7 @@ Item {
             readonly property var look: Ui.prLook(msg.meta.state || "open", !!msg.meta.draft)
             readonly property color tint: isPR ? look.tint : Ui.ok
             readonly property string from: msg.meta.from || "" // in the coordinator's chat: the helper's
-            readonly property real r: Ui.cardRadiusFor(height)
+            readonly property real r: Ui.cornerFor(height)
             implicitHeight: Math.max(40, gcol.implicitHeight + 14)
             topLeftRadius: msg.gitPrev ? 0 : r; topRightRadius: msg.gitPrev ? 0 : r
             bottomLeftRadius: msg.gitNext ? 0 : r; bottomRightRadius: msg.gitNext ? 0 : r
@@ -2296,7 +2296,7 @@ Item {
         id: errorC
         Rectangle {
             implicitHeight: et.implicitHeight + 16
-            radius: Ui.cardRadiusFor(height)
+            radius: Ui.cornerFor(height)
             color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.08)
             border.color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.35)
             Text {
@@ -2306,7 +2306,7 @@ Item {
                 width: parent.width - 24
                 text: msg.text
                 color: Ui.bad
-                font.pixelSize: Ui.fontSmall + 1
+                font.pixelSize: Ui.fontBody
                 wrapMode: Text.Wrap
             }
         }

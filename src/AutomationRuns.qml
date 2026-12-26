@@ -66,7 +66,7 @@ Item {
             readonly property bool live: r.status === "running" || r.status === "starting"
             width: list.width
             implicitHeight: 54
-            radius: Math.max(Ui.smallRadius, 6)
+            radius: Ui.rowCorner
             color: rHover.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
             Behavior on color { ColorAnimation { duration: Ui.fast } }
             HoverHandler { id: rHover }
@@ -98,7 +98,7 @@ Item {
                         textFormat: Text.PlainText // a server or agent error
                         text: runs.statusText(rr.r)
                         color: runs.tone(rr.r)
-                        font.pixelSize: Ui.fontSmall + 1
+                        font.pixelSize: Ui.fontBody
                         elide: Text.ElideRight
                     }
                 }
@@ -114,7 +114,7 @@ Item {
                     visible: !!rr.r.thread_id && rr.r.thread_gone
                     textFormat: Text.PlainText
                     text: qsTr("chat deleted")
-                    color: Ui.secondary
+                    color: Ui.muted
                     font.pixelSize: Ui.fontSmall
                 }
                 PrimaryButton {
@@ -146,8 +146,8 @@ Item {
             anchors.horizontalCenter: parent.horizontalCenter
             textFormat: Text.PlainText
             text: qsTr("Each run shows here with its chat. Run now (Ctrl+Enter) to try it.")
-            color: Ui.secondary
-            font.pixelSize: Ui.fontSmall + 1
+            color: Ui.muted
+            font.pixelSize: Ui.fontBody
         }
     }
     Spinner { anchors.centerIn: parent; size: 18; running: runs.loading && runs.items.length === 0 }

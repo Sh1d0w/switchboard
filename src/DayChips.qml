@@ -30,7 +30,7 @@ Row {
             readonly property bool on: dc.days.indexOf(modelData) >= 0
             width: 38
             height: 30
-            radius: Math.max(Ui.smallRadius, 6)
+            radius: Ui.rowCorner
             color: on ? Ui.accent : hov.hovered ? Ui.selection : Qt.rgba(Ui.bg.r, Ui.bg.g, Ui.bg.b, 0.55)
             border.color: on ? Ui.accent : activeFocus ? Ui.accent : Ui.line
             activeFocusOnTab: true
@@ -44,7 +44,7 @@ Row {
                 // Qt's day numbers: 1 = Monday … 7 = Sunday
                 text: Qt.locale().dayName(chip.modelData === 0 ? 7 : chip.modelData, Locale.ShortFormat).slice(0, 2)
                 color: chip.on ? Ui.accentText : Ui.text
-                font.pixelSize: Ui.fontSmall + 1
+                font.pixelSize: Ui.fontBody
                 font.weight: chip.on ? Font.DemiBold : Font.Normal
             }
             HoverHandler { id: hov; cursorShape: Qt.PointingHandCursor }

@@ -197,7 +197,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 text: qsTr("Credentials stay on this computer. Agents never see them: their containers get only the repository files, and Switchboard pushes their branches.")
                 color: Ui.text
-                font.pixelSize: Ui.fontSmall + 1
+                font.pixelSize: Ui.fontBody
                 wrapMode: Text.Wrap
             }
         }
@@ -227,7 +227,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 Layout.preferredWidth: 1
                 implicitHeight: 64
-                radius: Math.max(Ui.radius, 10)
+                radius: Ui.cardCorner
                 color: sel ? Ui.accentSoft : pHover.hovered ? Qt.tint(Ui.surface, Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.6)) : Ui.surface
                 border.color: sel ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.6) : Ui.line
                 Behavior on color { ColorAnimation { duration: Ui.normal } }
@@ -236,12 +236,12 @@ ColumnLayout {
                     anchors.fill: parent
                     anchors.margins: 14
                     spacing: 12
-                    IconTile { icon: modelData.icon; tint: sel ? Ui.accent : Ui.text; status: parent.parent.lamp }
+                    IconTile { icon: modelData.icon; tint: sel ? Ui.accentInk : Ui.text; status: parent.parent.lamp }
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 2
-                        Text { textFormat: Text.PlainText; text: modelData.name; color: sel ? Ui.accent : Ui.strong; font.pixelSize: Ui.fontBody + 1; font.weight: Font.DemiBold }
-                        Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: modelData.status; color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1; elide: Text.ElideRight }
+                        Text { textFormat: Text.PlainText; text: modelData.name; color: sel ? Ui.accentInk : Ui.strong; font.pixelSize: Ui.fontLarge; font.weight: Font.DemiBold }
+                        Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: modelData.status; color: Ui.muted; font.pixelSize: Ui.fontBody; elide: Text.ElideRight }
                     }
                 }
                 HoverHandler { id: pHover; cursorShape: Qt.PointingHandCursor }
@@ -382,7 +382,7 @@ ColumnLayout {
                         visible: ghRow.editing && git.rowErr !== ""
                         text: git.rowErr
                         color: Ui.bad
-                        font.pixelSize: Ui.fontSmall + 1
+                        font.pixelSize: Ui.fontBody
                         wrapMode: Text.Wrap
                     }
                 }
@@ -395,8 +395,8 @@ ColumnLayout {
                         textFormat: Text.PlainText
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap
-                        color: Ui.secondary
-                        font.pixelSize: Ui.fontSmall + 1
+                        color: Ui.muted
+                        font.pixelSize: Ui.fontBody
                         text: qsTr("Create a new fine-grained token on GitHub and paste it here for @%1. Its projects keep working.").arg(modelData.account)
                     }
                     RowLayout {
@@ -430,7 +430,7 @@ ColumnLayout {
                         visible: ghRow.replacing && git.rowErr !== ""
                         text: git.rowErr
                         color: Ui.bad
-                        font.pixelSize: Ui.fontSmall + 1
+                        font.pixelSize: Ui.fontBody
                         wrapMode: Text.Wrap
                     }
                 }
@@ -459,7 +459,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 color: Ui.text
-                font.pixelSize: Ui.fontSmall + 1
+                font.pixelSize: Ui.fontBody
                 text: qsTr("The name tells your GitHub accounts apart when you pick repositories, e.g. “Work” or “Personal”.")
             }
             Field {
@@ -479,7 +479,7 @@ ColumnLayout {
                 font.pixelSize: Ui.fontSmall
                 wrapMode: Text.Wrap
             }
-            Text { textFormat: Text.PlainText; text: qsTr("How it signs in"); color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.DemiBold; Layout.topMargin: 4 }
+            Text { textFormat: Text.PlainText; text: qsTr("How it signs in"); color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold; Layout.topMargin: 4 }
             Row {
                 spacing: 8
                 Repeater {
@@ -488,7 +488,7 @@ ColumnLayout {
                         required property var modelData
                         text: modelData.t
                         filled: git.ghAuth === modelData.k
-                        tint: git.ghAuth === modelData.k ? Ui.accent : Ui.muted
+                        tint: git.ghAuth === modelData.k ? Ui.accentInk : Ui.muted
                         clickable: true
                         implicitHeight: 28
                         onClicked: git.ghAuth = modelData.k
@@ -499,8 +499,8 @@ ColumnLayout {
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                color: Ui.secondary
-                font.pixelSize: Ui.fontSmall + 1
+                color: Ui.muted
+                font.pixelSize: Ui.fontBody
                 text: git.ghAuth === "pat"
                       ? qsTr("Paste a token you create on GitHub. Quicker to set up; pull requests and pushes show as you. Tokens expire: Switchboard warns you a week before.")
                       : qsTr("A private app on your account with short-lived tokens; pull requests and pushes show as the app.")
@@ -529,7 +529,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 color: Ui.text
-                font.pixelSize: Ui.fontSmall + 1
+                font.pixelSize: Ui.fontBody
                 lineHeight: 1.2
                 text: git.ghAuth === "pat"
                       ? qsTr("On GitHub, create a fine-grained token, pick the repositories Switchboard may use, and give it these repository permissions:")
@@ -556,14 +556,14 @@ ColumnLayout {
                     required property var modelData
                     Layout.fillWidth: true
                     spacing: 8
-                    Rectangle { width: 5; height: 5; radius: 2.5; color: Ui.accent; Layout.alignment: Qt.AlignTop; Layout.topMargin: 6 }
+                    Rectangle { width: 5; height: 5; radius: height / 2; color: Ui.accent; Layout.alignment: Qt.AlignTop; Layout.topMargin: 6 }
                     Text {
                         objectName: "ghPermission"
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap
-                        font.pixelSize: Ui.fontSmall + 1
+                        font.pixelSize: Ui.fontBody
                         textFormat: Text.StyledText
-                        color: Ui.secondary
+                        color: Ui.muted
                         text: "<b><font color='" + Ui.strong + "'>" + modelData[0] + "</font></b> — " + modelData[1]
                     }
                 }
@@ -573,8 +573,8 @@ ColumnLayout {
                 visible: git.ghAuth === "pat"
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                color: Ui.secondary
-                font.pixelSize: Ui.fontSmall + 1
+                color: Ui.muted
+                font.pixelSize: Ui.fontBody
                 text: qsTr("GitHub has no Checks permission for fine-grained tokens, so results from check runs (GitHub Actions, for one) show as unknown. A GitHub App can read them.")
             }
             RowLayout {
@@ -613,7 +613,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 color: Ui.text
-                font.pixelSize: Ui.fontSmall + 1
+                font.pixelSize: Ui.fontBody
                 text: qsTr("GitHub shows the token once. Switchboard checks it right away and shows which account it belongs to and when it expires.")
             }
             RowLayout {
@@ -681,7 +681,7 @@ ColumnLayout {
                         required property var modelData
                         text: modelData.t
                         filled: git.glSelfHosted === modelData.k
-                        tint: git.glSelfHosted === modelData.k ? Ui.accent : Ui.muted
+                        tint: git.glSelfHosted === modelData.k ? Ui.accentInk : Ui.muted
                         clickable: true
                         implicitHeight: 28
                         onClicked: git.glSelfHosted = modelData.k
@@ -711,7 +711,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 color: Ui.text
-                font.pixelSize: Ui.fontSmall + 1
+                font.pixelSize: Ui.fontBody
                 text: qsTr("The button opens GitLab's token page with everything filled in. Check it and press Create:")
             }
             Repeater {
@@ -726,8 +726,8 @@ ColumnLayout {
                     required property var modelData
                     Layout.fillWidth: true
                     spacing: 10
-                    Text { textFormat: Text.PlainText; text: modelData[0]; color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.family: modelData[0].indexOf("_") > 0 ? Ui.mono : Qt.application.font.family; Layout.preferredWidth: 130 }
-                    Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: modelData[1]; color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap }
+                    Text { textFormat: Text.PlainText; text: modelData[0]; color: Ui.strong; font.pixelSize: Ui.fontBody; font.family: modelData[0].indexOf("_") > 0 ? Ui.mono : Qt.application.font.family; Layout.preferredWidth: 130 }
+                    Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: modelData[1]; color: Ui.muted; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap }
                 }
             }
             RowLayout {
@@ -752,7 +752,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 color: Ui.text
-                font.pixelSize: Ui.fontSmall + 1
+                font.pixelSize: Ui.fontBody
                 text: qsTr("GitLab shows the token once. Switchboard checks it right away and shows which account it belongs to.")
             }
             RowLayout {

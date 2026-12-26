@@ -7,13 +7,13 @@
 #include <QTimer>
 
 // Follows the Omarchy theme live: the accent plus the full palette from
-// colors.toml, so the app sits in the desktop's own colours, and Hyprland's
-// window rounding as `radius`.
+// colors.toml, so the app sits in the desktop's own colours, and whether
+// Hyprland blurs what shows through a translucent window as `blur`.
 class Theme : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString accent READ accent NOTIFY changed)
     Q_PROPERTY(QString accentForeground READ accentForeground NOTIFY changed)
-    Q_PROPERTY(int radius READ radius NOTIFY changed)
+    Q_PROPERTY(bool blur READ blur NOTIFY changed)
     Q_PROPERTY(QString background READ background NOTIFY changed)
     Q_PROPERTY(QString surface READ surface NOTIFY changed)
     Q_PROPERTY(QString sunken READ sunken NOTIFY changed)
@@ -34,7 +34,7 @@ public:
 
     QString accent() const { return m_accent; }
     QString accentForeground() const;
-    int radius() const { return m_radius; }
+    bool blur() const { return m_blur; }
     QString background() const { return color("background", "#1a1b26"); }
     QString surface() const { return color("lighter_background", "#24283b"); }
     QString sunken() const { return color("dark_background", "#13141c"); }
@@ -60,7 +60,7 @@ signals:
 private:
     QString color(const QString &key, const QString &fallback) const { return m_palette.value(key, fallback); }
     void reload();
-    void refreshRounding();
+    void refreshBlur();
 
     QString m_directory;
     QString m_accent = "#FFD60A";
@@ -68,7 +68,7 @@ private:
     QFileSystemWatcher m_watcher;
     QTimer m_debounce;
     QString m_hyprctl;
-    int m_radius = 0;
-    QProcess m_roundingProcess;
-    QTimer m_roundingPoll, m_roundingTimeout;
+    bool m_blur = false;
+    QProcess m_blurProcess;
+    QTimer m_blurPoll, m_blurTimeout;
 };

@@ -24,7 +24,7 @@ Row {
     function sumOf(models, key) { return models.reduce((sum, m) => sum + (m[key] || 0), 0) }
     property bool compact: false
     readonly property real used: stats.limit ? Math.min(1, stats.context / stats.limit) : 0
-    readonly property color tint: used > 0.85 ? Ui.bad : used > 0.6 ? Ui.warn : Ui.accent
+    readonly property color tint: used > 0.85 ? Ui.bad : used > 0.6 ? Ui.warn : Ui.accentInk
     // (the server has figures only from the chat's next step after it started; its age and use need none)
     readonly property bool hasContext: stats.limit !== undefined
     visible: hasContext || created > 0
@@ -155,12 +155,12 @@ Row {
     Rectangle { // the gauge
         visible: !g.compact
         anchors.verticalCenter: parent.verticalCenter
-        width: 46; height: 6; radius: 3
+        width: 46; height: 6; radius: height / 2
         color: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.25)
         Rectangle {
             width: Math.max(parent.height, parent.width * g.used)
             height: parent.height
-            radius: 3
+            radius: height / 2
             color: g.tint
             Behavior on width { NumberAnimation { duration: Ui.slow; easing.type: Easing.OutCubic } }
             Behavior on color { ColorAnimation { duration: Ui.normal } }
@@ -230,14 +230,14 @@ Row {
             HoverHandler { id: panelHover; onHoveredChanged: g.hold() }
             SoftShadow { // the panel's drop shadow, under it
                 anchors.fill: parent
-                radius: 8
+                radius: Ui.cardCorner
                 offsetY: 10
                 blur: 28
                 color: Qt.rgba(0, 0, 0, 0.45)
             }
             Rectangle { // the panel
                 anchors.fill: parent
-                radius: 8
+                radius: Ui.cardCorner
                 color: Ui.surface
                 border.color: Ui.line
                 border.width: 1
@@ -274,7 +274,7 @@ Row {
                         textFormat: Text.PlainText
                         Layout.alignment: Qt.AlignVCenter
                         text: Math.round(g.used * 100) + "%"
-                        color: Ui.accent
+                        color: Ui.accentInk
                         font.pixelSize: Ui.fontBody
                         font.family: Ui.mono
                     }
@@ -298,11 +298,11 @@ Row {
                     Layout.preferredHeight: 12
                     Rectangle { // track
                         anchors.verticalCenter: parent.verticalCenter
-                        width: parent.width; height: 6; radius: 3
+                        width: parent.width; height: 6; radius: height / 2
                         color: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.25)
                         Rectangle { // fill
                             width: Math.max(6, parent.width * g.used)
-                            height: parent.height; radius: 3
+                            height: parent.height; radius: height / 2
                             color: g.tint
                         }
                     }
@@ -310,7 +310,7 @@ Row {
                         visible: g.compactAt > 0 && g.stats.limit > 0
                         anchors.verticalCenter: parent.verticalCenter
                         x: g.stats.limit ? parent.width * Math.min(1, g.compactAt / g.stats.limit) - 1 : 0
-                        width: 2; height: 12; radius: 1
+                        width: 2; height: 12; radius: width / 2
                         color: Ui.warn
                     }
                 }
@@ -386,7 +386,7 @@ Row {
                                 Rectangle { // swatch
                                     Layout.preferredWidth: 9
                                     Layout.preferredHeight: 9
-                                    radius: 3
+                                    radius: height / 2
                                     color: modelData.color
                                     Layout.alignment: Qt.AlignVCenter
                                 }
@@ -403,13 +403,13 @@ Row {
                                     Layout.preferredWidth: 60
                                     Layout.preferredHeight: 5
                                     Layout.alignment: Qt.AlignVCenter
-                                    radius: 2.5
+                                    radius: height / 2
                                     color: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.25)
                                     Rectangle {
                                         visible: modelData.value > 0
                                         width: Math.max(2, parent.width * Math.min(1, modelData.share))
                                         height: parent.height
-                                        radius: 2.5
+                                        radius: height / 2
                                         color: modelData.color
                                     }
                                 }

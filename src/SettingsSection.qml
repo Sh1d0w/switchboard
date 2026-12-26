@@ -33,7 +33,7 @@ ColumnLayout {
                     textFormat: Text.PlainText
                     text: sec.title
                     color: Ui.strong
-                    font.pixelSize: Ui.fontBody + 1
+                    font.pixelSize: Ui.fontLarge
                     font.weight: Font.DemiBold
                 }
                 InfoTip { visible: sec.hint !== ""; text: sec.hint; doc: sec.hintDoc }
@@ -44,8 +44,8 @@ ColumnLayout {
                 Layout.fillWidth: true
                 visible: text !== ""
                 text: sec.description
-                color: Ui.secondary
-                font.pixelSize: Ui.fontSmall + 1
+                color: Ui.muted
+                font.pixelSize: Ui.fontBody
                 wrapMode: Text.Wrap
                 lineHeight: 1.1
             }

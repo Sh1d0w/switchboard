@@ -16,7 +16,7 @@ Rectangle {
     readonly property bool running: !!s.running
 
     implicitHeight: col.implicitHeight + 24
-    radius: Math.max(Ui.radius, 8)
+    radius: Ui.cardCorner
     color: Qt.rgba(Ui.surface.r, Ui.surface.g, Ui.surface.b, 0.6)
     border.color: Ui.line
 
@@ -63,9 +63,9 @@ Rectangle {
             spacing: 10
             Rectangle {
                 implicitWidth: 30; implicitHeight: 30
-                radius: 15
+                radius: height / 2
                 color: Ui.accentSoft
-                Icon { anchors.centerIn: parent; name: "sparkles"; size: 15; color: Ui.accent }
+                Icon { anchors.centerIn: parent; name: "sparkles"; size: 15; color: Ui.accentInk }
             }
             ColumnLayout {
                 Layout.fillWidth: true
@@ -75,7 +75,7 @@ Rectangle {
                     textFormat: Text.PlainText
                     Layout.fillWidth: true
                     text: card.status()
-                    color: card.running ? Ui.accent : Ui.muted
+                    color: card.running ? Ui.accentInk : Ui.muted
                     font.pixelSize: Ui.fontSmall
                     font.underline: card.running && runHover.hovered
                     elide: Text.ElideRight
@@ -105,7 +105,7 @@ Rectangle {
             Layout.fillWidth: true
             visible: card.settingsOpen
             text: qsTr("An agent merges duplicate facts, checks them against the repositories, moves detail into notes and archives what's only history. Your rules (RULES.md) stay word for word: about one that looks outdated it asks you, and your answer is applied as you chose. Unless set to only when you ask, it also runs on its own when MEMORY.md grows past 24 KB or after 20 changes by agents (at most once a day). Every tidy can be reverted from its line in the chat.")
-            color: Ui.secondary
+            color: Ui.muted
             font.pixelSize: Ui.fontSmall
             wrapMode: Text.Wrap
         }
@@ -115,7 +115,7 @@ Rectangle {
             columns: 2
             columnSpacing: 10
             rowSpacing: 8
-            Text { textFormat: Text.PlainText; text: qsTr("Runs"); color: Ui.text; font.pixelSize: Ui.fontSmall + 1 }
+            Text { textFormat: Text.PlainText; text: qsTr("Runs"); color: Ui.text; font.pixelSize: Ui.fontBody }
             Select {
                 id: when
                 objectName: "tidySchedule"
@@ -123,7 +123,7 @@ Rectangle {
                 model: [qsTr("Weekly"), qsTr("Monthly"), qsTr("Only when I ask")]
                 onActivated: (i) => card.save({ schedule: card.schedules[i] })
             }
-            Text { textFormat: Text.PlainText; text: qsTr("Model"); color: Ui.text; font.pixelSize: Ui.fontSmall + 1 }
+            Text { textFormat: Text.PlainText; text: qsTr("Model"); color: Ui.text; font.pixelSize: Ui.fontBody }
             ModelSelect {
                 objectName: "tidyModel"
                 Layout.fillWidth: true

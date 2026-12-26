@@ -18,7 +18,7 @@ Popup {
     property string title: ""
     property string titleName: "modalTitle" // (its object name, for tests)
     property string note: ""     // a count or a name, beside the title
-    property color noteColor: Ui.secondary
+    property color noteColor: Ui.muted
     property string help: ""     // the longer story, behind a help icon
     property string helpDoc: ""  // and its page in the docs
     property bool mono: false    // the title is a file's name
@@ -102,7 +102,7 @@ Popup {
     padding: 0
     closePolicy: small || holdOpen || touched ? Popup.NoAutoClose : Popup.CloseOnPressOutside
     Overlay.modal: ModalBackdrop {}
-    background: Rectangle { color: Ui.raised; radius: frame.full ? 0 : Ui.modalRadius; border.color: Ui.line; border.width: frame.full ? 0 : 1 }
+    background: Glass { radius: frame.full ? 0 : Ui.windowCorner; floats: !frame.full; over: 1 }
     enter: Transition {
         NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.modalIn }
         NumberAnimation { property: "scale"; from: 0.98; to: 1; duration: Ui.modalIn; easing.type: Easing.OutCubic }

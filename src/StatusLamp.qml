@@ -8,7 +8,7 @@ Item {
     implicitWidth: 10
     implicitHeight: 10
 
-    readonly property color tint: status === "running" || status === "starting" ? Ui.accent
+    readonly property color tint: status === "running" || status === "starting" ? Ui.accentInk
                                  : status === "done" ? Ui.ok
                                  : status === "error" ? Ui.bad
                                  : status === "stopped" ? Ui.muted
@@ -17,7 +17,7 @@ Item {
     Rectangle {
         id: halo
         anchors.centerIn: parent
-        width: 10; height: 10; radius: 5
+        width: 10; height: 10; radius: height / 2
         color: lamp.tint
         opacity: 0
         visible: lamp.status === "running" || lamp.status === "starting"

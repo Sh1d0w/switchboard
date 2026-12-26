@@ -49,7 +49,7 @@ ColumnLayout {
         Layout.fillWidth: true
         enabled: pane.loaded
         implicitHeight: col.implicitHeight + 32
-        radius: Math.max(Ui.radius, 10)
+        radius: Ui.cardCorner
         color: Ui.surface
         border.color: Ui.line
         ColumnLayout {
@@ -59,16 +59,16 @@ ColumnLayout {
             spacing: 6
             RowLayout {
                 spacing: 8
-                Icon { name: list.iconName; size: 15; color: Ui.accent }
+                Icon { name: list.iconName; size: 15; color: Ui.accentInk }
                 Text { textFormat: Text.PlainText; text: list.title; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
             }
-            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: list.hint; color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap }
+            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: list.hint; color: Ui.muted; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap }
             Text {
                 visible: list.items.length === 0
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
                 text: list.empty
-                color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1; font.italic: true; wrapMode: Text.Wrap
+                color: Ui.muted; font.pixelSize: Ui.fontBody; font.italic: true; wrapMode: Text.Wrap
             }
             Repeater {
                 model: list.items
@@ -78,7 +78,7 @@ ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 8
                     Icon { name: list.iconName; size: 14; color: Ui.muted }
-                    Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: modelData; color: Ui.text; font.family: Ui.mono; font.pixelSize: Ui.fontSmall + 1; elide: Text.ElideMiddle }
+                    Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: modelData; color: Ui.text; font.family: Ui.mono; font.pixelSize: Ui.fontBody; elide: Text.ElideMiddle }
                     IconButton { icon: "x"; tip: qsTr("Remove"); hoverTint: Ui.bad; onClicked: list.removed(index) }
                 }
             }

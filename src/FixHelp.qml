@@ -40,7 +40,7 @@ ColumnLayout {
         wrapMode: Text.Wrap
         // (its name is the row's title: "This machine" reads badly in a sentence)
         text: help.checkAgain ? qsTr("Run this on that machine, then Check again:") : qsTr("Run this on that machine:")
-        color: Ui.secondary
+        color: Ui.muted
         font.pixelSize: Ui.fontSmall
     }
     Rectangle {
@@ -48,7 +48,7 @@ ColumnLayout {
         visible: help.steps && help.command !== ""
         Layout.fillWidth: true
         implicitHeight: cmdRow.implicitHeight + 10
-        radius: Math.min(Ui.radius, Ui.cardRadiusFor(height))
+        radius: Ui.rowCorner
         color: Ui.bg
         border.color: Ui.line
         RowLayout {

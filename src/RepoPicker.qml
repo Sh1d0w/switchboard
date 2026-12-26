@@ -21,7 +21,7 @@ Popup {
         NumberAnimation { property: "scale"; from: 0.98; to: 1; duration: Ui.modalIn; easing.type: Easing.OutCubic }
     }
     exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Ui.modalOut } }
-    background: Rectangle { color: Ui.raised; radius: Ui.modalRadius; border.color: Ui.line }
+    background: Glass { radius: Ui.windowCorner }
 
     property string source: ""   // connection id, or "" for a plain URL
     property bool sourceChosen: false // the user picked a source: it is kept, not re-picked
@@ -200,7 +200,7 @@ Popup {
                     textFormat: Text.PlainText
                     text: qsTr("Add a repository")
                     color: Ui.strong
-                    font.pixelSize: Ui.fontLarge + 1
+                    font.pixelSize: Ui.fontTitle
                     font.weight: Font.DemiBold
                 }
                 Item { Layout.fillWidth: true }
@@ -226,7 +226,7 @@ Popup {
                         Layout.topMargin: 16
                         text: qsTr("Where from")
                         color: Ui.muted
-                        font.pixelSize: Ui.fontSmall + 1
+                        font.pixelSize: Ui.fontBody
                         font.weight: Font.DemiBold
                     }
                     Item { Layout.preferredHeight: 4 }
@@ -302,7 +302,7 @@ Popup {
                         leftPadding: 32
                         rightPadding: 32
                         placeholderText: qsTr("Search repositories")
-                        Icon { anchors.left: parent.left; anchors.leftMargin: 11; anchors.verticalCenter: parent.verticalCenter; name: "search"; size: 14; color: search.activeFocus ? Ui.accent : Ui.muted }
+                        Icon { anchors.left: parent.left; anchors.leftMargin: 11; anchors.verticalCenter: parent.verticalCenter; name: "search"; size: 14; color: search.activeFocus ? Ui.accentInk : Ui.muted }
                         // the rows shown are the old query's until the new list comes: no cursor on them
                         onTextEdited: { picker.cursor = -1; debounce.restart() }
                         Keys.onUpPressed: picker.moveCursor(-1)
@@ -394,7 +394,7 @@ Popup {
                             visible: !picker.loading && picker.repos.length === 0
                             text: picker.err || qsTr("No repositories found.")
                             color: picker.err ? Ui.bad : Ui.muted
-                            font.pixelSize: Ui.fontSmall + 1
+                            font.pixelSize: Ui.fontBody
                         }
                     }
 
@@ -415,7 +415,7 @@ Popup {
                                   + " " + (picker.usableCount === 0 ? qsTr("For private repositories, connect GitHub or GitLab in Settings.")
                                            : picker.sourcesOnRight ? qsTr("Pick private repositories from a connection on the right.")
                                            : qsTr("Pick private repositories from a connection on the left."))
-                            color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+                            color: Ui.muted; font.pixelSize: Ui.fontBody
                         }
                         Field {
                             id: urlField
@@ -498,7 +498,7 @@ Popup {
         // 5 px of vertical padding around the content (the user's "padding too big"); a
         // reconnect line takes more
         height: row.usable ? 43 : Math.max(43, rowLine.implicitHeight + 10)
-        radius: Math.max(Ui.smallRadius, 8)
+        radius: Ui.rowCorner
         opacity: row.usable ? 1 : 0.55
         color: row.selected ? Ui.accentSoft : aHover.hovered && row.usable ? Qt.tint(Ui.raised, Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.6)) : "transparent"
         border.color: row.activeFocus ? Ui.accent : row.selected ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.6) : "transparent"
@@ -526,14 +526,14 @@ Popup {
                 anchors.verticalCenter: parent.verticalCenter
                 size: 30
                 icon: row.modelData.kind === "github" ? "git-pull-request" : row.modelData.kind === "gitlab" ? "git-merge" : "link"
-                tint: row.selected ? Ui.accent : row.modelData.kind === "gitlab" ? "#fc6d26" : Ui.text
+                tint: row.selected ? Ui.accentInk : row.modelData.kind === "gitlab" ? "#fc6d26" : Ui.text
                 status: row.lamp
             }
             Icon {
                 visible: row.compact
                 anchors.verticalCenter: parent.verticalCenter
                 name: "link"; size: 18
-                color: row.selected ? Ui.accent : Ui.muted
+                color: row.selected ? Ui.accentInk : Ui.muted
             }
             Column {
                 anchors.verticalCenter: parent.verticalCenter
@@ -545,7 +545,7 @@ Popup {
                     width: parent.width
                     elide: Text.ElideRight
                     text: row.connLabel
-                    color: row.selected ? Ui.accent : Ui.strong
+                    color: row.selected ? Ui.accentInk : Ui.strong
                     font.pixelSize: Ui.fontBody
                     font.weight: Font.DemiBold
                 }

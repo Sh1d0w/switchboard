@@ -20,7 +20,7 @@ Rectangle {
     property real cellMin: small ? 50 : 66 // each choice's width when nothing sets the row's
     implicitWidth: options.length * cellMin + 4
     implicitHeight: (small ? 24 : 30) + (meters ? 16 : 0) // (meters: above each label)
-    radius: Math.max(Ui.smallRadius, small ? 6 : 8)
+    radius: height / 2
     color: Qt.rgba(Ui.bg.r, Ui.bg.g, Ui.bg.b, 0.55)
     border.color: Ui.line
     opacity: enabled ? 1 : 0.5
@@ -41,7 +41,7 @@ Rectangle {
         y: 2
         width: seg.cellW
         height: seg.height - 4
-        radius: seg.radius - 2
+        radius: height / 2
         readonly property color tint: seg.tints[seg.current] || Ui.accent
         color: Qt.rgba(tint.r, tint.g, tint.b, 0.22)
         border.color: Qt.rgba(tint.r, tint.g, tint.b, 0.6)
@@ -69,7 +69,7 @@ Rectangle {
                     visible: seg.meters
                     anchors.horizontalCenter: parent.horizontalCenter
                     level: modelData.key || seg.meterDefault
-                    tint: modelData.key && seg.current === modelData.key ? Ui.accent : Ui.muted
+                    tint: modelData.key && seg.current === modelData.key ? Ui.accentInk : Ui.muted
                 }
                 Row { // (an icon before the label when the option has one)
                     anchors.horizontalCenter: parent.horizontalCenter
@@ -86,7 +86,7 @@ Rectangle {
                         textFormat: Text.PlainText
                         text: modelData.label
                         color: seg.current === modelData.key ? Ui.strong : hover.hovered ? Ui.text : Ui.muted
-                        font.pixelSize: seg.small ? Ui.fontSmall : Ui.fontSmall + 1
+                        font.pixelSize: seg.small ? Ui.fontSmall : Ui.fontBody
                         font.weight: seg.current === modelData.key ? Font.DemiBold : Font.Normal
                         Behavior on color { ColorAnimation { duration: Ui.fast } }
                     }

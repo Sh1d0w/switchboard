@@ -15,7 +15,7 @@ Rectangle {
     default property alias content: body.data
     Layout.fillWidth: true
     implicitHeight: body.implicitHeight + 2 * padding
-    radius: Math.max(Ui.radius, 10)
+    radius: Ui.cardCorner
     color: tinted ? Qt.rgba(tone.r, tone.g, tone.b, 0.08) : Ui.surface
     border.color: tinted ? Qt.rgba(tone.r, tone.g, tone.b, 0.38) : Ui.line
     Behavior on color { ColorAnimation { duration: Ui.normal } }

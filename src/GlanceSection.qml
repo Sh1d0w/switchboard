@@ -7,14 +7,14 @@ import Switchboard
 // tile, the title, a count badge, a link at the far end) and its rows, or one quiet line when it
 // has none (the header then shows no badge and no link). Rows come and go with a fade and move
 // to their new place.
-//   GlanceSection { title: qsTr("Agents"); icon: "bot"; tint: Ui.accent; count: 3
+//   GlanceSection { title: qsTr("Agents"); icon: "bot"; tint: Ui.accentInk; count: 3
 //                   linkText: qsTr("Show all"); onLinkClicked: …
 //                   Repeater { model: …; delegate: GlanceRow { width: parent.width } } }
 Item {
     id: sec
     property string title: ""
     property string icon: ""
-    property color tint: Ui.accent
+    property color tint: Ui.accentInk
     property int count: 0
     property string badge: String(count) // (words in the count's place: "3 new")
     property string linkText: ""
@@ -44,10 +44,10 @@ Item {
             spacing: 8
             Rectangle {
                 Layout.preferredWidth: 22; Layout.preferredHeight: 22
-                radius: Ui.smallRadius
+                radius: Ui.thumbCorner
                 readonly property color tone: sec.empty ? Ui.muted : sec.tint
                 color: Qt.rgba(tone.r, tone.g, tone.b, 0.14)
-                Icon { anchors.centerIn: parent; name: sec.icon; size: 13; color: Ui.ink(parent.tone) }
+                Icon { anchors.centerIn: parent; name: sec.icon; size: 13; color: parent.tone }
             }
             Text {
                 textFormat: Text.PlainText
@@ -58,7 +58,7 @@ Item {
             Rectangle {
                 objectName: "glanceBadge"
                 visible: !sec.empty && sec.badge !== "" && sec.count > 0
-                radius: Ui.smallRadius
+                radius: height / 2
                 color: Qt.rgba(sec.tint.r, sec.tint.g, sec.tint.b, 0.16)
                 implicitWidth: Math.max(18, countText.implicitWidth + 10)
                 implicitHeight: 18
@@ -67,7 +67,7 @@ Item {
                     anchors.centerIn: parent
                     textFormat: Text.PlainText
                     text: sec.badge
-                    color: Ui.ink(sec.tint)
+                    color: sec.tint
                     font.pixelSize: Ui.fontSmall; font.family: Ui.mono; font.weight: Font.DemiBold
                 }
             }
@@ -90,7 +90,7 @@ Item {
                 Rectangle {
                     anchors.fill: parent
                     visible: linkItem.activeFocus
-                    radius: Ui.smallRadius
+                    radius: Ui.rowCorner
                     color: "transparent"
                     border.width: 2
                     border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.75)
@@ -137,7 +137,7 @@ Item {
             Layout.leftMargin: 8; Layout.rightMargin: 8
             Layout.topMargin: 2; Layout.bottomMargin: 6
             spacing: 8
-            Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 1; name: sec.emptyIcon; size: 14; color: Ui.ink(sec.emptyTint) }
+            Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 1; name: sec.emptyIcon; size: 14; color: sec.emptyTint }
             Text {
                 Layout.fillWidth: true
                 textFormat: Text.PlainText

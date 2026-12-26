@@ -22,7 +22,7 @@ Rectangle {
     visible: opacity > 0
     width: Math.min(row.implicitWidth + 32, parent.width - 40)
     height: row.implicitHeight + 18
-    radius: Math.max(Ui.radius, 6)
+    radius: Ui.cardCorner
     color: Ui.raised
     border.color: Ui.line
     z: 100
@@ -50,7 +50,7 @@ Rectangle {
             visible: toast.actionText !== ""
             textFormat: Text.PlainText
             text: toast.actionText
-            color: Ui.accent
+            color: Ui.accentInk
             font.pixelSize: Ui.fontBody
             font.underline: actHover.hovered
             HoverHandler { id: actHover; cursorShape: Qt.PointingHandCursor }

@@ -8,7 +8,7 @@ import QtQuick
 Item {
     id: kp
     property bool inset: true
-    property real corner: Ui.smallRadius
+    property real corner: Ui.rowCorner
     signal pressed()
     anchors.fill: parent
     Accessible.role: parent && parent.Accessible.role === Accessible.CheckBox ? Accessible.CheckBox : Accessible.Button

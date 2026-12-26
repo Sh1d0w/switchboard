@@ -123,7 +123,7 @@ SettingsSection {
                 divider: index > 0
                 title: modelData.host + " · " + modelData.username
                 leadingWidth: 34
-                leading: IconTile { icon: "key-round"; tint: Ui.accent }
+                leading: IconTile { icon: "key-round"; tint: Ui.accentInk }
                 actionsWidth: 110
                 actions: ConfirmButton {
                     objectName: "registryLoginRemove"
@@ -142,8 +142,8 @@ SettingsSection {
             Layout.bottomMargin: 4
             textFormat: Text.PlainText
             text: qsTr("No registry logins yet. Public images need none.")
-            color: Ui.secondary
-            font.pixelSize: Ui.fontSmall + 1
+            color: Ui.muted
+            font.pixelSize: Ui.fontBody
             wrapMode: Text.Wrap
         }
         Rectangle { visible: rl.logins.length > 0; Layout.fillWidth: true; implicitHeight: 1; color: Ui.line }
@@ -192,7 +192,7 @@ SettingsSection {
                 wrapMode: Text.Wrap
                 text: qsTr("%1 runs an older Switchboard: update this machine to cache this project's private images there.").arg(modelData.machine || modelData.machine_id)
                 color: Ui.warn
-                font.pixelSize: Ui.fontSmall + 1
+                font.pixelSize: Ui.fontBody
             }
         }
     }
@@ -201,7 +201,7 @@ SettingsSection {
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
         text: qsTr("The image cache uses these to pull this project's private images once per machine; agents never see them. Use read-only credentials: a token with read:packages (ghcr.io), a read-only access token (Docker Hub), a service account with read access and username _json_key (gcr.io, Artifact Registry).")
-        color: Ui.secondary
+        color: Ui.muted
         font.pixelSize: Ui.fontSmall
         lineHeight: 1.1
     }

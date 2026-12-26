@@ -15,7 +15,7 @@ Chip {
     visible: timers.length > 0
     icon: "alarm-clock"
     text: timers.length > 0 ? backend.timerNext(timers[0], now) + (timers.length > 1 ? " · " + timers.length : "") : ""
-    tint: Ui.accent
+    tint: Ui.accentInk
     clickable: true
     tip: list.visible ? "" : timers.length === 0 ? "" : qsTr("%n timer(s) · next %1", "", timers.length).arg(backend.timerNext(timers[0], now))
     onClicked: list.visible ? list.close() : list.open()

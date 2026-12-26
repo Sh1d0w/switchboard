@@ -29,7 +29,7 @@ Rectangle {
     Keys.onUpPressed: step(-1)
     Keys.onDownPressed: step(1)
     color: Qt.tint(Ui.raised, Qt.rgba(Ui.bg.r, Ui.bg.g, Ui.bg.b, 0.4))
-    bottomLeftRadius: square ? 0 : Ui.modalRadius
+    bottomLeftRadius: square ? 0 : Ui.windowCorner
     Rectangle { anchors.right: parent.right; width: 1; height: parent.height; color: Ui.line }
 
     ColumnLayout {
@@ -52,19 +52,19 @@ Rectangle {
                 id: hl
                 property Item target: null
                 onTargetChanged: Qt.callLater(view.show, target)
-                readonly property color tint: target && target.danger ? Ui.bad : Ui.accent
+                readonly property color tint: target && target.danger ? Ui.bad : Ui.accentInk
                 visible: target !== null
                 x: 0
                 y: target ? target.y : 0
                 width: view.width
                 height: target ? target.height : 0
-                radius: Math.max(Ui.smallRadius, 7)
+                radius: Ui.rowCorner
                 color: Qt.rgba(tint.r, tint.g, tint.b, 0.14)
                 Behavior on y { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
                 Behavior on color { ColorAnimation { duration: Ui.normal } }
                 FocusRing { target: nav; inset: true; corner: hl.radius }
                 Rectangle { // the edge mark
-                    x: 0; width: 3; radius: 1.5
+                    x: 0; width: 3; radius: width / 2
                     y: 8; height: parent.height - 16
                     color: hl.tint
                 }
@@ -84,7 +84,7 @@ Rectangle {
                         readonly property bool danger: !isGroup && modelData.danger === true
                         readonly property bool on: !isGroup && shown && nav.current === modelData.key
                         readonly property bool marked: !isGroup && !!nav.marks[modelData.key]
-                        readonly property color ink: danger ? Ui.bad : Ui.accent
+                        readonly property color ink: danger ? Ui.bad : Ui.accentInk
                         visible: shown
                         width: navCol.width
                         height: !shown ? 0 : isGroup ? (index > 0 ? nav.rowHeight : 22) : nav.rowHeight
@@ -96,7 +96,7 @@ Rectangle {
                             anchors.bottom: parent.bottom; anchors.bottomMargin: 6
                             textFormat: Text.PlainText
                             text: entry.isGroup ? entry.modelData.group : ""
-                            color: Ui.secondary
+                            color: Ui.muted
                             font.pixelSize: Ui.fontSmall
                             font.weight: Font.DemiBold
                         }
@@ -132,8 +132,8 @@ Rectangle {
                             }
                             Rectangle { // marked (unsaved changes there)
                                 visible: (entry.marked || opacity > 0)
-                                implicitWidth: 6; implicitHeight: 6; radius: 3
-                                color: Ui.accent
+                                implicitWidth: 6; implicitHeight: 6; radius: height / 2
+                                color: Ui.accentInk
                                 opacity: entry.marked ? 1 : 0
                                 scale: entry.marked ? 1 : 0.3
                                 Behavior on opacity { NumberAnimation { duration: Ui.normal } }

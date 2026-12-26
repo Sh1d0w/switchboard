@@ -3758,20 +3758,69 @@ void Backend::deleteThread(const QString &threadId) {
     });
 }
 
+// Why a bulk delete left chats: the one's own reason, or how many for each (rest-api.md, `code`;
+// a server without codes only ever kept what's in use).
+static QString whyKept(const QVariantList &skipped) {
+    if (skipped.size() == 1)
+        return skipped.first().toMap().value("reason").toString();
+    int unsaved = 0, unmerged = 0, unknown = 0, failed = 0;
+    for (const QVariant &v : skipped) {
+        const QString code = v.toMap().value("code").toString();
+        unsaved += code == "unsaved";
+        unmerged += code == "unmerged";
+        unknown += code == "unknown";
+        failed += code == "changed" || code == "gone" || code == "failed";
+    }
+    const int inUse = skipped.size() - unsaved - unmerged - unknown - failed;
+    QStringList out;
+    if (unsaved)
+        out << Backend::tr("%1 with unsaved work").arg(unsaved);
+    if (unmerged)
+        out << Backend::tr("%1 with work that isn't merged").arg(unmerged);
+    if (unknown)
+        out << Backend::tr("%1 whose work couldn't be checked").arg(unknown);
+    if (failed)
+        out << Backend::tr("%1 that changed meanwhile, or failed").arg(failed);
+    if (inUse)
+        out << Backend::tr("%1 in use").arg(inUse);
+    return out.join(", ");
+}
+
+// Two lists of kept chats as one, a chat in both by what the later one says.
+static QVariantList keptOnce(QVariantList kept, const QVariantList &later) {
+    for (const QVariant &v : later) {
+        kept.removeIf([&](const QVariant &k) { return k.toMap().value("id") == v.toMap().value("id"); });
+        kept << v;
+    }
+    return kept;
+}
+
+void Backend::forgetBulkDelete(const QString &projectId) {
+    if (const BulkDelete d = m_bulkDeletes.value(projectId); d.asked == 0 && d.running == 0)
+        m_bulkDeletes.remove(projectId);
+}
+
 void Backend::deleteArchived(const QString &projectId, int olderThanDays) {
+    ++m_bulkDeletes[projectId].asked;
     call("POST", "/projects/" + projectId + "/archive/delete", QVariantMap{{"older_than_days", olderThanDays}},
-         [this](const QString &err, const QVariant &res) {
+         [this, projectId](const QString &err, const QVariant &res) {
+             BulkDelete &mine = m_bulkDeletes[projectId];
+             mine.asked = qMax(0, mine.asked - 1);
              if (!err.isEmpty()) {
+                 forgetBulkDelete(projectId);
                  emit toast(err);
                  return;
              }
+             const QVariantMap ended = std::exchange(mine.ended, {});
              const QVariantMap r = res.toMap();
-             const int deleted = r.value("deleted").toList().size();
-             const QVariantList skipped = r.value("skipped").toList();
+             const int planned = r.value("deleted").toList().size(), deleted = ended.value("deleted", planned).toInt();
+             const QVariantList skipped = r.value("skipped").toList() + ended.value("skipped").toList();
+             mine.kept = keptOnce(mine.kept, skipped);
+             mine.running += ended.isEmpty() && planned > 0;
+             forgetBulkDelete(projectId);
              QString msg = deleted == 0 ? tr("No archived chats to delete") : deleted == 1 ? tr("Deleting 1 archived chat") : tr("Deleting %1 archived chats").arg(deleted);
              if (!skipped.isEmpty())
-                 msg += " · " + (skipped.size() == 1 ? tr("1 kept: %1").arg(skipped.first().toMap().value("reason").toString())
-                                                     : tr("%1 kept (working, or not archived)").arg(skipped.size()));
+                 msg += " · " + tr("%1 kept: %2").arg(skipped.size()).arg(whyKept(skipped));
              emit toast(msg);
          });
 }
@@ -5952,6 +6001,7 @@ void Backend::openStream() {
     const int gen = ++m_streamGeneration;
     m_streamBuf.clear();
     m_streamLive = false; // (its replay comes first)
+    m_bulkDeletes.clear(); // (an event missed meanwhile isn't sent again)
     const QString sentToken = m_device.token; // (which token the stream carries: a 401's answer to an older one is stale)
     m_stream = m_net.get(req);
     connect(m_stream, &QNetworkReply::readyRead, this, &Backend::onStreamData);
@@ -6206,11 +6256,23 @@ void Backend::handleEvent(const QVariantMap &ev) {
         return;
     }
     if (type == "archive_deleted") { // what a bulk delete couldn't delete after all
-        const QVariantList left = p.value("skipped").toList();
+        QVariantList left = p.value("skipped").toList();
+        const QString pid = ev.value("project_id").toString();
+        if (const auto mine = m_bulkDeletes.find(pid); mine != m_bulkDeletes.end()) {
+            if (mine->running == 0) {
+                mine->ended = p;
+                return;
+            }
+            --mine->running;
+            mine->kept = keptOnce(mine->kept, left);
+            if (!left.isEmpty()) // (its toast takes the answer's place)
+                left = mine->kept;
+            forgetBulkDelete(pid);
+        }
         if (left.size() == 1)
             emit toast(tr("An archived chat wasn't deleted: %1").arg(left.first().toMap().value("reason").toString()));
         else if (left.size() > 1)
-            emit toast(tr("%1 archived chats weren't deleted: they changed meanwhile, or failed").arg(left.size()));
+            emit toast(tr("%1 archived chats weren't deleted: %2").arg(left.size()).arg(whyKept(left)));
         return;
     }
     if (type == "automation") // (also in an agent's chat, whose transcript shows it)

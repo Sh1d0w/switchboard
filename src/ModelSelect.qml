@@ -45,7 +45,7 @@ B.AbstractButton {
         }
     }
     background: Rectangle {
-        radius: Math.max(Ui.smallRadius, 3)
+        radius: Ui.rowCorner
         color: c.hovered && !pop.visible ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : Qt.rgba(Ui.bg.r, Ui.bg.g, Ui.bg.b, 0.55)
         border.width: 1
         border.color: pop.visible || c.visualFocus ? Ui.accent : Ui.line
@@ -96,7 +96,7 @@ B.AbstractButton {
             bodyMax: Math.max(140, Math.min(360, pop.room - 54))
             onPicked: (id) => { pop.close(); c.picked(id) }
         }
-        background: Rectangle { radius: Math.max(Ui.radius, 6); color: Ui.raised; border.color: Ui.line }
+        background: Glass {}
         enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast } }
     }
 }

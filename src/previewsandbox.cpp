@@ -269,7 +269,7 @@ QVariantMap PreviewSandbox::themeTokens(const Theme *t) {
         {"magenta", cssColor(QColor(t->magenta()))},
         {"blue", cssColor(QColor(t->blue()))},
         {"orange", cssColor(QColor(t->orange()))},
-        {"radius", QString("%1px").arg(t->radius())},
+        {"radius", "14px"}, // (Ui.cardCorner)
         {"font", (family.isEmpty() ? QString() : "\"" + family + "\", ") + "system-ui, sans-serif"},
         {"mono", "ui-monospace, monospace"},
         {"font-size", "13px"},

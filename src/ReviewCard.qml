@@ -26,7 +26,7 @@ Item {
         readonly property var at: now || c
         implicitWidth: chipRow.implicitWidth + 14
         implicitHeight: 22
-        radius: 6
+        radius: Ui.thumbCorner
         color: ch.hovered ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.24) : Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.12)
         border.color: chip.activeFocus ? Ui.accent : "transparent"
         activeFocusOnTab: true
@@ -38,10 +38,10 @@ Item {
             Rectangle { // its state now: open, replied, resolved
                 anchors.verticalCenter: parent.verticalCenter
                 visible: chip.now !== null
-                width: 7; height: 7; radius: 3.5
+                width: 7; height: 7; radius: height / 2
                 color: chip.now ? Review.stateTint(chip.now) : "transparent"
             }
-            Icon { anchors.verticalCenter: parent.verticalCenter; name: "file-code"; size: 12; color: Ui.accent }
+            Icon { anchors.verticalCenter: parent.verticalCenter; name: "file-code"; size: 12; color: Ui.accentInk }
             Text {
                 anchors.verticalCenter: parent.verticalCenter
                 textFormat: Text.PlainText
@@ -70,7 +70,7 @@ Item {
         anchors.right: parent.right
         width: Math.min(rc.maxWidth, Math.max(col.implicitWidth, 280) + 32)
         height: col.implicitHeight + 24
-        radius: Math.max(Ui.radius, 16)
+        radius: Ui.windowCorner
         color: Ui.accentSoft
         border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.25)
         ColumnLayout {
@@ -81,7 +81,7 @@ Item {
             spacing: 10
             RowLayout {
                 spacing: 8
-                Icon { name: "message-square-diff"; size: 15; color: Ui.accent }
+                Icon { name: "message-square-diff"; size: 15; color: Ui.accentInk }
                 Text {
                     textFormat: Text.PlainText
                     text: {

@@ -41,7 +41,7 @@ Item {
 
     Rectangle {
         anchors.fill: parent
-        radius: Ui.smallRadius + 2
+        radius: Ui.rowCorner
         color: hover.hovered ? Ui.lit : "transparent"
         Behavior on color { ColorAnimation { duration: Ui.fast } }
     }
@@ -92,7 +92,7 @@ Item {
         y: btn.copied ? -height - 4 : -height + 4
         width: pillText.implicitWidth + 16
         height: 22
-        radius: 11
+        radius: height / 2
         color: Ui.raised
         border.color: Ui.line
         Behavior on opacity { NumberAnimation { duration: Ui.normal } }

@@ -174,7 +174,7 @@ Item {
             width: parent.width
             height: foot.y + foot.height
             Behavior on height { NumberAnimation { duration: Ui.fast; easing.type: Easing.OutCubic } }
-            radius: Math.max(Ui.radius, 14)
+            radius: Ui.cardCorner
             color: Ui.raised
             border.color: Ui.line
             clip: true
@@ -185,13 +185,13 @@ Item {
                 width: parent.width - 28
                 height: 22
                 spacing: 6
-                Icon { name: "at-sign"; size: 13; color: Ui.accent }
-                Text { textFormat: Text.PlainText; text: qsTr("Models"); color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.DemiBold }
+                Icon { name: "at-sign"; size: 13; color: Ui.accentInk }
+                Text { textFormat: Text.PlainText; text: qsTr("Models"); color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
                 Item { Layout.fillWidth: true }
-                KeyCap { text: qsTr("Enter"); tint: Ui.muted; pixelSize: Ui.fontSmall - 1 }
-                Text { textFormat: Text.PlainText; text: qsTr("insert"); color: Ui.muted; font.pixelSize: Ui.fontSmall - 1; Layout.rightMargin: 6 }
-                KeyCap { text: qsTr("Esc"); tint: Ui.muted; pixelSize: Ui.fontSmall - 1 }
-                Text { textFormat: Text.PlainText; text: qsTr("close"); color: Ui.muted; font.pixelSize: Ui.fontSmall - 1 }
+                KeyCap { text: qsTr("Enter"); tint: Ui.muted; pixelSize: Ui.fontSmall }
+                Text { textFormat: Text.PlainText; text: qsTr("insert"); color: Ui.muted; font.pixelSize: Ui.fontSmall; Layout.rightMargin: 6 }
+                KeyCap { text: qsTr("Esc"); tint: Ui.muted; pixelSize: Ui.fontSmall }
+                Text { textFormat: Text.PlainText; text: qsTr("close"); color: Ui.muted; font.pixelSize: Ui.fontSmall }
             }
 
             ListView {
@@ -210,7 +210,7 @@ Item {
                 highlightMoveVelocity: -1
                 highlightFollowsCurrentItem: true
                 highlight: Rectangle {
-                    radius: Math.max(Ui.smallRadius, 9)
+                    radius: Ui.rowCorner
                     color: Ui.selection
                     border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.35)
                 }
@@ -234,7 +234,7 @@ Item {
                             textFormat: Text.PlainText
                             text: (sect.provider.name || "").toUpperCase()
                             color: Ui.muted
-                            font.pixelSize: Ui.fontSmall - 1
+                            font.pixelSize: Ui.fontSmall
                             font.letterSpacing: 1.1
                             font.weight: Font.DemiBold
                         }
@@ -255,7 +255,7 @@ Item {
                         anchors.leftMargin: 8
                         anchors.rightMargin: 12
                         spacing: 6 // (the label lines up with the models')
-                        Icon { name: "palette"; size: 14; color: Ui.accent }
+                        Icon { name: "palette"; size: 14; color: Ui.accentInk }
                         Text {
                             textFormat: Text.PlainText
                             text: row.modelData.label
@@ -323,7 +323,7 @@ Item {
                 text: backend.models.length === 0 ? qsTr("No models yet. Add a provider in Settings → Models.")
                                                   : qsTr("No model matches “%1”.").arg(mp.query)
                 color: Ui.muted
-                font.pixelSize: Ui.fontSmall + 1
+                font.pixelSize: Ui.fontBody
             }
             Item { // what a mention does here
                 id: foot

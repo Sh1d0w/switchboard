@@ -20,7 +20,7 @@ Rectangle {
     property bool busy: false // an answer is on its way
 
     implicitHeight: col.implicitHeight + 26
-    radius: Math.max(Ui.radius, 12)
+    radius: Ui.cardCorner
     color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, waiting ? 0.07 : 0.03)
     border.color: waiting ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.45) : Ui.line
     Behavior on color { ColorAnimation { duration: Ui.normal } }
@@ -40,7 +40,7 @@ Rectangle {
         RowLayout { // what it changes, and where
             Layout.fillWidth: true
             spacing: 8
-            Icon { name: "headset"; size: 16; color: Ui.accent; Layout.alignment: Qt.AlignTop; Layout.topMargin: 1 }
+            Icon { name: "headset"; size: 16; color: Ui.accentInk; Layout.alignment: Qt.AlignTop; Layout.topMargin: 1 }
             Text {
                 objectName: "changeTitle"
                 Layout.fillWidth: true
@@ -81,7 +81,7 @@ Rectangle {
                     visible: card.message
                     Layout.fillWidth: true
                     implicitHeight: messageText.implicitHeight + 16
-                    radius: Ui.smallRadius
+                    radius: Ui.rowCorner
                     color: Ui.accentSoft
                     border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.25)
                     TextEdit { // (selectable: the user may copy it)
@@ -109,7 +109,7 @@ Rectangle {
                         readonly property string value: modelData.text === undefined || modelData.text === null ? "" : String(modelData.text)
                         Layout.fillWidth: true
                         implicitHeight: diffLine.implicitHeight + 8
-                        radius: Ui.smallRadius
+                        radius: Ui.rowCorner
                         color: Qt.rgba(modelData.tint.r, modelData.tint.g, modelData.tint.b, 0.12)
                         Text {
                             id: diffLine
@@ -119,7 +119,7 @@ Rectangle {
                             wrapMode: Text.WrapAnywhere
                             text: parent.modelData.sign + " " + (parent.value !== "" ? parent.value : qsTr("(none)"))
                             color: parent.modelData.tint
-                            font.pixelSize: Ui.fontSmall + 1
+                            font.pixelSize: Ui.fontBody
                             font.family: Ui.mono
                         }
                     }
@@ -136,7 +136,7 @@ Rectangle {
                 wrapMode: Text.Wrap
                 text: modelData
                 color: Ui.muted
-                font.pixelSize: Ui.fontSmall + 1
+                font.pixelSize: Ui.fontBody
             }
         }
         RowLayout { // it sends data somewhere new
@@ -151,7 +151,7 @@ Rectangle {
                 wrapMode: Text.Wrap
                 text: card.proposal.warning || ""
                 color: Ui.bad
-                font.pixelSize: Ui.fontSmall + 1
+                font.pixelSize: Ui.fontBody
             }
         }
         Text { // the model's own words: last, dimmed, one line

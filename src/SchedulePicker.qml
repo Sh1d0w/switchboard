@@ -113,7 +113,7 @@ ColumnLayout {
         id: seg
         Layout.fillWidth: true
         implicitHeight: 34
-        radius: Math.max(Ui.smallRadius, 7)
+        radius: height / 2
         color: Qt.rgba(Ui.bg.r, Ui.bg.g, Ui.bg.b, 0.55)
         border.color: seg.activeFocus ? Ui.accent : Ui.line
         activeFocusOnTab: true
@@ -126,7 +126,7 @@ ColumnLayout {
             y: 3
             width: seg.cell
             height: seg.height - 6
-            radius: Math.max(Ui.smallRadius, 5)
+            radius: height / 2
             color: Ui.accent
             Behavior on x { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
         }
@@ -145,11 +145,11 @@ ColumnLayout {
                         width: parent.width - 4
                         horizontalAlignment: Text.AlignHCenter
                         fontSizeMode: Text.HorizontalFit // (a narrow window: "Weekdays" stays in its segment)
-                        minimumPixelSize: 9
+                        minimumPixelSize: Ui.fontSmall
                         textFormat: Text.PlainText
                         text: modelData.label
                         color: index === seg.current ? Ui.accentText : segHover.hovered ? Ui.strong : Ui.text
-                        font.pixelSize: Ui.fontSmall + 1
+                        font.pixelSize: Ui.fontBody
                         font.weight: index === seg.current ? Font.DemiBold : Font.Normal
                         Behavior on color { ColorAnimation { duration: Ui.fast } }
                     }
@@ -187,7 +187,7 @@ ColumnLayout {
                     id: dateBtn
                     implicitWidth: dateRow.implicitWidth + 22
                     implicitHeight: 34
-                    radius: Math.max(Ui.smallRadius, 3)
+                    radius: Ui.rowCorner
                     color: dateHover.hovered || cal.visible ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.6) : Qt.rgba(Ui.bg.r, Ui.bg.g, Ui.bg.b, 0.55)
                     border.color: cal.visible || dateBtn.activeFocus ? Ui.accent : Ui.line
                     activeFocusOnTab: true
@@ -300,7 +300,7 @@ ColumnLayout {
                     leftPadding: 11
                     Repeater {
                         model: [qsTr("minute"), qsTr("hour"), qsTr("day"), qsTr("month"), qsTr("weekday")]
-                        Text { required property string modelData; textFormat: Text.PlainText; text: modelData; color: Ui.secondary; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
+                        Text { required property string modelData; textFormat: Text.PlainText; text: modelData; color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
                     }
                 }
             }
@@ -327,7 +327,7 @@ ColumnLayout {
     Rectangle {
         Layout.fillWidth: true
         implicitHeight: pcol.implicitHeight + 20
-        radius: Math.max(Ui.smallRadius, 8)
+        radius: Ui.rowCorner
         color: sp.error !== "" ? Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.08) : Ui.accentSoft
         border.color: sp.error !== "" ? Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.35) : Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.25)
         Behavior on color { ColorAnimation { duration: Ui.normal } }
@@ -339,7 +339,7 @@ ColumnLayout {
             spacing: 4
             RowLayout {
                 spacing: 7
-                Icon { name: sp.error !== "" ? "circle-alert" : "calendar-clock"; size: 15; color: sp.error !== "" ? Ui.bad : Ui.accent }
+                Icon { name: sp.error !== "" ? "circle-alert" : "calendar-clock"; size: 15; color: sp.error !== "" ? Ui.bad : Ui.accentInk }
                 Text {
                     Layout.fillWidth: true
                     textFormat: Text.PlainText
@@ -365,7 +365,7 @@ ColumnLayout {
                         : sp.next.length === 0 ? (sp.preset === "cron" && sp.cron === "" ? qsTr("minute hour day month weekday, e.g. 0 9 * * 1-5") : " ")
                         : qsTr("Next: %1").arg(sp.next.map(ms => schedule.when(ms, sp.effectiveZone)).join("  ·  "))
                     color: sp.error !== "" ? Ui.bad : Ui.text
-                    font.pixelSize: Ui.fontSmall + 1
+                    font.pixelSize: Ui.fontBody
                     onValueChanged: swap.restart()
                     Component.onCompleted: text = value
                     SequentialAnimation {
@@ -382,7 +382,7 @@ ColumnLayout {
                 textFormat: Text.PlainText
                 elide: Text.ElideRight
                 text: qsTr("%1 · your time: %2").arg(sp.effectiveZone).arg(sp.next.map(ms => schedule.when(ms, sp.localZone, true)).join(", "))
-                color: Ui.secondary
+                color: Ui.muted
                 font.pixelSize: Ui.fontSmall
             }
         }

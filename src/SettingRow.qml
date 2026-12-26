@@ -48,8 +48,8 @@ ColumnLayout {
                 Layout.fillWidth: true
                 visible: text !== ""
                 text: row.description
-                color: Ui.secondary
-                font.pixelSize: Ui.fontSmall + 1
+                color: Ui.muted
+                font.pixelSize: Ui.fontBody
                 wrapMode: Text.Wrap
                 lineHeight: 1.1
             }

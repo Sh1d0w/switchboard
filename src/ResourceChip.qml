@@ -31,7 +31,7 @@ Chip {
     icon2: ks.length > 1 ? Res.kindIcon(ks[1]) : (failed || busy) && ks.length === 1 ? Res.kindIcon(ks[0]) : ""
     turning: busy && !failed
     text: tight ? "" : fullText
-    tint: failed ? Ui.warn : busy ? Ui.accent : Ui.text
+    tint: failed ? Ui.warn : busy ? Ui.accentInk : Ui.text
     clickable: true
     ariaName: qsTr("Resources, %1").arg(Res.chipTip(shownList))
     tip: list.visible ? "" : Res.chipTip(shownList)

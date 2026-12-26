@@ -50,7 +50,7 @@ Item {
                     textFormat: Text.PlainText
                     elide: Text.ElideRight
                     color: Ui.muted
-                    font.pixelSize: Ui.fontSmall + 1
+                    font.pixelSize: Ui.fontBody
                     text: {
                         const e = bd.entry
                         if (!e) return bd.repo

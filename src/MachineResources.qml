@@ -96,8 +96,8 @@ ColumnLayout {
                 textFormat: Text.PlainText
                 text: view.memUsed <= 0 ? "" : view.memTotal > 0 ? qsTr("%1 memory").arg(Res.bytesOf(view.memUsed, view.memTotal))
                                                                  : qsTr("%1 memory").arg(Res.bytes(view.memUsed))
-                color: Ui.secondary
-                font.pixelSize: Ui.fontSmall + 1
+                color: Ui.muted
+                font.pixelSize: Ui.fontBody
             }
         }
         ConfirmButton {
@@ -122,7 +122,7 @@ ColumnLayout {
         visible: view.canRunLine() !== ""
         Layout.fillWidth: true
         implicitHeight: capCol.implicitHeight + 24
-        radius: Math.max(Ui.radius, 10)
+        radius: Ui.cardCorner
         color: view.cant ? Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.08) : Ui.surface
         border.color: view.cant ? Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.4) : Ui.line
         ColumnLayout {
@@ -140,7 +140,7 @@ ColumnLayout {
                     textFormat: Text.PlainText
                     text: view.canRunLine()
                     color: Ui.text
-                    font.pixelSize: Ui.fontSmall + 1
+                    font.pixelSize: Ui.fontBody
                     wrapMode: Text.Wrap
                 }
                 PrimaryButton {
@@ -180,7 +180,7 @@ ColumnLayout {
                         wrapMode: Text.Wrap
                         text: view.image && view.image.reason ? qsTr("The VM image couldn't be built: %1").arg(view.image.reason) : qsTr("The VM image couldn't be built")
                         color: Ui.text
-                        font.pixelSize: Ui.fontSmall + 1
+                        font.pixelSize: Ui.fontBody
                     }
                 }
                 PrimaryButton {
@@ -206,7 +206,7 @@ ColumnLayout {
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
                 text: Res.apparmorNote
-                color: Ui.secondary
+                color: Ui.muted
                 font.pixelSize: Ui.fontSmall
             }
             FixHelp { // the browser's: the how-to's "What a machine needs"
@@ -220,7 +220,7 @@ ColumnLayout {
     Rectangle {
         Layout.fillWidth: true
         implicitHeight: runCol.implicitHeight + 8
-        radius: Math.max(Ui.radius, 10)
+        radius: Ui.cardCorner
         color: Ui.surface
         border.color: Ui.line
         ColumnLayout {
@@ -236,8 +236,8 @@ ColumnLayout {
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
                 text: view.err !== "" ? view.err : !view.loaded ? qsTr("Reading…") : qsTr("Nothing extra runs on this machine now.")
-                color: view.err !== "" ? Ui.bad : Ui.secondary
-                font.pixelSize: Ui.fontSmall + 1
+                color: view.err !== "" ? Ui.bad : Ui.muted
+                font.pixelSize: Ui.fontBody
             }
             Repeater {
                 model: KeyedModel { key: "id"; rows: view.rows }
@@ -275,14 +275,14 @@ ColumnLayout {
             Layout.fillWidth: true
             textFormat: Text.PlainText
             text: qsTr("Kept on disk (stopped): %1 · %2").arg(view.kept.length).arg(Res.bytes(view.keptBytes))
-            color: Ui.secondary
-            font.pixelSize: Ui.fontSmall + 1
+            color: Ui.muted
+            font.pixelSize: Ui.fontBody
         }
         Row {
             objectName: "machineResourcesStorage"
             spacing: 4
-            Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: qsTr("Storage"); color: stHover.hovered ? Ui.accent : Ui.link; font.pixelSize: Ui.fontSmall + 1; KeyPress { inset: false; onPressed: view.openStorage() } }
-            Icon { anchors.verticalCenter: parent.verticalCenter; name: "arrow-right"; size: 12; color: stHover.hovered ? Ui.accent : Ui.link }
+            Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: qsTr("Storage"); color: stHover.hovered ? Ui.accentInk : Ui.link; font.pixelSize: Ui.fontBody; KeyPress { inset: false; onPressed: view.openStorage() } }
+            Icon { anchors.verticalCenter: parent.verticalCenter; name: "arrow-right"; size: 12; color: stHover.hovered ? Ui.accentInk : Ui.link }
             HoverHandler { id: stHover; cursorShape: Qt.PointingHandCursor }
             TapHandler { onTapped: view.openStorage() }
             Accessible.role: Accessible.Link

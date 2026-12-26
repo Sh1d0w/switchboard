@@ -76,14 +76,13 @@ ModalFrame {
                         Layout.fillWidth: true
                         text: modelData.device_name
                         elide: Text.ElideRight
-                        color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1
+                        color: Ui.muted; font.pixelSize: Ui.fontBody
                     }
                     Text {
                         objectName: "inboxApprovalLeft"
                         textFormat: Text.PlainText
-                        readonly property int s: Math.max(0, Math.ceil((modelData.expires_at - dlg.nowMs) / 1000))
-                        text: qsTr("%1 left").arg(Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"))
-                        color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1
+                        text: qsTr("%1 left").arg(Ui.countdown(modelData.expires_at - dlg.nowMs))
+                        color: Ui.muted; font.pixelSize: Ui.fontBody
                     }
                 }
                 Text {
@@ -127,7 +126,7 @@ ModalFrame {
                     Text {
                         textFormat: Text.PlainText
                         text: col.auto ? qsTr("Automation") : col.signIn ? qsTr("Sign-in") : col.res ? qsTr("Machine") : modelData.kind === "approval" ? (from.text !== "" ? qsTr("Approval for") : qsTr("Approval")) : (from.text !== "" ? qsTr("Question from") : qsTr("Question"))
-                        color: Ui.secondary; font.pixelSize: Ui.fontBody
+                        color: Ui.muted; font.pixelSize: Ui.fontBody
                     }
                     Text {
                         id: from
@@ -199,7 +198,7 @@ ModalFrame {
                     Layout.fillWidth: true
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
-                    color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1
+                    color: Ui.muted; font.pixelSize: Ui.fontBody
                     text: col.signIn ? (col.req.reason || "") + qsTr(". Its tools fail until then; chats carry on without them.") : ""
                 }
                 RowLayout {
@@ -207,7 +206,7 @@ ModalFrame {
                     spacing: 8
                     Item { Layout.fillWidth: true }
                     PrimaryButton { text: qsTr("Dismiss"); quiet: true; onClicked: backend.answer(modelData.id, "dismiss") }
-                    PrimaryButton { text: qsTr("Sign in"); icon: "log-in"; onClicked: { dlg.close(); backend.openSettings(1) } }
+                    PrimaryButton { text: qsTr("Sign in"); icon: "log-in"; onClicked: dlg.openItem(modelData, col.req) }
                 }
                 readonly property bool staged: modelData.kind === "approval" && !!col.req && (col.req.action === "push_branch" || col.req.action === "open_pull_request") && !!col.req.commit
                 Item {
@@ -218,11 +217,11 @@ ModalFrame {
                     Row {
                         id: det
                         spacing: 4
-                        Icon { anchors.verticalCenter: parent.verticalCenter; name: card.details ? "chevron-down" : "chevron-right"; size: 13; color: Ui.secondary }
+                        Icon { anchors.verticalCenter: parent.verticalCenter; name: card.details ? "chevron-down" : "chevron-right"; size: 13; color: Ui.muted }
                         Text {
                             textFormat: Text.PlainText
                             text: qsTr("Details")
-                            color: detHover.hovered ? Ui.strong : Ui.secondary
+                            color: detHover.hovered ? Ui.strong : Ui.muted
                             font.pixelSize: Ui.fontBody
                         }
                     }
@@ -236,7 +235,7 @@ ModalFrame {
                     wrapMode: Text.Wrap
                     textFormat: Text.PlainText
                     text: qsTr("Commit %1 — exactly this commit is published if you approve").arg((col.req && col.req.commit || "").slice(0, 12))
-                    color: Ui.secondary
+                    color: Ui.muted
                     font.pixelSize: Ui.fontSmall
                     font.family: Ui.mono
                 }
@@ -273,8 +272,8 @@ ModalFrame {
                     Layout.fillWidth: true
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
-                    color: col.req && col.req.error ? Ui.bad : Ui.secondary
-                    font.pixelSize: Ui.fontSmall + 1
+                    color: col.req && col.req.error ? Ui.bad : Ui.muted
+                    font.pixelSize: Ui.fontBody
                     text: !col.auto ? "" : col.req.error ? col.req.error : qsTr("Why: %1").arg(col.req.reason || "")
                 }
                 RowLayout {
@@ -318,7 +317,7 @@ ModalFrame {
                     Layout.fillWidth: true
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
-                    color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1
+                    color: Ui.muted; font.pixelSize: Ui.fontBody
                     text: col.boot ? qsTr("Why: %1").arg(col.req.reason || "") : ""
                 }
                 RowLayout {
@@ -352,7 +351,7 @@ ModalFrame {
                             Layout.fillWidth: true
                             textFormat: Text.PlainText
                             wrapMode: Text.Wrap
-                            color: Ui.secondary; font.pixelSize: Ui.fontSmall + 1
+                            color: Ui.muted; font.pixelSize: Ui.fontBody
                             text: col.res ? (col.req.text || "") : "" // (the server's words, as they are: "qemu isn't installed")
                         }
                     }
@@ -392,18 +391,8 @@ ModalFrame {
     // project's list); anything else, its chat
     function openItem(item, req) {
         dlg.close()
-        if (item.kind === "mcp_auth") { // a project's own server is signed in to in that project's settings
-            const srv = req ? backend.mcpServers.find(s => s.id === req.server_id) : null
-            if (srv && srv.project_id) backend.openProjectSettings(srv.project_id, "network")
-            else backend.openSettings(1)
-            return
-        }
-        if (item.kind === "resource" && req && req.cause === "token") { // a refused token rotation: the Owner's rotate settles it (Security → Machine tokens)
-            backend.openSettings(12)
-            return
-        }
-        if (item.kind === "resource" && req) { // a machine's notice: its Resources
-            backend.openMachine(req.machine_id || "", "resources")
+        if (item.kind === "mcp_auth" || item.kind === "resource") {
+            Ui.openServerItem(item)
             return
         }
         if (item.kind === "automation" && req) {

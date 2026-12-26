@@ -34,7 +34,7 @@ Rectangle {
     readonly property bool hot: hover.hovered || activeFocus || editField.activeFocus
     objectName: "videoNoteCard"
     implicitHeight: col.implicitHeight + 20
-    radius: Ui.cardRadiusFor(height)
+    radius: Ui.cardCorner
     color: Ui.raised
     border.color: flash ? Ui.accent : Ui.line
     Behavior on border.color { ColorAnimation { duration: Ui.normal } }
@@ -65,7 +65,7 @@ Rectangle {
     Rectangle { // the playhead is at it
         visible: nc.current
         x: 0; y: 6; width: 2; height: parent.height - 12
-        radius: 1
+        radius: width / 2
         color: Ui.accent
     }
     HoverHandler { id: hover }
@@ -94,7 +94,7 @@ Rectangle {
                 }
             }
             Rectangle { // the number
-                implicitWidth: 20; implicitHeight: 20; radius: 10
+                implicitWidth: 20; implicitHeight: 20; radius: height / 2
                 color: Ui.accent
                 Text { anchors.centerIn: parent; textFormat: Text.PlainText; text: nc.number; color: Ui.accentText; font.pixelSize: Ui.fontSmall; font.bold: true }
             }
@@ -102,7 +102,7 @@ Rectangle {
                 objectName: "videoNoteTime"
                 implicitWidth: timeText.implicitWidth + 12
                 implicitHeight: timeText.implicitHeight + 4
-                radius: 4
+                radius: Ui.thumbCorner
                 color: timeHover.hovered ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.26) : Ui.accentSoft
                 Text {
                     id: timeText
@@ -156,7 +156,7 @@ Rectangle {
                 visible: nc.hasMark
                 Layout.alignment: Qt.AlignTop
                 implicitWidth: 96; implicitHeight: 54
-                radius: 4
+                radius: Ui.thumbCorner
                 color: "black"
                 clip: true
                 Image {
@@ -198,7 +198,7 @@ Rectangle {
                     visible: !nc.editing && (body.truncated || nc.more)
                     textFormat: Text.PlainText
                     text: nc.more ? qsTr("Show less") : qsTr("Show more")
-                    color: Ui.accent
+                    color: Ui.accentInk
                     font.pixelSize: Ui.fontSmall
                     Accessible.role: Accessible.Button
                     Accessible.name: text
@@ -216,7 +216,7 @@ Rectangle {
                     font.pixelSize: Ui.fontBody
                     selectionColor: Ui.selection
                     leftPadding: 6; rightPadding: 6; topPadding: 4; bottomPadding: 4
-                    background: Rectangle { radius: 4; color: Ui.bg; border.color: editField.activeFocus ? Ui.accent : Ui.line }
+                    background: Rectangle { radius: Ui.rowCorner; color: Ui.bg; border.color: editField.activeFocus ? Ui.accent : Ui.line }
                     Keys.onPressed: (e) => {
                         if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && !(e.modifiers & Qt.ShiftModifier)) {
                             e.accepted = true

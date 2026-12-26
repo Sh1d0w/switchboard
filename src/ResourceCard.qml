@@ -79,7 +79,7 @@ Item {
         y: 4
         width: Math.min(card.columnWidth, card.width - 48)
         height: col.implicitHeight + 28
-        radius: 12
+        radius: Ui.cardCorner
         color: Ui.surface
         border.color: Ui.line
         Column {
@@ -127,7 +127,7 @@ Item {
                 textFormat: Text.PlainText
                 text: card.note()
                 color: Ui.muted
-                font.pixelSize: Ui.fontSmall + 1
+                font.pixelSize: Ui.fontBody
                 wrapMode: Text.Wrap
                 lineHeight: 1.15
             }
@@ -170,7 +170,7 @@ Item {
                                 text: card.title(row.modelData)
                                 elide: Text.ElideRight
                                 color: row.st === "now" ? Ui.text : row.st === "done" ? Ui.muted : Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.6)
-                                font.pixelSize: Ui.fontSmall + 1
+                                font.pixelSize: Ui.fontBody
                                 font.weight: row.st === "now" ? Font.Medium : Font.Normal
                             }
                             Text {

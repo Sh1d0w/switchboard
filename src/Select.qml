@@ -61,7 +61,7 @@ B.ComboBox {
         Behavior on rotation { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
     }
     background: Rectangle {
-        radius: Math.max(Ui.smallRadius, 3)
+        radius: Ui.rowCorner
         color: hover.hovered && !c.popup.visible ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : Qt.rgba(Ui.bg.r, Ui.bg.g, Ui.bg.b, 0.55)
         border.width: 1
         border.color: c.popup.visible || c.visualFocus ? Ui.accent : Ui.line
@@ -88,7 +88,7 @@ B.ComboBox {
                 anchors.verticalCenter: parent.verticalCenter
                 textFormat: Text.PlainText
                 text: c.textRole ? d.modelData[c.textRole] : d.modelData
-                color: d.index === c.currentIndex ? Ui.accent : Ui.strong
+                color: d.index === c.currentIndex ? Ui.accentInk : Ui.strong
                 font.pixelSize: Ui.fontBody
                 elide: Text.ElideRight
             }
@@ -104,7 +104,7 @@ B.ComboBox {
             }
         }
         background: Rectangle {
-            radius: Math.max(Ui.smallRadius, 3)
+            radius: Ui.rowCorner
             color: d.highlighted ? Ui.selection : "transparent"
         }
     }
@@ -121,11 +121,7 @@ B.ComboBox {
             boundsBehavior: Flickable.StopAtBounds
             B.ScrollIndicator.vertical: B.ScrollIndicator {}
         }
-        background: Rectangle {
-            radius: Math.max(Ui.radius, 6)
-            color: Ui.raised
-            border.color: Ui.line
-        }
+        background: Glass {}
         enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast } }
     }
 }

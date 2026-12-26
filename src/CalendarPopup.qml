@@ -26,7 +26,7 @@ Popup {
         NumberAnimation { property: "scale"; from: 0.96; to: 1; duration: Ui.normal; easing.type: Easing.OutCubic }
     }
     exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Ui.fast } }
-    background: Rectangle { color: Ui.raised; radius: Math.max(Ui.radius, 8); border.color: Ui.line }
+    background: Glass {}
 
     function shift(months) {
         const d = new Date(shownYear, shownMonth + months, 1)
@@ -85,7 +85,7 @@ Popup {
                 textFormat: Text.PlainText
                 text: shortName.slice(0, 2)
                 horizontalAlignment: Text.AlignHCenter
-                color: Ui.secondary
+                color: Ui.muted
                 font.pixelSize: Ui.fontSmall
             }
         }
@@ -106,7 +106,7 @@ Popup {
                 readonly property bool chosen: model.date.getFullYear() === cal.year && model.date.getMonth() === cal.month - 1 && model.date.getDate() === cal.day
                 readonly property bool atCursor: model.date.getTime() === cal.cursor.getTime()
                 implicitHeight: 30
-                radius: Math.max(Ui.smallRadius, 6)
+                radius: Ui.rowCorner
                 color: chosen ? Ui.accent : dHover.hovered && !past ? Ui.selection : "transparent"
                 border.color: atCursor && !chosen ? Ui.accent : model.today ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.5) : "transparent"
                 opacity: model.month === cal.shownMonth ? (past ? 0.3 : 1) : (past ? 0.15 : 0.45)
@@ -116,7 +116,7 @@ Popup {
                     textFormat: Text.PlainText
                     text: dayCell.model.day
                     color: dayCell.chosen ? Ui.accentText : Ui.strong
-                    font.pixelSize: Ui.fontSmall + 1
+                    font.pixelSize: Ui.fontBody
                     font.weight: dayCell.chosen ? Font.DemiBold : Font.Normal
                 }
                 HoverHandler { id: dHover; cursorShape: dayCell.past ? Qt.ArrowCursor : Qt.PointingHandCursor }

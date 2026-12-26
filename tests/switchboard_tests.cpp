@@ -70,6 +70,7 @@
 #include "scrolling.h"
 #include <QTimeZone>
 #include "theme.h"
+#include "appfont.h"
 #include "threadmodel.h"
 #include "tip.h"
 #include <QSignalSpy>
@@ -368,7 +369,7 @@ static QVariantMap ev(qint64 id, const QString &type, const QVariantMap &payload
 // artifact viewer's Esc-close assertion, seen failing on a loaded container). Wait for the state
 // the press needs, then press once — never press until it works.
 static void pressEscapeOnPopup(QQuickWindow *w, QObject *popup) {
-    QTRY_VERIFY(popup->property("focus").toBool()); // (QQuickPopup::hasFocus: it holds the active focus)
+    QTRY_VERIFY(popup->property("activeFocus").toBool()); // ("focus" alone only says it asks for it)
     QTest::keyClick(w, Qt::Key_Escape);
 }
 
@@ -1403,7 +1404,7 @@ struct MainWindowHarness {
     QVariantMap patchedFeed; // (the feed test's last PATCH answer)
     Translator translator;
     // (SB_TEST_THEME / SB_TEST_HYPRCTL: a theme folder and a fake hyprctl, to look at the
-    //  window in another palette or with rounded corners; unset, the defaults)
+    //  window in another palette or with its sidebar translucent; unset, the defaults)
     std::unique_ptr<Theme> theme = std::make_unique<Theme>(qEnvironmentVariable("SB_TEST_THEME"), nullptr,
                                                            qEnvironmentVariable("SB_TEST_HYPRCTL"));
     std::unique_ptr<Markdown> md = std::make_unique<Markdown>(theme.get());
@@ -15375,7 +15376,7 @@ private slots:
             return last.value("icon").toString() == "triangle-alert" ? last.value("tint").value<QColor>() : QColor();
         };
         QTRY_COMPARE(dockParts(chip), QStringList({"<plug>", "Tools", "2", "<triangle-alert>"})); // (GitHub is off for the project)
-        QCOMPARE(glyph(), h.theme.property("yellow").value<QColor>()); // Linear needs a sign-in
+        QCOMPARE(glyph(), h.eval(chip, "Ui.warn").value<QColor>()); // Linear needs a sign-in
         QVERIFY(!chip->property("dim").toBool());
         {
             QStringList compact;
@@ -15417,7 +15418,7 @@ private slots:
         // one that can't be reached: red, and named in the tip and to a screen reader
         linear = "error";
         h.backend.handleEvent({{"type", "project_mcp"}, {"project_id", "pj"}, {"payload", QVariantMap{}}});
-        QTRY_COMPARE(glyph(), h.theme.property("red").value<QColor>());
+        QTRY_COMPARE(glyph(), h.eval(chip, "Ui.bad").value<QColor>());
         QVERIFY2(chip->property("tip").toString().contains("need attention"), qPrintable(chip->property("tip").toString()));
         linear = "connected";
         // a burst of changes (a switch in project settings is heard several ways): one read
@@ -16851,7 +16852,7 @@ private slots:
         QVERIFY2(old && old->isVisible(), "the expired connection is not in the source list");
         QCOMPARE(old->property("usable").toBool(), false);
         QVERIFY(old->opacity() < 1);
-        QCOMPARE(old->property("lamp").value<QColor>().name(QColor::HexArgb), QColor(h.theme.red()).name(QColor::HexArgb)); // (Ui.bad is the theme's red)
+        QCOMPARE(old->property("lamp").value<QColor>(), h.eval(old, "Ui.bad").value<QColor>());
         QVERIFY2(h.texts(old).contains("Reconnect it in Settings"), qPrintable(h.texts(old)));
         QCOMPARE(sourceRow("Work")->property("usable").toBool(), true);
         h.shot("picker-expired-source");
@@ -19004,11 +19005,12 @@ private slots:
         QMetaObject::invokeMethod(big, "page", Q_ARG(QVariant, "mark"), Q_ARG(QVariant, QVariantList{"B2"}), Q_ARG(QVariant, QVariant()));
         QMetaObject::invokeMethod(big, "page", Q_ARG(QVariant, "tool"), Q_ARG(QVariant, "comment"), Q_ARG(QVariant, QVariant()));
         // (synthetic pointer events through the page's own handlers: the click path)
-        QMetaObject::invokeMethod(web, "runJavaScript", Q_ARG(QString, QStringLiteral(R"((function () {
+        QMetaObject::invokeMethod(web, "runJavaScript", Q_ARG(QString, QStringLiteral(R"((function click() {
   Element.prototype.setPointerCapture = function () {};
   var vp = document.getElementById('viewport'), el = null;
-  document.querySelectorAll('.artboard').forEach(function (a) { el = el || a.shadowRoot.querySelector('[data-region="A3"]'); });
-  var r = el.getBoundingClientRect();
+  document.querySelectorAll('.artboard').forEach(function (a) { el = el || a.shadowRoot && a.shadowRoot.querySelector('[data-region="A3"]'); });
+  var r = el ? el.getBoundingClientRect() : { width: 0 };
+  if (!r.width) return setTimeout(click, 50); // (not drawn yet)
   var o = { bubbles: true, composed: true, clientX: r.left + 40, clientY: r.top + r.height / 2, button: 0, pointerId: 7, pointerType: 'mouse', isPrimary: true };
   el.dispatchEvent(new PointerEvent('pointerdown', o));
   vp.dispatchEvent(new PointerEvent('pointerup', o));
@@ -19401,6 +19403,191 @@ private slots:
         return false;
     }
 
+    // The Dashboard's Server card: what waits on the server itself (another Owner device's change,
+    // counted down; a tool's sign-in, once however many projects use it; a machine's notice) shows
+    // there and not in Needs you, only while there is something, and a row opens where it's settled.
+    void dashboardServerCard() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        Backend &b = mw.backend;
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY(w);
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        QMetaObject::invokeMethod(w, "openDashboard");
+        QQuickItem *page = w->findChild<QQuickItem *>("dashboardPage"), *card = w->findChild<QQuickItem *>("dashServer");
+        QVERIFY(page && card);
+        QTRY_VERIFY(page->isVisible());
+        QVERIFY(!card->isVisible());
+        const auto signIn = [&](const char *id, const QString &project) {
+            return QVariantMap{{"id", id}, {"kind", "mcp_auth"}, {"project_id", project}, {"thread_id", ""}, {"created", now - 60000},
+                               {"body", R"({"server_id":"ms_jira","server_name":"Jira"})"}};
+        };
+        b.m_inbox = {QVariantMap{{"id", "ib_q"}, {"kind", "question"}, {"project_id", mw.pid}, {"thread_id", "h1"}, {"created", now - 120000},
+                                 {"body", "Should coupon codes ignore case?"}},
+                     signIn("ib_s1", mw.pid), signIn("ib_s2", "pj_other"),
+                     QVariantMap{{"id", "ib_m"}, {"kind", "resource"}, {"project_id", ""}, {"thread_id", ""}, {"created", now - 60000},
+                                 {"body", R"({"machine_id":"m1","cause":"limit","title":"Agents wait for a browser on nas","text":"It runs 2 at once, and both are busy"})"}}};
+        b.m_secDevices = {QVariantMap{{"id", "dev_p"}, {"name", "Pixel 9"}}};
+        b.m_approvals = {QVariantMap{{"id", "cf_1"}, {"device_id", "dev_p"}, {"method", "POST"}, {"path", "/api/v1/machines"}, {"purpose", "Add the machine nas"},
+                                     {"expires_at", now + b.clockOffset() + 252000}}};
+        b.m_approvalsLater = {"cf_1"}; // (the dialog that pops up for it was put off)
+        emit b.inboxChanged();
+        emit b.approvalsChanged();
+        QTRY_VERIFY(card->isVisible());
+        const QString t = textsIn(card);
+        for (const char *x : {"Server\n3", "Pixel 9 asks: “Add the machine nas”", "left to approve or deny", "Review", "Jira needs you to sign in again", "Sign in",
+                              "Agents wait for a browser on nas", "It runs 2 at once, and both are busy"})
+            QVERIFY2(t.contains(x), qPrintable(QString("missing: %1 in %2").arg(x, t)));
+        QCOMPARE(itemsNamed(card, "dashServerRow").size(), 3);
+        QCOMPARE(page->property("needCount").toInt(), 4);
+        QCOMPARE(page->property("inbox").toList().size(), 1); // (the question alone is a project's)
+        page->setProperty("scope", "pj_other"); // (the server's, whatever project the page is on)
+        QCOMPARE(itemsNamed(card, "dashServerRow").size(), 3);
+        page->setProperty("scope", "");
+        QQuickItem *entry = w->findChild<QQuickItem *>("dashboardEntry");
+        QCOMPARE(entry->property("needs").toInt(), 4);
+        b.m_inbox.append(QVariantMap{{"id", "ib_q2"}, {"kind", "question"}, {"project_id", mw.pid}, {"thread_id", "h1"}, {"created", now - 90000}, {"body", "And in emails?"}});
+        emit b.inboxChanged(); // (the same chat's second question: one more everywhere)
+        QTRY_COMPARE(page->property("needCount").toInt(), 5);
+        QCOMPARE(entry->property("needs").toInt(), 5);
+        QCOMPARE(w->findChild<QQuickItem *>("showSidebar")->property("tip").toString(), QString("Show the sidebar: 5 waiting for you"));
+        const auto left = [&] { return QRegularExpression("4:\\d\\d").match(textsIn(card)).captured(); };
+        const QString first = left();
+        QVERIFY(!first.isEmpty());
+        QTRY_VERIFY2(left() < first, "it counts down");
+        mw.shot(w, "dash-server");
+
+        QSignalSpy review(&b, &Backend::approvalReview), settings(&b, &Backend::settingsRequested), machine(&b, &Backend::machineRequested);
+        // a pick in the scope menu, over a row, is the menu's alone
+        for (int i = 0; i < 16; ++i)
+            b.m_projects.append(QVariantMap{{"id", QString("pj_%1").arg(i)}, {"name", QString("Project %1").arg(i)}});
+        emit b.projectsChanged();
+        QObject *menu = page->property("scopePopup").value<QObject *>();
+        const auto middle = [](QQuickItem *i) { return i->mapToScene(QPointF(i->width() / 2, i->height() / 2)).toPoint(); };
+        const auto clickChip = [&] { QTest::mouseClick(w, Qt::LeftButton, {}, middle(itemsNamed(page, "scopeChip").first())); };
+        clickChip();
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QQuickItem *row = itemsNamed(card, "dashServerRow").at(1), *over = nullptr;
+        for (QQuickItem *i : menu->property("contentItem").value<QQuickItem *>()->childItems())
+            if (i->height() > 30 && row->contains(row->mapFromScene(middle(i)))) over = i;
+        QVERIFY(over);
+        QTest::mouseClick(w, Qt::LeftButton, {}, middle(over));
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        QVERIFY(page->property("scope").toString().startsWith("pj_"));
+        QCOMPARE(settings.size() + machine.size() + review.size(), 0);
+        page->setProperty("scope", "");
+        for (const bool open : {true, false}) { // (the chip closes the menu it opened)
+            clickChip();
+            QTRY_COMPARE(menu->property("opened").toBool(), open);
+            QTRY_COMPARE(menu->property("visible").toBool(), open);
+        }
+
+        const auto tap = [&](int row) { QMetaObject::invokeMethod(itemsNamed(card, "dashServerRow").at(row), "tapped"); };
+        tap(1);
+        QCOMPARE(settings.size(), 1);
+        tap(2);
+        QCOMPARE(machine.size(), 1);
+        QCOMPARE(machine.at(0).at(0).toString(), QString("m1"));
+        tap(0);
+        QCOMPARE(review.size(), 1);
+
+        b.m_approvals.clear();
+        b.m_inbox = {b.m_inbox.first()};
+        emit b.approvalsChanged();
+        emit b.inboxChanged();
+        QTRY_VERIFY(!card->isVisible());
+    }
+
+    // A bulk delete says why it left chats, by the server's codes, or without them as an older
+    // server's: those are in use.
+    void deleteArchivedSaysWhatItKept() {
+        MockGitHost host;
+        QByteArray answer;
+        host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &body) {
+            if (!r.path.endsWith("/archive/delete"))
+                return false;
+            body = answer;
+            return true;
+        };
+        Backend b(host.url());
+        QSignalSpy toast(&b, &Backend::toast);
+        for (const auto &[body, words] : std::initializer_list<std::pair<const char *, const char *>>{
+                 {R"({"deleted":["a","b"],"skipped":[]})", "Deleting 2 archived chats"},
+                 {R"({"deleted":["a"],"skipped":[{"id":"b","reason":"it holds unsaved work","code":"unsaved"}]})", "Deleting 1 archived chat · 1 kept: it holds unsaved work"},
+                 {R"({"deleted":[],"skipped":[{"id":"a","code":"unsaved"},{"id":"b","code":"unsaved"},{"id":"c","code":"unknown"},{"id":"d","code":"working"}]})",
+                  "No archived chats to delete · 4 kept: 2 with unsaved work, 1 whose work couldn't be checked, 1 in use"},
+                 {R"({"deleted":[],"skipped":[{"id":"a"},{"id":"b"}]})", "No archived chats to delete · 2 kept: 2 in use"}}) {
+            answer = body;
+            toast.clear();
+            b.deleteArchived("pj", 30);
+            QTRY_COMPARE(toast.size(), 1);
+            QCOMPARE(toast.at(0).at(0).toString(), QString::fromUtf8(words));
+            if (!answer.contains("\"deleted\":[]"))
+                b.handleEvent({{"type", "archive_deleted"}, {"project_id", "pj"}, {"payload", QVariantMap{{"deleted", 1}}}});
+            QCOMPARE(toast.size(), 1);
+        }
+        toast.clear();
+        const QVariantMap after{{"type", "archive_deleted"}, {"project_id", "pj"}, {"payload", QVariantMap{{"deleted", 1}, {"skipped", QVariantList{
+            QVariantMap{{"id", "a"}, {"code", "unmerged"}}, QVariantMap{{"id", "b"}, {"code", "changed"}}}}}}};
+        b.handleEvent(after);
+        QCOMPARE(toast.at(0).at(0).toString(), QString("2 archived chats weren't deleted: 1 with work that isn't merged, 1 that changed meanwhile, or failed"));
+        // ... by itself, as another device's delete: nothing of an earlier one's comes with it
+        QVariantMap ended = after;
+        ended["payload"] = QVariantMap{{"deleted", 1}, {"skipped", QVariantList()}};
+        const auto alone = [&] {
+            toast.clear();
+            b.handleEvent(after);
+            QCOMPARE(toast.size(), 1);
+            QVERIFY2(toast.at(0).at(0).toString().startsWith("2 archived"), qPrintable(toast.at(0).at(0).toString()));
+        };
+        answer = R"({"deleted":["a"],"skipped":[{"id":"c","code":"unsaved"}]})";
+        for (const bool first : {true, false}) { // (the event before the answer, and after it)
+            toast.clear();
+            b.deleteArchived("pj", 30);
+            if (first) b.handleEvent(ended);
+            QTRY_COMPARE(toast.size(), 1);
+            if (!first) b.handleEvent(ended);
+            QCOMPARE(toast.size(), 1);
+            alone();
+        }
+        // two projects at once: each its own
+        toast.clear();
+        b.deleteArchived("pj", 30);
+        b.deleteArchived("pj2", 30);
+        b.handleEvent(after);
+        QTRY_COMPARE(toast.size(), 2);
+        QStringList said{toast.at(0).at(0).toString(), toast.at(1).at(0).toString()};
+        said.sort();
+        QVERIFY2(said.at(0).contains(" 1 kept: ") && said.at(1).contains(" 3 kept: "), qPrintable(said.join("\n")));
+        ended["project_id"] = "pj2";
+        b.handleEvent(ended);
+        // one project twice before the first ended: each event counts what both kept, a chat once
+        answer = R"({"deleted":["a","b","d"],"skipped":[{"id":"c","code":"unsaved"}]})";
+        toast.clear();
+        b.deleteArchived("pj", 30);
+        b.deleteArchived("pj", 30);
+        QTRY_COMPARE(toast.size(), 2);
+        for (int i = 0; i < 2; ++i) {
+            b.handleEvent(after);
+            QVERIFY2(toast.last().at(0).toString().startsWith("3 archived"), qPrintable(toast.last().at(0).toString()));
+        }
+        alone();
+        // the event can come just before the answer or just after it: the last toast tells both
+        answer = R"({"deleted":["a","b","d"],"skipped":[{"id":"c","code":"unsaved"}]})";
+        toast.clear();
+        b.deleteArchived("pj", 30);
+        b.handleEvent(after);
+        QTRY_COMPARE(toast.size(), 1);
+        QCOMPARE(toast.at(0).at(0).toString(), QString::fromUtf8("Deleting 1 archived chat · 3 kept: 1 with unsaved work, 1 with work that isn't merged, 1 that changed meanwhile, or failed"));
+        toast.clear();
+        b.deleteArchived("pj", 30);
+        QTRY_COMPARE(toast.size(), 1);
+        b.handleEvent(after);
+        QCOMPARE(toast.last().at(0).toString(), QString("3 archived chats weren't deleted: 1 with unsaved work, 1 with work that isn't merged, 1 that changed meanwhile, or failed"));
+    }
+
     void dashboardOverviewsTheWork() {
         MainWindowHarness mw;
         QVERIFY(mw.ready);
@@ -19519,11 +19706,11 @@ private slots:
         QTRY_VERIFY(texts(w).contains("Dashboard page (design preview)")); // (the pulls fan-out landed)
         // an answered question leaves the Need you tile and the entry's count at once: the inbox
         // changes, the chat's record doesn't
-        QTRY_COMPARE(page->property("needsChats").toList().size(), 2);
+        QTRY_COMPARE(page->property("needCount").toInt(), 2);
         QTRY_COMPARE(entry->property("needs").toInt(), 2);
         b.m_inbox.removeLast(); // (ib2, h3's question, answered)
         emit b.inboxChanged();
-        QTRY_COMPARE(page->property("needsChats").toList().size(), 1);
+        QTRY_COMPARE(page->property("needCount").toInt(), 1);
         QTRY_COMPARE(entry->property("needs").toInt(), 1);
         QTRY_COMPARE(page->property("movingChats").toList().size(), 2); // (h1 working, h2 queued; main needs you: Needs you lists it)
         {
@@ -19535,7 +19722,7 @@ private slots:
         b.m_inbox.append(QVariantMap{{"id", "ib2"}, {"kind", "question"}, {"project_id", mw.pid}, {"thread_id", "h3"},
                                      {"body", "Question · session storage\nWhere should the accounts pane keep them?"}, {"created", now - 2400000}});
         emit b.inboxChanged();
-        QTRY_COMPARE(page->property("needsChats").toList().size(), 2);
+        QTRY_COMPARE(page->property("needCount").toInt(), 2);
         const QString t = texts(w);
         for (const char *s : {"Dashboard", "Moving now", "Fix the login form", "Re-run the desktop suite", "1/3 · coder", "Approval · push",
                               "Question · session storage", "Queued: waiting for a free slot", "Machines", "1 of 2 online", "omarchy-desktop",
@@ -20968,10 +21155,10 @@ private slots:
         QVERIFY(moreMenu);
         QMetaObject::invokeMethod(moreMenu, "open");
         QTRY_VERIFY(moreMenu->property("opened").toBool());
-        QTest::keyClick(w, Qt::Key_Escape);
+        pressEscapeOnPopup(w, moreMenu);
         QTRY_VERIFY(!moreMenu->property("visible").toBool());
         QVERIFY(automations->property("visible").toBool()); // (the browser under the menu stays)
-        QTest::keyClick(w, Qt::Key_Escape);
+        pressEscapeOnPopup(w, automations);
         QTRY_VERIFY(!automations->property("visible").toBool());
 
         // the archive-delete confirmation: ESC cancels (the deletion needs its own button)
@@ -21842,6 +22029,18 @@ private slots:
         QVERIFY(diff);
         QTest::keyClick(w, Qt::Key_Down);
         QCOMPARE(diff->property("cursor").toInt(), 1);
+        // the cursor's line has a "+", which answers the pointer
+        QTest::keyClick(w, Qt::Key_Down);
+        QQuickItem *plus = nullptr;
+        const auto shown = [&] {
+            for (QQuickItem *p : itemsNamed(diff, "diffPlus")) if (p->property("shown").toBool()) plus = p;
+            return plus && plus->scale() == 1;
+        };
+        QTRY_VERIFY(shown());
+        const QColor rest = plus->property("color").value<QColor>();
+        QTest::mouseMove(w, plus->mapToScene(QPointF(9, 9)).toPoint());
+        QTRY_VERIFY(plus->property("color").value<QColor>() != rest);
+        QTest::mouseMove(w, QPoint(1, 1));
         // a box in a thread gives the keyboard back to what opened it, and Tab goes on from there
         for (const char *box : {"reply", "edit"}) {
             QQuickItem *opener = nullptr;
@@ -23170,7 +23369,7 @@ private slots:
         QTRY_COMPARE(dockParts(pulls), QStringList({"<git-pull-request>", "#42", "<circle-check>"}));
         QVERIFY(!dim());
         QCOMPARE(tip(), QString("1 open pull request"));
-        QCOMPARE(pulls->property("parts").toList().value(0).toMap().value("tint").value<QColor>(), h.theme.property("green").value<QColor>()); // (open: the ok tint)
+        QCOMPARE(pulls->property("parts").toList().value(0).toMap().value("tint").value<QColor>(), h.eval(pulls, "Ui.ok").value<QColor>()); // (open)
         // its own fine, a sibling's failing and another's in conflict: the worst of theirs is added
         pick({42, 44, 45}, [](QVariantMap &p) {
             const int n = p["number"].toInt();
@@ -27001,10 +27200,8 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
                 const QColor ink = digits->property("color").value<QColor>();
                 const QColor fill = over(pill->property("color").value<QColor>(), bg);
                 const double c = contrastOf(ink, fill);
-                QVERIFY2(c >= 3.0, qPrintable(QString("%1%2: the count %3 on %4 reads at %5:1").arg(name, selected ? " (selected)" : "")
+                QVERIFY2(c >= 4.45, qPrintable(QString("%1%2: the count %3 on %4 reads at %5:1").arg(name, selected ? " (selected)" : "")
                                                   .arg(ink.name(), fill.name()).arg(c, 0, 'f', 2)));
-                if (selected)
-                    QCOMPARE(QColor(ink.name()) == QColor(accent), contrastOf(QColor(accent), fill) >= 3.5); // (the accent itself, where it reads)
                 if (const QString shots = qEnvironmentVariable("SB_SHOTS"); !shots.isEmpty()) {
                     QTest::qWait(200);
                     view.grabWindow().save(shots + "/dock-count-" + name + (selected ? "-selected" : "") + ".png");
@@ -29283,8 +29480,10 @@ Rectangle {
             f.write(QString("accent = \"%1\"\n").arg(c.first).toUtf8());
             f.close();
             Theme theme(dir.path());
-            QCOMPARE(theme.accent(), c.first);
             QVERIFY2(theme.accentForeground() == c.second, qPrintable(c.first + " -> " + theme.accentForeground()));
+            // a mid-tone blue is darkened until its white words read
+            const QStringList darkened{"#3B82F6", "#5E81AC"};
+            QCOMPARE(theme.accent() != c.first, darkened.contains(c.first));
         }
     }
 
@@ -30017,8 +30216,8 @@ Rectangle {
         QVERIFY2(s.warnings.isEmpty(), qPrintable(s.warnings.join("\n")));
     }
 
-    // Pictures (SB_SHOTS) of answers with tables in the chat pane: dark, light, and with rounded
-    // corners (a fake hyprctl), at the chat's width and in a narrow pane.
+    // Pictures (SB_SHOTS) of answers with tables in the chat pane: dark and light, at the chat's
+    // width and in a narrow pane.
     void transcriptTableShots() {
         const QString dir = qEnvironmentVariable("SB_SHOTS");
         if (dir.isEmpty())
@@ -30028,20 +30227,12 @@ Rectangle {
         qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel");
         QTemporaryDir themeDir;
         QDir(themeDir.path()).mkpath("theme");
-        const QString hyprctl = themeDir.path() + "/hyprctl";
-        {
-            QFile f(hyprctl);
-            QVERIFY(f.open(QIODevice::WriteOnly));
-            f.write("#!/bin/sh\necho '{\"int\": 10}'\n");
-            f.close();
-            f.setPermissions(f.permissions() | QFileDevice::ExeOwner);
-        }
-        for (const auto &[look, rounded] : {std::pair<QString, bool>{"dark", false}, {"light", false}, {"dark", true}}) {
+        for (const QString look : {"dark", "light"}) {
             QFile colors(themeDir.path() + "/theme/colors.toml");
             QVERIFY(colors.open(QIODevice::WriteOnly));
             colors.write(paletteToml(look));
             colors.close();
-            Theme theme(themeDir.path(), nullptr, rounded ? hyprctl : QString());
+            Theme theme(themeDir.path());
             Markdown md(&theme);
             PreviewSandbox preview;
             Clipboard clipboard;
@@ -30074,9 +30265,9 @@ Rectangle {
             emit backend.threadSelected();
             QTest::qWait(500);
             QDir().mkpath(dir);
-            const QString name = QString("tables-%1%2").arg(look, rounded ? "-rounded" : "");
+            const QString name = "tables-" + look;
             QVERIFY(view.grabWindow().save(dir + "/" + name + ".png"));
-            if (look == "dark" && !rounded) {
+            if (look == "dark") {
                 view.resize(560, 1700);
                 QTest::qWait(500);
                 QVERIFY(view.grabWindow().save(dir + "/" + name + "-narrow.png"));
@@ -30085,10 +30276,161 @@ Rectangle {
         }
     }
 
-    // Transcript cards at theme rounding 0 and 20 (a fake hyprctl): a short card (the error, the
-    // helper) keeps a card's corners, not a pill's; a tall one takes the theme's; the advice card
-    // is the agents' magenta; the inline video is rounded by a mask. Pictures with SB_SHOTS
-    // (cards-<rounding>[-<SB_SHOT_TAG>].png; SB_SHOTS_GPU=1 under xvfb-run -platform xcb: the
+    // Themes for the look's tests: Omarchy's default, a light one, one of black and white, and one
+    // whose own small print and tints can't be read on its grounds.
+    static QHash<QString, QByteArray> lookThemes() {
+        return {{"default", ""}, {"light", paletteToml("light")},
+                {"older", "accent = \"#1e66f5\"\nforeground = \"#4c4f69\"\nbackground = \"#eff1f5\"\ncolor1 = \"#d20f39\"\ncolor2 = \"#40a02b\"\n"
+                          "color3 = \"#df8e1d\"\ncolor4 = \"#1e66f5\"\ncolor5 = \"#ea76cb\"\ncolor6 = \"#179299\"\n"},
+                {"contrast", "accent = \"#ffff00\"\nbackground = \"#000000\"\nlighter_background = \"#101010\"\ndark_background = \"#000000\"\nselection = \"#303030\"\n"
+                             "muted = \"#ffffff\"\nforeground = \"#ffffff\"\nbright_foreground = \"#ffffff\"\ndark_foreground = \"#c0c0c0\"\n"},
+                {"midtone", "accent = \"#56949f\"\n" + paletteToml("light").replace("accent", "was_accent")},
+                {"midtone selection", paletteToml("dark").replace("#283457", "#777777")},
+                {"midtone selection, light", paletteToml("light").replace("#ccd0da", "#999999")},
+                {"faint", "accent = \"#e5c07b\"\nbackground = \"#fdf6e3\"\nlighter_background = \"#eee8d5\"\ndark_background = \"#f5eed9\"\nselection = \"#e4dcc4\"\n"
+                          "muted = \"#d3cbb7\"\nforeground = \"#93a1a1\"\nbright_foreground = \"#839496\"\ndark_foreground = \"#c9c2ae\"\nyellow = \"#e5c07b\"\ngreen = \"#b5bd68\"\n"}};
+    }
+    static void writeTheme(const QString &dir, const QByteArray &toml) {
+        QDir(dir).mkpath("theme");
+        QFile colors(dir + "/theme/colors.toml");
+        QVERIFY(colors.open(QIODevice::WriteOnly));
+        colors.write(toml);
+    }
+
+    // Every corner and text size in the app is one of the design's (Ui.qml): a new number needs a
+    // place in the scale, not a line of its own.
+    void lookKeepsToItsScale() {
+        // (a capsule or a circle, another item's corner, and a ring a gap away from it)
+        static const QRegularExpression corner(R"(^(?:.* \? )?(?:0|Ui\.(?:thumb|row|card|window)Corner|Ui\.cornerFor\(height\)|(?:height|width|side) / 2|height / 4|[\w.]+\.radius(?: \+ \d)?|Math\.min\(Ui\.thumbCorner, width / 3\)|inset \? corner : corner \+ 4)(?: : (?:0|Ui\.\w+Corner|height / 4))?$)");
+        static const QRegularExpression radius(R"((?<![\w.])radius: ([^;}\n]+))"), size(R"(ixelSize: ([^;}\n]+))");
+        static const QRegularExpression number(R"((?<![\w.])\d+)");
+        QStringList off;
+        const QDir src(QString(FIXTURES) + "/../../src");
+        for (const QFileInfo &f : src.entryInfoList({"*.qml"})) {
+            QFile file(f.filePath());
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            int n = 0;
+            for (const QString &full : QString::fromUtf8(file.readAll()).split('\n')) {
+                ++n;
+                const QString line = full.section("//", 0, 0);
+                for (auto it = radius.globalMatch(line); it.hasNext();) {
+                    const QString v = it.next().captured(1).trimmed();
+                    if (!f.fileName().startsWith("SoftShadow") && !corner.match(v).hasMatch())
+                        off << QString("%1:%2 radius: %3").arg(f.fileName()).arg(n).arg(v);
+                }
+                for (auto it = size.globalMatch(line); it.hasNext();) {
+                    const QString v = it.next().captured(1).trimmed();
+                    if (number.match(QString(v).remove("=== 0")).hasMatch())
+                        off << QString("%1:%2 pixelSize: %3").arg(f.fileName()).arg(n).arg(v);
+                }
+            }
+        }
+        QVERIFY2(off.isEmpty(), qPrintable(off.join("\n")));
+    }
+
+    // Everything the app writes in reads on every ground it stands on (WCAG's 4.5:1), in any theme.
+    void textReadsInEveryTheme() {
+        const auto lum = [](const QColor &c) {
+            const auto f = [](double v) { return v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4); };
+            return .2126 * f(c.redF()) + .7152 * f(c.greenF()) + .0722 * f(c.blueF());
+        };
+        const auto themes = lookThemes();
+        for (auto it = themes.begin(); it != themes.end(); ++it) {
+            QTemporaryDir dir;
+            writeTheme(dir.path(), it.value());
+            Theme theme(dir.path());
+            QmlHarness h(200, 200);
+            h.view.rootContext()->setContextProperty("theme", &theme);
+            QVERIFY2(h.load("import QtQuick\nItem {}"), qPrintable(h.warnings.join("\n")));
+            const auto color = [&](const char *name) { return h.eval(h.view.rootObject(), QString("Ui.") + name).value<QColor>(); };
+            for (const char *ink : {"text", "strong", "muted", "accentInk", "ok", "warn", "bad", "link", "agent"})
+                for (const char *ground : {"bg", "surface", "raised", "selection"}) {
+                    const double a = lum(color(ink)), b = lum(color(ground)), ratio = (qMax(a, b) + .05) / (qMin(a, b) + .05);
+                    QVERIFY2(ratio >= 4.45, qPrintable(QString("%1: %2 on %3 is %4:1").arg(it.key(), ink, ground).arg(ratio)));
+                }
+            if (it.key().startsWith("midtone selection")) QVERIFY(color("muted") != color("text"));
+            // a button's words, at rest, under the pointer and pressed
+            for (const auto &[ink, fill] : {std::pair("accentText", "accent"), std::pair("bg", "bad")})
+                for (const char *by : {"1", "1.08", "1.15"}) {
+                    const double a = lum(color(ink)), b = lum(color(qPrintable(QString("stepped(Ui.%1, Ui.%2, %3)").arg(fill, ink, by))));
+                    const double label = (qMax(a, b) + .05) / (qMin(a, b) + .05);
+                    QVERIFY2(label >= 4.45, qPrintable(QString("%1: words on %2 at %3 are %4:1").arg(it.key(), fill, by).arg(label)));
+                }
+            QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+        }
+        // a theme that already reads is left as it is
+        QmlHarness h(200, 200);
+        QVERIFY(h.load("import QtQuick\nItem {}"));
+        QCOMPARE(h.eval(h.view.rootObject(), "Ui.strong").value<QColor>().name(), h.theme.strong());
+    }
+
+    // The sidebar lets the desktop through only while Hyprland blurs it.
+    void sidebarFollowsTheCompositorsBlur() {
+        QTemporaryDir dir;
+        const QString hyprctl = dir.path() + "/hyprctl";
+        const auto answer = [&](const QByteArray &json) {
+            QFile f(hyprctl + ".new");
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("#!/bin/sh\ntest \"$3\" = decoration:blur:enabled && echo '" + json + "'\n");
+            f.close();
+            f.setPermissions(f.permissions() | QFileDevice::ExeOwner);
+            QCOMPARE(std::rename(qPrintable(f.fileName()), qPrintable(hyprctl)), 0);
+        };
+        answer("{\"int\": 1}");
+        Theme theme(dir.path(), nullptr, hyprctl);
+        QVERIFY(!theme.blur());
+        QmlHarness h(200, 200);
+        h.view.rootContext()->setContextProperty("theme", &theme);
+        QVERIFY(h.load("import QtQuick\nItem {}"));
+        const auto alpha = [&] { return h.eval(h.view.rootObject(), "Ui.sidebarGlass").value<QColor>().alphaF(); };
+        QTRY_VERIFY(theme.blur() && alpha() < 1);
+        answer("{\"int\": 0}");
+        QTRY_VERIFY(!theme.blur() && alpha() == 1);
+        answer("{\"bool\": true}"); // (a newer Hyprland's words)
+        QTRY_VERIFY(theme.blur() && alpha() < 1);
+        answer("{\"bool\": false}");
+        QTRY_VERIFY(!theme.blur() && alpha() == 1);
+    }
+
+    // The components' page (Components.qml) in each theme. SB_SHOTS saves components-<theme>.png;
+    // with SB_SHOTS_GPU its menu and dialog are blurred, else solid.
+    void componentsPage() {
+        const QString shots = qEnvironmentVariable("SB_SHOTS");
+        const bool gpu = !qEnvironmentVariableIsEmpty("SB_SHOTS_GPU");
+        const auto themes = lookThemes();
+        for (auto it = themes.begin(); it != themes.end(); ++it) {
+            QTemporaryDir dir;
+            writeTheme(dir.path(), it.value());
+            Theme theme(dir.path());
+            Backend backend("http://127.0.0.1:1");
+            QQmlApplicationEngine engine;
+            QStringList warnings;
+            QObject::connect(&engine, &QQmlEngine::warnings, [&](const QList<QQmlError> &ws) {
+                for (const auto &w : ws)
+                    warnings << w.toString();
+            });
+            engine.addImageProvider("icon", new IconProvider);
+            engine.rootContext()->setContextProperty("theme", &theme);
+            engine.rootContext()->setContextProperty("backend", &backend);
+            engine.load(QUrl::fromLocalFile(QString(FIXTURES) + "/../Components.qml"));
+            QVERIFY2(!engine.rootObjects().isEmpty(), qPrintable(warnings.join("\n")));
+            auto *w = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+            QVERIFY(QTest::qWaitForWindowExposed(w));
+            QObject *menu = w->findChild<QObject *>("menuGlass");
+            QVERIFY(menu);
+            QTRY_COMPARE(menu->property("blurred").toBool(), gpu);
+            QTest::qWait(300);
+            if (!shots.isEmpty()) {
+                QDir().mkpath(shots);
+                QVERIFY(w->grabWindow().save(shots + "/components-" + it.key() + ".png"));
+            }
+            QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
+        }
+    }
+
+    // Transcript cards: a short one (the error, the helper) has a card's corners, not a pill's; the
+    // advice card is the agents' magenta; the inline video is rounded by a mask. Pictures with
+    // SB_SHOTS (cards[-<SB_SHOT_TAG>].png; SB_SHOTS_GPU=1 under xvfb-run -platform xcb: the
     // video's masked corners, which the software renderer leaves square).
     void transcriptCardCorners() {
         const QString dir = qEnvironmentVariable("SB_SHOTS");
@@ -30137,16 +30479,8 @@ Rectangle {
         QVERIFY(colors.open(QIODevice::WriteOnly));
         colors.write(paletteToml("dark"));
         colors.close();
-        for (const int rounding : {0, 20}) {
-            const QString hyprctl = themeDir.path() + QString("/hyprctl%1").arg(rounding);
-            {
-                QFile f(hyprctl);
-                QVERIFY(f.open(QIODevice::WriteOnly));
-                f.write(QString("#!/bin/sh\necho '{\"int\": %1}'\n").arg(rounding).toUtf8());
-                f.close();
-                f.setPermissions(f.permissions() | QFileDevice::ExeOwner);
-            }
-            Theme theme(themeDir.path(), nullptr, hyprctl);
+        {
+            Theme theme(themeDir.path());
             Markdown md(&theme);
             PreviewSandbox preview;
             Clipboard clipboard;
@@ -30169,7 +30503,6 @@ Rectangle {
             view.resize(1000, 1250);
             view.show();
             QVERIFY(QTest::qWaitForWindowExposed(&view));
-            QTRY_COMPARE(theme.radius(), rounding);
             backend.m_chat.setTidy(true);
             auto e = [](int id, const char *type, const QVariantMap &p) {
                 return QVariantMap{{"id", id}, {"thread_id", "t1"}, {"type", type}, {"payload", p}, {"ts", 1700000000 + id}};
@@ -30189,12 +30522,12 @@ Rectangle {
             QTRY_VERIFY(itemsNamed(view.contentItem(), "videoPoster").value(0) && itemsNamed(view.contentItem(), "videoPoster").value(0)->isVisible());
             if (!dir.isEmpty()) {
                 QDir().mkpath(dir);
-                QVERIFY(view.grabWindow().save(dir + QString("/cards-%1%2.png").arg(rounding).arg(tag.isEmpty() ? "" : "-" + tag)));
+                QVERIFY(view.grabWindow().save(dir + QString("/cards%1.png").arg(tag.isEmpty() ? "" : "-" + tag)));
             }
             QQuickItem *video = itemsNamed(view.contentItem(), "videoPoster").value(0);
             QVERIFY(video);
             video = video->parentItem();
-            QCOMPARE(video->property("radius").toReal(), qreal(qMax(rounding, 10)));
+            QCOMPARE(video->property("radius").toReal(), 14.0);
             QCOMPARE(video->property("layer").value<QObject *>()->property("enabled").toBool(), gpu);
             // the card a text is on: its nearest rounded, card-wide rectangle
             QList<QQuickItem *> items;
@@ -30216,15 +30549,14 @@ Rectangle {
             for (const QString &text : {QString("rate limited"), QString("Fix the blob store race"), QString("Consulted the advisor: stuck")}) {
                 QQuickItem *card = cardOf(text);
                 QVERIFY2(card, qPrintable(text));
-                const qreal r = card->property("radius").toReal(), want = qMin<qreal>(qMax(rounding, 10), qMax<qreal>(10, card->height() / 3));
-                QVERIFY2(qAbs(r - want) <= 0.5 && r < card->height() / 2.5,
+                const qreal r = card->property("radius").toReal();
+                QVERIFY2(r == (card->height() < 44 ? 8 : 14),
                          qPrintable(QString("%1: radius %2 at %3 px high").arg(text).arg(r).arg(card->height())));
             }
-            QCOMPARE(cardOf("Consulted the advisor: stuck")->property("radius").toReal(), qreal(qMax(rounding, 10))); // (tall: the theme's)
             QColor edge = cardOf("Consulted the advisor: stuck")->property("border").value<QObject *>()->property("color").value<QColor>();
-            QColor magenta(theme.magenta());
-            QCOMPARE(edge.rgb(), magenta.rgb());
-            { // a one-line row outside the transcript (FixHelp's command): a card's corners, square on a square theme
+            QQmlExpression agent(qmlContext(view.rootObject()), view.rootObject(), "Ui.agent");
+            QCOMPARE(edge.rgb(), agent.evaluate().value<QColor>().rgb());
+            { // a one-line row outside the transcript (FixHelp's command)
                 QQmlComponent c(view.engine());
                 c.setData("import QtQuick\nFixHelp { x: 120; y: 800; width: 760; command: \"sudo usermod -aG docker $USER\" }", QUrl("qrc:/FixHelpProbe.qml"));
                 std::unique_ptr<QObject> o(c.create());
@@ -30232,10 +30564,9 @@ Rectangle {
                 qobject_cast<QQuickItem *>(o.get())->setParentItem(view.contentItem());
                 QQuickItem *row = nullptr;
                 QTRY_VERIFY((row = itemsNamed(view.contentItem(), "fixCommandRow").value(0)) && row->height() > 0);
-                const qreal r = row->property("radius").toReal();
-                QCOMPARE(r, qreal(qMin(rounding, qRound(qMax<qreal>(10, row->height() / 3)))));
+                QCOMPARE(row->property("radius").toReal(), 8.0);
                 if (!dir.isEmpty())
-                    QVERIFY(view.grabWindow().copy(QRect(100, 780, 800, int(row->height()) + 120)).save(dir + QString("/fixrow-%1%2.png").arg(rounding).arg(tag.isEmpty() ? "" : "-" + tag)));
+                    QVERIFY(view.grabWindow().copy(QRect(100, 780, 800, int(row->height()) + 120)).save(dir + QString("/fixrow%1.png").arg(tag.isEmpty() ? "" : "-" + tag)));
             }
             QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
         }
@@ -32753,7 +33084,7 @@ Rectangle {
         // (the window's Material settings, as Main.qml sets them)
         c.setData("import QtQuick\nimport QtQuick.Controls.Material\nRectangle { width: " + w + "; height: " + h + "; color: Ui.bg;"
                   " Material.theme: Material.Dark; Material.accent: theme.accent; Material.background: Ui.raised;"
-                  " Material.foreground: Ui.strong; Material.roundedScale: theme.radius;"
+                  " Material.foreground: Ui.strong; Material.roundedScale: Ui.cardCorner;"
                   " Settings { id: s; objectName: \"settings\" } }",
                   QUrl("qrc:/settingsharness.qml"));
         QObject *root = c.create(view.rootContext());
@@ -33239,7 +33570,7 @@ Rectangle {
         const QByteArray w = qEnvironmentVariable("SB_SHOT_W", "1280").toUtf8(), h = qEnvironmentVariable("SB_SHOT_H", "860").toUtf8();
         c.setData("import QtQuick\nimport QtQuick.Controls.Material\nRectangle { width: " + w + "; height: " + h + "; color: Ui.bg;"
                   " Material.theme: Material.Dark; Material.accent: theme.accent; Material.background: Ui.raised;"
-                  " Material.foreground: Ui.strong; Material.roundedScale: theme.radius;"
+                  " Material.foreground: Ui.strong; Material.roundedScale: Ui.cardCorner;"
                   " ProjectDialog { objectName: \"pd\" } }",
                   QUrl("qrc:/projectharness.qml"));
         QObject *root = c.create(view.rootContext());
@@ -37712,7 +38043,7 @@ Rectangle {
             QVERIFY(g.h.texts(g.panel()).contains("41d 0h"));
             QCOMPARE(g.h.find("ctxText")->property("text").toString(), QString("58 tok/s"));
             // the icon says how full the context is
-            for (const auto &[context, name] : {std::pair{42000, "accent"}, {130000, "warn"}, {180000, "bad"}}) {
+            for (const auto &[context, name] : {std::pair{42000, "accentInk"}, {130000, "warn"}, {180000, "bad"}}) {
                 g.gauge()->setProperty("stats", QVariantMap{{"context", context}, {"limit", 200000}, {"known", true}, {"tps", 58}});
                 QCOMPARE(icon(), ui(name));
                 g.h.shot(QString("context-gauge-%1-%2").arg(name, look));
@@ -43745,6 +44076,7 @@ int main(int argc, char *argv[]) {
     QtWebEngineQuick::initialize();
     QGuiApplication app(argc, argv);
     app.setAttribute(Qt::AA_Use96Dpi, true);
+    useAppFont(app);
     SwitchboardTests tc;
     QTEST_SET_MAIN_SOURCE_PATH
     return QTest::qExec(&tc, argc, argv);
