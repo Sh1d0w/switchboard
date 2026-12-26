@@ -35920,18 +35920,24 @@ Rectangle {
                 walk(head);
             return ids.first() + " under " + painted.join(", ");
         };
-        auto open = [&] { QMetaObject::invokeMethod(sel, "clicked"); QTRY_VERIFY(h.showing("modelSearch") != nullptr); QTRY_VERIFY(h.showing("modelSearch")->hasActiveFocus()); };
-        auto close = [&] { h.key(Qt::Key_Escape); QTRY_VERIFY(!h.showing("modelSearch")); };
+        auto open = [&] {
+            QMetaObject::invokeMethod(sel, "clicked");
+            return QTest::qWaitFor([&] { QQuickItem *search = h.showing("modelSearch"); return search && search->hasActiveFocus(); });
+        };
+        auto close = [&] {
+            h.key(Qt::Key_Escape);
+            return QTest::qWaitFor([&] { return !h.showing("modelSearch"); });
+        };
 
         QCOMPARE(sel->property("displayText").toString(), QString("Opus 5.5 · Claude QB"));
         for (int i = 0; i < 2; ++i) { // (opened again, its headers are reused ones)
-            open();
+            QVERIFY(open());
             QTRY_COMPARE(checked(), QString("pv_qb/claude-opus-5-5 under Claude QB, subscription"));
             h.shot(QString("project-model-list-%1").arg(i));
-            close();
+            QVERIFY(close());
         }
         // the same name on another account
-        open();
+        QVERIFY(open());
         h.type("opus-5-5 work");
         QTRY_COMPARE(h.showing("modelCount")->property("text").toString(), QString("1 of 52"));
         h.key(Qt::Key_Return);
@@ -35939,9 +35945,9 @@ Rectangle {
         QCOMPARE(sel->property("displayText").toString(), QString("Opus 5.5 · Anthropic Work"));
         QCOMPARE(pd->property("agentChoice").toString(), QString("pv_work/claude-opus-5-5"));
         for (int i = 0; i < 2; ++i) {
-            open();
+            QVERIFY(open());
             QTRY_COMPARE(checked(), QString("pv_work/claude-opus-5-5 under Anthropic Work, API key"));
-            close();
+            QVERIFY(close());
         }
         QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
     }
