@@ -118,6 +118,8 @@ Backend::Backend(const QString &baseUrl, QObject *parent)
         else if (!m_stream && !m_streamStarting)
             startStream(); // resumes from the last event seen
     });
+    m_chatUsageTimer.setSingleShot(true);
+    connect(&m_chatUsageTimer, &QTimer::timeout, this, &Backend::loadChatUsage);
     // Bursts of status events rebuild the sidebar once.
     m_treeTimer.setSingleShot(true);
     m_treeTimer.setInterval(0);
@@ -3872,6 +3874,44 @@ void Backend::selectProject(const QString &id) {
         findMain(false);
 }
 
+void Backend::watchChatUsage(bool on) {
+    m_chatUsageWatched = on;
+    if (on)
+        loadChatUsage();
+    else
+        m_chatUsageTimer.stop();
+}
+
+void Backend::loadChatUsage() {
+    if (!m_chatUsageWatched || !chatUsageSupported() || m_threadId.isEmpty() || m_chatUsageTimer.isActive())
+        return;
+    if (m_chatUsageRead.isValid() && m_chatUsageRead.elapsed() < m_chatUsageEvery) {
+        m_chatUsageTimer.start(m_chatUsageEvery - int(m_chatUsageRead.elapsed()));
+        return;
+    }
+    m_chatUsageRead.start();
+    const quint64 asked = ++m_chatUsageAsked;
+    const QString id = m_threadId;
+    call("GET", "/threads/" + id + "/usage/summary", {}, [this, id, asked](const QString &err, const QVariant &data) {
+        if (!err.isEmpty() || id != m_threadId || asked < m_chatUsageLanded)
+            return; // (what's shown stays; the next event or opening asks again)
+        m_chatUsageLanded = asked;
+        m_chatUsage = data.toMap();
+        m_chatUsage.insert("skew", m_chatUsage.value("now").toDouble() - double(QDateTime::currentMSecsSinceEpoch()));
+        emit chatUsageChanged();
+    });
+}
+
+// Another chat is open: its figures are read afresh, if they show.
+void Backend::dropChatUsage() {
+    m_chatUsageTimer.stop();
+    m_chatUsageRead.invalidate();
+    m_chatUsageLanded = m_chatUsageAsked + 1;
+    m_chatUsage.clear();
+    emit chatUsageChanged();
+    loadChatUsage();
+}
+
 void Backend::selectThread(const QString &id) {
     emit threadRequested(id);
     if (id == m_threadId)
@@ -3883,6 +3923,7 @@ void Backend::selectThread(const QString &id) {
     m_todos.clear();
     m_stats.clear();
     emit statsChanged();
+    dropChatUsage();
     setActivity({});
     clearCommands();
     if (m_threads.contains(id) && m_threads.value(id).toMap().value("unread").toBool()) {
@@ -6424,6 +6465,8 @@ void Backend::handleEvent(const QVariantMap &ev) {
         if (p.value("role") == "memory") // (the memory view shows a tidy at work)
             emit memoryChanged();
     }
+    if (m_chatUsageWatched && (type == "chat_stats" || type == "run_finished") && isUnder(tid, m_threadId))
+        loadChatUsage();
     if (!tid.isEmpty() && type == "tool_progress") {
         const QString kind = p.value("kind").toString(), title = p.value("title").toString();
         const QPair<QString, QString> st{ChatModel::stage(kind, title), ChatModel::subject(kind, title)};

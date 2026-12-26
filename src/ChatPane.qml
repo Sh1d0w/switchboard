@@ -285,6 +285,9 @@ Rectangle {
                     Layout.alignment: Qt.AlignVCenter
                     compact: true
                     stats: backend.stats
+                    created: pane.t.created || 0
+                    usage: backend.chatUsage
+                    onPanelOpenChanged: backend.watchChatUsage(panelOpen)
                 }
                 Chip { // started by an automation: opens it (an icon alone when the row is tight)
                     id: autoChip
