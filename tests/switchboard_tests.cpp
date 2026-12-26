@@ -30178,6 +30178,8 @@ Rectangle {
     // whose own small print and tints can't be read on its grounds.
     static QHash<QString, QByteArray> lookThemes() {
         return {{"default", ""}, {"light", paletteToml("light")},
+                {"older", "accent = \"#1e66f5\"\nforeground = \"#4c4f69\"\nbackground = \"#eff1f5\"\ncolor1 = \"#d20f39\"\ncolor2 = \"#40a02b\"\n"
+                          "color3 = \"#df8e1d\"\ncolor4 = \"#1e66f5\"\ncolor5 = \"#ea76cb\"\ncolor6 = \"#179299\"\n"},
                 {"contrast", "accent = \"#ffff00\"\nbackground = \"#000000\"\nlighter_background = \"#101010\"\ndark_background = \"#000000\"\nselection = \"#303030\"\n"
                              "muted = \"#ffffff\"\nforeground = \"#ffffff\"\nbright_foreground = \"#ffffff\"\ndark_foreground = \"#c0c0c0\"\n"},
                 {"faint", "accent = \"#e5c07b\"\nbackground = \"#fdf6e3\"\nlighter_background = \"#eee8d5\"\ndark_background = \"#f5eed9\"\nselection = \"#e4dcc4\"\n"
@@ -37924,7 +37926,7 @@ Rectangle {
             QVERIFY(g.h.texts(g.panel()).contains("41d 0h"));
             QCOMPARE(g.h.find("ctxText")->property("text").toString(), QString("58 tok/s"));
             // the icon says how full the context is
-            for (const auto &[context, name] : {std::pair{42000, "accent"}, {130000, "warn"}, {180000, "bad"}}) {
+            for (const auto &[context, name] : {std::pair{42000, "accentInk"}, {130000, "warn"}, {180000, "bad"}}) {
                 g.gauge()->setProperty("stats", QVariantMap{{"context", context}, {"limit", 200000}, {"known", true}, {"tps", 58}});
                 QCOMPARE(icon(), ui(name));
                 g.h.shot(QString("context-gauge-%1-%2").arg(name, look));

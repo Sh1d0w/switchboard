@@ -60,18 +60,33 @@ void Theme::refreshBlur() {
     m_blurTimeout.start();
 }
 
-// Every `key = "#rrggbb"` line of colors.toml; the app falls back per colour.
+// Every `key = "#rrggbb"` line of colors.toml. An older theme names only its background, foreground
+// and terminal colours: the rest is mixed from those, or its cards would stay dark on a light page.
 QHash<QString, QString> Theme::readPalette(const QString &path) {
     QHash<QString, QString> out;
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
         return out;
-    static const QRegularExpression line(R"re(^\s*([a-z_]+)\s*=\s*["'](#[0-9a-fA-F]{6})["'])re",
+    static const QRegularExpression line(R"re(^\s*([a-z_]+\d*)\s*=\s*["'](#[0-9a-fA-F]{6})["'])re",
                                          QRegularExpression::MultilineOption);
     auto it = line.globalMatch(QString::fromUtf8(file.readAll()));
     while (it.hasNext()) {
         const auto m = it.next();
         out.insert(m.captured(1), m.captured(2));
+    }
+    static const std::pair<const char *, const char *> terminal[] = {{"red", "color1"}, {"green", "color2"}, {"yellow", "color3"},
+                                                                     {"blue", "color4"}, {"magenta", "color5"}, {"cyan", "color6"}};
+    for (const auto &[name, number] : terminal)
+        if (!out.contains(name) && out.contains(number))
+            out.insert(name, out.value(number));
+    if (out.contains("background") && out.contains("foreground")) {
+        const QColor bg(out.value("background")), fg(out.value("foreground"));
+        static const std::pair<const char *, double> mixed[] = {{"lighter_background", .07}, {"dark_background", .04}, {"selection", .14},
+                                                                {"muted", .3}, {"dark_foreground", .6}, {"bright_foreground", 1}};
+        for (const auto &[name, part] : mixed)
+            if (!out.contains(name))
+                out.insert(name, QColor::fromRgbF(bg.redF() + (fg.redF() - bg.redF()) * part, bg.greenF() + (fg.greenF() - bg.greenF()) * part,
+                                                  bg.blueF() + (fg.blueF() - bg.blueF()) * part).name());
     }
     return out;
 }
