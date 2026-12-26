@@ -2484,6 +2484,7 @@ void Backend::loadServerThen(std::function<void()> then) {
             // what says which versions meet (not `network`, which may change on its own)
             for (const char *k : {"version", "api", "api_min", "build", "arch", "updatable"})
                 changed = changed || w.value(k) != m_server.value(k);
+            const bool usageBefore = chatUsageSupported();
             m_server = w;
             // device auth: what this server needs of this app (switchboard-core:
             // client-contract.md, "Device auth"). A server that doesn't check devices has no
@@ -2509,6 +2510,8 @@ void Backend::loadServerThen(std::function<void()> then) {
             applySecurity();
             m_netBlocked = blocked();
             emit serverChanged();
+            if (!usageBefore)
+                loadChatUsage(); // (updated with the panel open)
         }
         if (blocked()) {
             closeStream(); // (it would only be refused)

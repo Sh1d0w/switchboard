@@ -37644,6 +37644,10 @@ Rectangle {
     void chatUsageIsReadWhileWatched() {
         MockGitHost host;
         host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &body) {
+            if (r.path.endsWith("/whoami")) {
+                body = R"({"version":"dev","chat_usage":true})";
+                return true;
+            }
             if (!r.path.endsWith("/usage/summary"))
                 return false;
             body = QJsonDocument(QJsonObject{{"created", 1}, {"now", double(QDateTime::currentMSecsSinceEpoch() + 60000)}, {"partial", false}, {"agents", 1},
@@ -37692,6 +37696,10 @@ Rectangle {
         b.watchChatUsage(false); // closed before the next read was due
         QTest::qWait(600);
         QCOMPARE(reads("o1"), 1);
+        b.m_server = {{"version", "old"}};
+        b.watchChatUsage(true);
+        b.loadServer(); // updated with the panel open
+        QTRY_COMPARE(reads("o1"), 2);
     }
 
     // ---- desktop notifications and the chime (notifier.cpp; Settings → Notifications) ----
