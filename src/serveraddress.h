@@ -6,8 +6,8 @@
 #include <QString>
 #include <QUrl>
 
-// The client address rules (client contract, "Choosing the server"). Whoever reaches the
-// server controls it, and the app sends it everything, so plain http goes only where it can't
+// The client address rules (client contract, "Choosing the server"). The app sends
+// the server everything, its token included, so plain http goes only where it can't
 // be read on the way: this computer, or a mesh (private, CGNAT or unique-local addresses,
 // which WireGuard and the like encrypt). Never in the clear to a public address.
 namespace ServerAddress {

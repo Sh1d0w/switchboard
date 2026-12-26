@@ -98,7 +98,7 @@ Rectangle {
                 wrapMode: Text.Wrap
                 color: Ui.muted
                 font.pixelSize: Ui.fontSmall
-                text: qsTr("The server prints it at its first start and keeps it 0600 in its data directory (bootstrap-secret). It never appears in the log again.")
+                text: qsTr("The server prints it at its first start and keeps it 0600 in its data directory (bootstrap-secret). To see it again, run swbctl auth bootstrap on that computer.")
             }
             Text {
                 textFormat: Text.PlainText

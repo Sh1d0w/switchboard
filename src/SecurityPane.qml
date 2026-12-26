@@ -20,15 +20,6 @@ ColumnLayout {
     property string newToken: ""      // a machine token, shown once after rotating
     property string newTokenMachine: ""
     property string infoMsg: ""       // the vault rotation's next step (export the new key)
-    property string claimSecret: ""
-    property real nowMs: Date.now()     // (the grace countdown: re-evaluated by the tick below, and
-                                        //  by clockOffset's notify — Date.now() alone never re-triggers)
-    Timer {
-        interval: 60000
-        repeat: true
-        running: pane.visible
-        onTriggered: pane.nowMs = Date.now()
-    }
     property string pairScopePick: "device" // (the lesser scope unless the Owner picks otherwise)
     property bool pairApprovals: false      // the code's "approve" cap: offered, off by default
     readonly property bool pairing: backend.pairCode.code !== undefined // (a code shows)
@@ -88,8 +79,9 @@ ColumnLayout {
             "confirm_cancel": qsTr("cancelled a confirmation"), "auth": qsTr("changed the security mode"),
             "pair_code": qsTr("generated a pairing code"), "device_update": qsTr("renamed or rescoped a device"),
             "machine": qsTr("rotated a machine token"), "vault": qsTr("changed the vault key"),
-            "unpaired_optional": qsTr("unpaired request (optional mode)"),
-            "unpaired_grace": qsTr("unpaired request (grace)")
+            // (an audit log keeps these from before the server served paired devices only)
+            "unpaired_optional": qsTr("unpaired request"),
+            "unpaired_grace": qsTr("unpaired request")
         })
         return map[a] || a
     }
@@ -114,12 +106,6 @@ ColumnLayout {
             return qsTr("refused: %1").arg(o.slice("refused".length).replace(/^[ (]+/, ""))
         return o
     }
-    readonly property int daysLeft: {
-        const until = backend.graceUntil
-        if (until <= 0) return 0
-        return Math.max(0, Math.ceil((until - (nowMs + backend.clockOffset)) / 86400000))
-    }
-
     // the pane's errors, at its top: every action's failure lands here, cleared when the next
     // one starts (it used to show only inside the unpaired claim block — a paired Owner never
     // saw a failed revoke, rotation or export)
@@ -149,19 +135,16 @@ ColumnLayout {
     }
 
     // the code leaves the screen when the pane does (a tab switch): a live pairing credential
-    // isn't left showing after the user has moved on — nor a rotated machine token, nor a
-    // half-typed bootstrap secret
+    // isn't left showing after the user has moved on — nor a rotated machine token
     onVisibleChanged: if (!visible) clearSecrets()
 
     // the credentials the pane shows leave with it (tab switch, or the Settings panel closing):
-    // a rotated machine token, a pairing code and a half-typed bootstrap secret aren't left showing
+    // a rotated machine token and a pairing code aren't left showing
     function clearSecrets() {
         offerForget = false
         backend.clearPairCode()
         pane.newToken = ""
         pane.newTokenMachine = ""
-        pane.claimSecret = ""
-        claimField.text = ""
     }
 
     // ===== the status card =====
@@ -185,11 +168,9 @@ ColumnLayout {
                         font.pixelSize: Ui.fontBody
                         font.weight: Font.DemiBold
                         text: backend.securityMode === "enforced" ? qsTr("Enforced")
-                            : backend.securityMode === "grace" ? (pane.daysLeft > 0 ? qsTr("Grace period — %1 day(s) left").arg(pane.daysLeft)
-                                : qsTr("Grace period — past its planned end, not enforced yet"))
                             : backend.securityMode === "locked" ? qsTr("Locked — no device yet")
                             : pane.legacyServer ? qsTr("No device auth")
-                            : qsTr("Optional — not claimed yet")
+                            : qsTr("Open to unpaired devices")
                     }
                     Text {
                         textFormat: Text.PlainText
@@ -198,20 +179,10 @@ ColumnLayout {
                         color: Ui.secondary
                         font.pixelSize: Ui.fontSmall
                         text: backend.securityMode === "enforced" ? qsTr("Every request must come from a paired device.")
-                            : backend.securityMode === "grace" ? qsTr("Devices that haven't paired are still served. The planned end is %1 — the grace ends only when an Owner enforces it, not by the date passing.").arg(pane.fmtDate(backend.graceUntil))
                             : backend.securityMode === "locked" ? qsTr("The server answers nothing until its first device claims it with the bootstrap secret.")
                             : pane.legacyServer ? qsTr("This server doesn't check devices — update it to use device security.")
-                            : qsTr("Unpaired requests are served and logged, until the server is claimed — then a 14-day grace starts.")
+                            : qsTr("This server's version still answers devices that aren't paired. Update it to refuse them.")
                     }
-                }
-                ConfirmButton {
-                    // (also past the planned end: nothing ends the grace by itself — the Owner
-                    // does, and the date passing is exactly when they're most needed)
-                    visible: backend.deviceScope === "owner" && (backend.securityMode === "grace" || backend.securityMode === "optional")
-                    objectName: "enforceNow"
-                    text: qsTr("Enforce now")
-                    confirmText: qsTr("End the grace now?")
-                    onConfirmed: { pane.err = ""; backend.enforceSecurity(function (e) { if (e) pane.err = e }) }
                 }
             }
             Rectangle { // this device's place
@@ -274,56 +245,6 @@ ColumnLayout {
                     onClicked: { pane.offerForget = false; pane.err = ""; backend.forgetDevice() }
                 }
             }
-            // an upgraded server nobody claimed: the nudge (the gate's claim form is for a
-            // server that refuses everything until claimed)
-            ColumnLayout {
-                Layout.fillWidth: true
-                visible: backend.claimAvailable && !backend.paired
-                spacing: 8
-                Text {
-                    textFormat: Text.PlainText
-                    Layout.fillWidth: true
-                    wrapMode: Text.Wrap
-                    color: Ui.strong
-                    font.pixelSize: Ui.fontSmall
-                    font.weight: Font.DemiBold
-                    text: qsTr("Claim this server")
-                }
-                Text {
-                    textFormat: Text.PlainText
-                    Layout.fillWidth: true
-                    wrapMode: Text.Wrap
-                    color: Ui.secondary
-                    font.pixelSize: Ui.fontSmall
-                    text: qsTr("This app becomes the first device — the Owner. Enter the bootstrap secret the server printed at its first start (0600 in its data directory).")
-                }
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 8
-                    Field {
-                        id: claimField
-                        Layout.fillWidth: true
-                        echoMode: TextInput.Password
-                        placeholderText: "SBO-…"
-                        onTextChanged: pane.claimSecret = text
-                        Keys.onReturnPressed: if (text.trim() !== "") pane.claim()
-                    }
-                    PrimaryButton {
-                        text: qsTr("Claim")
-                        enabled: !pane.busy && pane.claimSecret.trim() !== ""
-                        onClicked: pane.claim()
-                    }
-                }
-                Text {
-                    textFormat: Text.PlainText
-                    Layout.fillWidth: true
-                    visible: pane.err !== ""
-                    wrapMode: Text.Wrap
-                    color: Ui.bad
-                    font.pixelSize: Ui.fontSmall
-                    text: pane.err
-                }
-            }
         }
     }
 
@@ -340,25 +261,13 @@ ColumnLayout {
         })
     }
 
-    function claim() {
-        busy = true
-        err = ""
-        backend.claimServer(claimSecret.trim(), function (e) {
-            busy = false
-            if (e)
-                err = e
-            else
-                claimField.text = "" // (the secret that worked isn't left in the field)
-        })
-    }
-
-    // (a Device-scope device, or one not paired yet on a claimed server: the Owner-only sections
+    // (a Device-scope device: the Owner-only sections
     //  stay hidden — the server refuses those routes for it, and buttons that 403 help nobody)
     Text {
         textFormat: Text.PlainText
         Layout.fillWidth: true
         wrapMode: Text.Wrap
-        visible: backend.deviceScope !== "owner" && !backend.claimAvailable
+        visible: backend.deviceScope !== "owner"
         color: Ui.secondary
         font.pixelSize: Ui.fontSmall
         text: qsTr("Only an Owner device can manage devices, confirmations, machine tokens, the vault key and the audit log. Pair this device with an Owner code, or manage them on an Owner device.")
