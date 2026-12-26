@@ -35,11 +35,12 @@ Row {
     FontMetrics { id: speedFm; font.family: Ui.mono; font.pixelSize: Ui.fontSmall }
 
     Icon {
+        objectName: "ctxIcon"
         visible: g.compact
         anchors.verticalCenter: parent.verticalCenter
         name: "gauge"
         size: 12
-        color: Ui.muted
+        color: g.hasContext ? g.tint : Ui.muted
     }
 
     // The panel's geometry and its per-category data.

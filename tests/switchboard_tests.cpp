@@ -37644,6 +37644,9 @@ Rectangle {
             g.gauge()->setProperty("usage", QVariantMap{{"agents", 0}, {"models", QVariantList{QVariantMap{{"model_id", "x/m"}, {"tokens", 5000}}}}});
             QVERIFY(g.gauge()->isVisible());
             QCOMPARE(g.h.find("ctxText")->property("text").toString(), QString::fromUtf8("–"));
+            const auto icon = [&] { return g.h.find("ctxIcon")->property("color").value<QColor>(); };
+            const auto ui = [&](const char *name) { return QQmlExpression(qmlContext(g.gauge()), g.gauge(), QString("Ui.%1").arg(name)).evaluate().value<QColor>(); };
+            QCOMPARE(icon(), ui("muted"));
             QVERIFY(g.open());
             QCOMPARE(g.h.texts(g.panel()), QString("Elapsed since the chat started\n41d 0h\nTokens by model\n5.0k total\nm\n5.0k"));
             g.h.shot("context-panel-no-figures-" + look);
@@ -37651,6 +37654,12 @@ Rectangle {
             QTRY_VERIFY(g.h.texts(g.panel()).startsWith("42,000\n/ 200,000 tokens\n21%"));
             QVERIFY(g.h.texts(g.panel()).contains("41d 0h"));
             QCOMPARE(g.h.find("ctxText")->property("text").toString(), QString("58 tok/s"));
+            // the icon says how full the context is
+            for (const auto &[context, name] : {std::pair{42000, "accent"}, {130000, "warn"}, {180000, "bad"}}) {
+                g.gauge()->setProperty("stats", QVariantMap{{"context", context}, {"limit", 200000}, {"known", true}, {"tps", 58}});
+                QCOMPARE(icon(), ui(name));
+                g.h.shot(QString("context-gauge-%1-%2").arg(name, look));
+            }
             QVERIFY2(g.h.warnings.isEmpty(), qPrintable(g.h.warnings.join("\n")));
         }
         QLocale::setDefault(QLocale::system());
