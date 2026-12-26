@@ -6036,6 +6036,7 @@ void Backend::resync() {
     loadFeed(m_feedProject); // (a feed event missed while the stream was away isn't replayed)
     loadWork();
     loadResources(); // (what changed while the stream was away: the events are ephemeral)
+    loadChatUsage();
     loadUploadLimits(); // (the server may have been updated meanwhile)
     loadModels(); // (and its models with it; their events aren't replayed)
     call("GET", "/projects", {}, [this](const QString &err, const QVariant &data) {

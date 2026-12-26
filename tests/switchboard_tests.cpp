@@ -37682,6 +37682,9 @@ Rectangle {
         QCOMPARE(reads("t1"), 2);
         event("chat_stats", "t3");
         QTRY_COMPARE(reads("t1"), 3);
+        QTest::qWait(500);
+        b.resync(); // back online: what happened meanwhile isn't replayed
+        QTRY_COMPARE(reads("t1"), 4);
         b.selectThread("o1"); // at once, and never the other chat's figures
         QVERIFY(b.chatUsage().isEmpty());
         QTRY_COMPARE(b.chatUsage().value("models").toList().value(0).toMap().value("model_id").toString(), QString("o1"));
