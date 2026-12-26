@@ -39646,7 +39646,7 @@ Rectangle {
     // icon, and Enter opens its page of the docs. A disabled button says why.
     void tipByKeyboard() {
         QmlHarness h(600, 300);
-        QVERIFY2(h.load("import QtQuick\nimport Switchboard\nimport \"qrc:/\"\nItem { Row { x: 200; y: 150; spacing: 20;"
+        QVERIFY2(h.load("import QtQuick\nimport Switchboard\nimport \"qrc:/\"\nItem { property int escapes: 0; Shortcut { sequence: \"Esc\"; onActivated: escapes++ } Row { x: 200; y: 150; spacing: 20;"
                         " IconButton { objectName: \"gear\"; icon: \"settings\"; tip: \"Settings\"; keys: \"Ctrl+,\"; activeFocusOnTab: true }"
                         " InfoTip { objectName: \"help\"; text: \"What it does.\"; doc: \"concepts/skills.md\" }"
                         " PrimaryButton { objectName: \"off\"; text: \"Remove\"; enabled: false; Tip.shown: pointed; Tip.text: \"Stop it first.\" } }"
@@ -39686,6 +39686,15 @@ Rectangle {
             qobject_cast<QQuickItem *>(h.find(name))->forceActiveFocus(Qt::TabFocusReason);
             QTRY_COMPARE(tipSays(h), QString(says));
         }
+        // Esc closes a note alone, the window's own Esc shortcut after it
+        const int escapes = h.view.rootObject()->property("escapes").toInt();
+        help->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_COMPARE(tipSays(h), QString("What it does."));
+        QTest::keyClick(&h.view, Qt::Key_Escape);
+        QTRY_COMPARE(tipSays(h), QString());
+        QCOMPARE(h.view.rootObject()->property("escapes").toInt(), escapes);
+        QTest::keyClick(&h.view, Qt::Key_Escape);
+        QCOMPARE(h.view.rootObject()->property("escapes").toInt(), escapes + 1);
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 

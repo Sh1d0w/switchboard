@@ -66,7 +66,7 @@ int main(int argc, char *argv[]) {
 
     QImageReader::setAllocationLimit(512); // MB (Qt's 256 refuses a 100 megapixel photo or a 9000 px square)
 
-    // Material, with the app's own tooltip over it (src/style/ToolTip.qml: it follows the theme)
+    // Material, with the app's own ToolTip over it (src/style/ToolTip.qml, for the context gauge's panel: the rest is Tip)
     QQuickStyle::setStyle("SwitchboardStyle");
     QQuickStyle::setFallbackStyle("Material");
     Scrolling::apply(); // a larger mouse-wheel step (before any view is made)

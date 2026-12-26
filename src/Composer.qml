@@ -229,7 +229,7 @@ Item {
                         HoverHandler { id: swHover; cursorShape: Qt.PointingHandCursor }
                         TapHandler { onTapped: box.pickColor(sw.modelData.color, sw.modelData.start, sw.modelData.end, false) }
                         Tip.shown: swHover.hovered && !colorPopup.opened
-                        Tip.text: qsTr("%1 · click to change it").arg(sw.modelData.color)
+                        Tip.text: qsTr("Change %1").arg(sw.modelData.color)
                         Accessible.role: Accessible.Button
                         Accessible.name: qsTr("Color %1, change it").arg(sw.modelData.color)
                         Accessible.onPressAction: box.pickColor(sw.modelData.color, sw.modelData.start, sw.modelData.end, false)

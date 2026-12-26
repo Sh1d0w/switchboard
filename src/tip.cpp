@@ -105,10 +105,12 @@ void TipHost::pointerAt(QQuickWindow *window, const QPointF &at) {
 }
 
 Tip *TipHost::innermost() const {
-    Tip *best = m_wanted.isEmpty() ? nullptr : m_wanted.last();
-    for (Tip *t : m_wanted)
-        if (best->item()->isAncestorOf(t->item()))
-            best = t;
+    Tip *best = nullptr;
+    for (int i = m_wanted.size() - 1; i >= 0; --i) {
+        QQuickItem *item = m_wanted[i]->item(); // (null while it is being destroyed)
+        if (item && (!best || best->item()->isAncestorOf(item)))
+            best = m_wanted[i];
+    }
     return best;
 }
 
@@ -232,6 +234,15 @@ bool TipHost::eventFilter(QObject *o, QEvent *e) {
         // (a note's own link takes its click)
         if (qobject_cast<QQuickWindow *>(o) && !(m_current && m_current->note() && onPopup(o, static_cast<QMouseEvent *>(e)->position())))
             dismiss();
+        break;
+    case QEvent::ShortcutOverride: // (a window's own Esc shortcut waits while a note is open)
+        if (qobject_cast<QQuickWindow *>(o) && static_cast<QKeyEvent *>(e)->key() == Qt::Key_Escape) {
+            if (m_current && m_current->note()) {
+                e->accept();
+                return true;
+            }
+            dismiss(); // (the shortcut may take the key press)
+        }
         break;
     case QEvent::KeyPress:
         if (qobject_cast<QQuickWindow *>(o) && static_cast<QKeyEvent *>(e)->key() == Qt::Key_Escape) {
