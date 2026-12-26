@@ -37613,12 +37613,8 @@ Rectangle {
             const auto tipOf = [&](QQuickItem *row) {
                 (void)still(&g.h.view, g.panel()); // (the panel grows with its rows)
                 QTest::mouseMove(&g.h.view, row->mapToScene(QPointF(60, row->height() / 2)).toPoint());
-                QObject *tip = nullptr;
-                (void)QTest::qWaitFor([&] {
-                    tip = qvariant_cast<QObject *>(QQmlExpression(qmlContext(row), row, "ToolTip.visible ? ToolTip.toolTip : null").evaluate());
-                    return tip && tip->property("opened").toBool() && tip->property("text").toString().startsWith(row->property("name").toString());
-                }, 4000);
-                return tip ? tip->property("text").toString() : QString();
+                const auto *tip = qobject_cast<Tip *>(qmlAttachedPropertiesObject<Tip>(row, false));
+                return tip && QTest::qWaitFor([&] { return tip->open(); }, 4000) ? tip->text() : QString();
             };
             QCOMPARE(tipOf(rows()[0]), QString::fromUtf8("Opus 5.6\nInput 48.2k · output 61.8k\nCache read 5.1M · cache write 212k\n96 requests · $6.42"));
             g.h.shot("context-panel-usage-cost-" + look);

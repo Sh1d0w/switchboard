@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import Switchboard
 
 // How full the chat's context is, and how fast the model decodes (over its recent answers),
 // e.g. a short bar, then "42k / 128k · 58 tok/s". Hovering it opens the context panel: the
@@ -551,9 +552,8 @@ Row {
                                 font.family: Ui.mono
                             }
                             HoverHandler { id: usageHover }
-                            ToolTip.visible: usageHover.hovered && ctxTip.opened
-                            ToolTip.text: g.usageTip(name, models)
-                            ToolTip.delay: 300
+                            Tip.shown: usageHover.hovered && ctxTip.opened
+                            Tip.text: g.usageTip(name, models)
                         }
                     }
                     Text {
