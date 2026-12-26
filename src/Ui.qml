@@ -8,7 +8,15 @@ QtObject {
     readonly property color sidebar: theme.sunken
     readonly property color surface: theme.surface
     readonly property color raised: Qt.lighter(theme.surface, 1.12)
-    readonly property color selection: theme.selection
+    // (a mid-tone one, on which the theme's own text doesn't read, taken towards the ground)
+    readonly property color selection: {
+        const c = Qt.alpha(theme.selection, 1), end = Qt.color(light ? "black" : "white")
+        let m = c
+        if (contrast(c, Qt.alpha(theme.foreground, 1)) >= 4.5) return c
+        for (let t = 0.1; t <= 0.8 && contrast(m, end) < 12; t += 0.1)
+            m = Qt.rgba(c.r + (bg.r - c.r) * t, c.g + (bg.g - c.g) * t, c.b + (bg.b - c.b) * t, 1)
+        return m
+    }
     readonly property color lit: Qt.rgba(text.r, text.g, text.b, 0.08) // a row under the pointer, on raised (selection is nearly that colour)
     readonly property color line: Qt.rgba(lineBase.r, lineBase.g, lineBase.b, 0.55)
     readonly property color lineBase: theme.line
@@ -254,7 +262,7 @@ QtObject {
     function alike(a, b) { return Math.abs(a.r - b.r) + Math.abs(a.g - b.g) + Math.abs(a.b - b.b) < 0.3 }
     function contrast(a, b) {
         const lum = (c) => {
-            const f = (x) => x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4)
+            const f = (x) => x <= 0.04045 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4)
             return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b)
         }
         const la = lum(a), lb = lum(b)

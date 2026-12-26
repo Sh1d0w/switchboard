@@ -32,15 +32,23 @@ Item {
             Connections { // (what moves the popup isn't always a property here: read once a frame)
                 target: pane.Window.window
                 function onAfterAnimating() {
-                    const at = pane.mapToItem(glass.page, 0, 0)
-                    behind.sourceRect = Qt.rect(at.x, at.y, pane.width, pane.height)
-                    pace.frame()
+                    const at = pane.mapToItem(glass.page, 0, 0), was = behind.sourceRect, now = Date.now()
+                    const moved = at.x !== was.x || at.y !== was.y || pane.width !== was.width || pane.height !== was.height
+                    // (blurred, what goes on behind needn't be drawn for every frame)
+                    if (moved || now - behind.drawn >= 200) {
+                        behind.sourceRect = Qt.rect(at.x, at.y, pane.width, pane.height)
+                        behind.drawn = now
+                        behind.scheduleUpdate()
+                    }
+                    pace.frame(now)
                 }
             }
             ShaderEffectSource {
                 id: behind
                 anchors.fill: parent
                 visible: false
+                live: false
+                property real drawn: 0
                 sourceItem: glass.page
                 textureSize: Qt.size(Math.max(1, Math.ceil(width / 2)), Math.max(1, Math.ceil(height / 2)))
             }
@@ -66,9 +74,8 @@ Item {
                 id: pace
                 property real last: 0
                 property var gaps: []
-                function frame() {
-                    const now = Date.now()
-                    if (last > 0 && gaps.length < 8) {
+                function frame(now) {
+                    if (last > 0 && now - last < 450 && gaps.length < 8) { // (a longer one: nothing moved)
                         gaps.push(now - last)
                         if (gaps.length === 8) Ui.glassPace(gaps.sort((a, b) => a - b)[4])
                     }

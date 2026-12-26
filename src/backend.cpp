@@ -3787,19 +3787,19 @@ static QString whyKept(const QVariantList &skipped) {
 }
 
 void Backend::deleteArchived(const QString &projectId, int olderThanDays) {
-    ++m_archiveDeletes;
-    m_archiveKept.clear();
+    m_bulkDeletes.insert(projectId, {});
     call("POST", "/projects/" + projectId + "/archive/delete", QVariantMap{{"older_than_days", olderThanDays}},
-         [this](const QString &err, const QVariant &res) {
-             --m_archiveDeletes;
+         [this, projectId](const QString &err, const QVariant &res) {
+             const QVariantMap ended = m_bulkDeletes.take(projectId).ended;
              if (!err.isEmpty()) {
                  emit toast(err);
                  return;
              }
              const QVariantMap r = res.toMap();
-             const int planned = r.value("deleted").toList().size(), deleted = qMax(0, planned - int(m_archiveKept.size()));
-             const QVariantList skipped = r.value("skipped").toList() + m_archiveKept;
-             m_archiveKept = planned > 0 ? skipped : QVariantList();
+             const int planned = r.value("deleted").toList().size(), deleted = ended.value("deleted", planned).toInt();
+             const QVariantList skipped = r.value("skipped").toList() + ended.value("skipped").toList();
+             if (ended.isEmpty() && planned > 0)
+                 m_bulkDeletes.insert(projectId, {true, skipped, {}});
              QString msg = deleted == 0 ? tr("No archived chats to delete") : deleted == 1 ? tr("Deleting 1 archived chat") : tr("Deleting %1 archived chats").arg(deleted);
              if (!skipped.isEmpty())
                  msg += " · " + tr("%1 kept: %2").arg(skipped.size()).arg(whyKept(skipped));
@@ -5983,6 +5983,7 @@ void Backend::openStream() {
     const int gen = ++m_streamGeneration;
     m_streamBuf.clear();
     m_streamLive = false; // (its replay comes first)
+    m_bulkDeletes.clear(); // (an event missed meanwhile isn't sent again)
     const QString sentToken = m_device.token; // (which token the stream carries: a 401's answer to an older one is stale)
     m_stream = m_net.get(req);
     connect(m_stream, &QNetworkReply::readyRead, this, &Backend::onStreamData);
@@ -6238,12 +6239,16 @@ void Backend::handleEvent(const QVariantMap &ev) {
     }
     if (type == "archive_deleted") { // what a bulk delete couldn't delete after all
         QVariantList left = p.value("skipped").toList();
-        if (m_archiveDeletes > 0) { // (it can beat the answer, whose toast then tells both)
-            m_archiveKept += left;
-            return;
+        const QString pid = ev.value("project_id").toString();
+        if (const auto mine = m_bulkDeletes.find(pid); mine != m_bulkDeletes.end()) {
+            if (!mine->answered) {
+                mine->ended = p;
+                return;
+            }
+            const QVariantList kept = m_bulkDeletes.take(pid).kept;
+            if (!left.isEmpty()) // (its toast takes the answer's place)
+                left = kept + left;
         }
-        if (!left.isEmpty()) // (its toast takes the answer's place)
-            left = std::exchange(m_archiveKept, {}) + left;
         if (left.size() == 1)
             emit toast(tr("An archived chat wasn't deleted: %1").arg(left.first().toMap().value("reason").toString()));
         else if (left.size() > 1)

@@ -1586,6 +1586,12 @@ private:
     QHash<int, QPointer<QNetworkReply>> m_uploads; // attachment uploads, by handle
     QPointer<QNetworkReply> m_download; // the download() under way, if any
     int m_uploadSeq = 0;
-    int m_archiveDeletes = 0;    // bulk deletes not answered yet
-    QVariantList m_archiveKept;  // what the last answer kept, then what the event added before it
+    // A project's bulk delete, from the click to its archive_deleted event: the event tells what
+    // the answer kept too, whichever comes first.
+    struct BulkDelete {
+        bool answered = false;
+        QVariantList kept;
+        QVariantMap ended; // the event, when it beat the answer
+    };
+    QHash<QString, BulkDelete> m_bulkDeletes;
 };

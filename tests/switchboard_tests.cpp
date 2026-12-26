@@ -19506,7 +19506,7 @@ private slots:
         MockGitHost host;
         QByteArray answer;
         host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &body) {
-            if (r.path != "/projects/pj/archive/delete")
+            if (!r.path.endsWith("/archive/delete"))
                 return false;
             body = answer;
             return true;
@@ -19530,6 +19530,36 @@ private slots:
             QVariantMap{{"id", "a"}, {"code", "unmerged"}}, QVariantMap{{"id", "b"}, {"code", "changed"}}}}}}};
         b.handleEvent(after);
         QCOMPARE(toast.at(0).at(0).toString(), QString("2 archived chats weren't deleted: 1 with work that isn't merged, 1 that changed meanwhile, or failed"));
+        // ... by itself, as another device's delete: nothing of an earlier one's comes with it
+        QVariantMap ended = after;
+        ended["payload"] = QVariantMap{{"deleted", 1}, {"skipped", QVariantList()}};
+        const auto alone = [&] {
+            toast.clear();
+            b.handleEvent(after);
+            QCOMPARE(toast.size(), 1);
+            QVERIFY2(toast.at(0).at(0).toString().startsWith("2 archived"), qPrintable(toast.at(0).at(0).toString()));
+        };
+        answer = R"({"deleted":["a"],"skipped":[{"id":"c","code":"unsaved"}]})";
+        for (const bool first : {true, false}) { // (the event before the answer, and after it)
+            toast.clear();
+            b.deleteArchived("pj", 30);
+            if (first) b.handleEvent(ended);
+            QTRY_COMPARE(toast.size(), 1);
+            if (!first) b.handleEvent(ended);
+            QCOMPARE(toast.size(), 1);
+            alone();
+        }
+        // two projects at once: each its own
+        toast.clear();
+        b.deleteArchived("pj", 30);
+        b.deleteArchived("pj2", 30);
+        b.handleEvent(after);
+        QTRY_COMPARE(toast.size(), 2);
+        QStringList said{toast.at(0).at(0).toString(), toast.at(1).at(0).toString()};
+        said.sort();
+        QVERIFY2(said.at(0).contains(" 1 kept: ") && said.at(1).contains(" 3 kept: "), qPrintable(said.join("\n")));
+        ended["project_id"] = "pj2";
+        b.handleEvent(ended);
         // the event can come just before the answer or just after it: the last toast tells both
         answer = R"({"deleted":["a","b","d"],"skipped":[{"id":"c","code":"unsaved"}]})";
         toast.clear();
@@ -21985,6 +22015,18 @@ private slots:
         QVERIFY(diff);
         QTest::keyClick(w, Qt::Key_Down);
         QCOMPARE(diff->property("cursor").toInt(), 1);
+        // the cursor's line has a "+", which answers the pointer
+        QTest::keyClick(w, Qt::Key_Down);
+        QQuickItem *plus = nullptr;
+        const auto shown = [&] {
+            for (QQuickItem *p : itemsNamed(diff, "diffPlus")) if (p->property("shown").toBool()) plus = p;
+            return plus && plus->scale() == 1;
+        };
+        QTRY_VERIFY(shown());
+        const QColor rest = plus->property("color").value<QColor>();
+        QTest::mouseMove(w, plus->mapToScene(QPointF(9, 9)).toPoint());
+        QTRY_VERIFY(plus->property("color").value<QColor>() != rest);
+        QTest::mouseMove(w, QPoint(1, 1));
         // a box in a thread gives the keyboard back to what opened it, and Tab goes on from there
         for (const char *box : {"reply", "edit"}) {
             QQuickItem *opener = nullptr;
@@ -30229,6 +30271,7 @@ Rectangle {
                 {"contrast", "accent = \"#ffff00\"\nbackground = \"#000000\"\nlighter_background = \"#101010\"\ndark_background = \"#000000\"\nselection = \"#303030\"\n"
                              "muted = \"#ffffff\"\nforeground = \"#ffffff\"\nbright_foreground = \"#ffffff\"\ndark_foreground = \"#c0c0c0\"\n"},
                 {"midtone", "accent = \"#56949f\"\n" + paletteToml("light").replace("accent", "was_accent")},
+                {"midtone selection", paletteToml("dark").replace("#283457", "#777777")},
                 {"faint", "accent = \"#e5c07b\"\nbackground = \"#fdf6e3\"\nlighter_background = \"#eee8d5\"\ndark_background = \"#f5eed9\"\nselection = \"#e4dcc4\"\n"
                           "muted = \"#d3cbb7\"\nforeground = \"#93a1a1\"\nbright_foreground = \"#839496\"\ndark_foreground = \"#c9c2ae\"\nyellow = \"#e5c07b\"\ngreen = \"#b5bd68\"\n"}};
     }
@@ -30290,6 +30333,7 @@ Rectangle {
                     const double a = lum(color(ink)), b = lum(color(ground)), ratio = (qMax(a, b) + .05) / (qMin(a, b) + .05);
                     QVERIFY2(ratio >= 4.45, qPrintable(QString("%1: %2 on %3 is %4:1").arg(it.key(), ink, ground).arg(ratio)));
                 }
+            if (it.key() == "midtone selection") QVERIFY(color("muted") != color("text"));
             // a button's words, at rest, under the pointer and pressed
             for (const auto &[ink, fill] : {std::pair("accentText", "accent"), std::pair("bg", "bad")})
                 for (const char *by : {"1", "1.08", "1.15"}) {

@@ -414,6 +414,8 @@ FocusScope {
                 // the "+" that opens a comment box (pressed through the gutter handler below)
                 Rectangle {
                     id: plus
+                    objectName: "diffPlus"
+                    z: 1 // (over the gutter, which would take the pointer)
                     readonly property bool shown: dv.reviewable && rowItem.isLine && (rowItem.hovered || rowItem.cursorHere) && !rowItem.selected && !dv.composerOpenHere(rowItem.index)
                     x: dv.gutterW + 1 // over the +/- column, clear of the line numbers
                     y: (dv.lineH - height) / 2
@@ -426,7 +428,7 @@ FocusScope {
                     Behavior on opacity { NumberAnimation { duration: Ui.fast } }
                     Behavior on scale { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutBack } }
                     Icon { anchors.centerIn: parent; name: "message-square-plus"; size: 12; color: Ui.accentText }
-                    HoverHandler { id: plusHover }
+                    HoverHandler { id: plusHover; cursorShape: Qt.PointingHandCursor }
                     Tip.shown: plusHover.hovered
                     Tip.text: qsTr("Comment on one or more lines")
                 }
