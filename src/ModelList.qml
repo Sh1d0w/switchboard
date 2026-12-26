@@ -295,7 +295,7 @@ ColumnLayout {
         section.labelPositioning: ViewSection.InlineLabels | ViewSection.CurrentLabelAtStart
         section.delegate: Rectangle { // the account, on top while its models scroll
             id: header
-            required property string section
+            // (no required section: in a dialog with a section of its own Qt never updates it on a reused header)
             readonly property var account: backend.providers.find(p => p.id === section) || { name: section, kind: "" }
             width: ListView.view ? ListView.view.width : 0
             height: section === "" ? 0 : ml.head

@@ -35853,6 +35853,98 @@ Rectangle {
         QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
     }
 
+    // Project settings: the model list opens on the chosen model under its own account's header, also
+    // when other accounts have a model of that name (the dialog's own section once kept a reused header stale)
+    void projectModelListNamesTheAccount() {
+        AppHarness h("http://127.0.0.1:1", "dark", 1100, 860);
+        QVariantList models, providers;
+        auto account = [&](const QString &id, const QString &name, const QString &kind, const QStringList &names) {
+            providers << QVariantMap{{"id", id}, {"name", name}, {"kind", kind}};
+            for (const QString &n : names)
+                models << QVariantMap{{"id", id + "/" + n}, {"provider_id", id}, {"name", n}, {"caps", QVariantMap{{"tools", true}, {"context", 200000}}}};
+        };
+        QStringList gpts;
+        for (int i = 0; i < 28; ++i)
+            gpts << QString("gpt%1x").arg(i);
+        const QStringList claudes{"claude-opus-5-6", "claude-sonnet-5-6", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"};
+        account("pv_oai", "OpenAI", "openai", gpts);
+        account("pv_ant", "Anthropic", "anthropic", claudes);
+        account("pv_work", "Anthropic Work", "anthropic", claudes);
+        account("pv_qb", "Claude QB", "claude-subscription", claudes);
+        account("pv_own", "Claude Personal", "claude-subscription", claudes);
+        h.backend.m_models = models;
+        h.backend.m_providers = providers;
+        h.backend.m_modelsLoaded = true;
+        h.backend.m_project = {{"id", "pj"}, {"name", "Demo"}, {"default_model", "pv_qb/claude-opus-5-6"}, {"default_agent_model", "pv_qb/claude-opus-5-5"}};
+        h.backend.m_projectId = "pj";
+        QVERIFY2(h.load("Rectangle { color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent; Material.background: Ui.raised; Material.foreground: Ui.strong;"
+                        " ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
+        QObject *pd = h.find("pd");
+        QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
+        pd->setProperty("section", "models");
+        QTRY_VERIFY(h.showing("agentModel"));
+        QQuickItem *sel = h.showing("agentModel");
+
+        // the checked rows and the header painted over them: "pv_qb/claude-opus-5-5 under Claude QB, subscription"
+        auto checked = [&] {
+            QQuickItem *list = h.showing("modelList");
+            if (!list)
+                return QString("closed");
+            const qreal top = list->property("contentY").toReal();
+            QStringList ids;
+            qreal rowY = 0, headY = -1;
+            QQuickItem *head = nullptr;
+            const auto items = list->property("contentItem").value<QQuickItem *>()->childItems();
+            for (QQuickItem *i : items)
+                if (i->isVisible() && i->property("chosen").toBool()) {
+                    ids << i->property("modelData").toMap().value("id").toString();
+                    rowY = i->y();
+                }
+            if (ids.size() != 1 || rowY < top || rowY + 32 > top + list->height())
+                return QString("checked in sight: %1").arg(ids.join(", "));
+            for (QQuickItem *i : items)
+                if (i->isVisible() && i->property("account").isValid() && i->y() + i->height() > top && i->y() < rowY && (!head || i->y() > headY)) {
+                    head = i;
+                    headY = i->y();
+                }
+            QStringList painted;
+            std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
+                for (QQuickItem *c : i->childItems()) {
+                    if (c->inherits("QQuickText"))
+                        painted << c->property("text").toString();
+                    walk(c);
+                }
+            };
+            if (head)
+                walk(head);
+            return ids.first() + " under " + painted.join(", ");
+        };
+        auto open = [&] { QMetaObject::invokeMethod(sel, "clicked"); QTRY_VERIFY(h.showing("modelSearch") != nullptr); QTRY_VERIFY(h.showing("modelSearch")->hasActiveFocus()); };
+        auto close = [&] { h.key(Qt::Key_Escape); QTRY_VERIFY(!h.showing("modelSearch")); };
+
+        QCOMPARE(sel->property("displayText").toString(), QString("Opus 5.5 · Claude QB"));
+        for (int i = 0; i < 2; ++i) { // (opened again, its headers are reused ones)
+            open();
+            QTRY_COMPARE(checked(), QString("pv_qb/claude-opus-5-5 under Claude QB, subscription"));
+            h.shot(QString("project-model-list-%1").arg(i));
+            close();
+        }
+        // the same name on another account
+        open();
+        h.type("opus-5-5 work");
+        QTRY_COMPARE(h.showing("modelCount")->property("text").toString(), QString("1 of 52"));
+        h.key(Qt::Key_Return);
+        QTRY_VERIFY(!h.showing("modelSearch"));
+        QCOMPARE(sel->property("displayText").toString(), QString("Opus 5.5 · Anthropic Work"));
+        QCOMPARE(pd->property("agentChoice").toString(), QString("pv_work/claude-opus-5-5"));
+        for (int i = 0; i < 2; ++i) {
+            open();
+            QTRY_COMPARE(checked(), QString("pv_work/claude-opus-5-5 under Anthropic Work, API key"));
+            close();
+        }
+        QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
+    }
+
     // Project settings: "Agent model" (index 0: the model of the chat that starts them; then the
     // models that can use tools), read from and saved as default_agent_model; a model that's
     // gone stays the choice.
