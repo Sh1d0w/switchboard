@@ -7541,6 +7541,7 @@ private slots:
             if (l->property("text").toString().contains("chat:t450fc98361"))
                 label = l;
         QVERIFY(label);
+        QVERIFY(still(&h.view, panel)); // (the titles shorten the rows, which slide up)
         QPointF on(-1, -1);
         for (qreal x = 0; x < label->width() && on.x() < 0; x += 2) {
             QString link;
@@ -37591,6 +37592,7 @@ Rectangle {
             g.h.shot("context-panel-usage-" + look);
             // over the gap onto a row: the panel stays, the row's tooltip has the rest
             const auto tipOf = [&](QQuickItem *row) {
+                (void)still(&g.h.view, g.panel()); // (the panel grows with its rows)
                 QTest::mouseMove(&g.h.view, row->mapToScene(QPointF(60, row->height() / 2)).toPoint());
                 QObject *tip = nullptr;
                 (void)QTest::qWaitFor([&] {
