@@ -104,15 +104,25 @@ QString Theme::readAccent(const QString &path) {
     return "#FFD60A";
 }
 
-// Black or white, whichever reads on the accent (WCAG relative luminance). The plain
-// contrast tie is at 0.179, but black on a mid-tone blue (a Tokyo Night or Tailwind
-// blue) is technically legible yet looks dull and hard to read at small sizes, so white is
-// kept until the accent is clearly light: yellows, greens and pastels still get black.
+static double luminance(const QColor &c) { // (WCAG's)
+    const auto linear = [](double v) { return v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4); };
+    return .2126 * linear(c.redF()) + .7152 * linear(c.greenF()) + .0722 * linear(c.blueF());
+}
+
+// Black on a light accent, white on the others: black on a mid-tone blue is legible yet looks
+// dull and hard to read at small sizes, so such an accent is darkened (readableAccent) instead.
 QString Theme::accentForeground() const {
-    const QColor c(m_accent);
-    auto linear = [](double v) { return v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4); };
-    const double luminance = .2126 * linear(c.redF()) + .7152 * linear(c.greenF()) + .0722 * linear(c.blueF());
-    return luminance > .3 ? "black" : "white";
+    return luminance(QColor(m_accent)) > .3 ? "black" : "white";
+}
+
+// The accent, a mid-tone one just dark enough for white words to read on it (4.5:1).
+static QString readableAccent(const QString &accent) {
+    QColor c(accent);
+    if (luminance(c) > .3)
+        return accent;
+    while (luminance(c) > 1.05 / 4.5 - .05)
+        c = c.darker(102);
+    return c.name() == QColor(accent).name() ? accent : c.name();
 }
 
 void Theme::reload() {
@@ -134,7 +144,7 @@ void Theme::reload() {
         if (QFileInfo::exists(path))
             m_watcher.addPath(path);
 
-    const auto accent = readAccent(m_directory + "/theme/colors.toml");
+    const auto accent = readableAccent(readAccent(m_directory + "/theme/colors.toml"));
     const auto palette = readPalette(m_directory + "/theme/colors.toml");
     if (accent != m_accent || palette != m_palette) {
         m_accent = accent;

@@ -296,6 +296,9 @@ QtObject {
         if (item.kind === "resource") return { icon: "triangle-alert", tint: warn, action: qsTr("Open") }
         return { icon: "shield-check", tint: warn, action: qsTr("Review") }
     }
+    // What needs you: in a project, on the server, and all of it (one count for the sidebar and the Dashboard)
+    readonly property var workItems: backend.inbox.filter(i => i.kind !== "mcp_auth" && i.kind !== "resource")
+    readonly property int needCount: workItems.length + serverItems.length + backend.approvalRequests.length
     // What waits on the server itself, not in a project: a tool's sign-in (one a tool, however many
     // projects use it) and a machine's notice.
     readonly property var serverItems: {

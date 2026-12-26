@@ -42,7 +42,7 @@ Rectangle {
     // them "done today" read 0 on a day of finished work
     readonly property var everyChat: backend.rawThreads.filter(t => t.id)
     readonly property var everyScoped: scope === "" ? everyChat : everyChat.filter(t => t.project_id === scope)
-    readonly property var inbox: backend.inbox.filter(i => i.kind !== "mcp_auth" && i.kind !== "resource" && (scope === "" || i.project_id === scope))
+    readonly property var inbox: Ui.workItems.filter(i => scope === "" || i.project_id === scope)
     // what waits on the server itself, whatever the scope: other Owner devices' changes, then
     // sign-ins and machine notices
     readonly property var serverRows: backend.approvalRequests.map(c => ({ id: c.id, approval: c, item: null }))
@@ -1122,8 +1122,8 @@ Rectangle {
                 // post"): its headset, "from Operator", and nothing in it leads out of the app
                 readonly property bool fromOperator: item.from === "operator"
                 function sourceLine() {
-                    return (fromOperator ? qsTr("from Operator") : item.source)
-                           + (page.scope === "" && page.projectName(item.project_id) ? " \u00b7 " + page.projectName(item.project_id) : "")
+                    return [fromOperator ? qsTr("from Operator") : item.source, page.scope === "" ? page.projectName(item.project_id) : "",
+                            page.fmtTime(item.updated || 0)].filter(x => x).join(" \u00b7 ")
                 }
                 readonly property bool hovered: fiHover.hovered
                 implicitHeight: fiRow.implicitHeight + (unread ? 18 : 8)
@@ -1201,7 +1201,7 @@ Rectangle {
                             Text {
                                 visible: !fi.unread && !fi.hovered
                                 textFormat: Text.PlainText
-                                text: fi.sourceLine() + " \u00b7 " + page.fmtTime(fi.item.updated || 0)
+                                text: fi.sourceLine()
                                 color: Ui.muted; font.pixelSize: Ui.fontSmall
                                 elide: Text.ElideRight
                                 Layout.maximumWidth: fi.width * 0.52
@@ -1212,7 +1212,7 @@ Rectangle {
                         Text {
                             visible: fi.unread
                             textFormat: Text.PlainText
-                            text: fi.sourceLine() + " \u00b7 " + page.fmtTime(fi.item.updated || 0)
+                            text: fi.sourceLine()
                             color: Ui.muted; font.pixelSize: Ui.fontSmall
                             elide: Text.ElideRight
                             Layout.fillWidth: true
@@ -1343,6 +1343,7 @@ Rectangle {
     Flickable {
         id: scroll
         objectName: "dashScroll"
+        enabled: !scopeMenu.visible // (a tap in the menu would also reach the row under it: Main.qml's page)
         anchors.fill: parent
         clip: true
         boundsBehavior: Flickable.StopAtBounds
@@ -1388,7 +1389,7 @@ Rectangle {
                 readonly property bool narrowed: page.scope !== ""
                 color: scopeMenu.visible ? Ui.raised : narrowed ? page.soft(Ui.accent, 0.10) : (scopeChip.hovered ? Ui.raised : Ui.surface)
                 border.color: scopeMenu.visible || narrowed ? page.soft(Ui.accent, 0.6) : (scopeChip.hovered ? page.soft(Ui.accent, 0.6) : Ui.line)
-                TapHandler { onTapped: scopeMenu.visible ? scopeMenu.close() : scopeMenu.open() }
+                TapHandler { onTapped: scopeMenu.open() }
                 Rectangle {
                     implicitWidth: 18; implicitHeight: 18
                     radius: Ui.thumbCorner
@@ -1759,12 +1760,13 @@ Rectangle {
     }
 
     // The scope menu: every project, or all of them, as a dropdown under the chip. Each
-    // project shows what it has going (working, needing you); Up/Down and Enter pick.
+    // project shows what it has going (working, needing you: as the tile counts); Up/Down and Enter pick.
     readonly property var scopeItems: [{ id: "", name: qsTr("All projects") }].concat(
         backend.projects.map(p => ({ id: p.id, name: p.name || p.id })))
     function scopeCounts(pid) {
         const cs = pid === "" ? allChats : allChats.filter(t => t.project_id === pid)
-        return { working: cs.filter(t => stateOf(t) === "working").length, needs: cs.filter(t => stateOf(t) === "needs").length }
+        return { working: cs.filter(t => stateOf(t) === "working").length,
+                 needs: pid === "" ? Ui.needCount : Ui.workItems.filter(i => i.project_id === pid).length }
     }
     Popup {
         id: scopeMenu
@@ -1776,7 +1778,7 @@ Rectangle {
         modal: false
         focus: true
         padding: 6
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         property int hi: 0
         onAboutToShow: hi = Math.max(0, page.scopeItems.findIndex(x => x.id === page.scope))
         function pick(i) { page.scope = page.scopeItems[i].id; close() }

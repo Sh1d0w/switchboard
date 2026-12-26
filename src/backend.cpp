@@ -3787,15 +3787,19 @@ static QString whyKept(const QVariantList &skipped) {
 }
 
 void Backend::deleteArchived(const QString &projectId, int olderThanDays) {
+    ++m_archiveDeletes;
+    m_archiveKept.clear();
     call("POST", "/projects/" + projectId + "/archive/delete", QVariantMap{{"older_than_days", olderThanDays}},
          [this](const QString &err, const QVariant &res) {
+             --m_archiveDeletes;
              if (!err.isEmpty()) {
                  emit toast(err);
                  return;
              }
              const QVariantMap r = res.toMap();
-             const int deleted = r.value("deleted").toList().size();
-             const QVariantList skipped = r.value("skipped").toList();
+             const int planned = r.value("deleted").toList().size(), deleted = qMax(0, planned - int(m_archiveKept.size()));
+             const QVariantList skipped = r.value("skipped").toList() + m_archiveKept;
+             m_archiveKept = planned > 0 ? skipped : QVariantList();
              QString msg = deleted == 0 ? tr("No archived chats to delete") : deleted == 1 ? tr("Deleting 1 archived chat") : tr("Deleting %1 archived chats").arg(deleted);
              if (!skipped.isEmpty())
                  msg += " · " + tr("%1 kept: %2").arg(skipped.size()).arg(whyKept(skipped));
@@ -6233,7 +6237,13 @@ void Backend::handleEvent(const QVariantMap &ev) {
         return;
     }
     if (type == "archive_deleted") { // what a bulk delete couldn't delete after all
-        const QVariantList left = p.value("skipped").toList();
+        QVariantList left = p.value("skipped").toList();
+        if (m_archiveDeletes > 0) { // (it can beat the answer, whose toast then tells both)
+            m_archiveKept += left;
+            return;
+        }
+        if (!left.isEmpty()) // (its toast takes the answer's place)
+            left = std::exchange(m_archiveKept, {}) + left;
         if (left.size() == 1)
             emit toast(tr("An archived chat wasn't deleted: %1").arg(left.first().toMap().value("reason").toString()));
         else if (left.size() > 1)

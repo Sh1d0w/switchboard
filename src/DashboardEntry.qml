@@ -3,7 +3,7 @@ import QtQuick.Controls
 import Switchboard
 
 // The sidebar's way into the Dashboard, above Automations: how many agents are working (a
-// lamp while any is) and how many chats need you. Selected while the page shows.
+// lamp while any is) and how much needs you. Selected while the page shows.
 Rectangle {
     id: entry
     objectName: "dashboardEntry"
@@ -14,9 +14,7 @@ Rectangle {
     // (the sidebar's order of states, from the backend's one rule; the inbox is read so an
     //  answered question is counted out at once: chatState is a call, not a property)
     readonly property int working: (backend.inbox, chats.filter(t => backend.chatState(t.id) === "working").length)
-    // (what waits on the server itself is on the Dashboard's Server card)
-    readonly property int needs: (backend.inbox, chats.filter(t => backend.chatState(t.id) === "needs").length)
-                                 + backend.approvalRequests.length + Ui.serverItems.length
+    readonly property int needs: Ui.needCount
 
     implicitHeight: 36
     radius: Ui.rowCorner

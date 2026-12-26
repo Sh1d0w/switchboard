@@ -19446,6 +19446,12 @@ private slots:
         page->setProperty("scope", "pj_other"); // (the server's, whatever project the page is on)
         QCOMPARE(itemsNamed(card, "dashServerRow").size(), 3);
         page->setProperty("scope", "");
+        QQuickItem *entry = w->findChild<QQuickItem *>("dashboardEntry");
+        QCOMPARE(entry->property("needs").toInt(), 4);
+        b.m_inbox.append(QVariantMap{{"id", "ib_q2"}, {"kind", "question"}, {"project_id", mw.pid}, {"thread_id", "h1"}, {"created", now - 90000}, {"body", "And in emails?"}});
+        emit b.inboxChanged(); // (the same chat's second question: one more everywhere)
+        QTRY_COMPARE(page->property("needCount").toInt(), 5);
+        QCOMPARE(entry->property("needs").toInt(), 5);
         const auto left = [&] { return QRegularExpression("4:\\d\\d").match(textsIn(card)).captured(); };
         const QString first = left();
         QVERIFY(!first.isEmpty());
@@ -19453,6 +19459,30 @@ private slots:
         mw.shot(w, "dash-server");
 
         QSignalSpy review(&b, &Backend::approvalReview), settings(&b, &Backend::settingsRequested), machine(&b, &Backend::machineRequested);
+        // a pick in the scope menu, over a row, is the menu's alone
+        for (int i = 0; i < 16; ++i)
+            b.m_projects.append(QVariantMap{{"id", QString("pj_%1").arg(i)}, {"name", QString("Project %1").arg(i)}});
+        emit b.projectsChanged();
+        QObject *menu = page->property("scopePopup").value<QObject *>();
+        const auto middle = [](QQuickItem *i) { return i->mapToScene(QPointF(i->width() / 2, i->height() / 2)).toPoint(); };
+        const auto clickChip = [&] { QTest::mouseClick(w, Qt::LeftButton, {}, middle(itemsNamed(page, "scopeChip").first())); };
+        clickChip();
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QQuickItem *row = itemsNamed(card, "dashServerRow").at(1), *over = nullptr;
+        for (QQuickItem *i : menu->property("contentItem").value<QQuickItem *>()->childItems())
+            if (i->height() > 30 && row->contains(row->mapFromScene(middle(i)))) over = i;
+        QVERIFY(over);
+        QTest::mouseClick(w, Qt::LeftButton, {}, middle(over));
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        QVERIFY(page->property("scope").toString().startsWith("pj_"));
+        QCOMPARE(settings.size() + machine.size() + review.size(), 0);
+        page->setProperty("scope", "");
+        for (const bool open : {true, false}) { // (the chip closes the menu it opened)
+            clickChip();
+            QTRY_COMPARE(menu->property("opened").toBool(), open);
+            QTRY_COMPARE(menu->property("visible").toBool(), open);
+        }
+
         const auto tap = [&](int row) { QMetaObject::invokeMethod(itemsNamed(card, "dashServerRow").at(row), "tapped"); };
         tap(1);
         QCOMPARE(settings.size(), 1);
@@ -19495,9 +19525,22 @@ private slots:
             QCOMPARE(toast.at(0).at(0).toString(), QString::fromUtf8(words));
         }
         toast.clear();
-        b.handleEvent({{"type", "archive_deleted"}, {"project_id", "pj"}, {"payload", QVariantMap{{"deleted", 1}, {"skipped", QVariantList{
-            QVariantMap{{"id", "a"}, {"code", "unmerged"}}, QVariantMap{{"id", "b"}, {"code", "changed"}}}}}}});
+        const QVariantMap after{{"type", "archive_deleted"}, {"project_id", "pj"}, {"payload", QVariantMap{{"deleted", 1}, {"skipped", QVariantList{
+            QVariantMap{{"id", "a"}, {"code", "unmerged"}}, QVariantMap{{"id", "b"}, {"code", "changed"}}}}}}};
+        b.handleEvent(after);
         QCOMPARE(toast.at(0).at(0).toString(), QString("2 archived chats weren't deleted: 1 with work that isn't merged, 1 that changed meanwhile, or failed"));
+        // the event can come just before the answer or just after it: the last toast tells both
+        answer = R"({"deleted":["a","b","d"],"skipped":[{"id":"c","code":"unsaved"}]})";
+        toast.clear();
+        b.deleteArchived("pj", 30);
+        b.handleEvent(after);
+        QTRY_COMPARE(toast.size(), 1);
+        QCOMPARE(toast.at(0).at(0).toString(), QString::fromUtf8("Deleting 1 archived chat · 3 kept: 1 with unsaved work, 1 with work that isn't merged, 1 that changed meanwhile, or failed"));
+        toast.clear();
+        b.deleteArchived("pj", 30);
+        QTRY_COMPARE(toast.size(), 1);
+        b.handleEvent(after);
+        QCOMPARE(toast.last().at(0).toString(), QString("3 archived chats weren't deleted: 1 with unsaved work, 1 with work that isn't merged, 1 that changed meanwhile, or failed"));
     }
 
     void dashboardOverviewsTheWork() {
@@ -29380,8 +29423,10 @@ Rectangle {
             f.write(QString("accent = \"%1\"\n").arg(c.first).toUtf8());
             f.close();
             Theme theme(dir.path());
-            QCOMPARE(theme.accent(), c.first);
             QVERIFY2(theme.accentForeground() == c.second, qPrintable(c.first + " -> " + theme.accentForeground()));
+            // a mid-tone blue is darkened until its white words read
+            const QStringList darkened{"#3B82F6", "#5E81AC"};
+            QCOMPARE(theme.accent() != c.first, darkened.contains(c.first));
         }
     }
 
@@ -30182,6 +30227,7 @@ Rectangle {
                           "color3 = \"#df8e1d\"\ncolor4 = \"#1e66f5\"\ncolor5 = \"#ea76cb\"\ncolor6 = \"#179299\"\n"},
                 {"contrast", "accent = \"#ffff00\"\nbackground = \"#000000\"\nlighter_background = \"#101010\"\ndark_background = \"#000000\"\nselection = \"#303030\"\n"
                              "muted = \"#ffffff\"\nforeground = \"#ffffff\"\nbright_foreground = \"#ffffff\"\ndark_foreground = \"#c0c0c0\"\n"},
+                {"midtone", "accent = \"#56949f\"\n" + paletteToml("light").replace("accent", "was_accent")},
                 {"faint", "accent = \"#e5c07b\"\nbackground = \"#fdf6e3\"\nlighter_background = \"#eee8d5\"\ndark_background = \"#f5eed9\"\nselection = \"#e4dcc4\"\n"
                           "muted = \"#d3cbb7\"\nforeground = \"#93a1a1\"\nbright_foreground = \"#839496\"\ndark_foreground = \"#c9c2ae\"\nyellow = \"#e5c07b\"\ngreen = \"#b5bd68\"\n"}};
     }
@@ -30243,6 +30289,8 @@ Rectangle {
                     const double a = lum(color(ink)), b = lum(color(ground)), ratio = (qMax(a, b) + .05) / (qMin(a, b) + .05);
                     QVERIFY2(ratio >= 4.45, qPrintable(QString("%1: %2 on %3 is %4:1").arg(it.key(), ink, ground).arg(ratio)));
                 }
+            const double a = lum(color("accentText")), b = lum(color("accent")), label = (qMax(a, b) + .05) / (qMin(a, b) + .05);
+            QVERIFY2(label >= 4.45, qPrintable(QString("%1: a button's label is %2:1").arg(it.key()).arg(label)));
             QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
         }
         // a theme that already reads is left as it is

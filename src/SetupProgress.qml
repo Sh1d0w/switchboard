@@ -187,7 +187,7 @@ ColumnLayout {
                             anchors.centerIn: parent
                             shown: row.done || row.st === "fail"
                             cross: row.st === "fail"
-                            tint: row.st === "skip" ? Ui.accentInk : row.st === "fail" ? "white" : Ui.accentText
+                            tint: row.st === "skip" ? Ui.accentInk : row.st === "fail" ? Ui.bg : Ui.accentText
                         }
                     }
                     SequentialAnimation { // a failed step shakes once
