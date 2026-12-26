@@ -35892,15 +35892,16 @@ Rectangle {
                 return QString("closed");
             const qreal top = list->property("contentY").toReal();
             QStringList ids;
-            qreal rowY = 0, headY = -1;
+            qreal rowY = 0, rowEnd = 0, headY = -1;
             QQuickItem *head = nullptr;
             const auto items = list->property("contentItem").value<QQuickItem *>()->childItems();
             for (QQuickItem *i : items)
                 if (i->isVisible() && i->property("chosen").toBool()) {
                     ids << i->property("modelData").toMap().value("id").toString();
                     rowY = i->y();
+                    rowEnd = rowY + i->height();
                 }
-            if (ids.size() != 1 || rowY < top || rowY + 32 > top + list->height())
+            if (ids.size() != 1 || rowY < top || rowEnd > top + list->height())
                 return QString("checked in sight: %1").arg(ids.join(", "));
             for (QQuickItem *i : items)
                 if (i->isVisible() && i->property("account").isValid() && i->y() + i->height() > top && i->y() < rowY && (!head || i->y() > headY)) {
