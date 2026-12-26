@@ -95,7 +95,7 @@ ColumnLayout {
     SettingsSection {
         title: qsTr("Where chats run")
         description: qsTr("A new chat starts on the online machine with the most room that has its project's labels, and stays there.")
-        hint: qsTr("Turn Runs chats off on the server itself to keep its CPU and memory for itself.")
+        hint: qsTr("Turn off “Runs chats” for the server to keep its CPU and memory free.")
         hintDoc: "concepts/placement.md"
 
         SettingsCard {

@@ -1173,6 +1173,7 @@ Item {
                         Layout.fillWidth: true
                         spacing: 1
                         Text {
+                            id: consultTitle
                             width: parent.width
                             textFormat: Text.PlainText
                             text: cc.info.title || msg.title || cc.what
@@ -1291,6 +1292,8 @@ Item {
                 }
             }
             HoverHandler { id: cHover; cursorShape: Qt.PointingHandCursor }
+            Tip.shown: cHover.hovered && consultTitle.truncated
+            Tip.text: consultTitle.text
             TapHandler { // the card opens the consult; a click on its buttons is theirs alone
                 onTapped: (point) => {
                     if (cButtons.visible && cButtons.contains(cButtons.mapFromItem(cc, point.position)))
