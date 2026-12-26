@@ -74,7 +74,7 @@ ColumnLayout {
     SettingsSection {
         title: qsTr("Connected tools")
         description: qsTr("Outside services agents can use, such as Jira. Sign-ins stay on the Switchboard machine; agents never see them.")
-        hint: qsTr("Anyone who can reach this server can use them. A server on everywhere reaches every project; one that's off reaches only the projects that switch it on. Each project picks which of its tools its agents may use, and can add servers of its own in its settings.")
+        hint: qsTr("Any Owner device can manage them. A server on everywhere reaches every project; one that's off reaches only the projects that switch it on. Each project picks which of its tools its agents may use, and can add servers of its own in its settings.")
         actions: PrimaryButton { visible: mc.globals.length > 0; text: qsTr("Add a tool server"); icon: "plus"; quiet: true; onClicked: connectDlg.openNew() }
     }
 
