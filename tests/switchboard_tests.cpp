@@ -19524,6 +19524,9 @@ private slots:
             b.deleteArchived("pj", 30);
             QTRY_COMPARE(toast.size(), 1);
             QCOMPARE(toast.at(0).at(0).toString(), QString::fromUtf8(words));
+            if (!answer.contains("\"deleted\":[]"))
+                b.handleEvent({{"type", "archive_deleted"}, {"project_id", "pj"}, {"payload", QVariantMap{{"deleted", 1}}}});
+            QCOMPARE(toast.size(), 1);
         }
         toast.clear();
         const QVariantMap after{{"type", "archive_deleted"}, {"project_id", "pj"}, {"payload", QVariantMap{{"deleted", 1}, {"skipped", QVariantList{
@@ -19560,6 +19563,17 @@ private slots:
         QVERIFY2(said.at(0).contains(" 1 kept: ") && said.at(1).contains(" 3 kept: "), qPrintable(said.join("\n")));
         ended["project_id"] = "pj2";
         b.handleEvent(ended);
+        // one project twice before the first ended: each event counts what both kept, a chat once
+        answer = R"({"deleted":["a","b","d"],"skipped":[{"id":"c","code":"unsaved"}]})";
+        toast.clear();
+        b.deleteArchived("pj", 30);
+        b.deleteArchived("pj", 30);
+        QTRY_COMPARE(toast.size(), 2);
+        for (int i = 0; i < 2; ++i) {
+            b.handleEvent(after);
+            QVERIFY2(toast.last().at(0).toString().startsWith("3 archived"), qPrintable(toast.last().at(0).toString()));
+        }
+        alone();
         // the event can come just before the answer or just after it: the last toast tells both
         answer = R"({"deleted":["a","b","d"],"skipped":[{"id":"c","code":"unsaved"}]})";
         toast.clear();
@@ -30272,6 +30286,7 @@ Rectangle {
                              "muted = \"#ffffff\"\nforeground = \"#ffffff\"\nbright_foreground = \"#ffffff\"\ndark_foreground = \"#c0c0c0\"\n"},
                 {"midtone", "accent = \"#56949f\"\n" + paletteToml("light").replace("accent", "was_accent")},
                 {"midtone selection", paletteToml("dark").replace("#283457", "#777777")},
+                {"midtone selection, light", paletteToml("light").replace("#ccd0da", "#999999")},
                 {"faint", "accent = \"#e5c07b\"\nbackground = \"#fdf6e3\"\nlighter_background = \"#eee8d5\"\ndark_background = \"#f5eed9\"\nselection = \"#e4dcc4\"\n"
                           "muted = \"#d3cbb7\"\nforeground = \"#93a1a1\"\nbright_foreground = \"#839496\"\ndark_foreground = \"#c9c2ae\"\nyellow = \"#e5c07b\"\ngreen = \"#b5bd68\"\n"}};
     }
@@ -30333,7 +30348,7 @@ Rectangle {
                     const double a = lum(color(ink)), b = lum(color(ground)), ratio = (qMax(a, b) + .05) / (qMin(a, b) + .05);
                     QVERIFY2(ratio >= 4.45, qPrintable(QString("%1: %2 on %3 is %4:1").arg(it.key(), ink, ground).arg(ratio)));
                 }
-            if (it.key() == "midtone selection") QVERIFY(color("muted") != color("text"));
+            if (it.key().startsWith("midtone selection")) QVERIFY(color("muted") != color("text"));
             // a button's words, at rest, under the pointer and pressed
             for (const auto &[ink, fill] : {std::pair("accentText", "accent"), std::pair("bg", "bad")})
                 for (const char *by : {"1", "1.08", "1.15"}) {

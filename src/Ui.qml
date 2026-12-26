@@ -10,10 +10,10 @@ QtObject {
     readonly property color raised: Qt.lighter(theme.surface, 1.12)
     // (a mid-tone one, on which the theme's own text doesn't read, taken towards the ground)
     readonly property color selection: {
-        const c = Qt.alpha(theme.selection, 1), end = Qt.color(light ? "black" : "white")
+        const c = Qt.alpha(theme.selection, 1), words = Qt.alpha(theme.foreground, 1)
         let m = c
-        if (contrast(c, Qt.alpha(theme.foreground, 1)) >= 4.5) return c
-        for (let t = 0.1; t <= 0.8 && contrast(m, end) < 12; t += 0.1)
+        if (contrast(c, words) >= 4.5 || contrast(bg, words) < 6) return c // (faint words are raised instead)
+        for (let t = 0.1; t <= 0.8 && contrast(m, words) < 6; t += 0.1)
             m = Qt.rgba(c.r + (bg.r - c.r) * t, c.g + (bg.g - c.g) * t, c.b + (bg.b - c.b) * t, 1)
         return m
     }

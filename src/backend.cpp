@@ -3786,20 +3786,38 @@ static QString whyKept(const QVariantList &skipped) {
     return out.join(", ");
 }
 
+// Two lists of kept chats as one, a chat in both by what the later one says.
+static QVariantList keptOnce(QVariantList kept, const QVariantList &later) {
+    for (const QVariant &v : later) {
+        kept.removeIf([&](const QVariant &k) { return k.toMap().value("id") == v.toMap().value("id"); });
+        kept << v;
+    }
+    return kept;
+}
+
+void Backend::forgetBulkDelete(const QString &projectId) {
+    if (const BulkDelete d = m_bulkDeletes.value(projectId); d.asked == 0 && d.running == 0)
+        m_bulkDeletes.remove(projectId);
+}
+
 void Backend::deleteArchived(const QString &projectId, int olderThanDays) {
-    m_bulkDeletes.insert(projectId, {});
+    ++m_bulkDeletes[projectId].asked;
     call("POST", "/projects/" + projectId + "/archive/delete", QVariantMap{{"older_than_days", olderThanDays}},
          [this, projectId](const QString &err, const QVariant &res) {
-             const QVariantMap ended = m_bulkDeletes.take(projectId).ended;
+             BulkDelete &mine = m_bulkDeletes[projectId];
+             mine.asked = qMax(0, mine.asked - 1);
              if (!err.isEmpty()) {
+                 forgetBulkDelete(projectId);
                  emit toast(err);
                  return;
              }
+             const QVariantMap ended = std::exchange(mine.ended, {});
              const QVariantMap r = res.toMap();
              const int planned = r.value("deleted").toList().size(), deleted = ended.value("deleted", planned).toInt();
              const QVariantList skipped = r.value("skipped").toList() + ended.value("skipped").toList();
-             if (ended.isEmpty() && planned > 0)
-                 m_bulkDeletes.insert(projectId, {true, skipped, {}});
+             mine.kept = keptOnce(mine.kept, skipped);
+             mine.running += ended.isEmpty() && planned > 0;
+             forgetBulkDelete(projectId);
              QString msg = deleted == 0 ? tr("No archived chats to delete") : deleted == 1 ? tr("Deleting 1 archived chat") : tr("Deleting %1 archived chats").arg(deleted);
              if (!skipped.isEmpty())
                  msg += " · " + tr("%1 kept: %2").arg(skipped.size()).arg(whyKept(skipped));
@@ -6241,13 +6259,15 @@ void Backend::handleEvent(const QVariantMap &ev) {
         QVariantList left = p.value("skipped").toList();
         const QString pid = ev.value("project_id").toString();
         if (const auto mine = m_bulkDeletes.find(pid); mine != m_bulkDeletes.end()) {
-            if (!mine->answered) {
+            if (mine->running == 0) {
                 mine->ended = p;
                 return;
             }
-            const QVariantList kept = m_bulkDeletes.take(pid).kept;
+            --mine->running;
+            mine->kept = keptOnce(mine->kept, left);
             if (!left.isEmpty()) // (its toast takes the answer's place)
-                left = kept + left;
+                left = mine->kept;
+            forgetBulkDelete(pid);
         }
         if (left.size() == 1)
             emit toast(tr("An archived chat wasn't deleted: %1").arg(left.first().toMap().value("reason").toString()));

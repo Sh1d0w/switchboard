@@ -37,8 +37,11 @@ Item {
                     // (blurred, what goes on behind needn't be drawn for every frame)
                     if (moved || now - behind.drawn >= 200) {
                         behind.sourceRect = Qt.rect(at.x, at.y, pane.width, pane.height)
-                        behind.drawn = now
-                        behind.scheduleUpdate()
+                        behind.draw(now)
+                    } else if (late.drew) {
+                        late.drew = false
+                    } else if (!late.running) {
+                        late.start()
                     }
                     pace.frame(now)
                 }
@@ -49,8 +52,15 @@ Item {
                 visible: false
                 live: false
                 property real drawn: 0
+                function draw(now) { drawn = now; late.stop(); scheduleUpdate() }
                 sourceItem: glass.page
                 textureSize: Qt.size(Math.max(1, Math.ceil(width / 2)), Math.max(1, Math.ceil(height / 2)))
+            }
+            Timer { // the last change, when it came too soon after a drawing (its own frame asks for no other)
+                id: late
+                property bool drew: false
+                interval: 200
+                onTriggered: { drew = true; behind.draw(Date.now()) }
             }
             Item {
                 id: shape
