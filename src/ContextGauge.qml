@@ -7,13 +7,26 @@ import QtQuick.Layouts
 // used/limit headline, the compaction threshold, and where the context actually goes (the
 // server's per-category breakdown). The agent compacts the conversation before it's full.
 //   compact: the header's speed readout — gauge icon and tok/s alone, the used/size stays in the panel.
+// Under that, the chat itself: how long ago it was created, and what each model used in it, its
+// agents included (switchboard-core: docs/site/reference/client-contract.md, "Context gauge").
 Row {
     id: g
     property var stats: ({})
+    property real created: 0 // when the chat was (ms; 0: not known)
+    property var usage: ({}) // Backend.chatUsage
+    readonly property alias panelOpen: ctxTip.visible
+    property real now: 0
+    readonly property real clockSkew: usage.skew || 0 // the server's clock less this one's
+    readonly property var usageModels: usage.models || []
+    readonly property int usageShown: usageModels.length > 6 ? 5 : usageModels.length // (the panel must fit its window)
+    readonly property var usageRest: usageModels.slice(usageShown)
+    function sumOf(models, key) { return models.reduce((sum, m) => sum + (m[key] || 0), 0) }
     property bool compact: false
     readonly property real used: stats.limit ? Math.min(1, stats.context / stats.limit) : 0
     readonly property color tint: used > 0.85 ? Ui.bad : used > 0.6 ? Ui.warn : Ui.accent
-    visible: stats.limit !== undefined
+    // (the server has figures only from the chat's next step after it started; its age and use need none)
+    readonly property bool hasContext: stats.limit !== undefined
+    visible: hasContext || created > 0
     spacing: 6
     // The compact readout's width at three figures ("120 tok/s"; the mono font's digits are
     // all one width): the chat header measures its form with this, never with the figure
@@ -22,11 +35,12 @@ Row {
     FontMetrics { id: speedFm; font.family: Ui.mono; font.pixelSize: Ui.fontSmall }
 
     Icon {
+        objectName: "ctxIcon"
         visible: g.compact
         anchors.verticalCenter: parent.verticalCenter
         name: "gauge"
         size: 12
-        color: Ui.muted
+        color: g.hasContext ? g.tint : Ui.muted
     }
 
     // The panel's geometry and its per-category data.
@@ -73,6 +87,29 @@ Row {
         n = n || 0
         return n >= 9950000 ? Math.round(n / 1e6) + "M" : n >= 999500 ? (n / 1e6).toFixed(1) + "M"
              : n >= 99950 ? Math.round(n / 1000) + "k" : n >= 1000 ? (n / 1000).toFixed(1) + "k" : String(n)
+    }
+    // A sum over the chat's life passes a billion, mostly by cache reads: then "1.24B".
+    function total(n) { return n >= 999.5e6 ? (n / 1e9).toFixed(2) + "B" : kt(n) }
+    // The chat's age, in its two largest units: "42s", "12m 5s", "3h 24m", "12d 4h".
+    function age(ms) {
+        const s = Math.max(0, Math.floor(ms / 1000)), m = Math.floor(s / 60), h = Math.floor(m / 60)
+        return h >= 24 ? qsTr("%1d %2h").arg(Math.floor(h / 24)).arg(h % 24) : h > 0 ? qsTr("%1h %2m").arg(h).arg(m % 60)
+             : m > 0 ? qsTr("%1m %2s").arg(m).arg(s % 60) : qsTr("%1s").arg(s)
+    }
+    function modelName(id) {
+        if (!id)
+            return qsTr("Unknown model")
+        const p = (backend.models, backend.providers, backend.modelParts(id))
+        return p.shared ? p.name + " · " + p.account : p.name
+    }
+    // A model row's tooltip: what its tokens were, and their cost (which shows nowhere else)
+    function usageTip(name, models) {
+        const n = sumOf(models, "requests"), cost = sumOf(models, "cost")
+        return name + "\n"
+             + qsTr("Input %1 · output %2").arg(total(sumOf(models, "input"))).arg(total(sumOf(models, "output"))) + "\n"
+             + qsTr("Cache read %1 · cache write %2").arg(total(sumOf(models, "cached"))).arg(total(sumOf(models, "cache_write"))) + "\n"
+             + (n === 1 ? qsTr("1 request") : qsTr("%1 requests").arg(full(n))) + " · "
+             + (cost <= 0 ? qsTr("no cost recorded") : cost < 0.01 ? "<$0.01" : "$" + cost.toLocaleString(Qt.locale(), 'f', 2))
     }
     function full(n) { return Number(n || 0).toLocaleString(Qt.locale(), 'f', 0) }
     // a colour t of the way from a to b, opaque (so a swatch and a bar read the same on any surface)
@@ -134,18 +171,39 @@ Row {
         anchors.verticalCenter: parent.verticalCenter
         text: g.compact
               ? (g.stats.tps > 0 ? qsTr("%1 tok/s").arg(Math.round(g.stats.tps)) : "–")
+              : !g.hasContext ? "–"
               : g.k(g.stats.context) + " / " + g.k(g.stats.limit) + (g.stats.known ? "" : "?")
                 + (g.stats.tps > 0 ? "  ·  " + qsTr("%1 tok/s").arg(Math.round(g.stats.tps)) : "")
         color: Ui.muted
         font.pixelSize: Ui.fontSmall
         font.family: Ui.mono
     }
-    HoverHandler { id: gh }
+    HoverHandler { id: gh; onHoveredChanged: g.hold() }
+    // Open while the pointer is on the gauge or the panel, whose rows have tooltips, and for the
+    // way between them, over the gap.
+    property bool held: false
+    function hold() {
+        if (gh.hovered || panelHover.hovered) {
+            linger.stop()
+            held = true
+        } else if (ctxTip.opened) {
+            linger.restart()
+        } else {
+            held = false
+        }
+    }
+    Timer { id: linger; interval: 300; onTriggered: g.held = false }
+    Timer {
+        interval: 1000
+        repeat: true
+        running: ctxTip.visible && g.created > 0
+        onTriggered: g.now = Date.now()
+    }
 
     ToolTip {
         id: ctxTip
         objectName: "ctxTip"
-        visible: gh.hovered
+        visible: g.held
         delay: 300
         padding: 0
         width: implicitWidth // (the panel's own width: wider than the style's cap)
@@ -158,6 +216,7 @@ Row {
         property bool below: true
         y: below ? g.height + 8 : -implicitHeight - 8
         onAboutToShow: {
+            g.now = Date.now()
             const top = g.mapToItem(null, 0, 0).y
             below = top + g.height + 8 + implicitHeight + margins <= (g.Window.height || Infinity)
             x = (g.width - implicitWidth) / 2
@@ -167,6 +226,7 @@ Row {
             readonly property int padBottom: 12
             implicitWidth: g.panelWidth
             implicitHeight: col.implicitHeight + padTop + padBottom
+            HoverHandler { id: panelHover; onHoveredChanged: g.hold() }
             SoftShadow { // the panel's drop shadow, under it
                 anchors.fill: parent
                 radius: 8
@@ -190,6 +250,7 @@ Row {
 
                 // Headline: used / limit tokens, and the percentage.
                 RowLayout {
+                    visible: g.hasContext
                     Layout.fillWidth: true
                     spacing: 6
                     Text {
@@ -230,6 +291,7 @@ Row {
 
                 // Usage bar, with the compaction threshold tick.
                 Item {
+                    visible: g.hasContext
                     Layout.fillWidth: true
                     Layout.topMargin: 10
                     Layout.preferredHeight: 12
@@ -395,6 +457,116 @@ Row {
                     font.pixelSize: Ui.fontSmall
                     font.family: Ui.mono
                     wrapMode: Text.WordWrap
+                }
+
+                // The chat: its age, and what each model used in it.
+                ColumnLayout {
+                    objectName: "chatUsage"
+                    Layout.fillWidth: true
+                    Layout.topMargin: g.hasContext ? 12 : 0
+                    visible: g.created > 0
+                    spacing: 0
+                    Rectangle { visible: g.hasContext; Layout.fillWidth: true; Layout.bottomMargin: 8; Layout.preferredHeight: 1; color: Ui.line }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 26
+                        spacing: 8
+                        Text {
+                            textFormat: Text.PlainText
+                            Layout.fillWidth: true
+                            text: qsTr("Elapsed since the chat started")
+                            color: Ui.text
+                            font.pixelSize: Ui.fontBody
+                            elide: Text.ElideRight
+                        }
+                        Text {
+                            objectName: "chatElapsed"
+                            textFormat: Text.PlainText
+                            text: g.age(g.now + g.clockSkew - g.created)
+                            color: Ui.strong
+                            font.pixelSize: Ui.fontSmall
+                            font.family: Ui.mono
+                        }
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.topMargin: 6
+                        Layout.preferredHeight: 22
+                        visible: g.usageModels.length > 0
+                        spacing: 8
+                        Text {
+                            objectName: "chatUsageTitle"
+                            textFormat: Text.PlainText
+                            Layout.fillWidth: true
+                            text: !(g.usage.agents > 0) ? qsTr("Tokens by model")
+                                : g.usage.agents === 1 ? qsTr("Tokens by model, with 1 agent") : qsTr("Tokens by model, with %1 agents").arg(g.usage.agents)
+                            color: Ui.muted
+                            font.pixelSize: Ui.fontSmall
+                            elide: Text.ElideRight
+                        }
+                        Text {
+                            objectName: "chatUsageTotal"
+                            textFormat: Text.PlainText
+                            text: qsTr("%1 total").arg(g.total(g.sumOf(g.usageModels, "tokens")))
+                            color: Ui.muted
+                            font.pixelSize: Ui.fontSmall
+                            font.family: Ui.mono
+                        }
+                    }
+                    Repeater {
+                        model: g.usageRest.length > 0 ? g.usageShown + 1 : g.usageShown
+                        delegate: RowLayout {
+                            id: usageRow
+                            required property int index
+                            readonly property var models: index < g.usageShown ? g.usageModels.slice(index, index + 1) : g.usageRest
+                            readonly property string name: index < g.usageShown ? g.modelName((models[0] || {}).model_id) : qsTr("%1 more models").arg(models.length)
+                            readonly property real agentsTokens: g.sumOf(models, "agents_tokens")
+                            objectName: "chatUsageRow"
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 26
+                            spacing: 8
+                            Text {
+                                textFormat: Text.PlainText
+                                Layout.fillWidth: true
+                                text: usageRow.name
+                                color: usageHover.hovered ? Ui.strong : Ui.text
+                                font.pixelSize: Ui.fontBody
+                                elide: Text.ElideRight
+                            }
+                            Text {
+                                textFormat: Text.PlainText
+                                visible: usageRow.agentsTokens > 0
+                                text: qsTr("agents %1").arg(g.total(usageRow.agentsTokens))
+                                color: Ui.muted
+                                font.pixelSize: Ui.fontSmall
+                                font.family: Ui.mono
+                            }
+                            Text {
+                                textFormat: Text.PlainText
+                                Layout.preferredWidth: 52
+                                horizontalAlignment: Text.AlignRight
+                                text: g.total(g.sumOf(usageRow.models, "tokens"))
+                                color: Ui.strong
+                                font.pixelSize: Ui.fontSmall
+                                font.family: Ui.mono
+                            }
+                            HoverHandler { id: usageHover }
+                            ToolTip.visible: usageHover.hovered && ctxTip.opened
+                            ToolTip.text: g.usageTip(name, models)
+                            ToolTip.delay: 300
+                        }
+                    }
+                    Text {
+                        objectName: "chatUsagePartial"
+                        textFormat: Text.PlainText
+                        visible: g.usage.partial === true
+                        Layout.topMargin: 4
+                        Layout.fillWidth: true
+                        text: qsTr("Some requests older than 30 days were made before this server kept their tokens: they aren't counted.")
+                        color: Ui.muted
+                        font.pixelSize: Ui.fontSmall
+                        wrapMode: Text.WordWrap
+                    }
                 }
             }
         }

@@ -77,6 +77,9 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantMap thread READ thread NOTIFY threadChanged)
     Q_PROPERTY(QVariantList todos READ todos NOTIFY todosChanged)
     Q_PROPERTY(QVariantMap stats READ stats NOTIFY statsChanged) // the open chat's context and speed
+    // What the open chat and its agents used per model: GET /threads/{id}/usage/summary's answer,
+    // and skew, the server's clock less this one's (ms). Empty until watchChatUsage has read it.
+    Q_PROPERTY(QVariantMap chatUsage READ chatUsage NOTIFY chatUsageChanged)
     Q_PROPERTY(QVariantList models READ models NOTIFY modelsChanged)
     // the models were read from the server once: only then is a mentioned model that isn't in
     // them gone (an empty list then means every one is)
@@ -203,6 +206,9 @@ public:
     QVariantMap thread() const { return m_threads.value(m_threadId).toMap(); }
     QVariantMap threadById(const QString &id) const { return m_threads.value(id).toMap(); } // ({} when unknown)
     QVariantMap stats() const { return m_stats; }
+    QVariantMap chatUsage() const { return m_chatUsage; }
+    // While on, the open chat's chatUsage is read now and as it works, at most once in 5 s.
+    Q_INVOKABLE void watchChatUsage(bool on);
     QVariantList todos() const { return m_todos; }
     QVariantList models() const { return m_models; }
     bool modelsLoaded() const { return m_modelsLoaded; }
@@ -238,6 +244,7 @@ public:
     Q_INVOKABLE void loadWork();                            // the open coordinator's cards
     Q_INVOKABLE void markWorkSeen(const QVariantList &cards); // [{id, through}]
     bool usageReportSupported() const;
+    bool chatUsageSupported() const; // /whoami's "chat_usage" (additive)
     bool pullPreviewSupported() const;
     bool pullReviewSupported() const;
     QVariantList resources() const { return m_resources.values(); }
@@ -999,6 +1006,7 @@ signals:
     void memoryChanged(); // the open project's memory was written
     void skillsChanged(); // the open project's skills were saved or deleted
     void statsChanged();
+    void chatUsageChanged();
     void threadSelected(); // a different chat was opened
     // A chat was asked for, the open one included (selectThread returns early for it, with no
     // threadSelected): pages shown in the chat's place (the Dashboard) give way to it.
@@ -1342,6 +1350,14 @@ private:
     void resync();
     QTimer m_pendingTimer;
     QVariantMap m_stats;
+    QVariantMap m_chatUsage;
+    bool m_chatUsageWatched = false;
+    QTimer m_chatUsageTimer;       // the next read, when one is due before 5 s are over
+    QElapsedTimer m_chatUsageRead; // since the last one was asked for
+    quint64 m_chatUsageAsked = 0, m_chatUsageLanded = 0; // (an older answer never replaces a newer one)
+    int m_chatUsageEvery = 5000;   // (ms; tests shorten it)
+    void loadChatUsage();
+    void dropChatUsage();
     QVariantMap m_artifact;
     QString m_downloadDir; // (tests: the folder downloadPath uses instead of Downloads)
     quint64 m_artifactClicks = 0; // counts clicks that open an artifact (the latest one wins)
