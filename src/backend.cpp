@@ -6150,7 +6150,7 @@ void Backend::handleEvent(const QVariantMap &ev) {
     }
     if (type == "backup" || type == "backup_config") {
         loadBackup();
-        // whoever reaches the server can change backups: every app hears where they go now
+        // any Owner device can change backups: every app hears where they go now
         const QString change = p.value("change").toString(), where = p.value("where").toString();
         if (change == "destination")
             emit toast(tr("Backups now go to %1").arg(where));
