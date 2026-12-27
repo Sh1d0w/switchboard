@@ -6,9 +6,7 @@ import QtQuick.Layouts
 // what changes where (the server's own words), the change as a diff, what it does, a red line
 // when it sends data somewhere new, then Operator's one-line note, dimmed. Approve / Deny
 // while it waits, else how it ended. No approve-all: one card, one answer.
-// A text the model wrote (a message, a task, a memory line) shows whole instead of a diff: every
-// line of it, wrapped, as plain text (it is what Approve sends). What a card makes new has no
-// "before": its fields are lines of name and value.
+// A text the model wrote shows whole, as plain text: it is what Approve sends.
 //   OperatorChangeCard { proposal: msg.meta; width: 640 }
 Rectangle {
     id: card

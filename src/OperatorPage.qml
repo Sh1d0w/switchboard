@@ -3,13 +3,9 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 // Operator: the server's own assistant (switchboard-core: docs/site/reference/operator.md), in
-// place of the chat while it shows (the sidebar's entry, Ctrl+O). A conversation is over every
-// project (backend.operatorGlobal; an older server's is about the server or one project, its
-// scope picked in the header); the header's list reopens the older ones, and one from when a
-// conversation had a scope is only read. Its transcript is the chat's rows
-// (backend.operatorChat), with Operator's own: a change it proposes (Approve / Deny), its health
-// check, news of a chat it follows and its feed posts (Undo). Nothing in its text leads out of the app: links are plain
-// text, its deep links buttons.
+// place of the chat while it shows. A conversation is over every project (operatorGlobal; an
+// older server's has a scope, picked in the header). Nothing in its text leads out of the app:
+// links are plain text, its deep links buttons.
 Item {
     id: page
     objectName: "operatorPage"
