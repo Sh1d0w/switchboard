@@ -2,7 +2,8 @@ import QtQuick
 
 // A row of choices, one picked: a highlight slides to the picked one.
 //   Segmented { options: [{ key: "allow", label: qsTr("Allow") }, …]; current: "ask"; onPicked: (k) => … }
-// (an option's icon, a name from src/icons, leads its label: { key, label, icon })
+// (an option's icon, a name from src/icons, leads its label: { key, label, icon }; dot: what it
+//  shows has something new)
 Rectangle {
     id: seg
     property var options: []
@@ -29,7 +30,7 @@ Rectangle {
         const at = options.findIndex(o => o.key === current), to = Math.max(0, Math.min(options.length - 1, at + d))
         if (to !== at && options.length) picked(options[to].key)
     }
-    activeFocusOnTab: Ui.modals > 0 || activeFocus
+    activeFocusOnTab: Ui.tabStops || activeFocus
     Keys.onLeftPressed: step(-1)
     Keys.onRightPressed: step(1)
     Keys.onSpacePressed: (e) => { if (repick && !e.isAutoRepeat) picked(current); else e.accepted = false }
@@ -58,7 +59,7 @@ Rectangle {
                 width: seg.cellW
                 height: seg.height - 4
                 Accessible.role: Accessible.RadioButton
-                Accessible.name: modelData.label
+                Accessible.name: modelData.label + (modelData.dot ? ", " + qsTr("new") : "")
                 Accessible.checkable: true
                 Accessible.checked: seg.current === modelData.key
                 Accessible.onPressAction: if (seg.enabled && (seg.repick || seg.current !== modelData.key)) seg.picked(modelData.key)
@@ -90,6 +91,7 @@ Rectangle {
                         font.weight: seg.current === modelData.key ? Font.DemiBold : Font.Normal
                         Behavior on color { ColorAnimation { duration: Ui.fast } }
                     }
+                    Rectangle { objectName: "segmentDot"; visible: !!modelData.dot; anchors.verticalCenter: parent.verticalCenter; width: 6; height: 6; radius: height / 2; color: Ui.accent }
                 }
                 }
                 HoverHandler { id: hover; cursorShape: seg.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor }

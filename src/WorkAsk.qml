@@ -13,6 +13,8 @@ Rectangle {
     property bool inPlace: false
     property string note: ""
     readonly property bool question: item.kind === "question"
+    readonly property string rowId: item.id
+    property alias rowKey: key
     readonly property var a: item.ask || ({ kind: "text" })
     readonly property var picks: !question || a.network ? [] : a.kind === "confirm" ? [{ label: "Yes", shown: qsTr("Yes"), recommended: true }, { label: "No", shown: qsTr("No") }]
                                : a.kind === "choice" && (a.options || []).length <= 3 ? a.options : []
@@ -29,6 +31,7 @@ Rectangle {
     radius: Ui.rowCorner
     color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.07)
     TapHandler { enabled: !wa.full; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: wa.open() } // (not the card's own tap)
+    KeyPress { id: key; enabled: !wa.full; corner: wa.radius; onPressed: wa.open() }
     ColumnLayout {
         id: askCol
         visible: !wa.full
@@ -80,7 +83,7 @@ Rectangle {
                 visible: !wa.question || !wa.picks.length || wa.a.allow_other !== false
                 height: 30
                 quiet: true; flat: wa.picks.length > 0
-                text: !wa.question ? qsTr("Review") : wa.picks.length ? qsTr("Something else…") : qsTr("Answer")
+                text: !wa.question ? Ui.inboxLook(wa.item).action : wa.picks.length ? qsTr("Something else…") : qsTr("Answer")
                 onClicked: wa.open()
             }
         }

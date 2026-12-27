@@ -78,12 +78,11 @@
         <file>OverviewPanel.qml</file>
         <file>GlanceSection.qml</file>
         <file>GlanceRow.qml</file>
-        <file>WorkPanel.qml</file>
-        <file>WorkCard.qml</file>
+        <file>WorkPage.qml</file>
+        <file>WorkList.qml</file>
+        <file>ProjectTabs.qml</file>
         <file>WorkDetail.qml</file>
         <file>WorkPic.qml</file>
-        <file>WorkPull.qml</file>
-        <file>WorkFact.qml</file>
         <file>Meter.qml</file>
         <file>Tag.qml</file>
         <file>MessageDelegate.qml</file>
@@ -180,7 +179,7 @@
         <file>NeedsYouView.qml</file>
         <file>DashFeed.qml</file>
         <file>DashProject.qml</file>
-        <file>DashRow.qml</file>
+        <file>WorkRow.qml</file>
         <file>WorkAsk.qml</file>
         <file>Settle.qml</file>
         <file>SidebarLine.qml</file>

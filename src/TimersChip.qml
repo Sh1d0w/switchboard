@@ -37,6 +37,7 @@ Chip {
     onTimersChanged: now = Date.now()
     Connections { target: backend; function onThreadSelected() { now = Date.now() } }
 
+    readonly property alias open: list.visible
     function openList() { list.open() }
     TimersList {
         id: list

@@ -58,6 +58,12 @@ Item {
         target: backend
         // Operator gone (the server's /whoami): when it is back, the page starts again as new
         function onServerChanged() { if (!backend.operatorSupported) page.started = false }
+        function onOperatorDraft(text) { // (after what is being written)
+            const was = box.input.text.replace(/\s+$/, "")
+            if (!was.endsWith(text.trim())) box.input.text = was === "" ? text : was + "\n\n" + text
+            box.input.cursorPosition = box.input.length
+            box.input.forceActiveFocus()
+        }
         // not sent: the text comes back (unless something new was written meanwhile)
         function onOperatorSendFailed(text, error) {
             backend.toast(qsTr("Not sent: %1").arg(error))

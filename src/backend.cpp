@@ -34,6 +34,7 @@
 #include <QNetworkRequest>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QScopedValueRollback>
 #include <QSettings>
 #include <QSet>
 #include <QStandardPaths>
@@ -3895,6 +3896,7 @@ void Backend::switchProject(const QString &id) {
 void Backend::selectProject(const QString &id) {
     if (id == m_projectId)
         return;
+    const QScopedValueRollback opening(m_projectOpening, true);
     switchProject(id);
     if (const QString main = mainOf(id); !main.isEmpty()) { // known: it opens at once (main warms it up)
         selectThread(main);
@@ -4714,6 +4716,7 @@ QVariantList Backend::pasteFiles() {
 }
 
 void Backend::openMain() {
+    const QScopedValueRollback opening(m_projectOpening, true);
     if (const QString main = mainOf(m_projectId); !main.isEmpty()) {
         selectThread(main);
         findMain(false);
@@ -4743,6 +4746,7 @@ void Backend::findMain(bool open) {
             m_threads.insert(id, t);
         scheduleTree();
         if (open || m_threadId.isEmpty()) {
+            const QScopedValueRollback opening(m_projectOpening, true);
             m_autoSelecting = !open;
             selectThread(id);
             m_autoSelecting = false;

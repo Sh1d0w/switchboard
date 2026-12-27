@@ -50,7 +50,7 @@ Rectangle {
     TapHandler { id: press; gesturePolicy: TapHandler.ReleaseWithinBounds; enabled: b.enabled && !b.busy; onTapped: b.clicked() }
     // (a held key presses once: a dialog that opens under it isn't answered by it)
     function pressKey(e) { if (!e.isAutoRepeat && !b.busy) b.clicked() }
-    activeFocusOnTab: Ui.modals > 0 || activeFocus // (never taken from the item that has the focus)
+    activeFocusOnTab: Ui.tabStops || activeFocus // (never taken from the item that has the focus)
     Keys.onReturnPressed: (e) => pressKey(e)
     Keys.onEnterPressed: (e) => pressKey(e)
     Keys.onSpacePressed: (e) => pressKey(e)

@@ -2,12 +2,17 @@ import QtQuick
 import Switchboard
 import QtQuick.Layouts
 
-// A piece of work in its project's card: a glyph, its title, what came of it and one fact. What
-// it asks is answered under it; an urgent alert is read under it.
+// A piece of work in a list (a project's card on the Dashboard, the Work tab, beside the chat): a
+// glyph, its title, what came of it and one fact. On the Dashboard what it asks is answered under
+// it and an urgent alert is read under it; plain, the row alone, which opens the work.
 ColumnLayout {
     id: dr
     objectName: "dashWork"
-    required property var row // GET /work's
+    required property var row // GET /work's, or a work card
+    property bool plain: false
+    property bool chosen: false // (the one shown beside the list)
+    readonly property string rowId: row.id
+    property alias rowKey: line.rowKey
     property var now: Date.now()
     property string projectId: ""
     signal opened()
@@ -19,10 +24,11 @@ ColumnLayout {
     readonly property bool working: row.group === "working"
     readonly property var ready: (row.pulls || []).filter(p => p.ready !== false && p.state === "open" && row.group === "ready")
     readonly property bool alert: row.kind === "alert"
-    readonly property bool asks: (row.asks || []).length > 0
-    readonly property var glyph: alert ? { icon: "triangle-alert", tint: Ui.bad } : row.kind === "automation" ? { icon: "calendar-clock", tint: Ui.bad }
+    readonly property bool pending: row.kind === "pending" // (an agent that waits for a free slot)
+    readonly property bool asks: !plain && (row.asks || []).length > 0
+    readonly property var glyph: pending ? { icon: "circle-dashed", tint: Ui.muted } : alert ? { icon: "triangle-alert", tint: Ui.bad } : row.kind === "automation" ? { icon: "calendar-clock", tint: Ui.bad }
                                : row.kind === "pull" ? { icon: "git-pull-request", tint: Ui.ok } : Ui.workGlyph(row)
-    readonly property string note: alert ? "" : row.error ? row.error : Ui.workLine(row)
+    readonly property string note: alert ? "" : plain && (row.asks || []).length ? Ui.inboxTitle(row.asks[0]) : row.error ? row.error : Ui.workLine(row)
                                  || (row.kind === "automation" ? qsTr("Its last run failed") : row.kind === "pull" ? row.id.replace("#", " #") : "")
     // the one fact: how far it is, how many requests wait, else when it last moved
     readonly property string fact: working && row.steps ? qsTr("%1 of %2").arg(row.steps.done).arg(row.steps.total)
@@ -44,6 +50,9 @@ ColumnLayout {
     GlanceRow {
         id: line
         objectName: "dashRow"
+        keyed: dr.plain && !dr.pending
+        actionable: !dr.pending
+        chosen: dr.chosen
         visible: !dr.asks // (its question says more; the work's name is under it)
         implicitHeight: words.implicitHeight + 18
         accessibleName: dr.row.title + (dr.row.new ? ", " + Ui.workNew(dr.row.new_kind) : "") + (dr.note ? ", " + dr.note : "") + (dr.fact ? ", " + dr.fact : "")
@@ -52,8 +61,8 @@ ColumnLayout {
             Layout.preferredWidth: 18; Layout.preferredHeight: 18
             Layout.alignment: Qt.AlignTop
             Layout.topMargin: 9
-            StatusLamp { anchors.centerIn: parent; visible: dr.working; status: "running" }
-            Icon { anchors.centerIn: parent; visible: !dr.working; name: dr.glyph.icon; size: 16; color: dr.glyph.tint }
+            StatusLamp { anchors.centerIn: parent; visible: dr.working && !dr.pending; status: "running" }
+            Icon { anchors.centerIn: parent; visible: !dr.working || dr.pending; name: dr.glyph.icon; size: 16; color: dr.glyph.tint }
         }
         ColumnLayout {
             id: words
@@ -96,7 +105,7 @@ ColumnLayout {
         }
         PrimaryButton {
             objectName: "dashReview"
-            visible: dr.ready.length > 0
+            visible: !dr.plain && dr.ready.length > 0
             implicitHeight: 30
             quiet: true
             text: dr.width < 420 ? qsTr("Review") : qsTr("Review and merge")
@@ -130,7 +139,7 @@ ColumnLayout {
         onClicked: backend.openLink(dr.post.artifact ? "artifact:" + dr.post.artifact : dr.post.url)
     }
     Repeater {
-        model: KeyedModel { key: "id"; rows: dr.row.asks || [] }
+        model: KeyedModel { key: "id"; rows: dr.plain ? [] : dr.row.asks || [] }
         delegate: WorkAsk {
             required property var modelData
             item: modelData
@@ -144,7 +153,7 @@ ColumnLayout {
         }
     }
     Text {
-        visible: (dr.row.asks_total || 0) > (dr.row.asks || []).length
+        visible: !dr.plain && (dr.row.asks_total || 0) > (dr.row.asks || []).length
         Layout.leftMargin: 12; Layout.bottomMargin: 4
         textFormat: Text.PlainText
         text: qsTr("%1 more waiting").arg((dr.row.asks_total || 0) - (dr.row.asks || []).length)

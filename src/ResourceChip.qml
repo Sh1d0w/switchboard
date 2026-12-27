@@ -36,6 +36,7 @@ Chip {
     ariaName: qsTr("Resources, %1").arg(Res.chipTip(shownList))
     tip: list.visible ? "" : Res.chipTip(shownList)
     onClicked: list.visible ? list.close() : list.open()
+    readonly property alias open: list.visible
     function openList() { list.open() }
 
     ResourcesList {

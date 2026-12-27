@@ -72,6 +72,8 @@ class Backend : public QObject {
     // True while the app opens a project or chat by itself (the last project at start, a
     // project's main chat once it's found), so pages shown in the chat's place stay put.
     Q_PROPERTY(bool autoSelecting READ autoSelecting NOTIFY threadSelected)
+    // the chat was asked for by opening its project, not by itself (the project page shows its own tab)
+    Q_PROPERTY(bool projectOpening MEMBER m_projectOpening NOTIFY threadSelected)
     // a change of the open chat's model or effort is on its way (one at a time)
     Q_PROPERTY(bool settingModel READ settingModel NOTIFY settingModelChanged)
     Q_PROPERTY(QVariantMap thread READ thread NOTIFY threadChanged)
@@ -973,7 +975,8 @@ public:
     Q_INVOKABLE void unfollowOperatorChat(const QString &chat);
     Q_INVOKABLE void deleteOperatorConversation(const QString &id);
     Q_INVOKABLE void clearOperatorConversations(const QJSValue &done = QJSValue());
-    // a new conversation about this chat, in its project (the chat's menu); operatorRequested
+    // Operator, with this chat named in its message box (an older server: a new conversation
+    // about the chat, in its project); operatorRequested
     // when it is there
     Q_INVOKABLE void askOperatorAbout(const QString &threadId);
     // Undo on Operator's feed post: the item is dismissed (PATCH /feed/{id})
@@ -1004,6 +1007,7 @@ signals:
     void operatorSendFailed(const QString &text, const QString &error);
     // the Operator page should show (a conversation was made for a chat)
     void operatorRequested();
+    void operatorDraft(const QString &text); // for its message box, never sent from here
     // a deep link's draft: that chat, with this text put in its composer (not sent)
     void draftRequested(const QString &threadId, const QString &text);
     // plain http to the server lost its mesh route: every open connection to it is dropped
@@ -1564,6 +1568,7 @@ private:
     int m_dashGen = 0;
     QHash<int, int> m_dashPendingOf; // loadDashboardTodos: gen -> replies still owed
     bool m_autoSelecting = false; // see autoSelecting
+    bool m_projectOpening = false; // see projectOpening
     QSet<QString> m_dashInFlight; // ids a loadDashboardTodos batch is fetching right now
     QTimer m_helperTimer; // coalesces progress updates into a few repaints a second
     void helpersTouched() { if (!m_helperTimer.isActive()) m_helperTimer.start(); }

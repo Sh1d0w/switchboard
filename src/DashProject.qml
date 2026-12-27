@@ -76,7 +76,7 @@ Rectangle {
         }
         Repeater {
             model: KeyedModel { key: "kind,id"; rows: dp.rows }
-            delegate: DashRow {
+            delegate: WorkRow {
                 required property var modelData
                 row: modelData
                 now: dp.now

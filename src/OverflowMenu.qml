@@ -12,6 +12,7 @@ import Switchboard
 Item {
     id: btn
     objectName: "chatOverflow"
+    readonly property bool open: menu.visible || timersList.visible || resourcesList.visible
     implicitWidth: 28
     implicitHeight: 28
     // what the chat is (ChatPane's)
@@ -37,7 +38,9 @@ Item {
     signal stopChat()
     signal markChatDone()
     signal endChatConsult()
-    signal askOperator() // a conversation with Operator about this chat (its project's scope)
+    signal askOperator() // Operator, with this chat named in the message
+    property bool newWork: false      // the project has work the user hasn't seen
+    signal markAllSeen()
 
     readonly property var t: backend.thread
     // each THIS CHAT row's visibility, named once: the rows, the group's label and its
@@ -55,7 +58,7 @@ Item {
     readonly property bool browserOn: backend.project.browser === "on" && (backend.machines, backend.machines.some(m => !!(m.capability && m.capability.browser)))
     readonly property bool resourcesShown: backend.resourcesSupported && (backend.project.docker !== "off" || backend.project.android === "on" || browserOn || resources.length > 0)
     readonly property bool resourcesDetail: resources.length > 0
-    readonly property bool chatShown: projectShown || timersShown || resourcesShown || stopShown || markDoneShown || endShown || operatorShown
+    readonly property bool chatShown: projectShown || timersShown || resourcesShown || stopShown || markDoneShown || endShown || operatorShown || newWork
     // where it runs (as the header's old context line)
     readonly property string machine: (backend.machines, backend.machineName(t.machine_id || ""))
     readonly property var placement: t.placement || ({})
@@ -68,7 +71,7 @@ Item {
     // The keyboard's row (and the pointer's: one row lit at a time), by its objectName.
     property string currentName: ""
     function navRows() { // the rows that do something, in the menu's order
-        return [pullsRow, artifactsRow, memoryRow, skillsRow, toolsRow, projectRow, operatorRow, timersRow, resourcesRow, stopRow, markDoneRow, endRow].filter(r => r.shown && !r.dimmed)
+        return [pullsRow, artifactsRow, memoryRow, skillsRow, toolsRow, seenRow, projectRow, operatorRow, timersRow, resourcesRow, stopRow, markDoneRow, endRow].filter(r => r.shown && !r.dimmed)
     }
     function step(by) {
         const rows = navRows()
@@ -267,6 +270,14 @@ Item {
             // ---- THIS CHAT: the routes, the timers, and what applies now ----
             Group { visible: btn.chatShown; title: qsTr("This chat") }
             Row32 {
+                id: seenRow
+                objectName: "ovSeen"
+                icon: "check-check"
+                label: qsTr("Mark all work seen")
+                shown: btn.newWork
+                onActivated: { menu.close(); btn.markAllSeen() }
+            }
+            Row32 {
                 id: projectRow
                 objectName: "ovProject"
                 icon: "settings"
@@ -279,7 +290,7 @@ Item {
                 objectName: "ovOperator"
                 icon: "headset"
                 label: qsTr("Ask Operator about this chat")
-                tip: qsTr("Starts a new conversation about this chat")
+                tip: backend.operatorGlobal ? qsTr("Names this chat in your message to Operator") : qsTr("Starts a new conversation about this chat")
                 shown: btn.operatorShown
                 onActivated: { menu.close(); btn.askOperator() }
             }
