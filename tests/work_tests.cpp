@@ -660,6 +660,7 @@ void SwitchboardTests::workOpensFromTheDashboard() {
     QCOMPARE(named(page, "workDetailTitle")->property("text").toString(), QString("Cut the autumn-drop promo"));
     QTRY_COMPARE(work.marks.size(), 1);
     w->setProperty("view", "dashboard");
+    QTRY_VERIFY(!b.m_workLoading); // (h5's mark read the list again)
     // ---- a list asked for before the piece was wanted says nothing of it: the next one has it
     QJsonObject late = work.cards[2].toObject();
     late["id"] = "h8"; late["title"] = "Trim the promo";
@@ -725,6 +726,18 @@ void SwitchboardTests::askOperatorNamesTheChat() {
     QTest::qWait(100);
     for (const auto &r : mw.host.log)
         QVERIFY2(r.method != "POST" || !r.path.startsWith("/operator"), qPrintable(r.path));
+
+    // ---- from the Work page's menu, its message box keeps the keyboard once the menu is gone
+    box->setProperty("text", "");
+    w->setProperty("view", "work");
+    auto *menu = w->findChild<QQuickItem *>("workMenu");
+    tap(w, menu);
+    QTRY_VERIFY(menu->property("menuOpen").toBool());
+    QTRY_VERIFY(named(w->contentItem(), "rowMenu_operator"));
+    tap(w, named(w->contentItem(), "rowMenu_operator"));
+    QTRY_COMPARE(w->property("view").toString(), QString("operator"));
+    QTRY_VERIFY(!menu->property("menuOpen").toBool());
+    QTRY_VERIFY(box->property("activeFocus").toBool());
 
     // ---- only conversations of before, which take no messages: a new one
     b.openOperatorConversation("op_legacy");

@@ -9,6 +9,7 @@ IconButton {
     id: more
     property var items: []
     property int current: -1
+    property bool picking: false
     signal picked(string key)
     icon: "ellipsis"
     tip: qsTr("More")
@@ -17,7 +18,9 @@ IconButton {
     onClicked: menu.visible ? menu.close() : menu.open()
     function pick(i) {
         if (i < 0 || i >= items.length) return
+        picking = true // (closed at once: fading, it would take the keyboard back from what opens)
         menu.close()
+        picking = false
         more.picked(items[i].key)
     }
     Popup {
@@ -31,7 +34,8 @@ IconButton {
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
         onAboutToShow: more.current = -1
         enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast } }
-        exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Ui.fast } }
+        exit: more.picking ? null : fade
+        readonly property Transition fade: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Ui.fast } }
         background: Glass {}
         contentItem: Column {
             spacing: 1
