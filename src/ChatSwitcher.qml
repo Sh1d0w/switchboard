@@ -38,8 +38,9 @@ PaletteFrame {
         }).map(r => Object.assign({ group: r.projectId }, r))
     }
     readonly property int shownIn: rows.length
+    function count(n, one, many) { return n === 1 ? one : many.arg(n) }
     countText: query.trim() === ""
-               ? qsTr("%1 coordinators · %2 agents at work").arg(all.filter(r => r.type === "coordinator").length).arg(all.filter(r => r.type === "agent").length)
+               ? count(all.filter(r => r.type === "coordinator").length, qsTr("1 coordinator"), qsTr("%1 coordinators")) + " · " + count(all.filter(r => r.type === "agent").length, qsTr("1 agent at work"), qsTr("%1 agents at work"))
                : qsTr("%1 of %2 match").arg(rows.length).arg(all.length)
     // the row after the open chat (the chat you're in is a keypress away already)
     startIndex: {
