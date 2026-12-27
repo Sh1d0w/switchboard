@@ -495,6 +495,7 @@ void SwitchboardTests::modelsReloadWithoutRefresh() {
     };
     Backend b(host.url());
     QSignalSpy changed(&b, &Backend::modelsChanged);
+    auto idle = [&] { return !b.m_loads["/models"].busy && !b.m_loads["/providers"].busy; }; // (a load asked for during another shares its answer)
     b.resync();
     QTRY_COMPARE(b.models().size(), 1);
     QTRY_COMPARE(b.providers().size(), 1);
@@ -502,7 +503,7 @@ void SwitchboardTests::modelsReloadWithoutRefresh() {
     b.reloadModels();
     QTRY_COMPARE(host.count("GET", "/models"), 2);
     QTRY_COMPARE(host.count("GET", "/providers"), 2);
-    QTest::qWait(50);
+    QTRY_VERIFY(idle());
     QCOMPARE(changed.size(), 2);
 
     models = R"([{"id":"pv/a","name":"a","provider_id":"pv","caps":{}},{"id":"pv/b","name":"b","provider_id":"pv","caps":{}}])";
@@ -515,11 +516,12 @@ void SwitchboardTests::modelsReloadWithoutRefresh() {
             queries << r.query;
     QCOMPARE(queries, QStringList({"", "", "", "fresh=1"}));
     QTRY_COMPARE(b.models().size(), 2);
+    QTRY_VERIFY(idle());
 
     fail = 500;
     b.reloadModels();
     QTRY_COMPARE(host.count("GET", "/models"), 5);
-    QTest::qWait(50);
+    QTRY_VERIFY(idle());
     QCOMPARE(b.models().size(), 2);
     QCOMPARE(b.modelText("pv/b"), QString("b"));
     QCOMPARE(b.modelText("pv/x/c"), QString("c (not available)"));

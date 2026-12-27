@@ -37,9 +37,11 @@ qmake6 "$ROOT/tests/switchboard_tests.pro"
 case " ${MAKEFLAGS:-} " in *" -j"*|*"j"[0-9]*) make ;; *) make -j"$CPUS" ;; esac
 
 export QT_QPA_PLATFORM=offscreen
+# A container's /dev/shm is 64 MB: a few WebEngines fill it, and then their pages crash.
+export QTWEBENGINE_CHROMIUM_FLAGS="${QTWEBENGINE_CHROMIUM_FLAGS:-} --disable-dev-shm-usage"
 [ $# = 0 ] || exec ./switchboard_tests "$@"
 
-# More than 4 processes in 4 CPUs failed the web canvas tests, which wait on a starting Chromium.
+# (no more: 8 in 4 CPUs failed tests that wait on a starting Chromium)
 PROCS=4
 [ "$CPUS" -ge "$PROCS" ] || PROCS="$CPUS"
 [ "$mode" != record ] || PROCS=1
