@@ -14332,6 +14332,7 @@ private slots:
         openNeeds(w, "ib_res"); // (as the Overview's row: scrolled to it)
         QQuickItem *open = nullptr;
         QTRY_VERIFY([&] { for (QQuickItem *o : itemsNamed(w->contentItem(), "inboxResourceOpen")) if (o->isVisible()) { open = o; return true; } return false; }());
+        QVERIFY(settledOn(*w, open)); // (scrolled to)
         QTRY_VERIFY(open->mapToScene({0, 0}).y() > 0 && open->mapToScene({0, open->height()}).y() < w->height());
         QTRY_VERIFY2(textsIn(w->contentItem()).contains("Docker for agents can't run on gmktec"), qPrintable(textsIn(w->contentItem())));
         // (Dismiss beside it: answered with anything, nothing goes to a chat)
@@ -14753,6 +14754,7 @@ private slots:
         openNeeds(w, nid);
         QQuickItem *open = nullptr;
         QTRY_VERIFY([&] { for (QQuickItem *o : itemsNamed(w->contentItem(), "inboxResourceOpen")) if (o->isVisible()) { open = o; return true; } return false; }());
+        QVERIFY(settledOn(*w, open)); // (scrolled to)
         QTRY_VERIFY(open->mapToScene({0, 0}).y() > 0 && open->mapToScene({0, open->height()}).y() < 860);
         mw.shot(w, "e2e-notice");
         QTest::mouseClick(w, Qt::LeftButton, {}, open->mapToScene({open->width() / 2, open->height() / 2}).toPoint());
