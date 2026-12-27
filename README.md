@@ -278,15 +278,25 @@ the setup's progress). Icons are Lucide SVGs in `src/icons`.
 ## Tests
 
 ```sh
-bin/test                                     # builds and runs the tests (offscreen)
-build/tests/switchboard_tests canvasComposerPlacesAndComposes   # one test by name
+bin/test canvasComposerPlacesAndComposes     # one test by name (or several), while editing
+bin/test --fast                              # those under a second: before each push to a draft
+bin/test                                     # every test (offscreen): before "ready for review"
 ```
+
+`bin/test` builds the tests and runs them in four processes at once (fewer with fewer CPUs), so a
+test must not count on another one having run before it. `tests/timings.txt` balances the four and
+says which tests take a second or more; a test it doesn't have runs in `--fast` too.
+`bin/test --record` writes it again: do that when a quick test became slow or a slow one quick.
+
+A test is written in its feature's file, `tests/<feature>_tests.cpp`, and declared under that
+file's name in `tests/switchboard_tests.h`; what the tests share is in `tests/harness.h`.
 
 The tests need Qt only: no Go, no server, no network. They use an in-process fake server, fake
 `ssh`, `scp` and `swbctl` scripts, and the contract fixtures in `tests/fixtures/`, which
 `bin/bump-swbctl <version>` copies from a verified swbctl release together with `swbctl.lock`.
-CI (`.github/workflows/ci.yml`, on every pull request, by hand, and by every release) runs them on Arch's Qt 6,
-plus shellcheck and the scripts' own tests.
+CI (`.github/workflows/ci.yml`) runs them on Arch's Qt 6, plus shellcheck and the scripts' own
+tests: the fast ones on a draft pull request, all of them once it is ready for review (that run
+must pass before merging), by hand, and in every release.
 
 ## Documentation
 

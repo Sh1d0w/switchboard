@@ -119,7 +119,7 @@ bool Backend::operatorAllowed() const {
 // time while it doesn't come up at all (a server that refuses it isn't asked every 1.5 s
 // for as long as the app runs), at most every 30 s.
 void Backend::operatorRetry() {
-    m_opReconnect.setInterval(std::min(30000, 1500 << std::min(m_opFailures, 5)));
+    m_opReconnect.setInterval(std::min(30000, m_opRetryMs << std::min(m_opFailures, 5)));
     ++m_opFailures;
     m_opReconnect.start();
 }
