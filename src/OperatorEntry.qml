@@ -20,13 +20,8 @@ Rectangle {
     color: on ? Ui.selection : hover.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
     Behavior on color { ColorAnimation { duration: Ui.fast } }
 
-    Rectangle { // the selected edge, as a project row's
-        visible: entry.on
-        x: 1; y: 8; width: 3; height: parent.height - 16; radius: width / 2
-        color: Ui.accent
-    }
     Icon { id: ic; anchors.left: parent.left; anchors.leftMargin: 10; anchors.verticalCenter: parent.verticalCenter; name: "headset"; size: 16;
-           color: entry.on ? Ui.accentInk : hover.hovered ? Ui.strong : Ui.text }
+           color: entry.on ? Ui.strong : hover.hovered ? Ui.strong : Ui.text }
     Text {
         anchors.verticalCenter: parent.verticalCenter
         anchors.left: ic.right

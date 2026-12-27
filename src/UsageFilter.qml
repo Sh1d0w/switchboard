@@ -28,7 +28,7 @@ B.AbstractButton {
     Keys.onDownPressed: pop.open()
     contentItem: Row {
         spacing: 8
-        Icon { anchors.verticalCenter: parent.verticalCenter; name: f.glyph; size: 14; color: f.on ? Ui.accentInk : Ui.text }
+        Icon { anchors.verticalCenter: parent.verticalCenter; name: f.glyph; size: 14; color: f.on ? Ui.strong : Ui.text }
         Text {
             anchors.verticalCenter: parent.verticalCenter
             width: parent.width - 22
@@ -41,8 +41,8 @@ B.AbstractButton {
     }
     background: Rectangle {
         radius: Ui.rowCorner
-        color: f.on ? Ui.accentSoft : f.hovered && !pop.visible ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : Qt.rgba(Ui.bg.r, Ui.bg.g, Ui.bg.b, 0.55)
-        border.color: pop.visible || f.visualFocus ? Ui.accent : f.on ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.6) : Ui.line
+        color: f.on ? Ui.fillHot : f.hovered && !pop.visible ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : Qt.rgba(Ui.bg.r, Ui.bg.g, Ui.bg.b, 0.55)
+        border.color: pop.visible || f.visualFocus ? Ui.accent : Ui.line
         HoverHandler { cursorShape: Qt.PointingHandCursor }
     }
     Icon {

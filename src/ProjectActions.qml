@@ -52,8 +52,8 @@ PaletteFrame {
         Rectangle {
             implicitWidth: 18; implicitHeight: 18
             radius: Ui.thumbCorner
-            color: Ui.accentSoft
-            Text { anchors.centerIn: parent; textFormat: Text.PlainText; text: (backend.project.name || "?").charAt(0).toUpperCase(); color: Ui.accentInk; font.pixelSize: Ui.fontSmall; font.weight: Font.Bold }
+            color: Ui.fill
+            Text { anchors.centerIn: parent; textFormat: Text.PlainText; text: (backend.project.name || "?").charAt(0).toUpperCase(); color: Ui.text; font.pixelSize: Ui.fontSmall; font.weight: Font.Bold }
         }
         Text { objectName: "actionsScope"; textFormat: Text.PlainText; text: backend.project.name || ""; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
         Icon { visible: pa.chatName !== ""; name: "chevron-right"; size: 13; color: Ui.muted }

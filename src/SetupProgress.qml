@@ -29,7 +29,7 @@ ColumnLayout {
                 anchors.centerIn: parent
                 width: 36; height: 36; radius: height / 2
                 color: sp.state === "failed" ? Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.16)
-                     : sp.state === "done" ? Ui.accent : Ui.accentSoft
+                     : sp.state === "done" ? Ui.accent : Ui.fill
                 Behavior on color { ColorAnimation { duration: Ui.slow } }
                 Spinner { anchors.centerIn: parent; size: 18; running: sp.state === "running" }
                 CheckMark {
@@ -271,7 +271,7 @@ ColumnLayout {
         visible: hostSetup.authUrl !== ""
         implicitHeight: authRow.implicitHeight + 24
         radius: Ui.cardCorner
-        color: Ui.accentSoft
+        color: Ui.fill
         RowLayout {
             id: authRow
             x: 14; y: 12
@@ -299,7 +299,7 @@ ColumnLayout {
         visible: hostSetup.signCommand !== ""
         implicitHeight: signCol.implicitHeight + 24
         radius: Ui.cardCorner
-        color: Ui.accentSoft
+        color: Ui.fill
         ColumnLayout {
             id: signCol
             x: 14; y: 12

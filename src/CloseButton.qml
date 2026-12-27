@@ -24,7 +24,7 @@ Item {
         objectName: btn.partBase + "Wash"
         anchors.fill: parent
         radius: height / 2
-        color: hover.hovered ? Ui.accentSoft : "transparent"
+        color: hover.hovered ? Ui.fillHot : "transparent"
         Behavior on color { ColorAnimation { duration: Ui.fast } }
     }
     Icon {

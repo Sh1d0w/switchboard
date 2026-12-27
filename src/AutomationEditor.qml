@@ -500,7 +500,7 @@ Item {
                                 Layout.preferredWidth: 1
                                 implicitHeight: rc.implicitHeight + 22
                                 radius: Ui.rowCorner
-                                color: on ? Ui.accentSoft : rh.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
+                                color: on ? Ui.fillHot : rh.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
                                 border.color: on ? "transparent" : Ui.line
                                 Behavior on color { ColorAnimation { duration: Ui.fast } }
                                 Behavior on border.color { ColorAnimation { duration: Ui.fast } }

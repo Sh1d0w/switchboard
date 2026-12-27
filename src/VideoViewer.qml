@@ -868,7 +868,7 @@ Popup {
                                 icon: "move-horizontal"
                                 text: qsTr("Mark a range")
                                 enabled: vv.newest && vv.previewUrl !== ""
-                                color: vv.rangeMode || vv.hasRange ? Ui.accentSoft : "transparent"
+                                color: vv.rangeMode || vv.hasRange ? Ui.fillHot : "transparent"
                                 onClicked: {
                                     vv.blurField()
                                     if (vv.rangeMode || vv.hasRange) vv.clearRange()

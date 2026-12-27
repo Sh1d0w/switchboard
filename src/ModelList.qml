@@ -144,7 +144,7 @@ ColumnLayout {
         readonly property bool lit: ml.at === index + offset
         height: 32
         radius: Ui.rowCorner
-        color: lit ? Ui.accentSoft : "transparent"
+        color: lit ? Ui.fillHot : "transparent"
         Accessible.role: Accessible.ListItem
         Accessible.name: older ? olderText.text : [modelData.name, modelData.account || "", modelData.untested ? qsTr("untested") : "", modelData.chatOnly ? qsTr("chat only") : "", modelData.note || modelData.context || ""].filter(s => s).join(", ")
         Accessible.selected: chosen

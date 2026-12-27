@@ -150,7 +150,7 @@ ColumnLayout {
                     Layout.preferredWidth: 1 // equal widths
                     implicitHeight: cardCol.implicitHeight + 28
                     radius: Ui.cardCorner
-                    color: on ? Ui.accentSoft : cardHover.hovered ? Qt.tint(Ui.surface, Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.6)) : Ui.surface
+                    color: on ? Ui.fillHot : cardHover.hovered ? Qt.tint(Ui.surface, Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.6)) : Ui.surface
                     border.color: on ? "transparent" : Ui.line
                     Behavior on color { ColorAnimation { duration: Ui.normal } }
                     Behavior on border.color { ColorAnimation { duration: Ui.normal } }
@@ -186,7 +186,7 @@ ColumnLayout {
                             textFormat: Text.PlainText
                             Layout.fillWidth: true
                             text: card.modelData.name
-                            color: card.on ? Ui.accentInk : Ui.strong
+                            color: Ui.strong
                             font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold
                             elide: Text.ElideRight
                         }
@@ -491,7 +491,7 @@ ColumnLayout {
                             spacing: 4
                             Repeater {
                                 model: hit.modelData.engines || []
-                                Chip { required property string modelData; text: modelData; tint: Ui.accentInk }
+                                Chip { required property string modelData; text: modelData; tint: Ui.muted }
                             }
                             Chip { visible: !!hit.modelData.published; icon: "calendar-clock"; text: hit.modelData.published || "" }
                         }

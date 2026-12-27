@@ -19,7 +19,7 @@ ColumnLayout {
         Rectangle {
             Layout.alignment: Qt.AlignTop
             Layout.preferredWidth: 28; Layout.preferredHeight: 28; radius: height / 2
-            color: ts.st === "failed" ? Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.14) : Ui.accentSoft
+            color: ts.st === "failed" ? Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.14) : Ui.fill
             Icon {
                 anchors.centerIn: parent
                 name: ts.st === "failed" ? "triangle-alert" : "download"

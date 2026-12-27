@@ -105,7 +105,7 @@ ColumnLayout {
             Layout.fillWidth: true
             implicitHeight: optRow.implicitHeight + 18
             radius: Ui.rowCorner
-            color: isChosen ? Ui.accentSoft : optHover.hovered && card.pending ? Ui.fillHot : Ui.fill
+            color: isChosen ? Qt.rgba(Ui.text.r, Ui.text.g, Ui.text.b, 0.2) : optHover.hovered && card.pending ? Ui.fillHot : Ui.fill
             opacity: card.pending || isChosen ? 1 : 0.45
             Behavior on color { ColorAnimation { duration: Ui.fast } }
             // keyboard: Tab to an option, Space or Enter to pick it

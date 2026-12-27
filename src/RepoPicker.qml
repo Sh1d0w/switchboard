@@ -500,7 +500,7 @@ Popup {
         height: row.usable ? 43 : Math.max(43, rowLine.implicitHeight + 10)
         radius: Ui.rowCorner
         opacity: row.usable ? 1 : 0.55
-        color: row.selected ? Ui.accentSoft : aHover.hovered && row.usable ? Qt.tint(Ui.raised, Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.6)) : "transparent"
+        color: row.selected ? Ui.fillHot : aHover.hovered && row.usable ? Qt.tint(Ui.raised, Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.6)) : "transparent"
         border.color: row.activeFocus ? Ui.accent : row.selected ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.6) : "transparent"
         border.width: 1
         Behavior on color { ColorAnimation { duration: Ui.fast } }

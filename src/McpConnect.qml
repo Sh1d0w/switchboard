@@ -167,7 +167,7 @@ ModalFrame {
                 implicitWidth: pl.implicitWidth + 28
                 implicitHeight: 32
                 radius: height / 2
-                color: sel ? Ui.accentSoft : ph.hovered ? Ui.surface : "transparent"
+                color: sel ? Ui.fillHot : ph.hovered ? Ui.surface : "transparent"
                 border.color: sel ? "transparent" : Ui.line
                 Behavior on color { ColorAnimation { duration: Ui.fast } }
                 Behavior on border.color { ColorAnimation { duration: Ui.fast } }
@@ -175,7 +175,7 @@ ModalFrame {
                     id: pl
                     anchors.centerIn: parent
                     spacing: 6
-                    Icon { anchors.verticalCenter: parent.verticalCenter; name: modelData.id === "" ? "plus" : "plug"; size: 13; color: sel ? Ui.accentInk : Ui.muted }
+                    Icon { anchors.verticalCenter: parent.verticalCenter; name: modelData.id === "" ? "plus" : "plug"; size: 13; color: sel ? Ui.strong : Ui.muted }
                     Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: modelData.name; color: sel ? Ui.strong : Ui.text; font.pixelSize: Ui.fontBody }
                 }
                 HoverHandler { id: ph; cursorShape: Qt.PointingHandCursor }
@@ -228,13 +228,13 @@ ModalFrame {
                     Layout.fillWidth: true
                     implicitHeight: 40
                     radius: Ui.rowCorner
-                    color: sel ? Ui.accentSoft : ah.hovered ? Ui.surface : "transparent"
+                    color: sel ? Ui.fillHot : ah.hovered ? Ui.surface : "transparent"
                     border.color: sel ? "transparent" : Ui.line
                     RowLayout {
                         anchors.fill: parent
                         anchors.leftMargin: 10; anchors.rightMargin: 10
                         spacing: 8
-                        Icon { name: sel ? "circle-check" : "circle"; size: 14; color: sel ? Ui.accentInk : Ui.muted }
+                        Icon { name: sel ? "circle-check" : "circle"; size: 14; color: sel ? Ui.strong : Ui.muted }
                         Text { textFormat: Text.PlainText; text: modelData.url; color: Ui.strong; font.pixelSize: Ui.fontBody; font.family: Ui.mono }
                         Text { Layout.fillWidth: true; textFormat: Text.PlainText; text: modelData.note; color: Ui.muted; font.pixelSize: Ui.fontSmall; elide: Text.ElideRight }
                     }
@@ -363,7 +363,7 @@ ModalFrame {
         visible: dlg.step !== ""
         implicitHeight: visible ? flow.implicitHeight + 24 : 0
         radius: Ui.cardCorner
-        color: Ui.accentSoft
+        color: Ui.fill
         opacity: visible ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: Ui.normal } }
         ColumnLayout {
@@ -374,7 +374,7 @@ ModalFrame {
             RowLayout {
                 spacing: 10
                 Spinner { size: 16; running: dlg.step === "starting" || dlg.step === "browser" || dlg.step === "finishing"; visible: running }
-                Icon { visible: dlg.step === "scopes"; name: "shield-check"; size: 16; color: Ui.accentInk }
+                Icon { visible: dlg.step === "scopes"; name: "shield-check"; size: 16; color: Ui.muted }
                 Text {
                     textFormat: Text.PlainText
                     text: dlg.step === "starting" ? qsTr("Finding how to sign in…")

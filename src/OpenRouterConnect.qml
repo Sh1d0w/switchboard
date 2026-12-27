@@ -74,15 +74,7 @@ ColumnLayout {
     RowLayout {
         Layout.fillWidth: true
         spacing: 12
-        Rectangle {
-            implicitWidth: 40; implicitHeight: 40; radius: Ui.cardCorner
-            gradient: Gradient {
-                orientation: Gradient.Horizontal
-                GradientStop { position: 0; color: Qt.darker(Ui.accent, 1.25) }
-                GradientStop { position: 1; color: Ui.accent }
-            }
-            Icon { anchors.centerIn: parent; name: "route"; size: 20; color: Ui.accentText }
-        }
+        Icon { name: "route"; size: 20; color: Ui.muted; Layout.leftMargin: 4; Layout.rightMargin: 4 }
         Column {
             Layout.fillWidth: true
             spacing: 2
@@ -152,7 +144,7 @@ ColumnLayout {
                 visible: orc.step !== ""
                 implicitHeight: visible ? wait.implicitHeight + 20 : 0
                 radius: Ui.cardCorner
-                color: Ui.accentSoft
+                color: Ui.fill
                 opacity: visible ? 1 : 0
                 Behavior on opacity { NumberAnimation { duration: Ui.normal } }
                 RowLayout {

@@ -537,12 +537,12 @@ Rectangle {
         width: parent.width
         height: viewer.tool === "comment" ? 30 : 0
         clip: true
-        color: Ui.accentSoft
+        color: Ui.fill
         Behavior on height { NumberAnimation { duration: Ui.fast } }
         Row {
             anchors.centerIn: parent
             spacing: 6
-            Icon { name: "message-square-plus"; size: 13; color: Ui.accentInk; anchors.verticalCenter: parent.verticalCenter }
+            Icon { name: "message-square-plus"; size: 13; color: Ui.muted; anchors.verticalCenter: parent.verticalCenter }
             Text {
                 anchors.verticalCenter: parent.verticalCenter
                 textFormat: Text.PlainText

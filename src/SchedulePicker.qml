@@ -328,7 +328,7 @@ ColumnLayout {
         Layout.fillWidth: true
         implicitHeight: pcol.implicitHeight + 20
         radius: Ui.rowCorner
-        color: sp.error !== "" ? Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.08) : Ui.accentSoft
+        color: sp.error !== "" ? Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.08) : Ui.fill
         Behavior on color { ColorAnimation { duration: Ui.normal } }
         Behavior on implicitHeight { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
         ColumnLayout {
@@ -338,7 +338,7 @@ ColumnLayout {
             spacing: 4
             RowLayout {
                 spacing: 7
-                Icon { name: sp.error !== "" ? "circle-alert" : "calendar-clock"; size: 15; color: sp.error !== "" ? Ui.bad : Ui.accentInk }
+                Icon { name: sp.error !== "" ? "circle-alert" : "calendar-clock"; size: 15; color: sp.error !== "" ? Ui.bad : Ui.muted }
                 Text {
                     Layout.fillWidth: true
                     textFormat: Text.PlainText

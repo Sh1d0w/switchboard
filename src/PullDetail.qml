@@ -811,8 +811,8 @@ Item {
                                         spacing: 10
                                         Rectangle {
                                             width: 22; height: 22; radius: height / 2
-                                            color: rr.modelData.current ? Ui.accentSoft : Ui.raised
-                                            Text { anchors.centerIn: parent; text: rr.modelData.order; color: rr.modelData.current ? Ui.accentInk : Ui.muted; font.pixelSize: Ui.fontSmall; font.weight: Font.DemiBold; textFormat: Text.PlainText }
+                                            color: rr.modelData.current ? Ui.fillHot : Ui.raised
+                                            Text { anchors.centerIn: parent; text: rr.modelData.order; color: rr.modelData.current ? Ui.strong : Ui.muted; font.pixelSize: Ui.fontSmall; font.weight: Font.DemiBold; textFormat: Text.PlainText }
                                         }
                                         Text { text: qsTr("%1 #%2").arg(rr.modelData.repo).arg(rr.modelData.number); color: Ui.strong; font.pixelSize: Ui.fontBody; textFormat: Text.PlainText }
                                         Text {

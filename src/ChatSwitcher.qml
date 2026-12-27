@@ -61,8 +61,8 @@ PaletteFrame {
             implicitWidth: 20; implicitHeight: 20
             radius: Ui.thumbCorner
             readonly property bool current: section === backend.projectId
-            color: current ? Ui.accentSoft : Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.18)
-            Text { anchors.centerIn: parent; textFormat: Text.PlainText; text: (p.name || "?").charAt(0).toUpperCase(); color: parent.current ? Ui.accentInk : Ui.text; font.pixelSize: Ui.fontSmall; font.weight: Font.Bold }
+            color: current ? Ui.fillHot : Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.18)
+            Text { anchors.centerIn: parent; textFormat: Text.PlainText; text: (p.name || "?").charAt(0).toUpperCase(); color: parent.current ? Ui.strong : Ui.text; font.pixelSize: Ui.fontSmall; font.weight: Font.Bold }
         }
         Text {
             objectName: "switcherProject"
@@ -103,9 +103,9 @@ PaletteFrame {
             Layout.topMargin: 8
             Layout.rightMargin: 12
             implicitWidth: wk.implicitWidth + 22; implicitHeight: 18; radius: height / 2
-            color: Ui.accentSoft
+            color: Ui.fill
             StatusLamp { x: 6; anchors.verticalCenter: parent.verticalCenter; status: "running" }
-            Text { id: wk; x: 18; anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: p.working; color: Ui.accentInk; font.pixelSize: Ui.fontSmall; font.bold: true }
+            Text { id: wk; x: 18; anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: p.working; color: Ui.text; font.pixelSize: Ui.fontSmall; font.bold: true }
         }
     }
 
@@ -134,7 +134,7 @@ PaletteFrame {
             spacing: 8
             Item {
                 implicitWidth: 16; implicitHeight: 16
-                Icon { anchors.centerIn: parent; visible: row.coord; name: "workflow"; size: 14; color: Ui.accentInk }
+                Icon { anchors.centerIn: parent; visible: row.coord; name: "workflow"; size: 14; color: Ui.muted }
                 AgentState { anchors.centerIn: parent; visible: !row.coord; agentState: row.modelData.agentState; compact: true }
             }
             Text {

@@ -199,13 +199,6 @@ Rectangle {
             radius: Ui.rowCorner
             color: onMain ? Ui.selection : pHover.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
             Behavior on color { ColorAnimation { duration: Ui.fast } }
-            Rectangle {
-                width: 3; radius: width / 2; x: 1
-                height: onMain ? 20 : 0
-                anchors.verticalCenter: parent.verticalCenter
-                color: Ui.accent
-                Behavior on height { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutBack } }
-            }
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: 4
@@ -228,13 +221,13 @@ Rectangle {
                 Rectangle { // monogram
                     implicitWidth: 22; implicitHeight: 22
                     radius: Ui.thumbCorner
-                    color: current ? Ui.accentSoft : Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.18)
+                    color: current ? Ui.fillHot : Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.18)
                     Behavior on color { ColorAnimation { duration: Ui.normal } }
                     Text {
                         textFormat: Text.PlainText
                         anchors.centerIn: parent
                         text: (r.title || "?").charAt(0).toUpperCase()
-                        color: current ? Ui.accentInk : Ui.text
+                        color: current ? Ui.strong : Ui.text
                         font.pixelSize: Ui.fontSmall; font.weight: Font.Bold
                     }
                 }
@@ -281,9 +274,9 @@ Rectangle {
                 Rectangle { // working
                     visible: r.working > 0
                     implicitWidth: wk.implicitWidth + 22; implicitHeight: 18; radius: height / 2
-                    color: Ui.accentSoft
+                    color: Ui.fill
                     StatusLamp { x: 6; anchors.verticalCenter: parent.verticalCenter; status: "running" }
-                    Text { textFormat: Text.PlainText; id: wk; x: 18; anchors.verticalCenter: parent.verticalCenter; text: r.working; color: Ui.accentInk; font.pixelSize: Ui.fontSmall; font.bold: true }
+                    Text { textFormat: Text.PlainText; id: wk; x: 18; anchors.verticalCenter: parent.verticalCenter; text: r.working; color: Ui.text; font.pixelSize: Ui.fontSmall; font.bold: true }
                 }
                 AgentState { visible: r.working === 0 && r.attention === 0 && !["idle", "stopped", "done"].includes(r.agentState); agentState: r.agentState; compact: true }
             }

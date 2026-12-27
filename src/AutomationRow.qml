@@ -40,13 +40,6 @@ Item {
         color: row.selected ? Qt.rgba(Ui.text.r, Ui.text.g, Ui.text.b, 0.12) : hover.hovered || row.current ? Ui.lit : "transparent"
         border.color: row.current && !row.selected ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.4) : "transparent"
         Behavior on color { ColorAnimation { duration: Ui.fast } }
-        Rectangle { // the selected row's mark
-            width: 3; radius: width / 2; x: 1
-            height: row.selected ? 26 : 0
-            anchors.verticalCenter: parent.verticalCenter
-            color: Ui.accent
-            Behavior on height { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutBack } }
-        }
     }
     HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
     TapHandler { onTapped: row.clicked() }

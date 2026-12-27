@@ -202,7 +202,7 @@ ModalFrame {
                     readonly property bool usable: modelData.usable
                     width: ListView.view.width
                     height: col.implicitHeight + 16
-                    color: on ? Ui.accentSoft : rh.hovered && usable ? Ui.lit : "transparent"
+                    color: on ? Ui.fillHot : rh.hovered && usable ? Ui.lit : "transparent"
                     Behavior on color { ColorAnimation { duration: Ui.fast } }
                     opacity: usable || on ? 1 : 0.55
                     HoverHandler { id: rh; cursorShape: row.usable || row.on ? Qt.PointingHandCursor : Qt.ArrowCursor }

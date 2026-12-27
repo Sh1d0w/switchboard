@@ -267,7 +267,7 @@ ModalFrame {
                         x: 11
                         name: "search"
                         size: 15
-                        color: search.activeFocus ? Ui.accentInk : Ui.muted
+                        color: search.activeFocus ? Ui.text : Ui.muted
                     }
                     Spinner {
                         anchors.verticalCenter: parent.verticalCenter
@@ -324,7 +324,7 @@ ModalFrame {
                     text: qsTr("All  %1").arg(backend.artifacts.length)
                     clickable: true
                     filled: br.kind === ""
-                    tint: br.kind === "" ? Ui.accentInk : Ui.muted
+                    tint: br.kind === "" ? Ui.strong : Ui.muted
                     implicitHeight: 24
                     onClicked: br.kind = ""
                 }
@@ -336,7 +336,7 @@ ModalFrame {
                         text: modelData.label + "  " + (br.kindCounts[modelData.key] || 0)
                         clickable: true
                         filled: on
-                        tint: on ? Ui.accentInk : Ui.muted
+                        tint: on ? Ui.strong : Ui.muted
                         implicitHeight: 24
                         onClicked: br.kind = on ? "" : modelData.key
                     }
@@ -355,7 +355,7 @@ ModalFrame {
                     anchors.leftMargin: 20
                     anchors.rightMargin: 20
                     radius: Ui.rowCorner
-                    color: Ui.accentSoft
+                    color: Ui.fill
                     opacity: br.selectedCount > 0 ? 1 : 0
                     visible: opacity > 0
                     Behavior on opacity { NumberAnimation { duration: Ui.normal } }
@@ -484,7 +484,7 @@ ModalFrame {
                     Rectangle {
                         objectName: "artifactBrowserRowFill"
                         anchors.fill: parent
-                        color: row.checked ? Ui.accentSoft : rowHover.hovered && !br.keyed ? Ui.lit : "transparent"
+                        color: row.checked ? Ui.fillHot : rowHover.hovered && !br.keyed ? Ui.lit : "transparent"
                         Behavior on color { ColorAnimation { duration: Ui.fast } }
                     }
                     HoverHandler { id: rowHover; cursorShape: Qt.PointingHandCursor }

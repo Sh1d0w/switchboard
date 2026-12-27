@@ -616,8 +616,8 @@ Rectangle {
             Layout.fillWidth: true
             implicitHeight: 34
             visible: panel.a.version < panel.a.latest && !panel.editing
-            color: Ui.accentSoft
-            Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: qsTr("Viewing an older version — newest is v%1").arg(panel.a.latest); color: Ui.accentInk; font.pixelSize: Ui.fontSmall }
+            color: Ui.fill
+            Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: qsTr("Viewing an older version — newest is v%1").arg(panel.a.latest); color: Ui.text; font.pixelSize: Ui.fontSmall }
             TapHandler { onTapped: backend.openArtifact(panel.a.id) }
             KeyPress { onPressed: backend.openArtifact(panel.a.id) }
         }
