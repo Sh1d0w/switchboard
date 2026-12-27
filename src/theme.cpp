@@ -8,12 +8,14 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
+#include <QSettings>
 #include <QStandardPaths>
 #include <cmath>
 
 Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl)
     : QObject(parent),
       m_directory(directory.isEmpty() ? QDir::homePath() + "/.local/state/omarchy/current" : directory) {
+    m_translucent = QSettings().value("look/translucent", true).toBool();
     m_debounce.setSingleShot(true);
     m_debounce.setInterval(80);
     connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this] { m_debounce.start(); });
@@ -52,6 +54,14 @@ Theme::~Theme() {
         m_blurProcess.kill();
         m_blurProcess.waitForFinished(1000);
     }
+}
+
+void Theme::setTranslucent(bool on) {
+    if (on == m_translucent)
+        return;
+    m_translucent = on;
+    QSettings().setValue("look/translucent", on);
+    emit changed();
 }
 
 void Theme::refreshBlur() {

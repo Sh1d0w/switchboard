@@ -2,8 +2,8 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// Settings → Chat: how a chat's transcript looks (this app), and how long archived chats
-// are kept (the server: retention).
+// Settings → Chat: how a chat's transcript and the window look (this app), and how long
+// archived chats are kept (the server: retention).
 ColumnLayout {
     id: pane
     spacing: 28
@@ -48,6 +48,25 @@ ColumnLayout {
                 MiniSwitch {
                     checked: backend.showDetails
                     onToggled: (on) => backend.showDetails = on
+                }
+            }
+        }
+    }
+
+    SettingsSection {
+        title: qsTr("Window")
+        SettingsCard {
+            padding: 0
+            spacing: 0
+            SettingRow {
+                title: qsTr("Translucent surfaces")
+                description: theme.blurs ? qsTr("The sidebar shows the desktop behind it, menus and dialogs the page behind them.")
+                                         : qsTr("Menus and dialogs show the page behind them. The sidebar needs a desktop that blurs windows, such as Hyprland.")
+                controlWidth: 60
+                MiniSwitch {
+                    objectName: "translucentSwitch"
+                    checked: theme.translucent
+                    onToggled: (on) => { Ui.slowGlass = 0; theme.translucent = on }
                 }
             }
         }

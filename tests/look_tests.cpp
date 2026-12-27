@@ -415,6 +415,13 @@ void SwitchboardTests::sidebarFollowsTheCompositorsBlur() {
     QTRY_VERIFY(!theme.blur() && alpha() == 1);
     answer("{\"bool\": true}"); // (a newer Hyprland's words)
     QTRY_VERIFY(theme.blur() && alpha() < 1);
+    // ---- the user's switch (Settings › Chat): both kinds at once, and kept
+    theme.setTranslucent(false);
+    QVERIFY(!theme.blur() && theme.blurs() && alpha() == 1);
+    QVERIFY(!h.eval(h.view.rootObject(), "Ui.glass").toBool());
+    QVERIFY(!Theme(dir.path()).translucent());
+    theme.setTranslucent(true);
+    QVERIFY(theme.blur() && alpha() < 1 && h.eval(h.view.rootObject(), "Ui.glass").toBool());
     answer("{\"bool\": false}");
     QTRY_VERIFY(!theme.blur() && alpha() == 1);
 }

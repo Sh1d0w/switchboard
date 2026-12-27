@@ -83,8 +83,9 @@ QtObject {
     // ---- translucency ----
     // Menus and dialogs show the window's content blurred (Glass.qml), until two in a row opened
     // too slowly here. The sidebar shows the desktop, while the compositor blurs it (theme.blur).
+    // Settings › Chat turns both off.
     property int slowGlass: 0
-    readonly property bool glass: slowGlass < 2
+    readonly property bool glass: theme.translucent && slowGlass < 2
     readonly property real glassTint: 0.84
     function glassPace(ms) { slowGlass = ms > 40 ? slowGlass + 1 : 0 }
     readonly property color sidebarGlass: Qt.alpha(sidebar, theme.blur ? 0.8 : 1)
