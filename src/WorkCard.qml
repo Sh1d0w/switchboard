@@ -133,63 +133,11 @@ Rectangle {
         }
         Repeater { // what it waits for: a pick answers, an approval is reviewed in Needs you
             model: KeyedModel { key: "id"; rows: wc.asks.slice(0, 2) }
-            delegate: Rectangle {
-                id: ask
-                objectName: "workAsk"
+            delegate: WorkAsk {
                 required property var modelData
-                readonly property bool question: modelData.kind === "question"
-                readonly property var a: modelData.ask || ({ kind: "text" })
-                readonly property var picks: !question || a.network ? [] : a.kind === "confirm" ? [{ label: "Yes", shown: qsTr("Yes"), recommended: true }, { label: "No", shown: qsTr("No") }]
-                                           : a.kind === "choice" && (a.options || []).length <= 3 ? a.options : []
-                property string sent: "" // (the pick on its way)
-                Timer { running: ask.sent !== ""; interval: 6000; onTriggered: ask.sent = "" } // (it didn't go through)
-                Layout.fillWidth: true
-                implicitHeight: askCol.implicitHeight + 20
-                radius: Ui.rowCorner
-                color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.07)
-                TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: ask.question ? wc.opened() : wc.openInboxAt(ask.modelData.id) } // (not the card's own tap)
-                ColumnLayout {
-                    id: askCol
-                    anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
-                    anchors.leftMargin: 12; anchors.rightMargin: 12
-                    spacing: 8
-                    Text {
-                        Layout.fillWidth: true
-                        textFormat: Text.PlainText
-                        text: Ui.inboxTitle(ask.modelData)
-                        color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold
-                        wrapMode: Text.Wrap; maximumLineCount: 3; elide: Text.ElideRight
-                    }
-                    Flow {
-                        Layout.fillWidth: true
-                        spacing: 8
-                        Repeater {
-                            model: ask.picks
-                            delegate: PrimaryButton {
-                                id: pick
-                                objectName: "workPick"
-                                required property var modelData
-                                required property int index
-                                height: 30
-                                quiet: ask.picks.some(o => o.recommended) ? !modelData.recommended : index > 0
-                                text: modelData.shown || modelData.label
-                                enabled: ask.sent === ""
-                                busy: ask.sent === modelData.label
-                                onClicked: { ask.sent = modelData.label; backend.answer(ask.modelData.id, modelData.label); wc.answered() }
-                                Tip.shown: pointed && !!modelData.description
-                                Tip.text: modelData.description || ""
-                            }
-                        }
-                        PrimaryButton {
-                            objectName: "workAnswer"
-                            visible: !ask.question || !ask.picks.length || ask.a.allow_other !== false
-                            height: 30
-                            quiet: true; flat: ask.picks.length > 0
-                            text: !ask.question ? qsTr("Review") : ask.picks.length ? qsTr("Something else…") : qsTr("Answer")
-                            onClicked: ask.question ? wc.opened() : wc.openInboxAt(ask.modelData.id)
-                        }
-                    }
-                }
+                item: modelData
+                onOpened: question ? wc.opened() : wc.openInboxAt(modelData.id)
+                onAnswered: wc.answered()
             }
         }
         ColumnLayout { // ready to merge: a request a row

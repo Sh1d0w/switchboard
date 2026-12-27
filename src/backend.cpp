@@ -135,6 +135,14 @@ Backend::Backend(const QString &baseUrl, QObject *parent)
     // One reload for a burst of work events.
     m_workTimer.setSingleShot(true);
     connect(&m_workTimer, &QTimer::timeout, this, &Backend::loadWork);
+    m_workAllTimer.setSingleShot(true);
+    connect(&m_workAllTimer, &QTimer::timeout, this, &Backend::readWorkAll);
+    connect(this, &Backend::serverChanged, this, [this] { workAllMoved(); }); // (updated, or its first answer)
+    connect(this, &Backend::connectedChanged, this, [this] { workAllMoved(); });
+    connect(this, &Backend::projectsChanged, this, [this] { workAllMoved(); });
+    connect(this, &Backend::approvalsChanged, this, [this] { workAllMoved(); });
+    for (auto changed : {&Backend::threadsChanged, &Backend::inboxChanged, &Backend::automationsChanged, &Backend::feedChanged, &Backend::helpersChanged})
+        connect(this, changed, this, &Backend::composeWorkAll); // (an older server's rows)
     // A timer's events can come in twos (fired, then ended): one reload for them.
     m_timersTimer.setSingleShot(true);
     m_timersTimer.setInterval(150);
@@ -160,8 +168,8 @@ Backend::Backend(const QString &baseUrl, QObject *parent)
     connect(&m_modelWaitTimer, &QTimer::timeout, this, [this] { askModelWaits(); });
     // Inbox items mark agents as "needs you" in the sidebar.
     connect(this, &Backend::inboxChanged, this, &Backend::scheduleTree);
-    for (const QString &id : QSettings().value("sidebar/collapsed").toStringList())
-        m_collapsed.insert(id);
+    for (const QString &id : QSettings().value("sidebar/open").toStringList())
+        m_expanded.insert(id);
     m_showDetails = QSettings().value("chat/showDetails", false).toBool();
     m_chat.setTidy(!m_showDetails);
     m_opChat.setTidy(!m_showDetails);
@@ -3633,7 +3641,7 @@ void Backend::rebuildTree() {
                                                   {"under", parent == mainId || parent.isEmpty() ? QString() : chatTitle(parent)}});
                 }
         }
-        const bool expanded = !m_collapsed.contains(pid);
+        const bool expanded = m_expanded.contains(pid);
         rows.append(QVariantMap{{"key", "p:" + pid}, {"rowType", "project"}, {"projectId", pid}, {"threadId", mainId},
                                 {"title", p.value("name")}, {"agentState", mainState}, {"working", working}, {"attention", needs},
                                 {"count", active.size() + others.size()}, {"expanded", expanded}, {"unread", main.value("unread")}});
@@ -3722,11 +3730,9 @@ void Backend::rebuildTree() {
 }
 
 void Backend::toggleProject(const QString &projectId) {
-    if (m_collapsed.contains(projectId))
-        m_collapsed.remove(projectId);
-    else
-        m_collapsed.insert(projectId);
-    QSettings().setValue("sidebar/collapsed", QStringList(m_collapsed.begin(), m_collapsed.end()));
+    if (!m_expanded.remove(projectId))
+        m_expanded.insert(projectId);
+    QSettings().setValue("sidebar/open", QStringList(m_expanded.begin(), m_expanded.end()));
     rebuildTree();
 }
 
@@ -3862,7 +3868,6 @@ void Backend::switchProject(const QString &id) {
     m_workChat.clear();
     m_workError.clear();
     m_buildLog.clear();
-    m_collapsed.remove(id); // the open project is always expanded
     scheduleTree();
     emit mainErrorChanged();
     emit projectChanged();
@@ -6062,6 +6067,7 @@ void Backend::resync() {
     loadInbox();
     loadFeed(m_feedProject); // (a feed event missed while the stream was away isn't replayed)
     loadWork();
+    workAllMoved();
     loadResources(); // (what changed while the stream was away: the events are ephemeral)
     loadChatUsage();
     loadUploadLimits(); // (the server may have been updated meanwhile)
@@ -6222,6 +6228,7 @@ void Backend::handleEvent(const QVariantMap &ev) {
         return;
     }
     if (type == "work") {
+        workAllMoved(p.value("project").toString());
         if (p.value("project").toString() == m_projectId)
             workMoved();
         return;
@@ -6235,11 +6242,13 @@ void Backend::handleEvent(const QVariantMap &ev) {
         if (!cid.isEmpty() && st != "pending")
             endApproval(cid, st, {});
         refreshApprovals();
+        workAllMoved();
         return;
     }
     if (type == "mcp_auth" || type == "inbox_resolved") {
         loadInbox();
         workMoved();
+        workAllMoved();
         loadMcpServers();
         return;
     }
@@ -6458,6 +6467,8 @@ void Backend::handleEvent(const QVariantMap &ev) {
         if (tid == m_threadId && !m_timersTimer.isActive())
             m_timersTimer.start();
     } else if (type == "pulls" || type == "pr_status") { // the project's pull requests (the panel, the header's count)
+        if (!workAllSupported())
+            workAllMoved(ev.value("project_id").toString());
         if (ev.value("project_id") == m_projectId && !m_pullsTimer.isActive())
             m_pullsTimer.start();
     } else if (ev.value("project_id") != m_projectId && (type == "build_log" || type == "build" || type == "artifact" || type == "artifacts_deleted")) {
@@ -6472,6 +6483,8 @@ void Backend::handleEvent(const QVariantMap &ev) {
         loadProject();
     } else if (type == "question" || type == "answer" || type == "approval" || type == "approval_resolved" || type == "automation_notice" || type == "resource_notice") {
         loadInbox();
+        if (type == "resource_notice")
+            workAllMoved();
     } else if (type == "artifact") {
         dropArtifactCache(p.value("id").toString()); // (its newest version isn't known until the list answers)
         loadArtifacts();

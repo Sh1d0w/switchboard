@@ -154,21 +154,10 @@ Item {
         }
     }
 
-    // an answered card leaves, and another comes under the pointer: a double click's second one isn't for it, nor a second Enter
-    // (by the clock: a Timer keeps the animations' time, which can run ahead of it)
-    property int settleMs: 700
-    property double answeredAt: 0
-    property bool settling: false
-    Timer {
-        interval: 50; repeat: true; running: wp.settling
-        onTriggered: {
-            const since = Date.now() - wp.answeredAt
-            if (since >= 0 && since < wp.settleMs) return
-            wp.settling = false
-            wp.keepPlace()
-        }
-    }
-    MouseArea { objectName: "workSettle"; anchors.fill: parent; z: 1; visible: wp.settling }
+    property alias settling: settle.holding
+    property alias settleMs: settle.ms
+    property alias answeredAt: settle.heldAt
+    Settle { id: settle; objectName: "workSettle"; onDone: wp.keepPlace() }
 
     ColumnLayout {
         anchors.fill: parent
@@ -279,7 +268,7 @@ Item {
                                     onOpenPull: (pr) => wp.openPull(pr)
                                     onOpenMedia: (index) => wp.openMedia(card, index)
                                     onOpenInboxAt: (id) => wp.openInboxAt(id)
-                                    onAnswered: { wp.answeredAt = Date.now(); wp.settling = true }
+                                    onAnswered: settle.hold()
                                 }
                             }
                         }

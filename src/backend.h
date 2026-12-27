@@ -173,6 +173,13 @@ class Backend : public QObject {
     // how long after a change they are read again (ms); below 0: nothing shows them, not at all
     Q_PROPERTY(int workReadAfter MEMBER m_workReadAfter NOTIFY workReadAfterChanged)
     Q_PROPERTY(QString workError READ workError NOTIFY workChanged)
+    // Every project's top rows and what waits on the server (workall.cpp): GET /work's shape, on an
+    // older server too. Read again workAllReadAfter ms after a change; below 0 nothing shows it.
+    Q_PROPERTY(bool workAllSupported READ workAllSupported NOTIFY serverChanged)
+    Q_PROPERTY(QVariantMap workAll READ workAll NOTIFY workAllChanged)
+    Q_PROPERTY(bool workAllLoaded READ workAllLoaded NOTIFY workAllChanged)
+    Q_PROPERTY(QString workAllError READ workAllError NOTIFY workAllChanged)
+    Q_PROPERTY(int workAllReadAfter READ workAllReadAfter WRITE setWorkAllReadAfter NOTIFY workAllReadAfterChanged)
     // Whether projects have stage agents: client API level 3
     Q_PROPERTY(bool stagesSupported READ stagesSupported NOTIFY serverChanged)
     Q_PROPERTY(bool agentEffortSupported READ agentEffortSupported NOTIFY serverChanged) // (default_agent_effort: client API level 4)
@@ -242,6 +249,13 @@ public:
     bool workLoaded() const { return !m_workView.isEmpty(); }
     QString workError() const { return m_workError; }
     Q_INVOKABLE void loadWork();                            // the open coordinator's cards
+    bool workAllSupported() const;
+    QVariantMap workAll() const { return m_workAll; }
+    bool workAllLoaded() const { return !m_workAll.isEmpty(); }
+    QString workAllError() const { return m_workAllError; }
+    int workAllReadAfter() const { return m_workAllReadAfter; }
+    void setWorkAllReadAfter(int ms);
+    Q_INVOKABLE void loadWorkAll();
     Q_INVOKABLE void markWorkSeen(const QVariantList &cards); // [{id, through}]
     bool usageReportSupported() const;
     bool chatUsageSupported() const; // /whoami's "chat_usage" (additive)
@@ -1070,6 +1084,8 @@ signals:
     void feedChanged();
     void workChanged();
     void workReadAfterChanged();
+    void workAllChanged();
+    void workAllReadAfterChanged();
     // an automation changed or one of its runs moved on (the popup reloads its runs)
     void automationEvent(const QString &id, const QString &action);
     void automationRequested(const QString &id, const QVariantMap &approval);
@@ -1405,6 +1421,18 @@ private:
     QTimer m_workTimer;
     int m_workReadAfter = -1;
     void workMoved();
+    QVariantMap m_workAll;
+    QString m_workAllError;
+    QSet<QString> m_workAllStale; // projects to read again
+    bool m_workAllWhole = false;  // or all of them
+    bool m_workAllLoading = false;
+    QTimer m_workAllTimer;
+    int m_workAllReadAfter = -1;
+    QHash<QString, QVariantList> m_allPulls; // by project, on a server without GET /work
+    void workAllMoved(const QString &project = {});
+    void readWorkAll();
+    void loadAllPulls();
+    void composeWorkAll();
     QVariantList m_feed;
     QString m_feedNext;
     int m_feedUnread = 0;
@@ -1482,7 +1510,7 @@ private:
     // answering as that, the update didn't take)
     void waitForServer(const QString &version, const QString &was, int tries, std::function<void(const QString &)> done);
     QString m_mainError;
-    QSet<QString> m_collapsed, m_archiveOpen; // sidebar state per project
+    QSet<QString> m_expanded, m_archiveOpen; // sidebar state per project
     QHash<QString, QString> m_archiveQuery;
     bool m_streamStarting = false;
     void setActivity(const QString &a) { if (a != m_activity) { m_activity = a; emit activityChanged(); } }

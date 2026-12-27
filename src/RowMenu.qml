@@ -12,6 +12,7 @@ IconButton {
     signal picked(string key)
     icon: "ellipsis"
     tip: qsTr("More")
+    readonly property alias menuOpen: menu.visible
     active: menu.visible
     onClicked: menu.visible ? menu.close() : menu.open()
     function pick(i) {

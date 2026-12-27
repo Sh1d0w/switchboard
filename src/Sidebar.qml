@@ -4,9 +4,10 @@ import QtQuick.Controls.Material
 import QtQuick.Layouts
 import Switchboard
 
-// Projects and their agents. Each project collapses; its row shows how many agents are
+// The projects; the arrow on one opens its agents. A project's row shows how many of them are
 // working and how many need you. Helpers that finished move to the project's archive,
-// which is collapsed by default and searchable.
+// which is collapsed by default and searchable. What's wrong with the server or a machine is a
+// line above Settings, only while it lasts.
 Rectangle {
     id: side
     color: Ui.sidebarGlass
@@ -14,6 +15,7 @@ Rectangle {
     signal openSettings()
     signal openServer() // the server's version and connection
     signal openBackups()
+    signal openMachines()
     signal openAutomations()
     signal openDashboard()
     signal openOperator()
@@ -34,14 +36,6 @@ Rectangle {
             spacing: 10
             AppIcon { size: 26 }
             Text { textFormat: Text.PlainText; text: "Switchboard"; color: Ui.strong; font.pixelSize: Ui.fontLarge; font.weight: Font.DemiBold; Layout.fillWidth: true }
-            Rectangle {
-                width: 8; height: 8; radius: height / 2
-                color: backend.connected ? Ui.ok : Ui.bad
-                Behavior on color { ColorAnimation { duration: Ui.normal } }
-                HoverHandler { id: connHover }
-                Tip.shown: connHover.hovered
-                Tip.text: backend.connected ? qsTr("Connected to Switchboard") : backend.error || qsTr("Connecting…")
-            }
             IconButton {
                 objectName: "hideSidebar"
                 Layout.leftMargin: -4
@@ -55,14 +49,12 @@ Rectangle {
         OperatorEntry { Layout.fillWidth: true; visible: backend.operatorSupported; on: side.view === "operator"; onOpen: side.openOperator() }
         AutomationsEntry { Layout.fillWidth: true; Layout.bottomMargin: 8; onOpen: side.openAutomations() }
 
-        Text {
-            textFormat: Text.PlainText
-            text: qsTr("Projects")
-            color: Ui.muted
-            font.pixelSize: Ui.fontBody
-            font.weight: Font.Medium
+        RowLayout {
+            Layout.fillWidth: true
             Layout.leftMargin: 8
             Layout.bottomMargin: 4
+            Text { Layout.fillWidth: true; textFormat: Text.PlainText; text: qsTr("Projects"); color: Ui.muted; font.pixelSize: Ui.fontBody; font.weight: Font.Medium }
+            IconButton { objectName: "newProject"; icon: "plus"; tip: qsTr("New project"); onClicked: side.newProject() }
         }
 
         ListView {
@@ -110,79 +102,91 @@ Rectangle {
             }
         }
 
-        // Footer
-        Rectangle { // the server is older than the release this app installs: it can be updated
-            visible: backend.serverUpdate === "update"
+        // ---- what's wrong or due ----
+        SidebarLine {
+            objectName: "lineConnection"
             Layout.fillWidth: true
-            Layout.topMargin: 6
-            implicitHeight: 30
-            radius: Ui.rowCorner
-            color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, updHover.hovered ? 0.24 : 0.14)
-            Behavior on color { ColorAnimation { duration: Ui.fast } }
-            Text {
-                textFormat: Text.PlainText
-                anchors.verticalCenter: parent.verticalCenter
-                x: 10; width: parent.width - 20
-                elide: Text.ElideRight
-                text: qsTr("Update the server to Switchboard %1").arg(swbctl.version)
-                color: Ui.accentInk
-                font.pixelSize: Ui.fontBody
-                font.weight: Font.DemiBold
-            }
-            HoverHandler { id: updHover; cursorShape: Qt.PointingHandCursor }
-            TapHandler { onTapped: side.openServer() }
+            shown: !backend.connected
+            icon: "unplug"
+            tint: Ui.bad
+            text: qsTr("Not connected, trying again")
+            tip: backend.error
+            onClicked: side.openServer()
         }
-        Rectangle { // backups are on but failing, stale or paused
-            id: backupWarn
-            readonly property string warning: (backend.backup.warning || "")
-            visible: opacity > 0
-            opacity: warning !== "" ? 1 : 0
-            Behavior on opacity { NumberAnimation { duration: Ui.normal } }
-            Layout.fillWidth: true
-            Layout.topMargin: 6
-            implicitHeight: 30
-            radius: Ui.rowCorner
-            color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, bwHover.hovered ? 0.24 : 0.13)
-            Behavior on color { ColorAnimation { duration: Ui.fast } }
-            Row {
-                anchors.verticalCenter: parent.verticalCenter
-                x: 10; width: parent.width - 20
-                spacing: 7
-                Icon { name: "triangle-alert"; size: 13; color: Ui.warn; anchors.verticalCenter: parent.verticalCenter }
-                Text {
-                    textFormat: Text.PlainText
-                    width: parent.width - 20
-                    elide: Text.ElideRight
-                    text: backend.backup.settings && backend.backup.settings.paused ? qsTr("Backups are paused") : qsTr("Backups need attention")
-                    color: Ui.warn
-                    font.pixelSize: Ui.fontBody
-                    font.weight: Font.DemiBold
-                }
-            }
-            HoverHandler { id: bwHover; cursorShape: Qt.PointingHandCursor }
-            TapHandler { onTapped: side.openBackups() }
-            Tip.shown: bwHover.hovered
-            Tip.text: warning
-        }
-        Rectangle { Layout.fillWidth: true; height: 1; color: Ui.line; Layout.topMargin: 6 }
-        RowLayout {
-            Layout.fillWidth: true
-            Layout.topMargin: 4
-            spacing: 2
-            Rectangle {
+        Repeater {
+            model: KeyedModel { key: "id"; rows: backend.connected ? side.machineLines : [] }
+            delegate: SidebarLine {
+                required property var modelData
+                objectName: "lineMachine"
                 Layout.fillWidth: true
-                implicitHeight: 32
-                radius: Ui.rowCorner
-                color: npHover.hovered ? Ui.selection : "transparent"
-                Behavior on color { ColorAnimation { duration: Ui.fast } }
-                Icon { id: npIcon; x: 10; anchors.verticalCenter: parent.verticalCenter; name: "plus"; size: 16; color: Ui.text }
-                Text { textFormat: Text.PlainText; anchors.verticalCenter: parent.verticalCenter; x: npIcon.x + npIcon.width + 8; width: parent.width - x - 4; elide: Text.ElideRight; text: qsTr("New project"); color: Ui.text; font.pixelSize: Ui.fontBody }
-                HoverHandler { id: npHover; cursorShape: Qt.PointingHandCursor }
-                TapHandler { onTapped: side.newProject() }
+                shown: true
+                icon: "server"
+                tint: modelData.bad ? Ui.bad : Ui.warn
+                text: modelData.text
+                tip: modelData.tip || ""
+                onClicked: side.openMachines()
             }
-            IconButton { icon: "settings"; tip: qsTr("Settings"); keys: "Ctrl+,"; onClicked: side.openSettings() }
+        }
+        SidebarLine {
+            objectName: "lineBackup"
+            Layout.fillWidth: true
+            shown: tip !== ""
+            icon: "triangle-alert"
+            text: backend.backup.settings && backend.backup.settings.paused ? qsTr("Backups are paused") : qsTr("Backups need attention")
+            tip: backend.backup.warning || ""
+            onClicked: side.openBackups()
+        }
+        SidebarLine {
+            objectName: "lineUpdate"
+            Layout.fillWidth: true
+            shown: backend.serverUpdate === "update"
+            icon: "download"
+            tint: Ui.accentInk
+            text: qsTr("Update the server to %1").arg(swbctl.version)
+            onClicked: side.openServer()
+        }
+        Rectangle {
+            id: settingsRow
+            objectName: "settingsEntry"
+            Layout.fillWidth: true
+            implicitHeight: 36
+            radius: Ui.rowCorner
+            color: setHover.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
+            Behavior on color { ColorAnimation { duration: Ui.fast } }
+            Icon { id: setIcon; anchors.left: parent.left; anchors.leftMargin: 10; anchors.verticalCenter: parent.verticalCenter; name: "settings"; size: 16; color: setHover.hovered ? Ui.strong : Ui.text }
+            Text { anchors.left: setIcon.right; anchors.leftMargin: 10; anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: qsTr("Settings"); color: Ui.text; font.pixelSize: Ui.fontBody }
+            Accessible.role: Accessible.Button
+            Accessible.name: qsTr("Settings")
+            Accessible.onPressAction: side.openSettings()
+            HoverHandler { id: setHover; cursorShape: Qt.PointingHandCursor }
+            TapHandler { onTapped: side.openSettings() }
+            Tip.shown: setHover.hovered
+            Tip.keys: "Ctrl+,"
         }
     }
+
+    // ---- machines in trouble: offline, low on disk or full as the server lists them; overloaded
+    // is this app's reading, twice in a row, once a minute
+    property var loads: ({}) // machine id -> how many readings in a row were too high
+    readonly property var machineLines: backend.machines.map(m => {
+        const name = m.id === "local" ? qsTr("The server") : m.name || m.id
+        if (!m.online) return { id: m.id, bad: true, text: qsTr("%1 is offline").arg(name), tip: m.last_seen ? qsTr("Last seen %1 ago").arg(schedule.ago(m.last_seen, Date.now())) : "" }
+        if (m.disk && m.disk.low) return { id: m.id, text: qsTr("%1 is low on disk").arg(name), tip: qsTr("%1 free; new chats start on other machines").arg(Ui.fileSize(m.disk.free || 0)) }
+        if ((loads[m.id] || 0) >= 2) return { id: m.id, text: qsTr("%1 is overloaded").arg(name), tip: qsTr("Its processor or memory is over 90% used") }
+        if (m.capacity > 0 && m.running >= m.capacity) return { id: m.id, text: qsTr("%1 is full").arg(name), tip: qsTr("%1 of %2 chats; new ones prefer other machines").arg(m.running).arg(m.capacity) }
+        return null
+    }).filter(x => x)
+    function tooMuch(u) { return !!u && ((u.cpu && u.cpu.percent >= 90) || (u.memory && u.memory.total > 0 && u.memory.used / u.memory.total >= 0.9)) }
+    function readLoads() {
+        backend.loadMachines()
+        backend.machines.filter(m => m.online).forEach(m => backend.request("GET", "/machines/" + encodeURIComponent(m.id) + "/usage", null, (e, u) => {
+            if (e) return
+            const next = Object.assign({}, side.loads)
+            next[m.id] = side.tooMuch(u) ? (next[m.id] || 0) + 1 : 0
+            side.loads = next
+        }))
+    }
+    Timer { interval: 60000; repeat: true; running: backend.connected && backend.ownerSurface && side.Window.visibility !== Window.Minimized; onTriggered: side.readLoads() }
 
     // ---- a project (its row is also its main chat) ----
     Component {

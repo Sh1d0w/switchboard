@@ -1497,7 +1497,7 @@ struct MainWindowHarness {
     QString ownWarnings() const {
         QStringList out;
         for (const QString &w : warnings)
-            if (QRegularExpression("(Main|Sidebar|ChatPane|ChatDock|DockChip|ModalFrame|ArtifactViewer|PullsPanel|PullDetail|PullComments|DiffFiles|BranchDetail|BranchChanges|ChangedFileList|OverflowMenu|TimersList|Composer|OperatorEntry|OperatorPage|OperatorChangeCard|OperatorPane|Work[A-Za-z]+|GlanceRow|KeyPress)\\.qml").match(w).hasMatch())
+            if (QRegularExpression("(Main|Sidebar|ChatPane|ChatDock|DockChip|ModalFrame|ArtifactViewer|PullsPanel|PullDetail|PullComments|DiffFiles|BranchDetail|BranchChanges|ChangedFileList|OverflowMenu|TimersList|Composer|OperatorEntry|OperatorPage|OperatorChangeCard|OperatorPane|Work[A-Za-z]+|GlanceRow|KeyPress|Dash[A-Za-z]+|NeedsYouView|Settle|SidebarLine)\\.qml").match(w).hasMatch())
                 out << w;
         return out.join("\n");
     }
@@ -2191,12 +2191,116 @@ private:
                  {"main", "", "orchestrator", "Main chat"}, {"h1", "main", "sub", "Fix the login form"}, {"h2", "main", "sub", "Write the release notes"}})
             backend.m_threads.insert(id, QVariantMap{{"id", id}, {"project_id", pid}, {"parent_id", parent}, {"kind", kind}, {"role", "coder"},
                                                      {"title", title}, {"status", "idle"}, {"created", 1}, {"branch", "sb/x"}});
-        backend.m_collapsed.remove(pid);
+        backend.m_expanded.insert(pid);
         backend.rebuildTree();
         backend.m_threadId = "main";
         backend.m_chat.apply(ev(1, "user_message", {{"text", "Make the left sidebar collapsible and the right one resizable."}}));
         backend.m_inbox = {QVariantMap{{"id", "ib1"}, {"kind", "question"}, {"project_id", pid}, {"body", "{}"}}};
     }
+
+    // Every project's work as GET /work answers it, for the Dashboard: one with a question and an
+    // approval, one with a request to merge and an urgent alert, one whose automation failed, one
+    // that can't be read and a quiet one.
+    struct DashSeed {
+        qint64 now = QDateTime::currentMSecsSinceEpoch();
+        QJsonArray projects, feed;
+        int reads = 0, usageReads = 0, status = 200;
+        QStringList asked; // (each read's ?project=)
+        double cost = 11.84;
+        qint64 tokens = 9200000;
+        static QJsonObject row(const char *kind, const char *id, const char *group, const char *title, const char *outcome, qint64 updated, QJsonObject more = {}) {
+            QJsonObject r{{"kind", kind}, {"id", id}, {"group", group}, {"title", title}, {"outcome", outcome}, {"updated", updated}, {"new", false},
+                          {"asks", QJsonArray()}, {"asks_total", 0}, {"pulls", QJsonArray()}};
+            for (auto it = more.begin(); it != more.end(); ++it) r[it.key()] = it.value();
+            return r;
+        }
+        static QJsonObject project(const QString &id, QJsonArray rows, qint64 updated, int more = 0) {
+            QJsonObject counts{{"needs", 0}, {"ready", 0}, {"new", 0}, {"working", 0}};
+            for (const auto &r : rows) counts[r.toObject()["group"].toString()] = counts[r.toObject()["group"].toString()].toInt() + 1;
+            return {{"project_id", id}, {"chat", ""}, {"counts", counts}, {"rows", rows}, {"more", more}, {"updated", updated}};
+        }
+        void apply(MainWindowHarness &mw) {
+            Backend &b = mw.backend;
+            const qint64 min = 60000;
+            b.m_projects = {QVariantMap{{"id", mw.pid}, {"name", "Storefront"}}, QVariantMap{{"id", "pj_two"}, {"name", "Website"}}, QVariantMap{{"id", "pj_api"}, {"name", "Payments API"}},
+                            QVariantMap{{"id", "pj_app"}, {"name", "Mobile app"}}, QVariantMap{{"id", "pj_docs"}, {"name", "Handbook"}}};
+            const QJsonObject question{{"id", "ib_q"}, {"kind", "question"}, {"project_id", mw.pid}, {"thread_id", "h1"}, {"created", now - 12 * min},
+                                       {"body", "Should coupon codes ignore upper and lower case?"},
+                                       {"ask", QJsonObject{{"kind", "choice"}, {"options", QJsonArray{QJsonObject{{"label", "Ignore case"}, {"recommended", true}}, QJsonObject{{"label", "Exact match"}}}}}}},
+                push{{"id", "ib_p"}, {"kind", "approval"}, {"project_id", mw.pid}, {"thread_id", "h2"}, {"created", now - 30 * min},
+                     {"body", R"({"action":"push_branch","repo":"storefront","chat_branch":"sb/release-notes","commit":"4c1e9a7b02d3"})"}};
+            b.m_inbox = {question.toVariantMap(), push.toVariantMap()};
+            projects = {
+                project(mw.pid, {row("agent", "h1", "needs", "Fix the login form", "", now - 12 * min, {{"asks", QJsonArray{question}}, {"asks_total", 1}}),
+                                 row("agent", "h2", "needs", "Write the release notes", "", now - 30 * min, {{"asks", QJsonArray{push}}, {"asks_total", 1}}),
+                                 row("agent", "h3", "working", "Move the cart to the new API", "", now - 2 * min, {{"steps", QJsonObject{{"done", 3}, {"total", 7}, {"now", "Replace the old client"}}}})}, now - 2 * min, 4),
+                project("pj_two", {row("alert", "fi_urgent", "needs", "Staging deploy failed", "", now - 40 * min),
+                                   row("agent", "w1", "ready", "Faster checkout", "Checkout answers in 240 ms instead of 1.8 s", now - 50 * min,
+                                       {{"new", true}, {"new_kind", "ready"}, {"pulls", QJsonArray{QJsonObject{{"repo", "website"}, {"number", 41}, {"title", "Faster checkout"}, {"state", "open"}, {"ready", true}, {"url", "https://example.invalid/41"}}}}})}, now - 40 * min),
+                project("pj_api", {row("automation", "au_1", "needs", "Nightly dependency audit", "", now - 300 * min, {{"error", "The registry didn't answer"}})}, now - 300 * min),
+                QJsonObject{{"project_id", "pj_app"}, {"chat", ""}, {"counts", QJsonObject()}, {"rows", QJsonArray()}, {"more", 0}, {"updated", now - 400 * min}, {"error", "its data is damaged"}},
+                project("pj_docs", {}, now - 3 * 24 * 60 * min)};
+            b.m_automations = {QVariantMap{{"id", "au_1"}, {"project_id", "pj_api"}, {"name", "Nightly dependency audit"}, {"enabled", true}, {"failing", true}}};
+            b.m_server = {{"version", "1.99.0"}, {"work_all", true}, {"feed", true}};
+            const auto post = [&](const char *id, const QString &pid, const char *kind, const char *severity, const char *title, const char *body, const char *source, qint64 at, bool read, bool pinned) {
+                return QJsonObject{{"id", id}, {"project_id", pid}, {"thread_id", ""}, {"source", source}, {"kind", kind}, {"severity", severity}, {"title", title}, {"body", body},
+                                   {"labels", QJsonArray()}, {"read", read}, {"pinned", pinned}, {"dismissed", false}, {"rev", 1}, {"created", at}, {"updated", at}};
+            };
+            feed = {post("fi_urgent", "pj_two", "alert", "urgent", "Staging deploy failed", "The image didn't build: **no space left** on the runner.", "Deploy watch", now - 40 * min, false, false),
+                    post("fi_1", mw.pid, "digest", "info", "This morning", "3 requests merged, 1 waits for review.", "Morning digest", now - 90 * min, false, false),
+                    post("fi_2", "pj_docs", "note", "info", "Release checklist", "Checklist body text.", "Release planner", now - 1500 * min, true, true),
+                    post("fi_3", "pj_two", "list", "info", "Slow pages this week", "The product list and search.", "Speed watch", now - 3000 * min, true, false)};
+            b.m_feedLoaded = false;
+            const auto before = mw.custom;
+            mw.custom = [this, &mw, before](const MockGitHost::Req &r, int &st, QByteArray &body) {
+                if (before && before(r, st, body)) return true;
+                if (r.method == "GET" && r.path == "/work") {
+                    ++reads;
+                    const QString only = QUrlQuery(r.query).queryItemValue("project");
+                    asked << only;
+                    if ((st = status) != 200) { body = R"({"error":"the database is locked"})"; return true; }
+                    QJsonArray list;
+                    for (const auto &p : std::as_const(projects))
+                        if (only.isEmpty() || p.toObject()["project_id"].toString() == only) list.append(p);
+                    body = QJsonDocument(QJsonObject{{"projects", list}, {"server", QJsonObject{{"items", QJsonArray()}, {"approvals", QJsonArray()}}}, {"now", now}}).toJson();
+                } else if (r.method == "GET" && r.path == "/inbox") {
+                    body = QJsonDocument(QJsonArray::fromVariantList(mw.backend.inbox())).toJson();
+                } else if (r.method == "GET" && r.path == "/usage") {
+                    ++usageReads;
+                    body = QJsonDocument(QJsonArray{QJsonObject{{"project_id", mw.pid}, {"model_id", "opus"}, {"tokens", tokens}, {"input", tokens}, {"cost", cost}, {"requests", 212}}}).toJson();
+                } else if (r.method == "GET" && r.path == "/feed") {
+                    const QUrlQuery q(r.query);
+                    QJsonArray items;
+                    int unread = 0;
+                    for (const auto &v : std::as_const(feed)) {
+                        const QJsonObject i = v.toObject();
+                        if (i["dismissed"].toBool() || (!q.queryItemValue("project").isEmpty() && i["project_id"].toString() != q.queryItemValue("project"))) continue;
+                        items.append(i);
+                        unread += !i["read"].toBool();
+                    }
+                    body = QJsonDocument(QJsonObject{{"items", items}, {"next", ""}, {"unread", unread}, {"open_alerts", 1}}).toJson();
+                } else if (r.method == "PATCH" && r.path.startsWith("/feed/")) {
+                    for (int n = 0; n < feed.size(); ++n) {
+                        QJsonObject i = feed[n].toObject();
+                        if (i["id"].toString() != r.path.mid(6)) continue;
+                        for (const char *k : {"read", "pinned", "dismissed"})
+                            if (r.body.contains(k)) i[k] = r.body.value(k);
+                        i["rev"] = i["rev"].toInt() + 1;
+                        feed[n] = i;
+                        mw.patchedFeed = i.toVariantMap();
+                        body = QJsonDocument(i).toJson();
+                    }
+                } else {
+                    return false;
+                }
+                return true;
+            };
+        }
+        void set(const QString &id, QJsonArray rows) {
+            for (int i = 0; i < projects.size(); ++i)
+                if (projects[i].toObject()["project_id"].toString() == id) projects[i] = project(id, rows, now);
+        }
+    };
 
     // ---- The coordinator's Overview panel (OverviewPanel.qml) ----
     // A busy coordinator for the window's project: agents in each state (one under another
@@ -2293,6 +2397,7 @@ private:
         std::sort(out.begin(), out.end(), [](QQuickItem *a, QQuickItem *b) { return a->mapToScene({0, 0}).y() < b->mapToScene({0, 0}).y(); });
         return out;
     }
+    static void openNeeds(QQuickWindow *w, const QString &id = {}) { QMetaObject::invokeMethod(w, "openNeeds", Q_ARG(QVariant, id)); }
     static QString textsIn(QQuickItem *root) {
         QStringList out;
         if (!root) return QString(); // (a missing item: the comparison fails, not the run)
@@ -5772,7 +5877,7 @@ private slots:
         chat("w_main", "pj_two", "", "orchestrator", "Website chat", "idle");
         chat("w1", "pj_two", "w_main", "sub", "Hero image", "running");
         chat("w2", "pj_two", "w_main", "sub", "Old copy pass", "idle"); // (idle: not listed)
-        b.m_collapsed.insert("pj_two"); // (collapsed in the sidebar: still in the switcher)
+        b.m_expanded.remove("pj_two"); // (closed in the sidebar: still in the switcher)
         b.m_server.insert("operator", true);
         b.rebuildTree();
         mw.custom = [](const MockGitHost::Req &r, int &, QByteArray &out) { // (a project the switcher opens)
@@ -14222,12 +14327,12 @@ private slots:
         mw.shot(w, "resources-chat-list");
 
         // Needs you: the machine's notice opens its Resources
-        QObject *inbox = w->findChild<QObject *>("inbox");
+        QQuickItem *inbox = w->findChild<QQuickItem *>("needsYou");
         QVERIFY(inbox);
-        QMetaObject::invokeMethod(inbox, "openAt", Q_ARG(QVariant, "ib_res")); // (as the Overview's row: scrolled to it)
+        openNeeds(w, "ib_res"); // (as the Overview's row: scrolled to it)
         QQuickItem *open = nullptr;
         QTRY_VERIFY([&] { for (QQuickItem *o : itemsNamed(w->contentItem(), "inboxResourceOpen")) if (o->isVisible()) { open = o; return true; } return false; }());
-        QTRY_VERIFY(open->mapToScene({0, 0}).y() > 0 && open->mapToScene({0, open->height()}).y() < 800);
+        QTRY_VERIFY(open->mapToScene({0, 0}).y() > 0 && open->mapToScene({0, open->height()}).y() < w->height());
         QTRY_VERIFY2(textsIn(w->contentItem()).contains("Docker for agents can't run on gmktec"), qPrintable(textsIn(w->contentItem())));
         // (Dismiss beside it: answered with anything, nothing goes to a chat)
         QQuickItem *dismiss = nullptr;
@@ -14644,8 +14749,8 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(std::any_of(b.inbox().cbegin(), b.inbox().cend(), [](const QVariant &v) { return v.toMap().value("kind") == "resource"; }), 10000);
         QString nid;
         for (const QVariant &v : b.inbox()) if (v.toMap().value("kind") == "resource") nid = v.toMap().value("id").toString();
-        QObject *inbox = w->findChild<QObject *>("inbox");
-        QMetaObject::invokeMethod(inbox, "openAt", Q_ARG(QVariant, nid));
+        QQuickItem *inbox = w->findChild<QQuickItem *>("needsYou");
+        openNeeds(w, nid);
         QQuickItem *open = nullptr;
         QTRY_VERIFY([&] { for (QQuickItem *o : itemsNamed(w->contentItem(), "inboxResourceOpen")) if (o->isVisible()) { open = o; return true; } return false; }());
         QTRY_VERIFY(open->mapToScene({0, 0}).y() > 0 && open->mapToScene({0, open->height()}).y() < 860);
@@ -14662,7 +14767,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!again->property("busy").toBool(), 10000);
 
         // Dismiss: the notice goes, and nothing is sent to a chat
-        QMetaObject::invokeMethod(inbox, "openAt", Q_ARG(QVariant, nid));
+        openNeeds(w, nid);
         QQuickItem *dismiss = nullptr;
         QTRY_VERIFY([&] { for (QQuickItem *o : itemsNamed(w->contentItem(), "inboxResourceDismiss")) if (o->isVisible()) { dismiss = o; return true; } return false; }());
         QMetaObject::invokeMethod(dismiss, "clicked");
@@ -18519,7 +18624,7 @@ private slots:
         chat("m0", "", "idle");
         chat("h1", "m0", "running");
         b.m_projects = {QVariantMap{{"id", "pj"}, {"name", "Demo"}}};
-        b.m_collapsed.remove("pj");
+        b.m_expanded.insert("pj");
         auto state = [&](const char *id) { return b.stateOf(b.m_threads.value(id).toMap(), 0); };
         auto message = [&](const char *to, const char *kind, const QVariantMap &extra) {
             QVariantMap p{{"from", "h1"}, {"to", to}, {"kind", kind}, {"text", "PR #2 is ready for review"}};
@@ -18561,7 +18666,7 @@ private slots:
         chat("h4", "m0", "Old work", "done", 0, true);
         b.m_projects = {QVariantMap{{"id", "pj"}, {"name", "Demo"}}};
         b.m_projectId = "pj";
-        b.m_collapsed.remove("pj");
+        b.m_expanded.insert("pj");
         b.rebuildTree();
         QHash<QString, QString> state;
         for (const auto &v : b.m_threadModel.rows()) {
@@ -18621,7 +18726,7 @@ private slots:
             b.m_projects.prepend(QVariantMap{{"id", pid}, {"name", names[i]}}); // (above the others: they move)
             b.m_threads.insert(mid, QVariantMap{{"id", mid}, {"project_id", pid}, {"parent_id", ""}, {"kind", "orchestrator"}, {"title", names[i]},
                                                 {"status", "idle"}, {"created", 10 - i}, {"branch", ""}});
-            b.m_collapsed.insert(pid);
+            b.m_expanded.remove(pid);
         };
         // the way a start goes: rows arrive a few frames apart, each moving the others while they
         // still fade in
@@ -18695,7 +18800,7 @@ private slots:
         b.m_projects = {QVariantMap{{"id", "ps"}, {"name", "Switchboard"}}};
         b.m_projectId = "ps";
         b.m_threadId = "ms";
-        b.m_collapsed.remove("ps");
+        b.m_expanded.insert("ps");
         b.loadPendingSpawns();
         QTRY_COMPARE(b.m_pendingSpawns.size(), 2);
         b.rebuildTree();
@@ -18817,8 +18922,8 @@ private slots:
                 row["pending"] = 0;
             b.m_threads.insert(t.id, row);
         }
-        b.m_collapsed.remove(pid);
-        b.m_collapsed.remove(mob);
+        b.m_expanded.insert(pid);
+        b.m_expanded.insert(mob);
         b.m_inbox = {QVariantMap{{"id", "ib1"}, {"kind", "question"}, {"project_id", pid}, {"thread_id", "h2"},
                                  {"body", "Coupon codes · case\nShould coupon codes match case-insensitively? Marketing prints them in caps."},
                                  {"created", now - 6 * min}}};
@@ -19353,12 +19458,7 @@ private slots:
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     }
 
-    // The Dashboard page (the sidebar entry above Automations, or Ctrl+D): one overview
-    // across projects — the status board, who is on it now with their step, what needs you,
-    // tasks in flight, machines, automations, pull requests and today's numbers. Selecting a
-    // chat leaves it; Esc closes it. With SB_SHOTS set, a picture of it.
-    // The laid-out item with this objectName (the second row holds two of a card when the
-    // page is narrow: the wide pair's, which is collapsed, and the stacked one on screen).
+    // The laid-out item with this objectName, the largest when there are several.
     static QQuickItem *shownItem(QQuickWindow *win, const QString &name) {
         QQuickItem *best = nullptr;
         std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
@@ -19423,7 +19523,7 @@ private slots:
 
     // The Dashboard's Server card: what waits on the server itself (another Owner device's change,
     // counted down; a tool's sign-in, once however many projects use it; a machine's notice) shows
-    // there and not in Needs you, only while there is something, and a row opens where it's settled.
+    // there, only while there is something, and a row opens where it's settled.
     void dashboardServerCard() {
         MainWindowHarness mw;
         QVERIFY(mw.ready);
@@ -19455,15 +19555,11 @@ private slots:
         emit b.approvalsChanged();
         QTRY_VERIFY(card->isVisible());
         const QString t = textsIn(card);
-        for (const char *x : {"Server\n3", "Pixel 9 asks: “Add the machine nas”", "left to approve or deny", "Review", "Jira needs you to sign in again", "Sign in",
+        for (const char *x : {"Server", "Pixel 9 asks: “Add the machine nas”", "left to approve or deny", "Review", "Jira needs you to sign in again", "Sign in",
                               "Agents wait for a browser on nas", "It runs 2 at once, and both are busy"})
             QVERIFY2(t.contains(x), qPrintable(QString("missing: %1 in %2").arg(x, t)));
         QCOMPARE(itemsNamed(card, "dashServerRow").size(), 3);
         QCOMPARE(page->property("needCount").toInt(), 4);
-        QCOMPARE(page->property("inbox").toList().size(), 1); // (the question alone is a project's)
-        page->setProperty("scope", "pj_other"); // (the server's, whatever project the page is on)
-        QCOMPARE(itemsNamed(card, "dashServerRow").size(), 3);
-        page->setProperty("scope", "");
         QQuickItem *entry = w->findChild<QQuickItem *>("dashboardEntry");
         QCOMPARE(entry->property("needs").toInt(), 4);
         b.m_inbox.append(QVariantMap{{"id", "ib_q2"}, {"kind", "question"}, {"project_id", mw.pid}, {"thread_id", "h1"}, {"created", now - 90000}, {"body", "And in emails?"}});
@@ -19478,30 +19574,6 @@ private slots:
         mw.shot(w, "dash-server");
 
         QSignalSpy review(&b, &Backend::approvalReview), settings(&b, &Backend::settingsRequested), machine(&b, &Backend::machineRequested);
-        // a pick in the scope menu, over a row, is the menu's alone
-        for (int i = 0; i < 16; ++i)
-            b.m_projects.append(QVariantMap{{"id", QString("pj_%1").arg(i)}, {"name", QString("Project %1").arg(i)}});
-        emit b.projectsChanged();
-        QObject *menu = page->property("scopePopup").value<QObject *>();
-        const auto middle = [](QQuickItem *i) { return i->mapToScene(QPointF(i->width() / 2, i->height() / 2)).toPoint(); };
-        const auto clickChip = [&] { QTest::mouseClick(w, Qt::LeftButton, {}, middle(itemsNamed(page, "scopeChip").first())); };
-        clickChip();
-        QTRY_VERIFY(menu->property("opened").toBool());
-        QQuickItem *row = itemsNamed(card, "dashServerRow").at(1), *over = nullptr;
-        for (QQuickItem *i : menu->property("contentItem").value<QQuickItem *>()->childItems())
-            if (i->height() > 30 && row->contains(row->mapFromScene(middle(i)))) over = i;
-        QVERIFY(over);
-        QTest::mouseClick(w, Qt::LeftButton, {}, middle(over));
-        QTRY_VERIFY(!menu->property("visible").toBool());
-        QVERIFY(page->property("scope").toString().startsWith("pj_"));
-        QCOMPARE(settings.size() + machine.size() + review.size(), 0);
-        page->setProperty("scope", "");
-        for (const bool open : {true, false}) { // (the chip closes the menu it opened)
-            clickChip();
-            QTRY_COMPARE(menu->property("opened").toBool(), open);
-            QTRY_COMPARE(menu->property("visible").toBool(), open);
-        }
-
         const auto tap = [&](int row) { QMetaObject::invokeMethod(itemsNamed(card, "dashServerRow").at(row), "tapped"); };
         tap(1);
         QCOMPARE(settings.size(), 1);
@@ -19621,463 +19693,312 @@ private slots:
         QCOMPARE(toast.last().at(0).toString(), QString("3 archived chats weren't deleted: 1 with unsaved work, 1 with work that isn't merged, 1 that changed meanwhile, or failed"));
     }
 
-    void dashboardOverviewsTheWork() {
+    static QPoint middleOf(QQuickItem *i) { return i->mapToScene(QPointF(i->width() / 2, i->height() / 2)).toPoint(); }
+    static QQuickItem *dashCard(QQuickWindow *w, const QString &name) {
+        for (QQuickItem *p : itemsNamed(w->contentItem(), "dashProject"))
+            if (p->isVisible() && p->property("name").toString() == name) return p;
+        return nullptr;
+    }
+
+    // A card per project in the server's order: at most three pieces of work and how many more, a
+    // failed read said on its card, a quiet project as a line. What waits is answered in place, or
+    // opens in full (an approval always does); a row opens its place.
+    void dashboardShowsEachProjectsWork() {
         MainWindowHarness mw;
         QVERIFY(mw.ready);
         seedWindow(mw.backend, mw.pid);
+        DashSeed seed;
+        seed.apply(mw);
         Backend &b = mw.backend;
-        const qint64 now = QDateTime::currentMSecsSinceEpoch();
-        // a working day: one agent working with a todo list, the coordinator and one helper
-        // needing you, one queued, one done today
-        auto set = [&](const char *id, const char *status, int pending) {
-            QVariantMap t = b.m_threads.value(id).toMap();
-            t["status"] = status;
-            t["pending"] = pending;
-            t["created"] = now - 3600000;
-            t["updated"] = now - 60000;
-            b.m_threads.insert(id, t);
-        };
-        set("main", "idle", 0);
-        set("h1", "running", 0);
-        set("h2", "idle", 1);
-        b.m_threads.insert("h3", QVariantMap{{"id", "h3"}, {"project_id", mw.pid}, {"parent_id", "main"}, {"kind", "sub"}, {"role", "coder"},
-                                            {"title", "Review the docs"}, {"status", "idle"}, {"created", now - 7200000}, {"updated", now - 3600000},
-                                            {"machine_id", "m1"}, {"branch", ""}});
-        b.m_threads.insert("h4", QVariantMap{{"id", "h4"}, {"project_id", mw.pid}, {"parent_id", "main"}, {"kind", "sub"}, {"role", "coder"},
-                                            {"title", "Ship the release"}, {"status", "done"}, {"created", now - 86400000}, {"updated", now - 60000},
-                                            {"machine_id", "m1"}, {"branch", ""}});
-        // finished today and archived, as finishing a chat leaves it: still done today
-        b.m_threads.insert("h5", QVariantMap{{"id", "h5"}, {"project_id", mw.pid}, {"parent_id", "main"}, {"kind", "sub"}, {"role", "writer"},
-                                            {"title", "Polish the changelog"}, {"status", "done"}, {"archived", true}, {"created", now - 1800000},
-                                            {"updated", now - 120000}, {"machine_id", "m1"}, {"branch", ""}});
-        b.m_inbox = {QVariantMap{{"id", "ib1"}, {"kind", "approval"}, {"project_id", mw.pid}, {"thread_id", "main"},
-                                 {"body", "{\"action\": \"push\"}"}, {"created", now - 720000}},
-                     QVariantMap{{"id", "ib2"}, {"kind", "question"}, {"project_id", mw.pid}, {"thread_id", "h3"},
-                                 {"body", "Question · session storage\nWhere should the accounts pane keep them?"}, {"created", now - 2400000}}};
-        b.m_automations = {QVariantMap{{"id", "au1"}, {"project_id", mw.pid}, {"name", "Nightly test sweep"}, {"describe", "0 3 * * *"},
-                                       {"enabled", true}, {"next", QVariantList{now + 3600000}}, {"failing", false}, {"running_thread", ""}},
-                           QVariantMap{{"id", "au2"}, {"project_id", "pj_two"}, {"name", "Dependency audit"}, {"describe", "30 9 * * *"},
-                                      {"enabled", true}, {"next", QVariantList{}}, {"failing", true}, {"running_thread", ""}},
-                           // (failed last time but running again now: its chat is the row, not a failure)
-                           QVariantMap{{"id", "au3"}, {"project_id", mw.pid}, {"name", "Weekly cleanup"}, {"describe", "0 8 * * 1"},
-                                       {"enabled", true}, {"next", QVariantList{}}, {"failing", true}, {"running_thread", "h1"}}};
-        // (two machines, one offline: "machines online" counts only the one that is)
-        b.m_machines = {QVariantMap{{"id", "m1"}, {"name", "omarchy-desktop"}, {"online", true}},
-                        QVariantMap{{"id", "m2"}, {"name", "old-laptop"}, {"online", false}}};
-        b.rebuildTree();
-        mw.host.custom = [&](const MockGitHost::Req &req, int &status, QByteArray &body) {
-            if (req.path.startsWith("/usage") && req.method == "GET") {
-                body = QJsonDocument(QJsonArray{QJsonObject{{"project_id", mw.pid}, {"model_id", "opus"}, {"input", 400000}, {"output", 310000},
-                                                             // (a Claude Code day: its prompt mostly read from cache, counted in the total)
-                                                             {"cached", 1800000}, {"cache_write", 200000}, {"tokens", 2710000}, {"cost", 6.42}, {"requests", 212}}}).toJson();
-                return true;
-            }
-            if (req.path.startsWith("/projects/") && req.path.endsWith("/pulls") && req.method == "GET") {
-                body = QJsonDocument(QJsonArray{
-                    QJsonObject{{"thread_id", "h1"}, {"repo", "switchboard"}, {"project_id", mw.pid}, {"kind", "pull_request"}, {"number", 63},
-                                {"url", "https://example.invalid/63"}, {"title", "Dashboard page (design preview)"}, {"branch", "sb/x"},
-                                {"base", "master"}, {"state", "open"}, {"draft", true}, {"checks", "none"}},
-                    QJsonObject{{"thread_id", "h1"}, {"repo", "switchboard"}, {"project_id", mw.pid}, {"kind", "pull_request"}, {"number", 62},
-                                {"url", "https://example.invalid/62"}, {"title", "Wheel-unstick fix in ChatPane"}, {"branch", "sb/y"},
-                                {"base", "master"}, {"state", "merged"}, {"draft", false}, {"checks", "passing"}}}).toJson();
-                return true;
-            }
-            if (req.path == "/machines" && req.method == "GET") {
-                body = QJsonDocument(QJsonArray{QJsonObject{{"id", "m1"}, {"name", "omarchy-desktop"}, {"online", true}},
-                                                QJsonObject{{"id", "m2"}, {"name", "old-laptop"}, {"online", false}}}).toJson();
-                return true;
-            }
-            if (req.path == "/machines/m1/usage") {
-                body = R"({"cpu":{"percent":34,"cores":8},"memory":{"used":8000000000,"total":16000000000},"disks":[{"roles":["system","docker","data"],"total":500000000000,"free":4000000000}]})";
-                return true;
-            }
-            if (req.path == "/threads/h1") {
-                body = QJsonDocument(QJsonObject{{"todos", QJsonArray{
-                                                     QJsonObject{{"content", "Read the wheel-unstick note"}, {"status", "completed"}},
-                                                     QJsonObject{{"content", "Re-run the desktop suite"}, {"status", "in_progress"}},
-                                                     QJsonObject{{"content", "Attach the screenshot to the PR"}, {"status", "pending"}}}}}).toJson();
-                return true;
-            }
-            return false;
-        };
         std::unique_ptr<QQmlApplicationEngine> engine;
         QQuickWindow *w = mw.open(engine);
         QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
-        auto texts = [](QQuickWindow *win) {
-            QStringList out;
-            std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
-                for (QQuickItem *c : i->childItems())
-                    if (c->isVisible()) {
-                        if (c->inherits("QQuickText") || c->inherits("QQuickTextEdit"))
-                            out << c->property("text").toString();
-                        walk(c);
-                    }
-            };
-            walk(win->contentItem());
-            return out.join("\n");
+        QTest::keyClick(w, Qt::Key_D, Qt::ControlModifier);
+        QQuickItem *page = w->findChild<QQuickItem *>("dashboardPage"), *chat = w->findChild<QQuickItem *>("chatPane");
+        QTRY_VERIFY(page->isVisible() && !chat->isVisible());
+        QTRY_COMPARE(itemsNamed(page, "dashProject").size(), 5);
+        QStringList names;
+        for (QQuickItem *p : itemsNamed(page, "dashProject")) names << p->property("name").toString();
+        QCOMPARE(names, QStringList({"Storefront", "Website", "Payments API", "Mobile app", "Handbook"}));
+        QTRY_VERIFY(textsIn(page).contains("$11.84 today"));
+        const auto has = [&](const char *card, std::initializer_list<const char *> words) {
+            const QString t = textsIn(dashCard(w, card));
+            for (const char *x : words)
+                if (!t.contains(QString::fromUtf8(x))) { qWarning() << card << "lacks" << x << "in" << t; return false; }
+            return true;
         };
-        auto clickAt = [](QQuickWindow *win, QQuickItem *item) {
-            QTest::qWait(50);
-            const QPoint at = item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint();
-            QTest::mouseMove(win, at);
-            QTest::mouseClick(win, Qt::LeftButton, {}, at);
-        };
-
-        QVERIFY(!texts(w).contains("Moving now")); // (the chat shows first)
-        QQuickItem *entry = w->findChild<QQuickItem *>("dashboardEntry");
-        QVERIFY(entry);
-        QQuickItem *autoEntry = w->findChild<QQuickItem *>("automationsEntry");
-        QVERIFY(autoEntry);
-        QVERIFY(entry->y() < autoEntry->y()); // (above Automations, as asked)
-        clickAt(w, entry);
-        QQuickItem *page = w->findChild<QQuickItem *>("dashboardPage");
-        QQuickItem *chat = w->findChild<QQuickItem *>("chatPane");
-        QVERIFY(page && chat);
-        QTRY_VERIFY(page->isVisible());
-        QTRY_VERIFY(!chat->isVisible());
-        QTRY_VERIFY(texts(w).contains("Re-run the desktop suite")); // (the todos fan-out landed)
-        QTRY_VERIFY(texts(w).contains("Dashboard page (design preview)")); // (the pulls fan-out landed)
-        // an answered question leaves the Need you tile and the entry's count at once: the inbox
-        // changes, the chat's record doesn't
-        QTRY_COMPARE(page->property("needCount").toInt(), 2);
-        QTRY_COMPARE(entry->property("needs").toInt(), 2);
-        b.m_inbox.removeLast(); // (ib2, h3's question, answered)
-        emit b.inboxChanged();
-        QTRY_COMPARE(page->property("needCount").toInt(), 1);
-        QTRY_COMPARE(entry->property("needs").toInt(), 1);
-        QTRY_COMPARE(page->property("movingChats").toList().size(), 2); // (h1 working, h2 queued; main needs you: Needs you lists it)
-        {
-            QStringList order;
-            for (const QVariant &r : page->property("movingRows").toList())
-                order << r.toMap().value("id").toString();
-            QCOMPARE(order, QStringList({"h1", "h2", "auto/au2"})); // working, queued, then the failed automation
-        }
-        b.m_inbox.append(QVariantMap{{"id", "ib2"}, {"kind", "question"}, {"project_id", mw.pid}, {"thread_id", "h3"},
-                                     {"body", "Question · session storage\nWhere should the accounts pane keep them?"}, {"created", now - 2400000}});
-        emit b.inboxChanged();
-        QTRY_COMPARE(page->property("needCount").toInt(), 2);
-        const QString t = texts(w);
-        for (const char *s : {"Dashboard", "Moving now", "Fix the login form", "Re-run the desktop suite", "1/3 · coder", "Approval · push",
-                              "Question · session storage", "Queued: waiting for a free slot", "Machines", "1 of 2 online", "omarchy-desktop",
-                              "Dependency audit", "Automation · last run failed", "Pull requests", "Dashboard page (design preview)",
-                              "Today", "$6.42", "212", "2.71M", "chats started"})
-            QVERIFY2(t.contains(s), qPrintable(QString("missing: %1").arg(s)));
-        // the status board, in order: number then label
-        // three tiles, in order: number, label, why
-        QVERIFY2(t.contains("2\nNeed you\n1 approval, 1 question\n2\nAt work\n1 queued for a slot\n2\nDone today\n$6.42 · 2.71M tokens"),
-                 "an archived chat finished today counts");
-        QVERIFY2(t.contains("in 600K\n· cached 1.80M\nout 310K"), "the Today card splits the tokens as Settings → Usage does");
-        // the board drops what's never actionable, the Automations card and the tasks list (Moving now has them)
-        for (const char *s : {"Tasks in flight", "On it now", "Nightly test sweep", "Weekly cleanup", "open chat"})
-            QVERIFY2(!t.contains(s), s);
-        // the machines: one row each, a reading line with only the meter in trouble coloured
-        QTRY_VERIFY(t.contains("CPU 34% · RAM 50% · <font") || texts(w).contains("CPU 34% · RAM 50% · <font"));
-        // a server without the feed: one line with the fix, not a card
-        QVERIFY(!b.feedSupported());
-        QVERIFY2(!t.contains("The feed needs a newer server."), "no notice before /whoami says what the server has");
-        b.m_server.insert("version", "0.9.0");
-        emit b.serverChanged();
-        QTRY_VERIFY2(texts(w).contains("The feed needs a newer server.\nUpdate in Settings › Server"), "the feed notice is one line");
-        QVERIFY(!t.contains("Update the server to read what your agents post here."));
-        QVERIFY2(t.contains("Polish the changelog"), "an archived chat finished today is listed under finished today");
-        { // (counted from the seeded times against local midnight, so a run just after it agrees)
-            const qint64 midnight = QDateTime(QDate::currentDate(), QTime(0, 0)).toMSecsSinceEpoch();
-            int started = 0, finished = 0;
-            for (const auto &v : std::as_const(b.m_threads)) {
-                const QVariantMap c = v.toMap();
-                started += c.value("created").toLongLong() >= midnight;
-                finished += c.value("status") == "done" && c.value("updated").toLongLong() >= midnight;
-            }
-            QVERIFY2(finished == 2 || QTime::currentTime() < QTime(0, 3), "the seed should have two chats finished today");
-            QVERIFY2(t.contains(QString("%1\nchats started").arg(started)) && t.contains(QString("%1\nchats finished").arg(finished)),
-                     "today's counts take archived chats too");
-        }
-        QVERIFY2(t.contains("1\nmachines online"), "an offline machine must not count as online");
-        // geometry: a tile's content fits inside it with the margins on every side, the
-        // bottom cards are the same size, and the middle row's two columns end level
-        // (Repeater delegates hang off their visual parent through setParentItem, not the
-        //  QObject parent, so findChild misses them and this childItems walk does not)
-        auto findNamed = [](QQuickItem *root, const QString &name) -> QQuickItem * {
-            std::function<QQuickItem *(QQuickItem *)> go = [&](QQuickItem *i) -> QQuickItem * {
-                if (i->objectName() == name) return i;
-                for (QQuickItem *c : i->childItems())
-                    if (QQuickItem *r = go(c)) return r;
-                return nullptr;
-            };
-            return go(root);
-        };
-        // (laid out again after the inbox changes above: the tiles' counts changed with them)
-        QQuickItem *tWork = nullptr;
-        QTRY_VERIFY((tWork = findNamed(w->contentItem(), "tile-working")) && tWork->width() > 0);
-        // (the tile's row is anchors.fill, so its height alone proves nothing: what must hold
-        //  is that the tile's text sits inside it with the padding on every side)
-        std::function<void(QQuickItem *)> walkTileTexts = [&](QQuickItem *i) {
-            for (QQuickItem *c : i->childItems()) {
-                if (c->inherits("QQuickText")) {
-                    const QRectF r = c->mapRectToItem(tWork, QRectF(0, 0, c->width(), c->height()));
-                    QVERIFY2(r.left() >= 11.5 && r.top() >= 11.5 &&
-                                 r.right() <= tWork->width() - 11.5 && r.bottom() <= tWork->height() - 11.5,
-                             qPrintable(QString("tile text %1..%2 x %3..%4 of %5x%6")
-                                            .arg(r.x()).arg(r.y() + r.height()).arg(r.y()).arg(r.x() + r.width())
-                                            .arg(tWork->width()).arg(tWork->height())));
-                }
-                walkTileTexts(c);
-            }
-        };
-        walkTileTexts(tWork);
-        QVERIFY(!findNamed(w->contentItem(), "dashAutoCard"));
-        auto *cPulls = findNamed(w->contentItem(), "dashPullsCard");
-        auto *cToday = findNamed(w->contentItem(), "dashTodayCard");
-        QVERIFY(cPulls && cToday);
-        QVERIFY2(qAbs(cPulls->width() - cToday->width()) <= 1, qPrintable(QString("bottom widths %1 %2").arg(cPulls->width()).arg(cToday->width())));
-        QVERIFY2(qAbs(cPulls->height() - cToday->height()) <= 1, qPrintable(QString("bottom heights %1 %2").arg(cPulls->height()).arg(cToday->height())));
-        // the tiles: one size
-        auto *tNeeds = findNamed(w->contentItem(), "tile-needs");
-        auto *tDone = findNamed(w->contentItem(), "tile-done");
-        QVERIFY(tNeeds && tDone && !findNamed(w->contentItem(), "tile-idle") && !findNamed(w->contentItem(), "tile-queued"));
-        QVERIFY(qAbs(tNeeds->width() - tWork->width()) <= 1 && qAbs(tWork->width() - tDone->width()) <= 1);
-        QVERIFY(tNeeds->height() == tWork->height() && tWork->height() == tDone->height());
-        auto *onit = shownItem(w, "dashMoving");
-        auto *rightCol = shownItem(w, "dashRightCol");
-        QVERIFY(onit && rightCol);
-        // the row's cards: one fixed height each (they stack when the page is narrow, so it
-        // is the height that must match, not the bottom edge)
-        const int rowH = page->property("rowH").toInt();
-        QVERIFY2(int(onit->height()) == rowH, qPrintable(QString("Moving now %1, rowH %2").arg(onit->height()).arg(rowH)));
-        QVERIFY2(int(rightCol->height()) == rowH, qPrintable(QString("the column %1, rowH %2").arg(rightCol->height()).arg(rowH)));
-        QTest::mouseMove(w, QPoint(w->width() - 4, w->height() - 4)); // (no sidebar tooltip over the header)
-        QTest::qWait(50);
+        QVERIFY(has("Storefront", {"Should coupon codes ignore upper and lower case?", "Fix the login form", "Ignore case", "Exact match", "Something else…", "Write the release notes", "Review",
+                                   "Move the cart to the new API", "3 of 7", "4 more"}));
+        QVERIFY(has("Website", {"Staging deploy failed", "Read", "Faster checkout", "Checkout answers in 240 ms instead of 1.8 s", "Review and merge"}));
+        QVERIFY(has("Payments API", {"Nightly dependency audit", "The registry didn't answer"}));
+        QVERIFY(has("Mobile app", {"Its work couldn't be read: its data is damaged", "Try again"}));
+        QVERIFY(has("Handbook", {"Nothing since"}));
+        QCOMPARE(int(dashCard(w, "Handbook")->height()), 40);
+        // the urgent alert is its project's row, so not said again in the feed
+        QQuickItem *feed = w->findChild<QQuickItem *>("dashFeed");
+        QTRY_VERIFY(textsIn(feed).contains("This morning"));
+        QVERIFY(!textsIn(feed).contains("Staging deploy failed"));
         mw.shot(w, "dashboard");
-        if (QObject *sc = findNamed(w->contentItem(), "dashScroll")) { // (and its lower half)
-            sc->setProperty("contentY", qMax(0.0, sc->property("contentHeight").toDouble() - sc->property("height").toDouble()));
-            mw.shot(w, "dashboard-bottom");
-            sc->setProperty("contentY", 0);
-        }
-        // A row stays lit while data streams in: the cards' lists are rebuilt from the chats,
-        // the inbox and the plans on every event while agents work, and the row under a
-        // resting pointer must keep its item and its light (it used to be remade each time:
-        // the light dropped out and faded back in). Exactly one row is lit throughout.
-        {
-            auto rows = [&] {
-                QList<QQuickItem *> out;
-                std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
-                    for (QQuickItem *c : i->childItems()) {
-                        if (c->objectName() == "dashRow" && c->isVisible()) out << c;
-                        walk(c);
-                    }
-                };
-                walk(page);
-                return out;
-            };
-            auto lit = [&] {
-                QList<QQuickItem *> out;
-                for (QQuickItem *r : rows())
-                    if (r->property("lit").toBool() || r->property("color").value<QColor>().alphaF() > 0.02) out << r;
-                return out;
-            };
-            QVERIFY2(rows().size() >= 6, qPrintable(QString::number(rows().size())));
-            for (QQuickItem *r : rows())
-                QCOMPARE(readOnce(r), QString());
-            QTRY_COMPARE(lit().size(), 0);
-            // one of each list that streams: an agent at work, a question waiting, a failed automation
-            for (const char *words : {"Fix the login form", "Approval · push", "Dependency audit"}) {
-                QPointer<QQuickItem> row;
-                for (QQuickItem *r : rows()) {
-                    bool has = false;
-                    std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
-                        for (QQuickItem *c : i->childItems()) {
-                            has = has || (c->inherits("QQuickText") && c->property("text").toString().contains(words));
-                            walk(c);
-                        }
-                    };
-                    walk(r);
-                    if (has) { row = r; break; }
-                }
-                QVERIFY2(row, words);
-                QPoint at = row->mapToScene(QPointF(row->width() / 2, row->height() / 2)).toPoint();
-                if (QObject *sc = findNamed(w->contentItem(), "dashScroll"); sc && at.y() > w->height() - 30) { // (a card below the fold)
-                    const double most = qMax(0.0, sc->property("contentHeight").toDouble() - sc->property("height").toDouble());
-                    sc->setProperty("contentY", qMin(most, sc->property("contentY").toDouble() + at.y() - w->height() / 2));
-                    QTest::qWait(60);
-                    at = row->mapToScene(QPointF(row->width() / 2, row->height() / 2)).toPoint();
-                }
-                QVERIFY2(at.y() > 0 && at.y() < w->height(), words);
-                QTest::mouseMove(w, at - QPoint(0, 3));
-                QTest::mouseMove(w, at);
-                QTRY_COMPARE(lit(), QList<QQuickItem *>{row.data()});
-                QTest::qWait(300); // (its light is fully on)
-                const QColor full = row->property("color").value<QColor>();
-                QVERIFY(full.alphaF() > 0.02);
-                QSignalSpy flicker(row.data(), SIGNAL(litChanged()));
-                QSignalSpy faded(row.data(), SIGNAL(colorChanged()));
-                for (int i = 0; i < 15; ++i) {
-                    // the stream: a chat's record changes, the inbox and the automations are read again, a plan moves on
-                    QVariantMap t = b.m_threads.value("h1").toMap();
-                    t["updated"] = now + i;
-                    t["title"] = i % 2 ? "Fix the login form" : "Fix the login form "; // (its row's data really differs)
-                    b.m_threads.insert("h1", t);
-                    emit b.threadsChanged();
-                    QVariantList inbox = b.m_inbox;
-                    QVariantMap first = inbox.value(0).toMap();
-                    first["seen"] = i;
-                    inbox[0] = first;
-                    b.m_inbox = inbox;
-                    emit b.inboxChanged();
-                    emit b.automationsChanged();
-                    b.helpersTouched();
-                    QTest::qWait(25);
-                    QVERIFY2(row, qPrintable(QString("%1: the row under the pointer was remade (update %2)").arg(words).arg(i)));
-                    QCOMPARE(lit(), QList<QQuickItem *>{row.data()});
-                    QCOMPARE(row->property("color").value<QColor>(), full);
-                }
-                QCOMPARE(flicker.count(), 0);
-                QCOMPARE(faded.count(), 0);
-            }
-            { // (the stream's last title had a space at its end: the chat is as it was, in the sidebar's tree too)
-                QVariantMap t = b.m_threads.value("h1").toMap();
-                t["title"] = "Fix the login form";
-                b.m_threads.insert("h1", t);
-                b.rebuildTree();
-                emit b.threadsChanged();
-            }
-            // rows coming and going around it remake nothing that stays: another agent starts
-            // work (a row arrives), then stops (it goes)
-            const QList<QQuickItem *> before = rows();
-            QList<QPointer<QQuickItem>> kept;
-            for (QQuickItem *r : before) kept << r;
-            b.m_threads.insert("h6", QVariantMap{{"id", "h6"}, {"project_id", mw.pid}, {"parent_id", "main"}, {"kind", "sub"}, {"role", "coder"},
-                                                {"title", "Tidy the imports"}, {"status", "running"}, {"created", now - 60000}, {"updated", now},
-                                                {"machine_id", "m1"}, {"branch", ""}});
-            b.rebuildTree();
-            emit b.threadsChanged();
-            QTRY_COMPARE(rows().size(), before.size() + 1);
-            for (const auto &r : std::as_const(kept)) QVERIFY2(r, "a row that stayed was remade when another arrived");
-            QTRY_VERIFY(lit().size() <= 1);
-            b.m_threads.remove("h6");
-            b.rebuildTree();
-            emit b.threadsChanged();
-            QTRY_COMPARE(rows().size(), before.size());
-            for (const auto &r : std::as_const(kept)) QVERIFY2(r, "a row that stayed was remade when another left");
-            QTest::mouseMove(w, QPoint(w->width() - 4, w->height() - 4));
-            if (QObject *sc = findNamed(w->contentItem(), "dashScroll"))
-                sc->setProperty("contentY", 0);
-            QTest::mouseMove(w, QPoint(w->width() - 5, w->height() - 5));
-            QTRY_COMPARE(lit().size(), 0);
-        }
-        // a scope with nothing in it: every card shows its empty state
-        page->setProperty("scope", "pj_empty");
-        QTRY_VERIFY(texts(w).contains("Nothing moving"));
-        QVERIFY(texts(w).contains("Nothing waiting on you") && texts(w).contains("no agent at work"));
-        mw.shot(w, "dashboard-empty");
-        if (QObject *sc = findNamed(w->contentItem(), "dashScroll")) {
-            sc->setProperty("contentY", qMax(0.0, sc->property("contentHeight").toDouble() - sc->property("height").toDouble()));
-            mw.shot(w, "dashboard-empty-bottom");
-            sc->setProperty("contentY", 0);
-        }
-        {
-            QQuickItem *chip = findNamed(w->contentItem(), "scopeChip");
-            QVERIFY(chip);
-            clickAt(w, chip);
-            QObject *menu = page->property("scopePopup").value<QObject *>();
-            QTRY_VERIFY(menu->property("opened").toBool());
-            mw.shot(w, "dashboard-scope-menu");
-            QTest::keyClick(w, Qt::Key_Down); // the keyboard picks: Down from the picked one, Enter
-            QTest::keyClick(w, Qt::Key_Return);
-            QTRY_VERIFY(!menu->property("visible").toBool());
-            QVERIFY2(page->property("scope").toString() != "pj_empty", "Down + Enter should pick another scope");
-        }
-        page->setProperty("scope", "");
 
-        // selecting a chat leaves the page: the chat is back
-        b.selectThread("h1");
-        QTRY_VERIFY(!page->isVisible());
-        QTRY_VERIFY(chat->isVisible());
+        // ---- a stream of changes remakes no row: the one under the pointer keeps its light
+        QList<QPointer<QQuickItem>> kept;
+        for (QQuickItem *r : itemsNamed(page, "dashRow")) kept << r;
+        QQuickItem *cart = nullptr;
+        for (QQuickItem *r : itemsNamed(page, "dashRow")) {
+            QCOMPARE(readOnce(r), QString());
+            if (textsIn(r).contains("Move the cart")) cart = r;
+        }
+        QVERIFY(cart);
+        QTest::mouseMove(w, middleOf(cart) - QPoint(0, 3));
+        QTest::mouseMove(w, middleOf(cart));
+        QTRY_VERIFY(cart->property("lit").toBool());
+        QSignalSpy flicker(cart, SIGNAL(litChanged()));
+        for (int i = 0; i < 6; ++i) {
+            QJsonObject p = seed.projects[0].toObject();
+            QJsonArray rows = p["rows"].toArray();
+            QJsonObject r = rows[2].toObject();
+            r["steps"] = QJsonObject{{"done", i + 1}, {"total", 7}, {"now", QString("Step %1").arg(i)}};
+            rows[2] = r;
+            p["rows"] = rows;
+            seed.projects[0] = p;
+            b.loadWorkAll();
+            QTRY_VERIFY(textsIn(cart).contains(QString("%1 of 7").arg(i + 1)));
+        }
+        QCOMPARE(flicker.count(), 0);
+        for (const auto &r : std::as_const(kept)) QVERIFY2(r, "a row that stayed was remade");
 
-        // a click on the chat that is already selected (h1, working, first in "Moving now")
-        // still leaves the page: selectThread alone does nothing for the selected chat
+        // ---- a pick answers in place; until the row goes, a second click reaches nothing
+        QQuickItem *pick = nullptr;
+        for (QQuickItem *p : itemsNamed(page, "workPick")) if (textsIn(p).contains("Ignore case")) pick = p;
+        QVERIFY(pick);
+        QTest::mouseClick(w, Qt::LeftButton, {}, middleOf(pick));
+        QTRY_COMPARE(mw.host.count("POST", "/inbox/ib_q/answer"), 1);
+        QVERIFY(w->findChild<QQuickItem *>("dashSettle")->isVisible());
+        QTRY_VERIFY(!w->findChild<QQuickItem *>("dashSettle")->isVisible());
+        QVERIFY(page->isVisible());
+
+        // ---- an approval is never answered from its row: it opens in full, marked, its change shown
+        QQuickItem *review = nullptr;
+        for (QQuickItem *p : itemsNamed(page, "workAnswer")) if (p->isVisible() && p->property("text") == "Review") review = p;
+        QVERIFY(review);
+        QTest::mouseClick(w, Qt::LeftButton, {}, middleOf(review));
+        QTRY_COMPARE(page->property("mode").toString(), QString("needs"));
+        QQuickItem *needs = w->findChild<QQuickItem *>("needsYou");
+        QTRY_VERIFY(needs->isVisible());
+        QCOMPARE(needs->property("markId").toString(), QString("ib_p"));
+        QCOMPARE(mw.host.count("POST", "/inbox/ib_p/answer"), 0);
+        QTRY_VERIFY(textsIn(needs).contains("sb/release-notes"));
+        QTRY_VERIFY(itemsNamed(needs, "inboxStagedDiff").value(1)->isVisible()); // (the change itself, without another click)
+        mw.shot(w, "dashboard-needs-approval");
+        page->setProperty("mode", "all");
+
+        // ---- "Something else…" writes the answer here
+        QQuickItem *other = nullptr;
+        for (QQuickItem *p : itemsNamed(page, "workAnswer")) if (p->isVisible() && p->property("text").toString() == QString::fromUtf8("Something else…")) other = p;
+        QVERIFY(other);
+        QTest::mouseClick(w, Qt::LeftButton, {}, middleOf(other));
+        QTRY_VERIFY(!itemsNamed(page, "workAskWhole").isEmpty());
+        mw.shot(w, "dashboard-answer-in-words");
+
+        // ---- an alert is read in place, then marked read: the row goes with the server's answer
+        QQuickItem *read = itemsNamed(dashCard(w, "Website"), "dashRead").value(0);
+        QVERIFY(stillHeld(read));
+        QTest::mouseClick(w, Qt::LeftButton, {}, middleOf(read));
+        QTRY_VERIFY(itemsNamed(dashCard(w, "Website"), "dashAlertBody").value(0)->isVisible());
+        QVERIFY(itemsNamed(dashCard(w, "Website"), "dashAlertBody").value(0)->property("text").toString().contains("no space left"));
+        mw.shot(w, "dashboard-alert-read");
+        QCOMPARE(read->property("text").toString(), QString("Mark read"));
+        QTest::mouseClick(w, Qt::LeftButton, {}, middleOf(read));
+        QTRY_COMPARE(mw.patchedFeed.value("id").toString(), QString("fi_urgent"));
+        QVERIFY(mw.patchedFeed.value("read").toBool());
+
+        // ---- where rows lead
+        const auto tapRow = [&](const char *card, const char *words) {
+            for (QQuickItem *r : itemsNamed(dashCard(w, card), "dashRow"))
+                if (textsIn(r).contains(words)) { QMetaObject::invokeMethod(r, "tapped"); return true; }
+            return false;
+        };
+        QSignalSpy automation(&b, &Backend::automationRequested);
+        QVERIFY(tapRow("Payments API", "Nightly"));
+        QTRY_COMPARE(automation.size(), 1);
+        QObject *automations = w->findChild<QObject *>("automations");
+        QTRY_VERIFY(automations->property("opened").toBool());
+        QMetaObject::invokeMethod(automations, "close");
+        QTRY_VERIFY(!automations->property("visible").toBool());
+        QVERIFY(tapRow("Storefront", "Move the cart"));
+        QTRY_VERIFY(!page->isVisible() && chat->isVisible());
         QTest::keyClick(w, Qt::Key_D, Qt::ControlModifier);
         QTRY_VERIFY(page->isVisible());
-        QCOMPARE(b.threadId(), QString("h1"));
-        {
-            QQuickItem *more = nullptr;
-            std::function<void(QQuickItem *)> find = [&](QQuickItem *i) {
-                for (QQuickItem *c : i->childItems()) {
-                    if (!more && c->isVisible() && c->inherits("QQuickText") && c->property("text").toString() == "Fix the login form, Demo")
-                        more = c;
-                    find(c);
-                }
-            };
-            find(page);
-            QVERIFY(more);
-            clickAt(w, more);
-        }
+        QMetaObject::invokeMethod(itemsNamed(dashCard(w, "Handbook"), "dashProjectHead").value(0), "tapped");
+        QTRY_COMPARE(b.projectId(), QString("pj_docs"));
         QTRY_VERIFY(!page->isVisible());
-        QTRY_VERIFY(chat->isVisible());
-        QCOMPARE(b.threadId(), QString("h1"));
 
-        // The Dashboard is a page of its own, not an overlay: while it shows, no sidebar row is
-        // the selected one, and clicking the open chat's own row (a selectThread that changes
-        // nothing) still leaves the page for that chat
-        QTest::keyClick(w, Qt::Key_D, Qt::ControlModifier);
-        QTRY_VERIFY(page->isVisible());
-        {
-            QStringList lit;
-            std::function<void(QQuickItem *)> rows = [&](QQuickItem *i) {
-                for (QQuickItem *c : i->childItems()) {
-                    if (c->isVisible() && ((c->property("isArchived").isValid() && c->property("selected").toBool()) ||
-                                           c->property("onMain").toBool()))
-                        lit << c->property("r").value<QObject *>()->property("threadId").toString();
-                    rows(c);
-                }
-            };
-            rows(w->contentItem());
-            QVERIFY2(lit.isEmpty(), qPrintable("selected under the Dashboard: " + lit.join(", ")));
-            QQuickItem *own = nullptr;
-            std::function<void(QQuickItem *)> find = [&](QQuickItem *i) {
-                for (QQuickItem *c : i->childItems()) {
-                    if (!own && c->isVisible() && c->inherits("QQuickText") && c->property("text").toString() == "Fix the login form")
-                        own = c;
-                    find(c);
-                }
-            };
-            find(w->contentItem());
-            QVERIFY(own);
-            clickAt(w, own);
-        }
-        QTRY_VERIFY(!page->isVisible());
-        QTRY_VERIFY(chat->isVisible());
-        QCOMPARE(b.threadId(), QString("h1"));
-
-        // Ctrl+D opens it again, Esc closes it
+        // Esc goes back to the chat, and the composer takes the keyboard
         QTest::keyClick(w, Qt::Key_D, Qt::ControlModifier);
         QTRY_VERIFY(page->isVisible());
         QTest::keyClick(w, Qt::Key_Escape);
         QTRY_VERIFY(!page->isVisible());
-        QTRY_VERIFY(chat->isVisible());
-        // Esc closes it and hands the keyboard back: the composer takes the focus, not the
-        // hidden page (a hidden focus owner swallows typing until the chat is clicked)
-        {
-            QTRY_COMPARE(w->activeFocusItem() ? w->activeFocusItem()->objectName() : QVariant(),
-                         QString("composerInput")); // (the page gives the keyboard back)
-        }
-        // Esc with the scope menu open cancels the menu alone: the page stays under it
-        QTest::keyClick(w, Qt::Key_D, Qt::ControlModifier);
-        QTRY_VERIFY(page->isVisible());
-        QQuickItem *chip = findNamed(w->contentItem(), "scopeChip");
-        QVERIFY(chip);
-        clickAt(w, chip);
-        QObject *menu = page->property("scopePopup").value<QObject *>(); // (a Popup is not an item)
-        QVERIFY(menu);
-        QTRY_VERIFY(menu->property("visible").toBool());
-        QTest::keyClick(w, Qt::Key_Escape);
-        QTest::qWait(250);
-        QVERIFY2(!menu->property("visible").toBool(), "the scope menu should close on Escape");
-        QVERIFY2(page->isVisible(), "Escape must not close the page under the scope menu");
-        QTest::keyClick(w, Qt::Key_Escape); // and now it closes the page
-        QTRY_VERIFY(!page->isVisible());
+        QTRY_COMPARE(w->activeFocusItem() ? w->activeFocusItem()->objectName() : QString(), QString("composerInput"));
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
-        for (const QString &x : mw.warnings)
-            QVERIFY2(!x.contains("DashboardPage.qml") && !x.contains("DashboardEntry.qml"), qPrintable(x));
+    }
+
+    // Needs you holds everything that waits, in full; its number is the sidebar's; a notification
+    // opens it at its item and Esc goes back to where the user was.
+    void dashboardNeedsYou() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        DashSeed seed;
+        seed.apply(mw);
+        Backend &b = mw.backend;
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY(w);
+        QQuickItem *page = w->findChild<QQuickItem *>("dashboardPage"), *needs = w->findChild<QQuickItem *>("needsYou"), *entry = w->findChild<QQuickItem *>("dashboardEntry");
+        QMetaObject::invokeMethod(w->findChild<QObject *>("chatSwitcher"), "open");
+        emit mw.notifier->openItem(b.m_inbox.at(1).toMap()); // (over a window: it closes)
+        QTRY_VERIFY(needs->isVisible());
+        QTRY_VERIFY(!w->findChild<QObject *>("chatSwitcher")->property("visible").toBool());
+        QCOMPARE(needs->property("markId").toString(), QString("ib_p"));
+        QCOMPARE(itemsNamed(needs, "inboxCard").size(), 2);
+        QTRY_VERIFY(textsIn(page).contains("Needs you 2"));
+        QCOMPARE(entry->property("needs").toInt(), 2);
+        QVERIFY(itemsNamed(page, "dashProject").value(0) == nullptr || !itemsNamed(page, "dashProject").first()->isVisible());
+        b.m_inbox.append(QVariantMap{{"id", "ib_q2"}, {"kind", "question"}, {"project_id", mw.pid}, {"thread_id", "h1"}, {"created", seed.now}, {"body", "And in emails?"}});
+        emit b.inboxChanged();
+        QTRY_COMPARE(itemsNamed(needs, "inboxCard").size(), 3);
+        QTRY_VERIFY(textsIn(page).contains("Needs you 3"));
+        QCOMPARE(entry->property("needs").toInt(), 3);
+        QCOMPARE(w->findChild<QQuickItem *>("showSidebar")->property("tip").toString(), QString("Show the sidebar: 3 waiting for you"));
+        mw.shot(w, "dashboard-needs");
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!page->isVisible());
+        QCOMPARE(b.threadId(), QString("main"));
+        QTest::keyClick(w, Qt::Key_D, Qt::ControlModifier); // (opened anew: All)
+        QTRY_COMPARE(page->property("mode").toString(), QString("all"));
+        b.m_inbox.clear();
+        emit b.inboxChanged();
+        QMetaObject::invokeMethod(page, "openNeeds", Q_ARG(QVariant, ""));
+        QTRY_VERIFY(textsIn(needs).contains("Nothing is waiting for you."));
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+    }
+
+    // The first read: cards of the same shape until it lands, what went wrong with a retry when it
+    // doesn't, and what was read before stays under a later failure.
+    void dashboardFirstReadAndFailures() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        DashSeed seed;
+        seed.apply(mw);
+        seed.status = 500;
+        mw.host.getDelayMs = 200;
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine, true);
+        QVERIFY(w);
+        QQuickItem *page = w->findChild<QQuickItem *>("dashboardPage"), *error = w->findChild<QQuickItem *>("dashError");
+        QTRY_COMPARE(itemsNamed(page, "dashSkeleton").size(), 3);
+        QTRY_VERIFY(error->isVisible());
+        QVERIFY(textsIn(error).contains("the database is locked"));
+        QCOMPARE(itemsNamed(page, "dashSkeleton").size(), 0);
+        QVERIFY(!dashCard(w, "Storefront"));
+        seed.status = 200;
+        QMetaObject::invokeMethod(w->findChild<QQuickItem *>("dashRetry"), "clicked");
+        QTRY_VERIFY(dashCard(w, "Storefront"));
+        QVERIFY(!error->isVisible());
+        seed.status = 500;
+        mw.backend.loadWorkAll();
+        QTRY_VERIFY(error->isVisible());
+        QVERIFY(dashCard(w, "Storefront"));
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+    }
+
+    // Changes are read again soon and once for a burst while the page shows: one project's alone;
+    // two or more in one read; nothing while nobody looks, then the whole as it shows again.
+    void workAllFollowsTheEvents() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        DashSeed seed;
+        seed.apply(mw);
+        Backend &b = mw.backend;
+        const auto moved = [&](const QString &pid) { b.handleEvent(streamEvent(90, "work", "", {{"project", pid}})); };
+        b.setProperty("workAllReadAfter", 50);
+        QTRY_VERIFY(b.workAllLoaded());
+        QCOMPARE(seed.asked, QStringList{""});
+        for (int i = 0; i < 10; ++i) moved("pj_two");
+        QTRY_COMPARE(seed.reads, 2);
+        QCOMPARE(seed.asked.last(), QString("pj_two"));
+        seed.set("pj_docs", {DashSeed::row("agent", "d1", "needs", "Rewrite the intro", "", seed.now)});
+        moved("pj_docs");
+        QTRY_COMPARE(b.workAll().value("projects").toList().size(), 5);
+        QTRY_VERIFY(b.workAll().value("projects").toList().at(1).toMap().value("project_id") == "pj_docs"); // (as the server sorts: after the one with a request to merge too)
+        moved("pj_two");
+        moved("pj_api");
+        QTRY_COMPARE(seed.reads, 4);
+        QCOMPARE(seed.asked.last(), QString());
+        b.setProperty("workAllReadAfter", -1);
+        moved("pj_two");
+        QVERIFY(!b.m_workAllTimer.isActive());
+        b.setProperty("workAllReadAfter", 50);
+        QTRY_COMPARE(seed.reads, 5);
+        QCOMPARE(seed.asked.last(), QString());
+        // a read that fails keeps what there was
+        seed.status = 500;
+        moved("pj_two");
+        QTRY_COMPARE(b.workAllError(), QString("the database is locked"));
+        QCOMPARE(b.workAll().value("projects").toList().size(), 5);
+    }
+
+    // A server without GET /work: the same shape from the chats, the inbox, the requests, the
+    // automations and the feed the app holds, and it follows them.
+    void workAllOnAnOlderServer() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        DashSeed seed;
+        seed.apply(mw);
+        Backend &b = mw.backend;
+        b.m_server.remove("work_all");
+        b.m_projectsLoaded = true;
+        for (const char *id : {"h1", "h2"}) {
+            QVariantMap t = b.m_threads.value(id).toMap();
+            t["updated"] = seed.now;
+            t["status"] = id == QLatin1String("h2") ? "running" : "idle";
+            b.m_threads.insert(id, t);
+        }
+        b.m_threads.insert("h9", QVariantMap{{"id", "h9"}, {"project_id", mw.pid}, {"parent_id", "h2"}, {"kind", "sub"}, {"title", "Under it"}, {"status", "running"}, {"created", 1}}); // (h2's own agent: its row says so)
+        b.m_threads.insert("solo", QVariantMap{{"id", "solo"}, {"project_id", "pj_api"}, {"parent_id", ""}, {"kind", "chat"}, {"title", "Look at the refund flow"}, {"status", "running"}, {"created", 1}, {"updated", seed.now}});
+        b.m_inbox = {b.m_inbox.first(), QVariantMap{{"id", "ib_s"}, {"kind", "mcp_auth"}, {"project_id", mw.pid}, {"body", R"({"server_id":"ms_jira","server_name":"Jira"})"}}};
+        b.m_feed = QJsonArray{seed.feed[0]}.toVariantList();
+        const auto before = mw.custom;
+        mw.custom = [&, before](const MockGitHost::Req &r, int &st, QByteArray &body) {
+            if (r.path == "/projects/pj_two/pulls") {
+                body = QJsonDocument(QJsonArray{QJsonObject{{"repo", "website"}, {"number", 41}, {"title", "Faster checkout"}, {"state", "open"}, {"draft", false}, {"checks", "passing"}, {"updated", seed.now}},
+                                                QJsonObject{{"repo", "website"}, {"number", 42}, {"title", "A draft"}, {"state", "open"}, {"draft", true}, {"checks", "passing"}},
+                                                QJsonObject{{"repo", "website"}, {"number", 43}, {"title", "Red"}, {"state", "open"}, {"draft", false}, {"checks", "failing"}}}).toJson();
+                return true;
+            }
+            return before(r, st, body);
+        };
+        b.setProperty("workAllReadAfter", 0);
+        const auto rows = [&](const QString &pid) {
+            QStringList out;
+            for (const QVariant &p : b.workAll().value("projects").toList())
+                if (p.toMap().value("project_id") == pid)
+                    for (const QVariant &r : p.toMap().value("rows").toList())
+                        out << r.toMap().value("kind").toString() + " " + r.toMap().value("group").toString() + " " + r.toMap().value("id").toString();
+            return out;
+        };
+        QTRY_COMPARE(rows("pj_two"), QStringList({"alert needs fi_urgent", "pull ready website#41"}));
+        QCOMPARE(rows(mw.pid), QStringList({"agent needs h1", "agent working h2"}));
+        QTRY_COMPARE(rows("pj_api"), QStringList({"automation needs au_1", "chat working solo"}));
+        QCOMPARE(rows("pj_docs"), QStringList());
+        QCOMPARE(b.workAll().value("server").toMap().value("items").toList().size(), 1);
+        QCOMPARE(seed.reads, 0); // (never asked for what it doesn't have)
+        b.m_inbox.removeFirst();
+        emit b.inboxChanged();
+        QTRY_COMPARE(rows(mw.pid), QStringList({"agent working h2"}));
     }
 
     // The server meters requests with no event: while the page stays open, a chat changing
@@ -20111,7 +20032,6 @@ private slots:
         QVERIFY(page);
         QTRY_VERIFY(page->isVisible());
         QTRY_COMPARE(page->property("todayTokens").toDouble(), 1e6);
-        QCOMPARE(page->property("doneToday").toInt(), 0);
         // a chat finishes after more requests were metered: the count and the tokens move together
         tokens = 2500000;
         QVariantMap t = b.m_threads.value("h1").toMap();
@@ -20119,9 +20039,7 @@ private slots:
         t["updated"] = QDateTime::currentMSecsSinceEpoch();
         b.m_threads.insert("h1", t);
         b.rebuildTree();
-        QTRY_COMPARE(page->property("doneToday").toInt(), 1);
         QTRY_COMPARE(page->property("todayTokens").toDouble(), 2.5e6);
-        QCOMPARE(page->property("todayReq").toInt(), 250);
         qint64 stamp = QDateTime::currentMSecsSinceEpoch();
         const auto touch = [&](const QString &id) {
             QVariantMap c = b.m_threads.value(id).toMap();
@@ -20152,359 +20070,10 @@ private slots:
             QVERIFY2(!x.contains("DashboardPage.qml"), qPrintable(x));
     }
 
-    // A cold start: the app opens on the Dashboard, so the page shows from the first frame
-    // (visibleChanged never fires) and the backend's own reads (projects, machines) land after
-    // it has composed. The PRs card must load until the fan-out answers — neither the empty
-    // state nor nothing — and then show the answer and the machines' usage with no navigation;
-    // a scope with no pull requests at all says so only once its read has answered.
-    void dashboardPullsLoadOnColdStart() {
-        MainWindowHarness mw;
-        QVERIFY(mw.ready);
-        seedWindow(mw.backend, mw.pid);
-        Backend &b = mw.backend;
-        b.m_projects.clear(); // (the server's list lands late, as on a cold start)
-        mw.custom = [&](const MockGitHost::Req &req, int &status, QByteArray &body) {
-            if (req.path == "/whoami") {
-                body = R"({"version":"0.9.0","api":2,"api_min":1,"arch":"amd64","updatable":true})";
-                return true;
-            }
-            if (req.path == "/last_event") {
-                body = R"({"id":1})";
-                return true;
-            }
-            if (req.path == "/providers") { // (a provider, or the first-run overlay covers the window)
-                body = R"([{"id":"pv","name":"Local"}])";
-                return true;
-            }
-            if (req.path == "/threads" && req.method == "GET") { // (the tree's reload: the seeded chats, or it drops them)
-                body = QJsonDocument(QJsonArray{
-                    QJsonObject{{"id", "main"}, {"project_id", mw.pid}, {"parent_id", ""}, {"kind", "orchestrator"}, {"role", "coder"}, {"title", "Main chat"}, {"status", "idle"}, {"created", 1}, {"branch", "sb/x"}},
-                    QJsonObject{{"id", "h1"}, {"project_id", mw.pid}, {"parent_id", "main"}, {"kind", "sub"}, {"role", "coder"}, {"title", "Fix the login form"}, {"status", "idle"}, {"created", 1}, {"branch", "sb/x"}},
-                    QJsonObject{{"id", "h2"}, {"project_id", mw.pid}, {"parent_id", "main"}, {"kind", "sub"}, {"role", "coder"}, {"title", "Write the release notes"}, {"status", "idle"}, {"created", 1}, {"branch", "sb/x"}}})
-                    .toJson();
-                return true;
-            }
-            if (req.path == "/projects" && req.method == "GET") {
-                body = QJsonDocument(QJsonArray{QJsonObject{{"id", mw.pid}, {"name", "Demo"}},
-                                                QJsonObject{{"id", "pj_two"}, {"name", "Website"}}}).toJson();
-                return true;
-            }
-            if (req.path.startsWith("/usage") && req.method == "GET") {
-                body = QJsonDocument(QJsonArray{QJsonObject{{"project_id", mw.pid}, {"model_id", "opus"}, {"input", 2400000}, {"output", 310000},
-                                                             {"cached", 0}, {"cache_write", 0}, {"cost", 6.42}, {"requests", 212}}}).toJson();
-                return true;
-            }
-            if (req.path.startsWith("/projects/") && req.path.endsWith("/pulls") && req.method == "GET") {
-                if (req.path.contains("/pj_two/")) {
-                    body = "[]"; // (a project with no pull requests at all)
-                    return true;
-                }
-                body = QJsonDocument(QJsonArray{QJsonObject{{"thread_id", "h1"}, {"repo", "switchboard"}, {"project_id", mw.pid}, {"kind", "pull_request"}, {"number", 63},
-                                                            {"url", "https://example.invalid/63"}, {"title", "Dashboard page (design preview)"}, {"branch", "sb/x"},
-                                                            {"base", "master"}, {"state", "open"}, {"draft", true}, {"checks", "none"}}}).toJson();
-                return true;
-            }
-            if (req.path == "/machines" && req.method == "GET") {
-                body = QJsonDocument(QJsonArray{QJsonObject{{"id", "m1"}, {"name", "omarchy-desktop"}, {"online", true}}}).toJson();
-                return true;
-            }
-            if (req.path == "/machines/m1/usage") {
-                body = R"({"cpu":{"percent":34,"cores":8},"memory":{"used":8000000000,"total":16000000000},"disks":[{"roles":["system"],"total":500000000000,"free":4000000000}]})";
-                return true;
-            }
-            return false;
-        };
-        mw.host.getDelayMs = 300; // (every read answers after the page has composed)
-        mw.backend.refresh(); // (main(): before the window loads)
-        std::unique_ptr<QQmlApplicationEngine> engine;
-        QQuickWindow *w = mw.open(engine, true); // (the start page: the Dashboard from the first frame)
-        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
-        auto texts = [](QQuickWindow *win) {
-            QStringList out;
-            std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
-                for (QQuickItem *c : i->childItems())
-                    if (c->isVisible()) {
-                        if (c->inherits("QQuickText") || c->inherits("QQuickTextEdit"))
-                            out << c->property("text").toString();
-                        walk(c);
-                    }
-            };
-            walk(win->contentItem());
-            return out.join("\n");
-        };
-        QQuickItem *page = w->findChild<QQuickItem *>("dashboardPage");
-        QVERIFY(page);
-        QTRY_VERIFY(page->isVisible());
-        QQuickItem *skel = w->findChild<QQuickItem *>("dashPullsSkeleton");
-        QVERIFY(skel);
-        QVERIFY2(skel->isVisible(), "the PRs card must load while the fan-out is on its way");
-        QVERIFY2(!texts(w).contains("No pull requests"), "the empty state before the first answer");
-        QCOMPARE(page->property("pullsLoaded").toBool(), false);
-        // …and then the answer, with no navigation anywhere
-        QTRY_VERIFY(texts(w).contains("Dashboard page (design preview)"));
-        QCOMPARE(page->property("pullsLoaded").toBool(), true);
-        QVERIFY2(!skel->isVisible(), "the skeleton must go when the answer lands");
-        QVERIFY(!texts(w).contains("No pull requests"));
-        QVERIFY2(texts(w).contains("$6.42"), "the usage read is not waited on by the projects");
-        // the machines' usage fan-out waited for /machines the same way
-        QTRY_COMPARE(page->property("machUsage").toMap().value("m1").toMap().value("cpu").toMap().value("percent").toInt(), 34);
-        // a scope with no pull requests at all: the empty state, but only once its read answered
-        page->setProperty("scope", "pj_two");
-        QTRY_VERIFY(texts(w).contains("No pull requests"));
-        QTest::qWait(100);
-        QVERIFY2(!texts(w).contains("Dashboard page (design preview)"), "the other scope's PRs must be gone");
-        mw.shot(w, "dashboard-coldstart");
-        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
-        for (const QString &x : mw.warnings)
-            QVERIFY2(!x.contains("DashboardPage.qml"), qPrintable(x));
-    }
-
-    // Every project's pulls read fails: the card says so with the server's reason and a retry —
-    // no skeleton forever, no "No pull requests" over a failed read — and the retry shows the
-    // rows once the server answers. A partial failure renders what answered, without the error.
-    void dashboardPullsSaysSoWhenReadsFail() {
-        MainWindowHarness mw;
-        QVERIFY(mw.ready);
-        seedWindow(mw.backend, mw.pid);
-        Backend &b = mw.backend;
-        b.m_projects.clear(); // (the server's list lands late, as on a cold start)
-        bool pullsFail = true;
-        bool pjTwoFail = false;
-        QString mainTitle = "Dashboard page (design preview)";
-        mw.custom = [&](const MockGitHost::Req &req, int &status, QByteArray &body) {
-            if (req.path == "/whoami") {
-                body = R"({"version":"0.9.0","api":2,"api_min":1,"arch":"amd64","updatable":true})";
-                return true;
-            }
-            if (req.path == "/last_event") {
-                body = R"({"id":1})";
-                return true;
-            }
-            if (req.path == "/providers") { // (a provider, or the first-run overlay covers the window)
-                body = R"([{"id":"pv","name":"Local"}])";
-                return true;
-            }
-            if (req.path == "/threads" && req.method == "GET") {
-                body = QJsonDocument(QJsonArray{
-                    QJsonObject{{"id", "main"}, {"project_id", mw.pid}, {"parent_id", ""}, {"kind", "orchestrator"}, {"role", "coder"}, {"title", "Main chat"}, {"status", "idle"}, {"created", 1}, {"branch", "sb/x"}},
-                    QJsonObject{{"id", "h1"}, {"project_id", mw.pid}, {"parent_id", "main"}, {"kind", "sub"}, {"role", "coder"}, {"title", "Fix the login form"}, {"status", "idle"}, {"created", 1}, {"branch", "sb/x"}}})
-                    .toJson();
-                return true;
-            }
-            if (req.path == "/projects" && req.method == "GET") {
-                body = QJsonDocument(QJsonArray{QJsonObject{{"id", mw.pid}, {"name", "Demo"}},
-                                                QJsonObject{{"id", "pj_two"}, {"name", "Website"}}}).toJson();
-                return true;
-            }
-            if (req.path.startsWith("/usage") && req.method == "GET") {
-                body = QJsonDocument(QJsonArray{QJsonObject{{"project_id", mw.pid}, {"model_id", "opus"}, {"input", 0}, {"output", 0},
-                                                             {"cached", 0}, {"cache_write", 0}, {"cost", 0}, {"requests", 0}}}).toJson();
-                return true;
-            }
-            if (req.path.startsWith("/projects/") && req.path.endsWith("/pulls") && req.method == "GET") {
-                if (pullsFail || (pjTwoFail && req.path.contains("/pj_two/"))) {
-                    status = 500;
-                    body = R"({"error":"boom"})";
-                    return true;
-                }
-                if (req.path.contains("/pj_two/")) {
-                    body = "[]";
-                    return true;
-                }
-                body = QJsonDocument(QJsonArray{QJsonObject{{"thread_id", "h1"}, {"repo", "switchboard"}, {"project_id", mw.pid}, {"kind", "pull_request"}, {"number", 63},
-                                                            {"url", "https://example.invalid/63"}, {"title", mainTitle}, {"branch", "sb/x"},
-                                                            {"base", "master"}, {"state", "open"}, {"draft", true}, {"checks", "none"}}}).toJson();
-                return true;
-            }
-            if (req.path == "/machines" && req.method == "GET") {
-                body = QJsonDocument(QJsonArray{QJsonObject{{"id", "m1"}, {"name", "omarchy-desktop"}, {"online", true}}}).toJson();
-                return true;
-            }
-            if (req.path == "/machines/m1/usage") {
-                body = R"({"cpu":{"percent":34,"cores":8},"memory":{"used":8000000000,"total":16000000000},"disks":[{"roles":["system"],"total":500000000000,"free":4000000000}]})";
-                return true;
-            }
-            return false;
-        };
-        mw.host.getDelayMs = 300;
-        mw.backend.refresh();
-        std::unique_ptr<QQmlApplicationEngine> engine;
-        QQuickWindow *w = mw.open(engine, true);
-        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
-        auto texts = [](QQuickWindow *win) {
-            QStringList out;
-            std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
-                for (QQuickItem *c : i->childItems())
-                    if (c->isVisible()) {
-                        if (c->inherits("QQuickText") || c->inherits("QQuickTextEdit"))
-                            out << c->property("text").toString();
-                        walk(c);
-                    }
-            };
-            walk(win->contentItem());
-            return out.join("\n");
-        };
-        QQuickItem *page = w->findChild<QQuickItem *>("dashboardPage");
-        QVERIFY(page);
-        QTRY_VERIFY(page->isVisible());
-        // (the card is below the fold: scroll the retry chip into the window, as the user does)
-        auto clickRetry = [](QQuickWindow *win) {
-            QQuickItem *retry = win->findChild<QQuickItem *>("dashPullsRetry");
-            QVERIFY(retry);
-            QPoint at = retry->mapToScene(QPointF(retry->width() / 2, retry->height() / 2)).toPoint();
-            QQuickItem *scroll = win->findChild<QQuickItem *>("dashScroll");
-            if (scroll && at.y() > win->height() - 30) {
-                const double most = qMax(0.0, scroll->property("contentHeight").toDouble() - scroll->property("height").toDouble());
-                scroll->setProperty("contentY", qMin(most, scroll->property("contentY").toDouble() + at.y() - win->height() / 2));
-                QTest::qWait(60);
-                at = retry->mapToScene(QPointF(retry->width() / 2, retry->height() / 2)).toPoint();
-            }
-            QVERIFY2(at.y() > 0 && at.y() < win->height(), "the retry chip must be in the window");
-            QTest::mouseClick(win, Qt::LeftButton, {}, at);
-        };
-        // every read failed: the card says so with the server's reason — not a skeleton, not "none"
-        QTRY_VERIFY(texts(w).contains("The pull requests couldn't be read"));
-        QVERIFY(texts(w).contains("boom"));
-        QQuickItem *skel = w->findChild<QQuickItem *>("dashPullsSkeleton");
-        QVERIFY2(skel && !skel->isVisible(), "a failed read is not a loading state");
-        QVERIFY2(!texts(w).contains("No pull requests"), "a failed read is not an empty answer");
-        QCOMPARE(page->property("pullsLoaded").toBool(), true);
-        QCOMPARE(page->property("pullsError").toString(), QString("boom"));
-        // flip the mock; Try again re-issues the reads and the rows land
-        pullsFail = false;
-        clickRetry(w);
-        QTRY_VERIFY(texts(w).contains("Dashboard page (design preview)"));
-        QVERIFY(!texts(w).contains("The pull requests couldn't be read"));
-        QVERIFY2(skel && !skel->isVisible(), "the skeleton must go when the answer lands");
-        // a partial failure: one project's read fails, the other's answers — rows render, no error
-        pjTwoFail = true;
-        mainTitle = "Second wave";
-        QMetaObject::invokeMethod(page, "refresh");
-        QTRY_VERIFY(texts(w).contains("Second wave")); // (the re-read answered)
-        QVERIFY2(!texts(w).contains("The pull requests couldn't be read"), "a partial failure renders what answered");
-        QCOMPARE(page->property("pullsError").toString(), QString(""));
-        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
-        for (const QString &x : mw.warnings)
-            QVERIFY2(!x.contains("DashboardPage.qml"), qPrintable(x));
-    }
-
-    // The projects list's own read fails: the card says so with a retry that asks the list
-    // again — no skeleton forever, no "No pull requests" — and once the list lands, the rows
-    // follow with no further action.
-    void dashboardPullsSaysSoWhenProjectsFail() {
-        MainWindowHarness mw;
-        QVERIFY(mw.ready);
-        seedWindow(mw.backend, mw.pid);
-        Backend &b = mw.backend;
-        b.m_projects.clear();
-        bool projectsFail = true;
-        mw.custom = [&](const MockGitHost::Req &req, int &status, QByteArray &body) {
-            if (req.path == "/whoami") {
-                body = R"({"version":"0.9.0","api":2,"api_min":1,"arch":"amd64","updatable":true})";
-                return true;
-            }
-            if (req.path == "/last_event") {
-                body = R"({"id":1})";
-                return true;
-            }
-            if (req.path == "/providers") {
-                body = R"([{"id":"pv","name":"Local"}])";
-                return true;
-            }
-            if (req.path == "/threads" && req.method == "GET") {
-                body = QJsonDocument(QJsonArray{
-                    QJsonObject{{"id", "main"}, {"project_id", mw.pid}, {"parent_id", ""}, {"kind", "orchestrator"}, {"role", "coder"}, {"title", "Main chat"}, {"status", "idle"}, {"created", 1}, {"branch", "sb/x"}}})
-                    .toJson();
-                return true;
-            }
-            if (req.path == "/projects" && req.method == "GET") {
-                if (projectsFail) {
-                    status = 500;
-                    body = R"({"error":"boom"})";
-                    return true;
-                }
-                body = QJsonDocument(QJsonArray{QJsonObject{{"id", mw.pid}, {"name", "Demo"}}}).toJson();
-                return true;
-            }
-            if (req.path.startsWith("/usage") && req.method == "GET") {
-                body = QJsonDocument(QJsonArray{QJsonObject{{"project_id", mw.pid}, {"model_id", "opus"}, {"input", 0}, {"output", 0},
-                                                             {"cached", 0}, {"cache_write", 0}, {"cost", 0}, {"requests", 0}}}).toJson();
-                return true;
-            }
-            if (req.path.startsWith("/projects/") && req.path.endsWith("/pulls") && req.method == "GET") {
-                body = QJsonDocument(QJsonArray{QJsonObject{{"thread_id", "h1"}, {"repo", "switchboard"}, {"project_id", mw.pid}, {"kind", "pull_request"}, {"number", 63},
-                                                            {"url", "https://example.invalid/63"}, {"title", "Dashboard page (design preview)"}, {"branch", "sb/x"},
-                                                            {"base", "master"}, {"state", "open"}, {"draft", true}, {"checks", "none"}}}).toJson();
-                return true;
-            }
-            if (req.path == "/machines" && req.method == "GET") {
-                body = QJsonDocument(QJsonArray{QJsonObject{{"id", "m1"}, {"name", "omarchy-desktop"}, {"online", true}}}).toJson();
-                return true;
-            }
-            if (req.path == "/machines/m1/usage") {
-                body = R"({"cpu":{"percent":34,"cores":8},"memory":{"used":8000000000,"total":16000000000},"disks":[{"roles":["system"],"total":500000000000,"free":4000000000}]})";
-                return true;
-            }
-            return false;
-        };
-        mw.host.getDelayMs = 300;
-        mw.backend.refresh();
-        std::unique_ptr<QQmlApplicationEngine> engine;
-        QQuickWindow *w = mw.open(engine, true);
-        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
-        auto texts = [](QQuickWindow *win) {
-            QStringList out;
-            std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
-                for (QQuickItem *c : i->childItems())
-                    if (c->isVisible()) {
-                        if (c->inherits("QQuickText") || c->inherits("QQuickTextEdit"))
-                            out << c->property("text").toString();
-                        walk(c);
-                    }
-            };
-            walk(win->contentItem());
-            return out.join("\n");
-        };
-        QQuickItem *page = w->findChild<QQuickItem *>("dashboardPage");
-        QVERIFY(page);
-        QTRY_VERIFY(page->isVisible());
-        // (the card is below the fold: scroll the retry chip into the window, as the user does)
-        auto clickRetry = [](QQuickWindow *win) {
-            QQuickItem *retry = win->findChild<QQuickItem *>("dashPullsRetry");
-            QVERIFY(retry);
-            QPoint at = retry->mapToScene(QPointF(retry->width() / 2, retry->height() / 2)).toPoint();
-            QQuickItem *scroll = win->findChild<QQuickItem *>("dashScroll");
-            if (scroll && at.y() > win->height() - 30) {
-                const double most = qMax(0.0, scroll->property("contentHeight").toDouble() - scroll->property("height").toDouble());
-                scroll->setProperty("contentY", qMin(most, scroll->property("contentY").toDouble() + at.y() - win->height() / 2));
-                QTest::qWait(60);
-                at = retry->mapToScene(QPointF(retry->width() / 2, retry->height() / 2)).toPoint();
-            }
-            QVERIFY2(at.y() > 0 && at.y() < win->height(), "the retry chip must be in the window");
-            QTest::mouseClick(win, Qt::LeftButton, {}, at);
-        };
-        // the list never arrived: the card says so — not a skeleton forever, not "none"
-        QTRY_VERIFY(texts(w).contains("The pull requests couldn't be read"));
-        QVERIFY(texts(w).contains("The project list couldn't be read"));
-        QQuickItem *skel = w->findChild<QQuickItem *>("dashPullsSkeleton");
-        QVERIFY2(skel && !skel->isVisible(), "a failed projects read is not a loading state");
-        QVERIFY2(!texts(w).contains("No pull requests"), "a failed projects read is not an empty answer");
-        QCOMPARE(page->property("pullsLoaded").toBool(), false);
-        QVERIFY(page->property("pullsPending").toBool());
-        // flip the mock; Try again asks the list again, and the rows follow
-        projectsFail = false;
-        clickRetry(w);
-        QTRY_VERIFY(texts(w).contains("Dashboard page (design preview)"));
-        QVERIFY(!texts(w).contains("The pull requests couldn't be read"));
-        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
-        for (const QString &x : mw.warnings)
-            QVERIFY2(!x.contains("DashboardPage.qml"), qPrintable(x));
-    }
-
-    // The dashboard's feed: one page of items (the alert band, pinned, then the days), beside
-    // Moving now and the same height as it, scrolling inside itself; the pin, read and dismiss
+    // The dashboard's feed: one page of items (the alert band, pinned, then the days) in a column
+    // beside the cards, under them in a narrow window, gone when empty; the pin, read and dismiss
     // actions PATCH the server and the toast's Undo puts a dismissed item back.
-    void dashboardFeedSharesTheSecondRow() {
+    void dashboardFeedColumn() {
         MainWindowHarness mw;
         QVERIFY(mw.ready);
         seedWindow(mw.backend, mw.pid);
@@ -20598,14 +20167,9 @@ private slots:
         QVERIFY(page);
         QTRY_VERIFY(page->isVisible());
         QQuickItem *feed = shownItem(w, "dashFeed");
-        QQuickItem *onit = shownItem(w, "dashMoving");
-        QVERIFY(feed && onit);
-        // the same fixed height, and the row is exactly that tall: no content moves the page
-        QTRY_COMPARE(feed->height(), onit->height());
-        QTRY_COMPARE(feed->height(), page->property("rowH").toInt());
-        QQuickItem *pair = shownItem(w, "dashFeedPair");
-        QVERIFY(pair);
-        QTRY_COMPARE(pair->height(), page->property("pairH").toDouble());
+        QVERIFY(feed);
+        QTRY_COMPARE(int(feed->width()), page->property("feedWidth").toInt());
+        QTRY_VERIFY(feed->mapToScene({0, 0}).x() > w->width() - 330);
         auto texts = [](QQuickWindow *win) {
             QStringList out;
             std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
@@ -20638,8 +20202,8 @@ private slots:
             return false;
         };
         const QString t = texts(w);
-        for (const char *s : {"Feed", "NEEDS A LOOK", "PINNED", "Staging deploy has failed", "Weekend digest", "Release checklist",
-                              "Promo products", "Mark all read", "Posted by your agents and automations", "Staging body text."})
+        for (const char *s : {"Feed", "Needs a look", "Pinned", "Staging deploy has failed", "Weekend digest", "Release checklist",
+                              "Promo products", "Read items go after 30 days", "Staging body text."})
             QVERIFY2(t.contains(s), qPrintable(QString("missing: %1\n%2").arg(s).arg(t)));
 
         // The checkmark is not dead: clicking it collapses the alert's row where it stands — its
@@ -20720,15 +20284,35 @@ private slots:
 
         // the scope narrows the request: the page asks for that project's items, and comes back
         const int beforeScope = mw.host.log.size();
-        page->setProperty("scope", "pj_two");
+        feed->setProperty("scope", "pj_two");
         QTRY_VERIFY([&] {
             for (int i = beforeScope; i < mw.host.log.size(); ++i)
                 if (mw.host.log[i].path.startsWith("/feed") && mw.host.log[i].query.contains("project=pj_two"))
                     return true;
             return false;
         }());
-        page->setProperty("scope", "");
+        feed->setProperty("scope", "");
         QTRY_VERIFY(texts(w).contains("Staging deploy has failed"));
+
+        // the menu: unread only, and Mark all read
+        QObject *menu = w->findChild<QObject *>("feedMenu");
+        const auto pick = [&](const char *k) { QMetaObject::invokeMethod(menu, "picked", Q_ARG(QString, QString(k))); };
+        pick("unread");
+        QTRY_VERIFY(!texts(w).contains("Promo products"));
+        pick("unread");
+        QTRY_VERIFY(texts(w).contains("Promo products"));
+        pick("read");
+        QTRY_COMPARE(mw.host.count("POST", "/feed/read-all"), 1);
+        // narrow: under the cards; empty: gone
+        w->resize(1000, 860);
+        QTRY_VERIFY(feed->mapToScene({0, 0}).x() < 400);
+        QTRY_VERIFY(feed->width() > 600);
+        w->resize(1320, 860);
+        QTRY_VERIFY(page->property("feedBeside").toBool());
+        b.m_feed.clear();
+        emit b.feedChanged();
+        QTRY_VERIFY(!page->property("feedBeside").toBool());
+        QTRY_VERIFY(!feed->isVisible());
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
         for (const QString &x : mw.warnings)
             QVERIFY2(!x.contains("DashboardPage.qml"), qPrintable(x));
@@ -20754,7 +20338,7 @@ private slots:
         };
         b.m_pendingSpawns = {ps("ps_a", "pj", "co2", 10), ps("ps_b", "pj", "main", 11), ps("ps_c", "pj", "old", 12), ps("ps_d", "other", "z", 13)};
         b.m_projects = {QVariantMap{{"id", "pj"}, {"name", "P"}}};
-        b.m_collapsed.remove("pj");
+        b.m_expanded.insert("pj");
         b.rebuildTree();
         QStringList order;
         QHash<QString, int> depth;
@@ -20792,8 +20376,8 @@ private slots:
         b.m_projectId = "ps";
         b.m_threadId = "hs";
         for (const char *p : {"pq", "pp", "ph", "pl"})
-            b.m_collapsed.insert(p);
-        b.m_collapsed.remove("ps");
+            b.m_expanded.remove(p);
+        b.m_expanded.insert("ps");
         b.rebuildTree();
         QVERIFY(h.load("Rectangle { color: Ui.sidebar; Sidebar { anchors.fill: parent } }"));
         QTRY_VERIFY(h.texts().contains("Horeca"));
@@ -20828,6 +20412,110 @@ private slots:
         QVERIFY(names.value("A project with a rather long name")->property("truncated").toBool());
         QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
         h.shot("sidebar-project-names");
+    }
+
+    // Projects start closed: the arrow opens one's agents and stays open; a click on the row only
+    // goes to the project. The + beside the title makes one.
+    void sidebarStartsWithProjectsOnly() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        Backend &b = mw.backend;
+        b.m_expanded.clear(); // (as a first start)
+        b.rebuildTree();
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY(w);
+        QQuickItem *side = w->findChild<QQuickItem *>("sidebar");
+        QVERIFY(side);
+        QTRY_VERIFY(textsIn(side).contains("Demo"));
+        QVERIFY(!textsIn(side).contains("Fix the login form"));
+        b.selectProject("pj_two");
+        b.selectProject(mw.pid);
+        QCoreApplication::processEvents();
+        QVERIFY2(!textsIn(side).contains("Fix the login form"), "opening a project doesn't open its agents");
+        b.toggleProject(mw.pid);
+        QTRY_VERIFY(textsIn(side).contains("Fix the login form"));
+        QCOMPARE(QSettings().value("sidebar/open").toStringList(), QStringList{mw.pid});
+        b.toggleProject(mw.pid);
+        QTRY_VERIFY(!textsIn(side).contains("Fix the login form"));
+        QVERIFY(QSettings().value("sidebar/open").toStringList().isEmpty());
+        QQuickItem *plus = w->findChild<QQuickItem *>("newProject");
+        QTest::mouseClick(w, Qt::LeftButton, {}, middleOf(plus));
+        QTRY_VERIFY(w->findChild<QObject *>("projectDlg")->property("opened").toBool());
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+    }
+
+    // What's wrong or due is a line above Settings only while it lasts, and opens where it's
+    // settled; Operator turns a ring while it works, unless it waits for the user.
+    void sidebarSaysWhatsWrongWhileItLasts() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        Backend &b = mw.backend;
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY(w);
+        QQuickItem *side = w->findChild<QQuickItem *>("sidebar");
+        const auto lines = [&] {
+            QStringList out;
+            for (const char *n : {"lineConnection", "lineMachine", "lineBackup", "lineUpdate"})
+                for (QQuickItem *l : itemsNamed(side, n))
+                    if (l->isVisible()) out << l->property("text").toString();
+            return out;
+        };
+        QTRY_COMPARE(lines(), QStringList());
+        QVERIFY(!textsIn(side).contains("connected"));
+        const QVariantMap disk{{"low", true}, {"free", 2000000000.0}};
+        b.m_machines = {QVariantMap{{"id", "local"}, {"name", ""}, {"online", true}, {"running", 4}, {"capacity", 4}}, QVariantMap{{"id", "m1"}, {"name", "nas"}, {"online", false}},
+                        QVariantMap{{"id", "m2"}, {"name", "studio"}, {"online", true}, {"disk", disk}}, QVariantMap{{"id", "m3"}, {"name", "lab"}, {"online", true}, {"capacity", 0}, {"running", 9}}};
+        emit b.machinesChanged();
+        b.m_backup = {{"warning", "The last backup failed: access denied"}, {"settings", QVariantMap{{"enabled", true}}}};
+        emit b.backupChanged();
+        QTRY_COMPARE(lines(), QStringList({"The server is full", "nas is offline", "studio is low on disk", "Backups need attention"}));
+        // overloaded: two readings in a row, and gone with a calm one
+        double cpu = 97;
+        mw.custom = [&](const MockGitHost::Req &r, int &, QByteArray &body) {
+            if (r.path == "/machines") body = QJsonDocument(QJsonArray::fromVariantList(b.m_machines)).toJson();
+            else if (r.path == "/machines/m3/usage") body = QString(R"({"cpu":{"percent":%1,"cores":8},"memory":{"used":1,"total":16}})").arg(cpu).toUtf8();
+            else if (r.path.endsWith("/usage") && r.path.startsWith("/machines/")) body = R"({"cpu":{"percent":3,"cores":8},"memory":{"used":1,"total":16}})";
+            else return false;
+            return true;
+        };
+        const auto loadOf = [&] { return side->property("loads").value<QJSValue>().property("m3").toInt(); };
+        QMetaObject::invokeMethod(side, "readLoads");
+        QTRY_COMPARE(loadOf(), 1);
+        QVERIFY(!lines().contains("lab is overloaded"));
+        QMetaObject::invokeMethod(side, "readLoads");
+        QTRY_VERIFY(lines().contains("lab is overloaded"));
+        mw.shot(w, "sidebar-lines");
+        cpu = 20;
+        QMetaObject::invokeMethod(side, "readLoads");
+        QTRY_VERIFY(!lines().contains("lab is overloaded"));
+        QObject *settings = w->findChild<QObject *>("settings");
+        for (const auto &[line, tab] : std::initializer_list<std::pair<const char *, int>>{{"lineMachine", 4}, {"lineBackup", 6}}) {
+            QMetaObject::invokeMethod(itemsNamed(side, line).first(), "clicked");
+            QTRY_VERIFY(settings->property("opened").toBool());
+            QCOMPARE(settings->property("tab").toInt(), tab);
+            QMetaObject::invokeMethod(settings, "close");
+            QTRY_VERIFY(!settings->property("visible").toBool());
+        }
+        // not connected: that alone (the rest is from before)
+        b.m_connected = false;
+        emit b.connectedChanged();
+        QTRY_VERIFY(lines().contains("Not connected, trying again"));
+        QTRY_VERIFY(!lines().contains("nas is offline"));
+        b.m_connected = true;
+        emit b.connectedChanged();
+        QTRY_VERIFY(!lines().contains("Not connected, trying again"));
+
+        b.m_server.insert("operator", true);
+        b.m_opConvs = {{"op1", QVariantMap{{"id", "op1"}, {"title", "Operator"}, {"running", true}}}};
+        emit b.serverChanged();
+        emit b.operatorConversationsChanged();
+        QQuickItem *ring = nullptr;
+        QTRY_VERIFY((ring = itemsNamed(side, "operatorAtWork").value(0)) && ring->isVisible());
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     }
 
     // The sidebar lists projects A to Z by name, case-insensitively, however the server listed
@@ -20876,7 +20564,7 @@ private slots:
         // seeded out of order, oldest first; each one collapsed so the list reads as names
         for (int i = 0; i < names.size(); ++i)
             b.m_projects << QVariantMap{{"id", "p" + QString::number(i)}, {"name", names[i]}, {"created", i + 1}};
-        b.m_collapsed = QSet<QString>{"p0", "p1", "p2", "p3", "p4", "p5"};
+        b.m_expanded.clear();
         b.rebuildTree();
         QVERIFY(h.load("Rectangle { color: Ui.sidebar; Sidebar { anchors.fill: parent } }"));
         auto shown = [&]() -> QStringList {
@@ -21139,13 +20827,6 @@ private slots:
         QVERIFY(projectDlg->property("visible").toBool()); // (the one under it stays)
         closesOnEsc(projectDlg);
 
-        // a sheet (the ••• ones and "Needs you" are Sheets): the inbox
-        QObject *inbox = modal("inbox");
-        QVERIFY(inbox);
-        QMetaObject::invokeMethod(inbox, "open");
-        QTRY_VERIFY(inbox->property("opened").toBool());
-        closesOnEsc(inbox);
-
         // the browsers and the model picker
         QObject *artifactsBrowser = modal("artifactsBrowser");
         QVERIFY(artifactsBrowser);
@@ -21382,7 +21063,7 @@ private slots:
             name = "repoPicker";
         } else {
             static const QHash<QString, std::pair<const char *, const char *>> plain{
-                {"inbox", {"inbox.open()", "inbox"}}, {"pulls", {"pullsDialog.open()", "pullsDialog"}}, {"memory", {"memoryDialog.open()", "memoryDialog"}},
+                {"pulls", {"pullsDialog.open()", "pullsDialog"}}, {"memory", {"memoryDialog.open()", "memoryDialog"}},
                 {"work", {"workDialog.open()", "workDialog"}},
                 {"skills", {"skillsDialog.open()", "skillsDialog"}}, {"artifacts", {"artifactsBrowser.open()", "artifactsBrowser"}},
                 {"automations", {"automations.open()", "automations"}}, {"switcher", {"switcher.open()", "switcher"}}, {"actions", {"actions.open()", "actions"}}};
@@ -21406,7 +21087,7 @@ private slots:
             QSKIP("set SB_SHOTS and SB_MODAL_SHOTS");
         const QString only = qEnvironmentVariable("SB_MODAL_SHOTS");
         for (const QSize size : {QSize(1440, 900), QSize(900, 560)})
-            for (const char *k : {"confirm", "approve", "archive-delete", "inbox", "pulls", "memory", "skills", "mcp-connect", "mcp-tools", "or-models", "skill-file",
+            for (const char *k : {"confirm", "approve", "archive-delete", "pulls", "memory", "skills", "mcp-connect", "mcp-tools", "or-models", "skill-file",
                                   "settings-0", "settings-1", "settings-5", "settings-3", "project-general", "project-models", "project-danger", "new-project", "automations",
                                   "artifacts", "machine-usage", "help", "work", "memory-note", "artifact", "repo-picker", "switcher", "actions"}) {
                 const QString key(k);
@@ -21577,7 +21258,7 @@ private slots:
         QTest::addColumn<int>("width");  // (at 1440; a smaller window leaves 24 px a side)
         QTest::addColumn<int>("height"); // (0: by its content)
         const std::initializer_list<std::tuple<const char *, int, int>> all{
-            {"confirm", 440, 0}, {"approve", 440, 0}, {"archive-delete", 440, 0}, {"inbox", 640, 0}, {"pulls", 640, 0}, {"memory", 640, 0}, {"skills", 640, 240},
+            {"confirm", 440, 0}, {"approve", 440, 0}, {"archive-delete", 440, 0}, {"pulls", 640, 0}, {"memory", 640, 0}, {"skills", 640, 240},
             {"mcp-connect", 640, 0}, {"mcp-tools", 640, 0}, {"or-models", 640, 0}, {"skill-file", 640, 240}, {"settings-5", 960, 600}, {"project-danger", 960, 600},
             {"new-project", 960, 600}, {"automations", 960, 600}, {"artifacts", 960, 0}, {"machine-usage", 960, 0}, {"help", 960, 0}, {"memory-note", 960, 0}, {"work", 960, 0}, {"artifact", 1392, 852}};
         for (auto [key, width, height] : all)
@@ -22525,15 +22206,15 @@ private slots:
         click(rowsNamed(agents, "overviewPendingRow").value(0));
         QTest::qWait(100);
         QCOMPARE(b.threadId(), QString("main"));
-        // a Needs you row: the sheet, with that item in view and marked
-        QObject *inbox = w->findChild<QObject *>("inbox");
+        // a Needs you row: the Dashboard's Needs you, with that item in view and marked
+        QQuickItem *inbox = w->findChild<QQuickItem *>("needsYou");
         QVERIFY(inbox);
         click(rowsNamed(needs, "overviewNeedRow").value(1));
-        QTRY_VERIFY(inbox->property("opened").toBool());
+        QTRY_VERIFY(inbox->isVisible());
         QCOMPARE(inbox->property("markId").toString(), QString("ib_push"));
         mw.shot(w, "overview-needs-you-sheet");
-        QMetaObject::invokeMethod(inbox, "close");
-        QTRY_VERIFY(!inbox->property("visible").toBool());
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!inbox->isVisible());
         // an artifact: the Artifacts view, with it picked; the panel takes no clicks under it
         const quint64 clicks = b.m_artifactClicks;
         click(rowsNamed(arts, "overviewArtifactRow").value(0));
@@ -25514,7 +25195,7 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         chat("solo", "", "chat", 3);
         backend.m_projects = {QVariantMap{{"id", pid}, {"name", "Demo"}}};
         backend.m_projectId = pid;
-        backend.m_collapsed.remove(pid);
+        backend.m_expanded.insert(pid);
         backend.rebuildTree();
         backend.m_chat.apply(ev(1, "user_message", {{"text", "also this"}})); // a bubble with the mid-task mark
         backend.m_chat.apply(ev(0, "interjected", {{"mail_ids", QVariantList{1}}, {"kinds", QVariantList{"user"}}}));
@@ -26576,7 +26257,7 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         chat("soloh", "solo", "sub", 4);
         chat("old", "", "chat", 5, true);
         backend.m_projects = {QVariantMap{{"id", pid}, {"name", "Demo"}}};
-        backend.m_collapsed.remove(pid);
+        backend.m_expanded.insert(pid);
         backend.rebuildTree();
         const ThreadModel *m = backend.threadModel();
         QStringList ids;
@@ -27360,7 +27041,7 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         chat("h1", "m0", "running");
         chat("h2", "m0", "running");
         b.m_projects = {QVariantMap{{"id", "pj"}, {"name", "Demo"}}};
-        b.m_collapsed.remove("pj");
+        b.m_expanded.insert("pj");
         auto state = [&](const char *id) { return b.stateOf(b.m_threads.value(id).toMap(), 0); };
         auto status = [&](const char *id, const char *st, qint64 ts) {
             b.handleEvent({{"type", "status"}, {"thread_id", id}, {"ts", ts}, {"payload", QVariantMap{{"status", st}}}});
@@ -27981,7 +27662,7 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         view.rootContext()->setContextProperty("clipboard", &clipboard);
         view.setResizeMode(QQuickView::SizeRootObjectToView);
         QQmlComponent c(view.engine());
-        c.setData("import QtQuick\nItem { width: 900; height: 800; property alias sheet: s\n InboxPopup { id: s } }", QUrl("qrc:/inboxtest.qml"));
+        c.setData("import QtQuick\nItem { width: 900; height: 800; property alias sheet: s\n NeedsYouView { id: s; width: parent.width } }", QUrl("qrc:/inboxtest.qml"));
         QObject *root = c.create(view.rootContext());
         QVERIFY2(root, qPrintable(c.errorString()));
         view.setContent(QUrl(), &c, root);
@@ -27990,7 +27671,6 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         QVERIFY(QTest::qWaitForWindowExposed(&view));
         QObject *sheet = root->property("sheet").value<QObject *>();
         QVERIFY(sheet);
-        QMetaObject::invokeMethod(sheet, "open");
         QList<QQuickItem *> diffs;
         QTRY_COMPARE((diffs = itemsNamed(view.contentItem(), "inboxStagedDiff")).size(), 3);
         for (QQuickItem *d : diffs) QVERIFY(!d->isVisible()); // folded under Details
@@ -32251,10 +31931,10 @@ Rectangle {
         std::unique_ptr<QQmlApplicationEngine> engine;
         QQuickWindow *w = mw.open(engine);
         QVERIFY(w);
-        QObject *inbox = w->findChild<QObject *>("inbox");
+        QQuickItem *inbox = w->findChild<QQuickItem *>("needsYou");
         QVERIFY(inbox);
-        QMetaObject::invokeMethod(inbox, "open");
-        QTRY_VERIFY(inbox->property("opened").toBool());
+        openNeeds(w);
+        QTRY_VERIFY(inbox->isVisible());
         auto question = [&](const QString &words) -> QQuickItem * {
             for (QQuickItem *t : itemsNamed(w->contentItem(), "askQuestion"))
                 if (t->isVisible() && t->property("text").toString().contains(words))
@@ -32276,18 +31956,18 @@ Rectangle {
         QObject *viewer = w->findChild<QObject *>("artifactViewer");
         QVERIFY(viewer);
         QTRY_VERIFY(viewer->property("opened").toBool());
-        QVERIFY(inbox->property("opened").toBool());
+        QVERIFY(inbox->isVisible());
         mw.shot(w, "needs-you-artifact-over");
         pressEscapeOnPopup(w, viewer);
         QTRY_VERIFY(!viewer->property("visible").toBool());
-        QVERIFY(inbox->property("opened").toBool());
+        QVERIFY(inbox->isVisible());
         QCOMPARE(b.m_projectId, mw.pid);
 
         QSignalSpy toasts(&b, &Backend::toast);
         clickLink(question(">the pricing plan</a>"));
         QTRY_COMPARE(b.m_artifact.value("id").toString(), QString("ar_0000000002"));
         QTRY_VERIFY(viewer->property("opened").toBool());
-        QTRY_VERIFY(!inbox->property("visible").toBool());
+        QTRY_VERIFY(!inbox->isVisible());
         QCOMPARE(b.m_projectId, QString("pj_two"));
         QCOMPARE(b.m_threadId, QString("x2"));
         for (const auto &t : toasts)
@@ -32299,11 +31979,11 @@ Rectangle {
         // a chat's id goes to that chat, from the open project's question and from another's
         for (const QString &from : {QString("pj_two"), mw.pid}) {
             QCOMPARE(b.m_projectId, from);
-            QMetaObject::invokeMethod(inbox, "open");
-            QTRY_VERIFY(inbox->property("opened").toBool());
+            openNeeds(w);
+            QTRY_VERIFY(inbox->isVisible());
             QTRY_VERIFY(question(">Check the coupons</a>"));
             clickLink(question(">Check the coupons</a>"));
-            QTRY_VERIFY(!inbox->property("visible").toBool());
+            QTRY_VERIFY(!inbox->isVisible());
             QTRY_COMPARE(b.m_threadId, QString("t0000000c01"));
             QCOMPARE(b.m_projectId, mw.pid);
         }
@@ -39060,17 +38740,19 @@ Rectangle {
         QQuickWindow *w = h.open(engine);
         QVERIFY(w);
         QCOMPARE(h.backend.threadId(), QString("main"));
-        QObject *inbox = w->findChild<QObject *>("inbox");
+        QQuickItem *inbox = w->findChild<QQuickItem *>("needsYou");
         QVERIFY(inbox);
-        emit h.notifier->openItem(QVariantMap{{"id", "ib1"}, {"kind", "approval"}, {"project_id", h.pid}, {"thread_id", "h1"},
-                                              {"body", "{\"action\":\"push_branch\",\"repo\":\"portal\"}"}});
-        QTRY_COMPARE(h.backend.threadId(), QString("h1"));
-        QVERIFY(!inbox->property("visible").toBool());
+        emit h.notifier->openItem(h.backend.m_inbox.first().toMap());
+        QTRY_VERIFY(inbox->isVisible());
+        QCOMPARE(inbox->property("markId").toString(), QString("ib1"));
+        QCOMPARE(h.backend.threadId(), QString("main"));
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!inbox->isVisible());
         emit h.notifier->openInbox();
-        QTRY_VERIFY(inbox->property("opened").toBool());
+        QTRY_VERIFY(inbox->isVisible());
         emit h.notifier->openChat(h.pid, "h2");
         QTRY_COMPARE(h.backend.threadId(), QString("h2"));
-        QTRY_VERIFY(!inbox->property("visible").toBool());
+        QTRY_VERIFY(!inbox->isVisible());
     }
 
     // ---------- video review: notes, uploads, blobs, the viewer ----------
@@ -44234,11 +43916,11 @@ private slots:
         QTRY_VERIFY(dialog->property("opened").toBool());
         auto answer = [&] { return rowsNamed(cardNamed(list, "Fix the coupon field on Safari"), "workAnswer").value(0); };
         QTRY_VERIFY(answer() && answer()->property("text").toString() == "Review");
-        auto *inbox = w->findChild<QObject *>("inbox");
+        auto *inbox = w->findChild<QQuickItem *>("needsYou");
         tap(w, answer());
-        QTRY_VERIFY(inbox->property("opened").toBool() && !dialog->property("visible").toBool());
+        QTRY_VERIFY(inbox->isVisible() && !dialog->property("visible").toBool());
         QTest::keyClick(w, Qt::Key_Escape);
-        QTRY_VERIFY(!inbox->property("visible").toBool());
+        QTRY_VERIFY(!inbox->isVisible());
 
         // ---- changes are read again soon while the view shows, later for the Overview alone, and
         // not while neither does

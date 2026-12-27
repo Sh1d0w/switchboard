@@ -177,7 +177,13 @@
         <file>TranscriptSkeleton.qml</file>
         <file>SendButton.qml</file>
         <file>ProjectDialog.qml</file>
-        <file>InboxPopup.qml</file>
+        <file>NeedsYouView.qml</file>
+        <file>DashFeed.qml</file>
+        <file>DashProject.qml</file>
+        <file>DashRow.qml</file>
+        <file>WorkAsk.qml</file>
+        <file>Settle.qml</file>
+        <file>SidebarLine.qml</file>
         <file>FieldHelp.qml</file>
         <file>FieldLabel.qml</file>
         <file>Field.qml</file>

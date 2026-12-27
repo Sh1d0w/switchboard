@@ -55,9 +55,30 @@ ApplicationWindow {
         automations.pressEscape()
         if (!automations.opened) view = "dashboard"
     }
+    // Needs you, in full, on the Dashboard (a notification, an item's row): Esc goes back to where
+    // the user was. What is open over the window closes, unless it holds an edit.
+    property string needsFrom: ""
+    function openNeeds(id) {
+        for (const p of win.popups)
+            if (p.visible) p.pressEscape ? p.pressEscape() : p.close()
+        if (view !== "dashboard") needsFrom = view
+        view = "dashboard"
+        dashboardPage.openNeeds(id)
+    }
+    function leavePage() { view = view === "dashboard" && needsFrom === "operator" ? "operator" : "chat" }
+    function openProject(id) {
+        view = "chat"
+        if (id !== backend.projectId) backend.selectProject(id)
+        else backend.openMain()
+    }
+    function openWork(id, card) {
+        if (card !== "") { view = "chat"; backend.selectProject(id); backend.selectThread(card) }
+        else openProject(id)
+    }
     // (a page takes the focus while it shows; hand it back when it closes, or the keyboard
     //  lands on a hidden item and typing goes nowhere until the chat is clicked)
     onViewChanged: {
+        if (view !== "dashboard") needsFrom = ""
         if (view === "chat")
             Qt.callLater(() => { if (chat.visible) chat.composer.forceActiveFocus() })
         else if (view === "operator")
@@ -321,11 +342,11 @@ ApplicationWindow {
     // a dialog with its own Ctrl+S is open: the editors behind it leave the key alone
     readonly property bool saveKeyTaken: automations.opened || projectDlg.opened || memoryViewer.opened
     // The window's popups, in one place: the dialogs over it, and the dock's views (opened
-    // large over it, one at a time). A page's own menu (the Dashboard's scope, Operator's
+    // large over it, one at a time). A page's own menu (the Dashboard's feed, Operator's
     // pickers) takes Esc for itself but leaves the window usable.
-    readonly property var dialogs: [picker, settings, projectDlg, inbox, artifactsBrowser, automations, videoViewer, memoryViewer, help]
+    readonly property var dialogs: [picker, settings, projectDlg, artifactsBrowser, automations, videoViewer, memoryViewer, help]
     readonly property var popups: dialogs.concat([artifactViewer, workDialog, pullsDialog, memoryDialog, skillsDialog, switcher, actions])
-    readonly property bool pageMenuOpen: dashboardPage.scopePopup.visible || operatorPage.menuOpen
+    readonly property bool pageMenuOpen: dashboardPage.menuOpen || operatorPage.menuOpen
     readonly property bool popupOpen: popups.some(p => p.opened) || pageMenuOpen || confirmDialog.opened || approvalRequest.opened
     // (also while one animates in or out)
     readonly property bool popupShown: popups.some(p => p.visible)
@@ -334,7 +355,7 @@ ApplicationWindow {
         context: Qt.ApplicationShortcut
         // (not while the picture's save dialog is up: Esc is that dialog's, the viewer under it stays)
         enabled: !win.blocked && !win.popupOpen && !chat.skillListOpen && !imageSaver.visible && (lightbox.visible || docViewer.shown || win.artifactOpen || win.view !== "chat" || win.sidebarPeek)
-        onActivated: lightbox.visible ? lightbox.hide() : docViewer.shown ? docViewer.back() : win.sidebarPeek ? win.sidebarPeek = false : win.artifactOpen ? backend.closeArtifact() : win.view = "chat"
+        onActivated: lightbox.visible ? lightbox.hide() : docViewer.shown ? docViewer.back() : win.sidebarPeek ? win.sidebarPeek = false : win.artifactOpen ? backend.closeArtifact() : win.leavePage()
     }
 
     Connections {
@@ -402,6 +423,7 @@ ApplicationWindow {
                     onOpenSettings: settings.openTab(0)
                     onOpenServer: settings.openTab(3)
                     onOpenBackups: settings.openTab(6)
+                    onOpenMachines: settings.openTab(4)
                     onOpenAutomations: automations.open()
                     onOpenDashboard: { win.sidebarPeek = false; win.toggleView("dashboard") }
                     onOpenOperator: { win.sidebarPeek = false; win.toggleView("operator") }
@@ -430,9 +452,10 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 visible: win.view === "dashboard"
-                onOpenInbox: inbox.open()
                 onOpenChat: (threadId) => { win.view = "chat"; backend.selectThread(threadId) }
-                onOpenAutomations: automations.open()
+                onOpenProject: (id) => win.openProject(id)
+                onOpenWork: (id, card) => win.openWork(id, card)
+                onOpenUsage: settings.openTab(2)
                 onOpenPull: (pr) => win.openPull(pr)
             }
             OperatorPage {
@@ -449,8 +472,8 @@ ApplicationWindow {
                 Layout.fillHeight: true
                 visible: win.panelShown
                 openingArtifact: artifactViewer.opening
-                onOpenInbox: inbox.open()
-                onOpenInboxAt: (id) => inbox.openAt(id)
+                onOpenInbox: win.openNeeds("")
+                onOpenInboxAt: (id) => win.openNeeds(id)
                 onOpenPulls: win.inspect("pulls")
                 onOpenPull: (pr) => win.openPull(pr)
                 onOpenWork: win.inspect("work")
@@ -551,7 +574,6 @@ ApplicationWindow {
     ProjectActions { id: actions; onAct: (what) => win.runAction(what) }
     Settings { id: settings; objectName: "settings" }
     ProjectDialog { id: projectDlg; objectName: "projectDlg"; onCompose: (text) => win.compose(text, true) }
-    InboxPopup { id: inbox; objectName: "inbox" }
     Connections { // an inbox item's "Sign in", a project's Open Settings: Settings → Connections → Connected tools
         target: backend
         function onSettingsRequested(tab) { if (tab === 1) settings.openPart(1, "tools"); else settings.openTab(tab) }
@@ -573,13 +595,11 @@ ApplicationWindow {
         function onDeviceWatchRequested(tid) { win.watchDevice(tid) }
         function onBrowserWatchRequested(tid) { win.watchScreen(tid, "browser") }
         function onMachineRequested(id, tab) { // a resource notice's Open: that machine's sheet, over Settings → Machines
-            inbox.close()
             settings.openMachine(id, tab)
         }
         function onProjectSettingsRequested(pid, section) { // (Settings' link to a project's own connected tools)
             if (!backend.projects.some(p => p.id === pid)) return // (gone meanwhile)
             settings.close()
-            inbox.close()
             backend.selectProject(pid)
             projectDlg.openFor(true)
             projectDlg.section = section
@@ -587,20 +607,11 @@ ApplicationWindow {
     }
     Connections { // a click on a desktop notification (notifier.cpp, which brought the window forward)
         target: notifier
-        // an inbox item: its place, as Needs you's own link goes (its chat, where its card is)
-        function onOpenItem(item) {
-            settings.close()
-            let req = null
-            if (item.kind !== "question") {
-                try { req = JSON.parse(item.body) } catch (e) { req = null }
-            }
-            inbox.openItem(item, req)
-        }
-        function onOpenInbox() { settings.close(); inbox.open() } // (several at once)
+        function onOpenItem(item) { win.openNeeds(item.id) } // (in full, where it's answered)
+        function onOpenInbox() { win.openNeeds("") } // (several at once)
         function onOpenApproval(id) { backend.reviewApproval(id) }
         function onOpenChat(projectId, threadId) { // a chat that finished its turn
             settings.close()
-            inbox.close()
             backend.selectProject(projectId)
             backend.selectThread(threadId)
         }
@@ -629,7 +640,7 @@ ApplicationWindow {
             visible: workDialog.visible
             onClosed: workDialog.close()
             onOpenPull: (pr) => win.openPull(pr)
-            onOpenInboxAt: (id) => win.closeThen(workDialog, () => inbox.openAt(id))
+            onOpenInboxAt: (id) => win.closeThen(workDialog, () => win.openNeeds(id))
             onSaveImage: (item, from) => imageSaver.save(item, from)
         }
         Connections { target: backend; function onThreadRequested() { workDialog.close() } } // (a chat opened from it)

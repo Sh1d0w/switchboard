@@ -48,15 +48,6 @@ Rectangle {
         anchors.rightMargin: 10
         anchors.verticalCenter: parent.verticalCenter
         spacing: 7
-        StatusLamp { anchors.verticalCenter: parent.verticalCenter; visible: entry.working > 0; status: "running" }
-        Text {
-            anchors.verticalCenter: parent.verticalCenter
-            visible: entry.working > 0
-            textFormat: Text.PlainText
-            text: entry.working
-            color: Ui.muted
-            font.pixelSize: Ui.fontBody
-        }
         Rectangle { // needs you
             visible: entry.needs > 0
             anchors.verticalCenter: parent.verticalCenter

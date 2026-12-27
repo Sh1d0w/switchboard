@@ -3,7 +3,7 @@ import QtQuick.Controls
 import Switchboard
 
 // The sidebar's way into Operator (the server's own assistant), between the Dashboard and
-// Automations: a lamp while a conversation runs, and how many of its proposals wait for an
+// Automations: a ring while a conversation runs, and how many of its proposals wait for an
 // answer (all conversations'). Shown only while the server has Operator. Selected while its
 // page shows.
 Rectangle {
@@ -46,7 +46,7 @@ Rectangle {
         anchors.rightMargin: 10
         anchors.verticalCenter: parent.verticalCenter
         spacing: 7
-        StatusLamp { anchors.verticalCenter: parent.verticalCenter; visible: entry.running; status: "running" }
+        Spinner { objectName: "operatorAtWork"; anchors.verticalCenter: parent.verticalCenter; visible: running; running: entry.running && entry.waiting === 0; size: 14 }
         Rectangle { // proposals waiting for an answer
             objectName: "operatorBadge"
             readonly property int count: entry.waiting
