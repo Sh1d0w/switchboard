@@ -35923,6 +35923,13 @@ Rectangle {
         stats(5);
         QTest::qWait(30);
         QCOMPARE(header->property("level").toInt(), 1);
+        // no room for the readout: its figures are in the menu
+        QObject *menu = h.find("chatOverflow");
+        QTRY_VERIFY(!speed->isVisible());
+        QTRY_COMPARE(menu->property("contextUse").toString(), QString("12k / 200k  ·  5 tok/s"));
+        h.view.resize(1100, 760);
+        QTRY_VERIFY(speed->isVisible());
+        QCOMPARE(menu->property("contextUse").toString(), QString());
         QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
     }
 
@@ -43821,8 +43828,31 @@ private slots:
         b.selectProject(mw.pid);
         QCOMPARE(view(), QString("chat"));
         QTRY_VERIFY(named(w->findChild<QQuickItem *>("chatPane"), "projectTabs")->isVisible());
+        // the list beside the chat is this project's, from the other one's page and from the Dashboard
+        auto *side = w->findChild<QQuickItem *>("slimWork");
+        QTRY_VERIFY(side->isVisible() && workNamed(side, "Speed up the checkout API"));
+        for (const bool dashboard : {false, true}) {
+            winDo(w, "win.openProject('pj_two')");
+            QCOMPARE(view(), QString("work"));
+            QTRY_COMPARE(b.m_workView.value("chat").toString(), QString("w_main"));
+            if (dashboard) QTest::keyClick(w, Qt::Key_D, Qt::ControlModifier);
+            winDo(w, qPrintable("win.openProject('" + mw.pid + "')"));
+            QCOMPARE(view(), QString("chat"));
+            QTRY_VERIFY(workNamed(side, "Speed up the checkout API"));
+            QCOMPARE(b.m_workChat, QString("main"));
+        }
         pick("chatPane", 0);
         QCOMPARE(view(), QString("work"));
+        // ---- a piece left open is open on the way back
+        auto *page = w->findChild<QQuickItem *>("workPage");
+        tap(w, workNamed(page, "Speed up the checkout API"));
+        for (const char *there : {"win.view = 'operator'", "win.pickTab('chat')"}) {
+            winDo(w, there);
+            QCOMPARE(page->property("openId").toString(), QString());
+            winDo(w, "win.pickTab('work')");
+            QCOMPARE(named(page, "workDetailTitle")->property("text").toString(), QString("Speed up the checkout API"));
+            QVERIFY(page->property("picked").toBool());
+        }
         // ---- the Dashboard and back
         QTest::keyClick(w, Qt::Key_D, Qt::ControlModifier);
         QCOMPARE(view(), QString("dashboard"));

@@ -423,6 +423,7 @@ Rectangle {
                     onMarkChatDone: pane.markDone(pane.t.id, pane.t.title || pane.t.role, false)
                     onEndChatConsult: pane.endConsult(pane.t.id)
                     onAskOperator: backend.askOperatorAbout(pane.t.id)
+                    contextUse: header.cramped && speed.hasContext ? speed.readout : ""
                     newWork: tabs.visible && (backend.work.cards || []).some(c => c.new)
                     onMarkAllSeen: backend.markWorkSeen(backend.work.cards.filter(c => c.new).map(c => ({ id: c.id, through: c.through })))
                 }

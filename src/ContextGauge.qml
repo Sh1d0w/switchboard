@@ -44,6 +44,8 @@ Row {
         color: g.hasContext ? g.tint : Ui.muted
     }
 
+    readonly property string readout: k(stats.context) + " / " + k(stats.limit) + (stats.known ? "" : "?") + (stats.tps > 0 ? "  ·  " + qsTr("%1 tok/s").arg(Math.round(stats.tps)) : "")
+
     // The panel's geometry and its per-category data.
     // 440 px, or wider when the font needs it: every row's name shows whole (the row's other
     // parts take 219 px of it: the sides, swatch, share bar, ≈tokens, share and their spacing)
@@ -173,8 +175,7 @@ Row {
         text: g.compact
               ? (g.stats.tps > 0 ? qsTr("%1 tok/s").arg(Math.round(g.stats.tps)) : "–")
               : !g.hasContext ? "–"
-              : g.k(g.stats.context) + " / " + g.k(g.stats.limit) + (g.stats.known ? "" : "?")
-                + (g.stats.tps > 0 ? "  ·  " + qsTr("%1 tok/s").arg(Math.round(g.stats.tps)) : "")
+              : g.readout
         color: Ui.muted
         font.pixelSize: Ui.fontSmall
         font.family: Ui.mono

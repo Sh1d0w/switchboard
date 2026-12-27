@@ -42,6 +42,8 @@ Item {
     property bool newWork: false      // the project has work the user hasn't seen
     signal markAllSeen()
 
+    property string contextUse: ""    // the header has no room for the readout
+
     readonly property var t: backend.thread
     // each THIS CHAT row's visibility, named once: the rows, the group's label and its
     // separator all read these
@@ -58,7 +60,7 @@ Item {
     readonly property bool browserOn: backend.project.browser === "on" && (backend.machines, backend.machines.some(m => !!(m.capability && m.capability.browser)))
     readonly property bool resourcesShown: backend.resourcesSupported && (backend.project.docker !== "off" || backend.project.android === "on" || browserOn || resources.length > 0)
     readonly property bool resourcesDetail: resources.length > 0
-    readonly property bool chatShown: projectShown || timersShown || resourcesShown || stopShown || markDoneShown || endShown || operatorShown || newWork
+    readonly property bool chatShown: projectShown || timersShown || resourcesShown || stopShown || markDoneShown || endShown || operatorShown || newWork || contextUse !== ""
     // where it runs (as the header's old context line)
     readonly property string machine: (backend.machines, backend.machineName(t.machine_id || ""))
     readonly property var placement: t.placement || ({})
@@ -293,6 +295,14 @@ Item {
                 tip: backend.operatorGlobal ? qsTr("Names this chat in your message to Operator") : qsTr("Starts a new conversation about this chat")
                 shown: btn.operatorShown
                 onActivated: { menu.close(); btn.askOperator() }
+            }
+            Row32 {
+                objectName: "ovContext"
+                icon: "gauge"
+                label: qsTr("Context")
+                detail: btn.contextUse
+                passive: true
+                shown: btn.contextUse !== ""
             }
             Row32 {
                 id: timersRow

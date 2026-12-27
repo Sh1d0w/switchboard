@@ -87,13 +87,14 @@ ApplicationWindow {
         view = view === "dashboard" && needsFrom === "operator" ? "operator" : projectView
     }
     function openProject(id) {
+        if (id !== backend.projectId) return backend.selectProject(id) // (its page follows: onProjectChanged)
         view = projectView
-        if (id !== backend.projectId) backend.selectProject(id)
-        else backend.openMain()
+        backend.openMain()
     }
     function openChat(id) { view = "chat"; backend.selectThread(id) }
     // a piece of work, by its chat ("": the coordinator's own)
     function openWork(id, card) {
+        workPage.kept = ""
         openProject(id)
         if (card === "") view = "chat"
         else if (!backend.workSupported) openChat(card)
@@ -494,8 +495,9 @@ ApplicationWindow {
                     width: win.panelWidth
                     visible: win.panelShown && backend.workSupported
                     onVisibleChanged: if (visible) backend.loadWork()
+                    Connections { target: backend; function onThreadSelected() { if (slimWork.visible) backend.loadWork() } }
                     enabled: !chat.menuOpen
-                    onOpened: (id) => { win.pickTab("work"); workPage.openCard(id) }
+                    onOpened: (id) => { workPage.kept = ""; win.pickTab("work"); workPage.openCard(id) }
                     onOpenInboxAt: (id) => win.openNeeds(id)
                     onOpenResources: chat.openResources()
                     onLinkActivated: (link) => backend.openLink(link)

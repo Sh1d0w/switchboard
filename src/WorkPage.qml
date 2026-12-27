@@ -44,6 +44,7 @@ FocusScope {
         if (!split) Qt.callLater(() => { if (opened.item) opened.item.forceActiveFocus() })
     }
     property string wanted: ""
+    property string kept: "" // what was open when the page was left: open again on the way back
     function show(c) {
         since = c.seen
         sinceAt = c.seen_at || 0
@@ -72,9 +73,11 @@ FocusScope {
     }
     onCardsChanged: settleCard()
     onVisibleChanged: {
-        if (!visible) { leaveCard(); openId = ""; list.reset(); return }
+        if (!visible) { kept = picked ? openId : ""; leaveCard(); openId = ""; list.reset(); return }
         now = Date.now()
         backend.loadWork()
+        if (wanted === "" && cards.some(c => c.id === kept)) openCard(kept)
+        kept = ""
         settleCard()
     }
     Connections { target: backend; function onThreadSelected() { if (wp.visible) backend.loadWork() } }

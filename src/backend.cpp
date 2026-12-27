@@ -3135,7 +3135,9 @@ void Backend::workMoved() {
 void Backend::loadWork() {
     m_workTimer.stop();
     const QVariantMap t = thread();
-    if (t.value("kind").toString() == "orchestrator" && t.value("parent_id").toString().isEmpty() && m_threadId != m_workChat) {
+    const QString owner = t.value("project_id").toString();
+    const bool here = owner.isEmpty() || owner == m_projectId; // (not: another project was picked, its chat not open yet)
+    if (here && t.value("kind").toString() == "orchestrator" && t.value("parent_id").toString().isEmpty() && m_threadId != m_workChat) {
         m_workChat = m_threadId;
         m_workError.clear();
         if (!m_workView.isEmpty()) {
@@ -3144,9 +3146,6 @@ void Backend::loadWork() {
         }
     }
     if (!workSupported() || m_workChat.isEmpty() || m_projectId.isEmpty())
-        return;
-    const QString owner = m_threads.value(m_workChat).toMap().value("project_id").toString();
-    if (!owner.isEmpty() && owner != m_projectId) // (another project was picked, its chat not open yet)
         return;
     if (m_workLoading) {
         m_workAgain = true;
