@@ -3,8 +3,13 @@ name: CI
 # On every pull request, by hand (Actions → CI → Run workflow), and as the test stage of a release
 # (release.yml calls this file with the commit it is about to release), as in switchboard-core.
 # No push trigger: changes land through pull requests, which already ran this.
+#
+# A draft gets the fast tests; every test runs once it is ready for review, by hand and in a
+# release. "Full suite" is the check to have before merging: a draft has none, as GitHub counts a
+# skipped check as passed.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review] # (the last isn't in the default)
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -17,11 +22,12 @@ permissions:
   contents: read
 
 # A new push to a pull request cancels its superseded run; runs by hand queue rather than cancel.
+# (Marking a draft ready starts the full run beside its fast one: a cancelled check reads as failed.)
 # When release.yml calls this file, github.workflow is the caller's name ("Release") and the event
 # is its workflow_dispatch, so the release's tests are never cancelled, never wait on a CI run of
 # the branch, nor deadlock on the caller's own group.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event.pull_request.draft }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
@@ -57,9 +63,9 @@ jobs:
       # (They run as root here: the tests turn Qt WebEngine's sandbox off for root themselves.)
       - name: bin/test
         env:
-          QT_QPA_PLATFORM: offscreen
           MAKEFLAGS: -j4
-        run: bin/test
+          FAST: ${{ github.event.pull_request.draft && '--fast' || '' }}
+        run: bin/test $FAST
 
   shell:
     name: Shell scripts
@@ -84,3 +90,18 @@ jobs:
       # (pacman's order is checked where vercmp is: the release's build job, on Arch)
       - name: scripts/pkgver_test.sh
         run: sh scripts/pkgver_test.sh
+
+  # One check that says everything passed: the one to require before merging.
+  full:
+    name: ${{ github.event.pull_request.draft && 'Fast tests' || 'Full suite' }}
+    needs: [test, shell]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "jobs: $RESULTS"
+          for r in $RESULTS; do [ "$r" = success ]; done
