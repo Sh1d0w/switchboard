@@ -278,6 +278,10 @@ ApplicationWindow {
             pullsPanel.openFor(repo)
         }
     }
+    property bool everConnected: false // since then a lost connection is the sidebar's line, not a page over everything
+    readonly property bool usable: backend.connected && backend.projects.length > 0
+    onUsableChanged: if (usable) everConnected = true
+    Component.onCompleted: if (usable) everConnected = true
     readonly property bool needsProvider: backend.connected && backend.providers.length === 0
     readonly property bool needsProject: backend.connected && backend.providers.length > 0 && backend.projects.length === 0
 
@@ -509,10 +513,11 @@ ApplicationWindow {
 
         // ---- first run ----
         Rectangle {
+            objectName: "firstRun"
             anchors.fill: parent
             color: Ui.bg
             visible: opacity > 0
-            opacity: (!backend.connected || win.needsProvider || win.needsProject) ? 1 : 0
+            opacity: ((!backend.connected && !win.everConnected) || win.needsProvider || win.needsProject) ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: Ui.slow } }
             Column {
                 anchors.centerIn: parent

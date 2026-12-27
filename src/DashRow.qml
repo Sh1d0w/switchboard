@@ -99,7 +99,8 @@ ColumnLayout {
             visible: dr.ready.length > 0
             implicitHeight: 30
             quiet: true
-            text: qsTr("Review and merge")
+            text: dr.width < 420 ? qsTr("Review") : qsTr("Review and merge")
+            Accessible.name: qsTr("Review and merge")
             onClicked: dr.ready.length === 1 ? dr.openPull(dr.ready[0]) : dr.opened()
         }
         PrimaryButton {

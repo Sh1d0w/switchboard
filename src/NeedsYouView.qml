@@ -102,7 +102,7 @@ ColumnLayout {
             id: card
             required property var modelData
             objectName: "inboxCard"
-            property bool details: false // the commit and its diff, folded under Details
+            property bool details: true // the commit and its diff: seen before Approve, unless folded
             readonly property bool marked: view.markId !== "" && view.markId === modelData.id
             Layout.fillWidth: true
             implicitHeight: col.implicitHeight + 36

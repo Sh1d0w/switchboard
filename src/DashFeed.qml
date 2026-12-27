@@ -13,6 +13,7 @@ Item {
     property bool feedUnreadOnly: false
     property var shownElsewhere: [] // alerts that are a row of their project's card
     readonly property alias menuOpen: feedMenu.menuOpen
+    readonly property bool failed: backend.feedError !== "" && (backend.connected || feedItems.length === 0) // (offline: what was read stays)
     readonly property bool wanted: backend.feedSupported && (feedItems.length > 0 || backend.feedNext !== "" || backend.feedError !== "" || scope !== "" || feedUnreadOnly)
     signal dismissed(var item)
     implicitHeight: head.height + 6 + feedCol.implicitHeight
@@ -137,7 +138,7 @@ Item {
 
         // the read failed (an unreachable server, a refused route): say so, and offer it again
         Column {
-            visible: backend.feedSupported && backend.feedError !== ""
+            visible: backend.feedSupported && page.failed
             Layout.fillWidth: true
             width: feedCol.width
             spacing: 8
@@ -166,7 +167,7 @@ Item {
         }
 
         Text {
-            visible: backend.feedLoaded && backend.feedError === "" && page.feedGroups.length === 0
+            visible: backend.feedLoaded && !page.failed && page.feedGroups.length === 0
             Layout.fillWidth: true
             Layout.topMargin: 12
             horizontalAlignment: Text.AlignHCenter
@@ -180,7 +181,7 @@ Item {
         Repeater {
             model: KeyedModel {
                 key: "id"
-                rows: backend.feedSupported && backend.feedLoaded && !backend.feedError ? page.feedRows : []
+                rows: backend.feedSupported && backend.feedLoaded && !page.failed ? page.feedRows : []
             }
             delegate: Item {
                 id: feedRow
@@ -222,7 +223,7 @@ Item {
 
         // the foot: what the feed is, and the page after
         RowLayout {
-            visible: backend.feedLoaded && !backend.feedError && (page.feedGroups.length > 0 || backend.feedNext !== "")
+            visible: backend.feedLoaded && !page.failed && (page.feedGroups.length > 0 || backend.feedNext !== "")
             Layout.fillWidth: true
             Layout.leftMargin: 8; Layout.rightMargin: 8
             Layout.topMargin: 10; Layout.bottomMargin: 2
@@ -263,8 +264,8 @@ Item {
             // post"): its headset, "from Operator", and nothing in it leads out of the app
             readonly property bool fromOperator: item.from === "operator"
             function sourceLine() {
-                return [fromOperator ? qsTr("from Operator") : item.source, page.scope === "" ? page.projectName(item.project_id) : "",
-                        page.fmtTime(item.updated || 0)].filter(x => x).join(" \u00b7 ")
+                const src = fromOperator ? qsTr("from Operator") : item.source, project = page.scope === "" ? page.projectName(item.project_id) : ""
+                return [src, project === src ? "" : project, page.fmtTime(item.updated || 0)].filter(x => x).join(" \u00b7 ")
             }
             readonly property bool hovered: fiHover.hovered
             implicitHeight: fiRow.implicitHeight + (unread ? 18 : 8)

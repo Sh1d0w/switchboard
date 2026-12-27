@@ -286,7 +286,7 @@ Rectangle {
                     StatusLamp { x: 6; anchors.verticalCenter: parent.verticalCenter; status: "running" }
                     Text { textFormat: Text.PlainText; id: wk; x: 18; anchors.verticalCenter: parent.verticalCenter; text: r.working; color: Ui.accentInk; font.pixelSize: Ui.fontSmall; font.bold: true }
                 }
-                AgentState { visible: r.working === 0 && r.attention === 0; agentState: r.agentState; compact: true }
+                AgentState { visible: r.working === 0 && r.attention === 0 && !["idle", "stopped", "done"].includes(r.agentState); agentState: r.agentState; compact: true }
             }
             HoverHandler { id: pHover; cursorShape: Qt.PointingHandCursor }
             Tip.shown: pHover.hovered && pName.truncated

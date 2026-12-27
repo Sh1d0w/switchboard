@@ -113,7 +113,7 @@ Rectangle {
         Item { Layout.fillWidth: true }
         PrimaryButton {
             objectName: "dashCost"
-            visible: page.todayTokens > 0
+            visible: page.todayTokens > 0 && page.width >= 520
             quiet: true; flat: true
             text: page.todayCost > 0 ? qsTr("$%1 today").arg(page.todayCost.toLocaleString(Qt.locale(), 'f', 2)) : qsTr("%1 tokens today").arg(page.fmtTokens(page.todayTokens))
             onClicked: page.openUsage()
@@ -122,7 +122,7 @@ Rectangle {
         }
         Segmented {
             objectName: "dashMode"
-            cellMin: 112
+            cellMin: page.width < 560 ? 88 : 112
             current: page.mode
             options: [{ key: "all", label: qsTr("All") }, { key: "needs", label: page.needCount > 0 ? qsTr("Needs you %1").arg(page.needCount) : qsTr("Needs you") }]
             onPicked: (k) => page.mode = k

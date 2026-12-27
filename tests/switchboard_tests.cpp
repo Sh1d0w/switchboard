@@ -20467,21 +20467,24 @@ private slots:
         QTRY_COMPARE(lines(), QStringList());
         QVERIFY(!textsIn(side).contains("connected"));
         const QVariantMap disk{{"low", true}, {"free", 2000000000.0}};
-        b.m_machines = {QVariantMap{{"id", "local"}, {"name", ""}, {"online", true}, {"running", 4}, {"capacity", 4}}, QVariantMap{{"id", "m1"}, {"name", "nas"}, {"online", false}},
-                        QVariantMap{{"id", "m2"}, {"name", "studio"}, {"online", true}, {"disk", disk}}, QVariantMap{{"id", "m3"}, {"name", "lab"}, {"online", true}, {"capacity", 0}, {"running", 9}}};
-        emit b.machinesChanged();
-        b.m_backup = {{"warning", "The last backup failed: access denied"}, {"settings", QVariantMap{{"enabled", true}}}};
-        emit b.backupChanged();
-        QTRY_COMPARE(lines(), QStringList({"The server is full", "nas is offline", "studio is low on disk", "Backups need attention"}));
-        // overloaded: two readings in a row, and gone with a calm one
+        const QVariantList machines{QVariantMap{{"id", "local"}, {"name", ""}, {"online", true}, {"running", 4}, {"capacity", 4}}, QVariantMap{{"id", "m1"}, {"name", "nas"}, {"online", false}},
+                                    QVariantMap{{"id", "m2"}, {"name", "studio"}, {"online", true}, {"disk", disk}}, QVariantMap{{"id", "m3"}, {"name", "lab"}, {"online", true}, {"capacity", 0}, {"running", 9}}};
+        const QVariantMap backup{{"warning", "The last backup failed: access denied"}, {"settings", QVariantMap{{"enabled", true}}}};
         double cpu = 97;
         mw.custom = [&](const MockGitHost::Req &r, int &, QByteArray &body) {
-            if (r.path == "/machines") body = QJsonDocument(QJsonArray::fromVariantList(b.m_machines)).toJson();
+            if (r.path == "/machines") body = QJsonDocument(QJsonArray::fromVariantList(machines)).toJson();
+            else if (r.path == "/backup") body = QJsonDocument(QJsonObject::fromVariantMap(backup)).toJson();
             else if (r.path == "/machines/m3/usage") body = QString(R"({"cpu":{"percent":%1,"cores":8},"memory":{"used":1,"total":16}})").arg(cpu).toUtf8();
             else if (r.path.endsWith("/usage") && r.path.startsWith("/machines/")) body = R"({"cpu":{"percent":3,"cores":8},"memory":{"used":1,"total":16}})";
             else return false;
             return true;
         };
+        for (const char *path : {"/machines", "/backup"})
+            QTRY_VERIFY(!b.m_loads.value(path).busy); // (a read from the start, answered without them)
+        b.loadMachines();
+        b.loadBackup();
+        QTRY_COMPARE(lines(), QStringList({"The server is full", "nas is offline", "studio is low on disk", "Backups need attention"}));
+        // overloaded: two readings in a row, and gone with a calm one
         const auto loadOf = [&] { return side->property("loads").value<QJSValue>().property("m3").toInt(); };
         QMetaObject::invokeMethod(side, "readLoads");
         QTRY_COMPARE(loadOf(), 1);
@@ -20505,6 +20508,7 @@ private slots:
         emit b.connectedChanged();
         QTRY_VERIFY(lines().contains("Not connected, trying again"));
         QTRY_VERIFY(!lines().contains("nas is offline"));
+        QVERIFY(!w->findChild<QObject *>("firstRun")->property("visible").toBool()); // (what was open stays readable)
         b.m_connected = true;
         emit b.connectedChanged();
         QTRY_VERIFY(!lines().contains("Not connected, trying again"));
@@ -27673,10 +27677,6 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         QVERIFY(sheet);
         QList<QQuickItem *> diffs;
         QTRY_COMPARE((diffs = itemsNamed(view.contentItem(), "inboxStagedDiff")).size(), 3);
-        for (QQuickItem *d : diffs) QVERIFY(!d->isVisible()); // folded under Details
-        for (QQuickItem *c : itemsNamed(view.contentItem(), "inboxCard"))
-            if (itemsNamed(c, "inboxDetails").value(0) && itemsNamed(c, "inboxDetails").value(0)->isVisible())
-                c->setProperty("details", true);
         int shown = 0;
         for (QQuickItem *d : diffs) {
             if (!d->isVisible())
