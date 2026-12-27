@@ -49,7 +49,8 @@ PROCS=4
 started="$(date +%s)"
 rm -rf run
 mkdir run
-./switchboard_tests -functions 2>run/functions.err | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)()$/\1/p' >run/all
+# (-functions exits without removing its temporary folders: they go in run/, emptied each time)
+TMPDIR="$PWD/run" ./switchboard_tests -functions 2>run/functions.err | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)()$/\1/p' >run/all
 [ -s run/all ] || { cat run/functions.err >&2; echo "bin/test: switchboard_tests lists no tests" >&2; exit 1; }
 touch run/timings
 [ ! -f "$TIMINGS" ] || grep -v '^#' "$TIMINGS" >run/timings || true
