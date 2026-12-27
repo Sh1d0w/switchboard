@@ -85,7 +85,7 @@ Item {
     readonly property var held: shown.filter(c => c.holds.state === "holds" || c.holds.state === "unknown")
     readonly property var unsure: shown.filter(c => c.holds.state === "checking")
     readonly property var clear: shown.filter(c => c.holds.state === "clear")
-    readonly property var pickedChats: chats.filter(c => picked[c.id])
+    readonly property var pickedChats: shown.filter(c => picked[c.id]) // (never one a filter hides)
     readonly property var pickedHeld: pickedChats.filter(c => c.holds.state !== "clear")
     readonly property bool allPicked: clear.length > 0 && clear.every(c => picked[c.id])
     function pick(ids, on) {

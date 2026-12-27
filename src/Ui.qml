@@ -19,12 +19,15 @@ QtObject {
     }
     readonly property color lit: Qt.rgba(text.r, text.g, text.b, 0.08) // a row under the pointer, on raised (selection is nearly that colour)
     readonly property color fill: Qt.rgba(text.r, text.g, text.b, 0.08)     // quiet buttons, chips, a row of choices
-    readonly property color fillHot: Qt.rgba(text.r, text.g, text.b, 0.14)
+    readonly property color fillHot: Qt.alpha(theme.foreground, light ? 0.14 : 0.12) // under the pointer, or picked
     readonly property color line: Qt.rgba(lineBase.r, lineBase.g, lineBase.b, 0.55)
     readonly property color lineBase: theme.line
     // What is read: the theme's own colours, taken towards black or white until they read (4.5:1)
     // on every ground the app puts them on. Themes differ widely; most are left as they are.
-    readonly property var grounds: [bg, surface, raised, selection].concat(theme.translucent ? [glassWorst] : [])
+    readonly property var grounds: {
+        const under = [bg, surface, raised].concat(theme.translucent ? [glassWorst] : [])
+        return under.concat([selection], under.map(g => Qt.tint(g, fillHot)))
+    }
     readonly property color text: readable(theme.foreground, grounds)
     readonly property color strong: readable(theme.strong, grounds)
     readonly property color muted: readable(theme.muted, grounds, text)

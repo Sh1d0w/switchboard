@@ -667,12 +667,14 @@ void SwitchboardTests::operatorPageInTheWindow() {
     QVERIFY(badge->isVisible());
     mw.shot(w, "operator-entry");
 
-    // ---- the page: a new conversation about the open project ----
+    // ---- the page: what waits for an answer, then a new conversation about the open project ----
     tapItem(w, entry);
     QTRY_COMPARE(view(), QString("operator"));
     auto *page = w->findChild<QQuickItem *>("operatorPage");
     QVERIFY(page);
     QTRY_VERIFY(page->isVisible());
+    QCOMPARE(b.operatorConversationId(), QString("op_old"));
+    b.newOperatorConversation(mw.pid);
     QCOMPARE(b.operatorScope(), mw.pid);
     QCOMPARE(b.operatorConversationId(), QString());
     QVERIFY2(shownTextIn(page).contains("Demo"), qPrintable(shownTextIn(page)));
@@ -1488,6 +1490,17 @@ void SwitchboardTests::operatorConversationsAndStates() {
     b.operatorSend("Check the machines");
     QTRY_COMPARE(b.operatorConversationId(), QString("op_new2"));
     op.putProposal(FakeOperator::proposal("pr_d", "op_new2"));
+    op.putConv(FakeOperator::conv("op_new2", "", "Machines", 1, false, 3000));
+    QQuickItem *elsewhere = w->findChild<QQuickItem *>("operatorElsewhere");
+    QTRY_COMPARE(b.operatorWaiting(), 1);
+    QVERIFY(!elsewhere->isVisible()); // (it's the open one)
+    b.newOperatorConversation({});
+    QTRY_VERIFY(elsewhere->isVisible());
+    QVERIFY(textsIn(elsewhere).contains("1 change waits for your answer in “Machines”"));
+    mw.shot(w, "operator-elsewhere");
+    tapItem(w, w->findChild<QQuickItem *>("operatorElsewhereOpen"));
+    QTRY_COMPARE(b.operatorConversationId(), QString("op_new2"));
+    QTRY_VERIFY(!b.operatorHistoryLoading());
     QJsonObject stale = FakeOperator::proposal("pr_s", "op_new2");
     stale["state"] = "stale";
     op.putProposal(stale);

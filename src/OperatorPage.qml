@@ -44,13 +44,21 @@ Item {
 
     function startNew() { backend.newOperatorConversation(backend.operatorScope); box.input.forceActiveFocus() }
 
-    // The first time it shows: a new conversation (an older server: about the open project)
+    // the newest other conversation with changes to answer
+    readonly property var waitsElsewhere: backend.operatorConversations.find(c => c.waiting > 0 && c.id !== backend.operatorConversationId) || null
+
+    // The first time it shows: what waits for an answer, else a new conversation (an older
+    // server: about the open project)
     property bool started: false
     onVisibleChanged: {
         if (!visible || started)
             return
         started = true
-        if (backend.operatorConversationId === "")
+        if (backend.operatorConversationId !== "")
+            return
+        if (waitsElsewhere && !waitsElsewhere.read_only)
+            backend.openOperatorConversation(waitsElsewhere.id)
+        else
             backend.newOperatorConversation(backend.projectId)
     }
 
@@ -164,6 +172,39 @@ Item {
                     font.pixelSize: Ui.fontBody
                 }
                 PrimaryButton { objectName: "operatorBlockedOpen"; text: qsTr("Open Settings"); quiet: true; implicitHeight: 30; onClicked: page.openSettings() }
+            }
+        }
+
+        // ---- changes that wait in another conversation ----
+        Rectangle {
+            objectName: "operatorElsewhere"
+            visible: page.waitsElsewhere !== null
+            Layout.fillWidth: true
+            Layout.leftMargin: 24
+            Layout.rightMargin: 24
+            Layout.bottomMargin: 8
+            implicitHeight: 44
+            radius: Ui.cardCorner
+            color: Ui.fill
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 14
+                anchors.rightMargin: 7
+                spacing: 10
+                Text {
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    text: {
+                        const c = page.waitsElsewhere
+                        if (!c) return ""
+                        const title = c.title || qsTr("New conversation")
+                        return c.waiting === 1 ? qsTr("1 change waits for your answer in “%1”").arg(title) : qsTr("%1 changes wait for your answer in “%2”").arg(c.waiting).arg(title)
+                    }
+                    color: Ui.text
+                    font.pixelSize: Ui.fontBody
+                }
+                PrimaryButton { objectName: "operatorElsewhereOpen"; text: qsTr("Open"); quiet: true; implicitHeight: 30; onClicked: backend.openOperatorConversation(page.waitsElsewhere.id) }
             }
         }
 

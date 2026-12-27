@@ -603,6 +603,11 @@ void SwitchboardTests::archivedChatsPage() {
     middle(item("archiveSelectAll"));
     const int clear = pane->property("clear").toList().size();
     QTRY_COMPARE(picked(), clear);
+    pane->setProperty("project", "pj_infra"); // (what a filter hides isn't deleted unseen)
+    QTRY_COMPARE(picked(), pane->property("clear").toList().size());
+    QVERIFY(picked() < clear);
+    pane->setProperty("project", "");
+    QTRY_COMPARE(picked(), clear);
     QVERIFY(clear > 90);
     for (const QVariant &v : pane->property("pickedChats").toList())
         QCOMPARE(v.toMap().value("holds").toMap().value("state").toString(), QString("clear"));
