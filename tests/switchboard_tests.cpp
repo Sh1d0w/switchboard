@@ -41186,7 +41186,8 @@ private slots:
         Backend &b = mw.backend;
         b.m_providers = {QVariantMap{{"id", "pv"}, {"name", "Local"}, {"kind", "ollama"}, {"base_url", "http://127.0.0.1:11434"}},
                          QVariantMap{{"id", "pv_s"}, {"name", "Max"}, {"kind", "claude-subscription"}}};
-        b.m_models = {QVariantMap{{"id", "pv/qwen"}, {"name", "qwen"}, {"provider_id", "pv"}, {"tested", true},
+        b.m_models = {QVariantMap{{"id", "pv/nomic-embed"}, {"name", "nomic-embed"}, {"provider_id", "pv"}, {"tested", true}, {"caps", QVariantMap()}},
+                      QVariantMap{{"id", "pv/qwen"}, {"name", "qwen"}, {"provider_id", "pv"}, {"tested", true},
                                   {"caps", QVariantMap{{"tools", true}, {"efforts", QStringList{"low", "medium", "high"}}}}},
                       QVariantMap{{"id", "pv_s/opus"}, {"name", "opus"}, {"provider_id", "pv_s"}, {"tested", true}, {"caps", QVariantMap{{"tools", true}}}}};
         b.m_modelsLoaded = true;
@@ -41245,7 +41246,7 @@ private slots:
         QStringList offered;
         for (const QVariant &m : asVariant(picker->property("models")).toList())
             offered << m.toMap().value("id").toString();
-        QCOMPARE(offered, QStringList{"pv/qwen"}); // (a Claude subscription's can't run it)
+        QCOMPARE(offered, QStringList{"pv/qwen"}); // (a Claude subscription's can't run it, nor an embedding one)
         tapItem(w, chip);
         QTRY_VERIFY(picker->property("opened").toBool());
         mw.shot(w, "operator-global-model");
