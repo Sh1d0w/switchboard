@@ -54,7 +54,7 @@ touch run/timings
 
 # the longest first, each to the process with the least so far
 awk -v fast="$([ "$mode" = fast ] && echo 1 || echo 0)" '
-    NR == FNR { took[$1] = $2; next }
+    FILENAME == ARGV[1] { took[$1] = $2; next }
     { t = ($1 in took) ? took[$1] : 0.1; if (!fast || t < 1) print t, $1 }' run/timings run/all |
     sort -k1,1gr -k2,2 |
     awk -v n="$PROCS" '{
@@ -63,6 +63,8 @@ awk -v fast="$([ "$mode" = fast ] && echo 1 || echo 0)" '
         load[best] += $1
         print $2 > ("run/tests." best)
     }'
+
+[ -f run/tests.1 ] || { echo "bin/test: no tests to run" >&2; exit 1; }
 
 pids=
 trap 'kill $pids 2>/dev/null || true' INT TERM
