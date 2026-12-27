@@ -324,6 +324,7 @@ ApplicationWindow {
         } else if (what === "tools") backend.openProjectSettings(backend.projectId, "network")
         else if (what === "project") projectDlg.openFor(true)
         else if (what === "coordinator") win.compose("", true)
+        else if (what === "archived") backend.openArchived(backend.projectId)
         else if (what === "model") picker.open()
         else if (what === "timers") { win.view = "chat"; Qt.callLater(() => chat.openTimers()) }
         else if (what === "operator") backend.askOperatorAbout(t.id)
@@ -658,6 +659,7 @@ ApplicationWindow {
     Connections { // an inbox item's "Sign in", a project's Open Settings: Settings → Connections → Connected tools
         target: backend
         function onSettingsRequested(tab) { if (tab === 1) settings.openPart(1, "tools"); else settings.openTab(tab) }
+        function onArchivedRequested(projectId) { settings.openArchived(projectId) }
         // (Operator gone from the server, /whoami says: its page goes with it)
         function onServerChanged() { if (win.view === "operator" && !backend.operatorSupported) win.showProject() }
         function onOperatorRequested() { win.view = "operator" }

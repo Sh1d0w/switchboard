@@ -123,7 +123,7 @@ void SwitchboardTests::windowShortcutsAndPalettes() {
     QTest::keyClick(w, Qt::Key_E, Qt::ControlModifier);
     QTRY_VERIFY(shown(switcher) && switcher->property("opened").toBool());
     QTRY_COMPARE(rowTexts("switcherTitle"), (QStringList{"Coordinator", "Fix the login form", "Check the edge cases", "Coordinator", "Hero image"}));
-    QCOMPARE(rowTexts("switcherProject"), (QStringList{"DEMO", "WEBSITE"}));
+    QCOMPARE(rowTexts("switcherProject"), (QStringList{"Demo", "Website"}));
     QVERIFY(textsIn(w->contentItem()).contains("2 coordinators · 3 agents at work"));
     mw.shot(w, "switcher");
     // the row after the open chat (the coordinator) is selected; arrows move, Enter opens

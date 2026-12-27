@@ -587,9 +587,11 @@ void SwitchboardTests::transcriptCardCorners() {
             QVERIFY2(r == (card->height() < 44 ? 8 : 14),
                      qPrintable(QString("%1: radius %2 at %3 px high").arg(text).arg(r).arg(card->height())));
         }
-        QColor edge = cardOf("Consulted the advisor: stuck")->property("border").value<QObject *>()->property("color").value<QColor>();
+        // (its tinted ground has no edge of the same tint)
+        QVERIFY(cardOf("Consulted the advisor: stuck")->property("color").value<QColor>().alpha() > 0);
+        QObject *edge = cardOf("Consulted the advisor: stuck")->property("border").value<QObject *>();
         QQmlExpression agent(qmlContext(view.rootObject()), view.rootObject(), "Ui.agent");
-        QCOMPARE(edge.rgb(), agent.evaluate().value<QColor>().rgb());
+        QVERIFY(edge->property("width").toInt() == 0 || edge->property("color").value<QColor>().rgb() != agent.evaluate().value<QColor>().rgb());
         { // a one-line row outside the transcript (FixHelp's command)
             QQmlComponent c(view.engine());
             c.setData("import QtQuick\nFixHelp { x: 120; y: 800; width: 760; command: \"sudo usermod -aG docker $USER\" }", QUrl("qrc:/FixHelpProbe.qml"));

@@ -1063,6 +1063,7 @@ private slots:
     // settings_tests.cpp
     void backupsPaneLoadsCleanBeforeTheServerAnswers();
     void settingsCloseButtonCloses();
+    void archivedChatsPage();
     void usagePaneOfAnOlderServer();
     void usagePaneFiltersAndPlans();
     void prefsLiveInTheAppsDirectory();

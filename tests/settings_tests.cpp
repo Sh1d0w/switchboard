@@ -501,3 +501,178 @@ void SwitchboardTests::settingsShots() {
         }
     }
 }
+
+// Settings → Archived chats: 200 of them in four projects, found, opened, brought back and
+// deleted. Select all leaves those that hold work; an automation's runs are one row.
+void SwitchboardTests::archivedChatsPage() {
+    MainWindowHarness mw;
+    QVERIFY(mw.ready);
+    seedWindow(mw.backend, mw.pid);
+    Backend &b = mw.backend;
+    b.m_projects = {QVariantMap{{"id", mw.pid}, {"name", "Storefront"}}, QVariantMap{{"id", "pj_infra"}, {"name", "Infra"}},
+                    QVariantMap{{"id", "pj_mobile"}, {"name", "Mobile app"}}, QVariantMap{{"id", "pj_docs"}, {"name", "Docs"}}};
+    b.m_server = {{"archived", true}};
+    b.m_automations = {QVariantMap{{"id", "au1"}, {"project_id", "pj_infra"}, {"name", "Nightly dependency audit"}}};
+    const qint64 now = QDateTime::currentMSecsSinceEpoch(), day = 86400000;
+    const QStringList projects{mw.pid, "pj_infra", "pj_mobile", "pj_docs"};
+    const QStringList work{"Checkout regression tests", "Compress product photos", "Retry failed webhooks", "Rewrite the size guide", "Trace slow queries", "Dark mode for receipts", "Tidy the release script"};
+    QJsonArray chats;
+    auto add = [&](const QString &id, const QString &project, const QString &title, int days, const QString &state, QJsonObject more = {}) {
+        QJsonObject c{{"id", id}, {"project_id", project}, {"title", title}, {"role", "coder"}, {"kind", "sub"}, {"updated", now - days * day - 1000}, {"agents", 0}, {"artifacts", 0}, {"pulls", QJsonArray()},
+                      {"holds", QJsonObject{{"state", state}, {"unsaved", id == "held1"}, {"unmerged", id == "held2" ? QJsonArray{"infra"} : QJsonArray()}}}};
+        for (auto it = more.begin(); it != more.end(); ++it) c[it.key()] = it.value();
+        chats.append(c);
+        b.m_threads.insert(id, QVariantMap{{"id", id}, {"project_id", project}, {"parent_id", project == mw.pid ? "main" : ""}, {"kind", "sub"}, {"role", "coder"}, {"title", title},
+                                           {"status", "done"}, {"archived", true}, {"created", 1}, {"updated", now - days * day}, {"disk", "freed"}});
+    };
+    for (int i = 0; i < 31; ++i)
+        add(QString("run%1").arg(i), "pj_infra", "Nightly dependency audit", 210 - i * 3, "clear", {{"automation", "au1"}});
+    add("held2", "pj_infra", "Move orders to Postgres 17", 122, "holds", {{"agents", 1}});
+    add("held1", mw.pid, "Loyalty points prototype", 95, "holds");
+    add("c1", mw.pid, "Rebuild the product page", 150, "clear", {{"agents", 4}, {"pulls", QJsonArray{QJsonObject{{"repo", "storefront"}, {"number", 142}, {"state", "merged"}}}}});
+    add("c2", mw.pid, "Compare payment providers", 180, "clear", {{"artifacts", 2}});
+    add("check1", "pj_docs", "Rename the guides", 100, "checking");
+    for (int i = 0; chats.size() < 200; ++i)
+        add(QString("n%1").arg(i), projects[i % 4], work[i % 7], i < 60 ? 92 + i : 2 + i % 80, "clear");
+    int reads = 0;
+    mw.custom = [&](const MockGitHost::Req &r, int &, QByteArray &body) {
+        if (r.path == "/archived") {
+            ++reads;
+            body = QJsonDocument(QJsonObject{{"chats", chats}, {"checking", 1}, {"now", now}}).toJson();
+        } else if (r.path == "/settings/retention") {
+            body = r.method == "GET" ? R"({"days":0})" : R"({"ok":true})";
+        } else if (r.path.endsWith("/archive/delete")) {
+            QJsonArray gone;
+            for (const QJsonValue &id : r.body["ids"].toArray()) gone.append(id);
+            body = QJsonDocument(QJsonObject{{"deleted", gone}, {"skipped", QJsonArray()}}).toJson();
+        } else if (r.method == "PATCH") {
+            body = "{}";
+        } else {
+            return false;
+        }
+        return true;
+    };
+    std::unique_ptr<QQmlApplicationEngine> engine;
+    QQuickWindow *w = mw.open(engine);
+    QVERIFY(w);
+    b.rebuildTree();
+    for (const QVariant &v : b.m_threadModel.rows()) // nothing archived in the sidebar
+        QVERIFY(!QStringList({"archive", "search", "archived"}).contains(v.toMap().value("rowType").toString()));
+
+    QObject *settings = w->findChild<QObject *>("settings");
+    auto *pane = qobject_cast<QQuickItem *>(w->findChild<QObject *>("archivedPane"));
+    QVERIFY(settings && pane);
+    auto page = [&] { return itemsNamed(pane, "archiveList").value(0); };
+    auto item = [&](const char *name) -> QQuickItem * {
+        for (QQuickItem *i : itemsNamed(pane, name))
+            if (i->isVisible()) return i;
+        return nullptr;
+    };
+    auto row = [&](const QString &title) -> QQuickItem * {
+        for (QQuickItem *r : itemsNamed(pane, "archiveRow"))
+            if (r->isVisible() && r->property("modelData").toMap().value("title") == title) return r;
+        return nullptr;
+    };
+    auto at = [&](QQuickItem *i, QPointF p) { QTest::mouseClick(w, Qt::LeftButton, {}, i->mapToScene(p).toPoint()); };
+    auto middle = [&](QQuickItem *i) { at(i, QPointF(i->width() / 2, i->height() / 2)); };
+    auto rowCount = [&] { return pane->property("rows").toList().size(); };
+    auto picked = [&] { return pane->property("pickedChats").toList().size(); };
+
+    // a project's ••• opens it for that project
+    b.openArchived("pj_infra");
+    QTRY_VERIFY(settings->property("opened").toBool() && pane->property("loaded").toBool());
+    QCOMPARE(pane->property("project").toString(), QString("pj_infra"));
+    QTRY_VERIFY(row("Nightly dependency audit"));
+    QCOMPARE(row("Nightly dependency audit")->property("modelData").toMap().value("line").toString(), QString("Infra · 31 runs of an automation"));
+    QCOMPARE(row("Nightly dependency audit")->property("modelData").toMap().value("age").toString(), QString("4 to 7 months"));
+    QTRY_VERIFY(row("Move orders to Postgres 17"));
+    QCOMPARE(row("Move orders to Postgres 17")->property("modelData").toMap().value("warning").toString(), QString("Commits not merged in infra"));
+    pane->setProperty("project", "");
+    QTRY_VERIFY(row("Loyalty points prototype"));
+    mw.shot(w, "archived");
+
+    // its runs, one by one, and closed again
+    const int folded = rowCount();
+    QTRY_VERIFY(row("Nightly dependency audit"));
+    at(row("Nightly dependency audit"), QPointF(200, 20));
+    QTRY_COMPARE(rowCount(), folded + 31);
+    at(row("Nightly dependency audit"), QPointF(200, 20));
+    QTRY_COMPARE(rowCount(), folded);
+
+    // Select all: only those with nothing left to merge or save
+    middle(item("archiveSelectAll"));
+    const int clear = pane->property("clear").toList().size();
+    QTRY_COMPARE(picked(), clear);
+    QVERIFY(clear > 90);
+    for (const QVariant &v : pane->property("pickedChats").toList())
+        QCOMPARE(v.toMap().value("holds").toMap().value("state").toString(), QString("clear"));
+    mw.shot(w, "archived-selected");
+    middle(item("archiveDelete"));
+    QObject *confirm = w->findChild<QObject *>("archiveConfirm");
+    QTRY_VERIFY(confirm->property("opened").toBool());
+    QVERIFY(confirm->property("title").toString().contains(QString::number(clear)));
+    auto *cc = confirm->property("contentItem").value<QQuickItem *>();
+    QVERIFY(itemsNamed(cc, "archiveConfirmText").value(0)->property("text").toString().contains("with 4 agents and 2 artifacts"));
+    QVERIFY(!itemsNamed(cc, "archiveConfirmHeld").value(0)->isVisible());
+    mw.shot(w, "archived-confirm");
+    mw.host.log.clear();
+    QQuickItem *go = nullptr;
+    for (QQuickItem *i : itemsNamed(w->contentItem(), "archiveDeleteGo")) if (i->isVisible()) go = i;
+    QVERIFY(go);
+    QVERIFY(settledOn(*w, go));
+    middle(go);
+    QTRY_COMPARE(mw.host.changes().size(), 4); // one a project
+    QSet<QString> gone;
+    for (const MockGitHost::Req &r : mw.host.changes()) {
+        QVERIFY(r.path.endsWith("/archive/delete") && !r.body.contains("discard_work"));
+        for (const QJsonValue &id : r.body["ids"].toArray()) gone.insert(id.toString());
+    }
+    QCOMPARE(gone.size(), clear);
+    QVERIFY(!gone.contains("held1") && !gone.contains("held2") && !gone.contains("check1"));
+    QJsonArray left;
+    for (const QJsonValue &c : std::as_const(chats)) if (!gone.contains(c["id"].toString())) left.append(c);
+    chats = left;
+    for (const QString &id : std::as_const(gone))
+        b.handleEvent({{"type", "thread_deleted"}, {"payload", QVariantMap{{"id", id}}}});
+    QTRY_COMPARE(pane->property("chats").toList().size(), 200 - clear);
+    QTRY_VERIFY(row("Loyalty points prototype") && row("Move orders to Postgres 17") && row("Rename the guides"));
+
+    // what the check finds arrives by itself
+    b.handleEvent({{"type", "archived_holds"}, {"payload", QVariantMap{{"checking", 0}, {"items", QVariantList{QVariantMap{{"id", "check1"}, {"holds", QVariantMap{{"state", "clear"}}}}}}}}});
+    QTRY_COMPARE(pane->property("clear").toList().size(), 1);
+
+    // one that holds work: says what would be lost, and only then goes with it
+    middle(itemsNamed(row("Move orders to Postgres 17"), "archiveMenu").value(0));
+    QTRY_VERIFY(itemsNamed(w->contentItem(), "rowMenu_delete").value(0) && itemsNamed(w->contentItem(), "rowMenu_delete").value(0)->isVisible());
+    QVERIFY(settledOn(*w, itemsNamed(w->contentItem(), "rowMenu_delete").value(0)));
+    middle(itemsNamed(w->contentItem(), "rowMenu_delete").value(0));
+    QTRY_VERIFY(confirm->property("opened").toBool());
+    QVERIFY(itemsNamed(cc, "archiveConfirmHeld").value(0)->isVisible());
+    mw.shot(w, "archived-confirm-held");
+    pressEscapeOnPopup(w, confirm);
+    QTRY_VERIFY(!confirm->property("visible").toBool());
+
+    // words look through every one, however new; restore brings it back
+    auto *find = item("archiveFind");
+    find->forceActiveFocus();
+    mw.type(w, "webhooks");
+    QTRY_VERIFY(pane->property("shown").toList().size() > 3 && row("Retry failed webhooks"));
+    mw.host.log.clear();
+    middle(itemsNamed(row("Retry failed webhooks"), "archiveMenu").value(0));
+    QTRY_VERIFY(itemsNamed(w->contentItem(), "rowMenu_restore").value(0) && itemsNamed(w->contentItem(), "rowMenu_restore").value(0)->isVisible());
+    QVERIFY(settledOn(*w, itemsNamed(w->contentItem(), "rowMenu_restore").value(0)));
+    middle(itemsNamed(w->contentItem(), "rowMenu_restore").value(0));
+    QTRY_COMPARE(mw.host.changes().size(), 1);
+    QCOMPARE(mw.host.changes().first().method, QString("PATCH"));
+    QCOMPARE(mw.host.changes().first().body, (QJsonObject{{"archived", false}}));
+
+    // and a click opens one to read
+    find->setProperty("text", "loyalty");
+    QTRY_VERIFY(row("Loyalty points prototype"));
+    QVERIFY(page());
+    at(row("Loyalty points prototype"), QPointF(200, 20));
+    QTRY_VERIFY(!settings->property("visible").toBool());
+    QCOMPARE(b.m_threadId, QString("held1"));
+    QVERIFY(reads > 1);
+    QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+}

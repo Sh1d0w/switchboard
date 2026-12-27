@@ -54,11 +54,12 @@ Item {
                 Chip {
                     text: Review.stateLabel(th.comment)
                     tint: th.tint
-                    filled: true
+                    plain: true
                     implicitHeight: 18
                 }
                 Chip {
                     visible: !!th.comment.outdated
+                    plain: true
                     text: qsTr("Outdated")
                     icon: "history"
                     tint: Ui.muted

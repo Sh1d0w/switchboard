@@ -260,6 +260,7 @@ void SwitchboardTests::projectStateShots() {
         pd->setProperty("section", QString(key));
         h.shot(QString("pstate-%1").arg(key));
     }
+    pd->setProperty("section", "general");
     { // a repository the policy refuses: a badge on its row, the reason in its tip
         QQuickItem *bad = nullptr;
         for (QQuickItem *i : itemsNamed(h.view.contentItem(), "repoProblem"))

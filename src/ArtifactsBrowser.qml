@@ -553,6 +553,16 @@ ModalFrame {
                                 elide: Text.ElideRight
                             }
                             Text {
+                                textFormat: Text.PlainText
+                                width: parent.width
+                                visible: row.snippet === ""
+                                text: [br.chatName(row.thread), row.author !== "" && row.author !== row.thread ? qsTr("edited by %1").arg(br.editor(row.author)) : "",
+                                       row.versions === 1 ? qsTr("1 version") : qsTr("%1 versions").arg(row.versions), br.sizeText(row.bytes)].filter(x => x).join("  ·  ")
+                                color: Ui.muted
+                                font.pixelSize: Ui.fontSmall
+                                elide: Text.ElideRight
+                            }
+                            Text {
                                 textFormat: Text.StyledText
                                 width: parent.width
                                 visible: row.snippet !== ""
@@ -564,28 +574,11 @@ ModalFrame {
                             }
                         }
 
-                        Column {
-                            Layout.preferredWidth: Math.min(320, row.width * 0.4)
-                            spacing: 3
-                            Text {
-                                textFormat: Text.PlainText
-                                width: parent.width
-                                horizontalAlignment: Text.AlignRight
-                                text: br.chatName(row.thread)
-                                      + (row.author !== "" && row.author !== row.thread ? "  ·  " + qsTr("edited by %1").arg(br.editor(row.author)) : "")
-                                color: Ui.text
-                                font.pixelSize: Ui.fontBody
-                                elide: Text.ElideLeft
-                            }
-                            Text {
-                                textFormat: Text.PlainText
-                                width: parent.width
-                                horizontalAlignment: Text.AlignRight
-                                text: (br.now, br.ago(row.updated)) + "  ·  " + (row.versions === 1 ? qsTr("1 version") : qsTr("%1 versions").arg(row.versions)) + "  ·  " + br.sizeText(row.bytes)
-                                color: Ui.muted
-                                font.pixelSize: Ui.fontSmall
-                                elide: Text.ElideLeft
-                            }
+                        Text {
+                            textFormat: Text.PlainText
+                            text: (br.now, br.ago(row.updated))
+                            color: Ui.muted
+                            font.pixelSize: Ui.fontSmall
                         }
 
                         // delete one: the first click asks, the second deletes (for good)

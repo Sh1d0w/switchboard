@@ -69,10 +69,7 @@ Rectangle {
             textFormat: Text.PlainText // the language comes from the agent
             text: block.label
             color: Ui.muted
-            font.pixelSize: Ui.fontLarge
-            font.capitalization: Font.SmallCaps
-            font.letterSpacing: 0.8
-            font.weight: Font.Medium
+            font.pixelSize: Ui.fontSmall
             elide: Text.ElideRight
         }
         CopyButton {

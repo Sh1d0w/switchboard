@@ -173,10 +173,12 @@ FocusScope {
                         { key: "memory", icon: "book-open", label: qsTr("Memory") },
                         { key: "skills", icon: "wand-sparkles", label: qsTr("Skills") },
                         { key: "tools", icon: "plug", label: qsTr("Connected tools") },
+                        { key: "archived", icon: "archive", label: qsTr("Archived chats") },
                         { key: "operator", icon: "headset", label: qsTr("Ask Operator about this chat"), off: !backend.operatorSupported }].filter(i => !i.off)
                 onPicked: (k) => {
                     if (k === "seen") wp.markAll()
                     else if (k === "tools") backend.openProjectSettings(backend.projectId, "network")
+                    else if (k === "archived") backend.openArchived(backend.projectId)
                     else if (k === "operator") backend.askOperatorAbout(backend.work.chat || backend.threadId)
                     else wp.inspect(k)
                 }

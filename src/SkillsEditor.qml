@@ -232,11 +232,12 @@ Item {
                                     implicitHeight: 18
                                     text: srow.modelData.source === "project" ? (srow.modelData.overrides ? qsTr("project · replaces built-in") : qsTr("project"))
                                                                                : srow.modelData.shadowed ? qsTr("built-in · replaced") : qsTr("built-in")
-                                    tint: srow.modelData.source === "project" ? Ui.ok : Ui.muted
+                                    plain: true
                                 }
                                 Chip {
                                     implicitHeight: 18
                                     visible: (srow.modelData.files || []).length > 0
+                                    plain: true
                                     icon: "folder"
                                     text: ((srow.modelData.files || []).length === 1 ? qsTr("1 file") : qsTr("%1 files").arg((srow.modelData.files || []).length))
                                     tint: Ui.muted

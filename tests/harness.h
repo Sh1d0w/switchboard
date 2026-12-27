@@ -1507,7 +1507,7 @@ struct MainWindowHarness {
     QString ownWarnings() const {
         QStringList out;
         for (const QString &w : warnings)
-            if (QRegularExpression("(Main|Sidebar|ChatPane|ChatDock|DockChip|ModalFrame|ArtifactViewer|PullsPanel|PullDetail|PullComments|DiffFiles|BranchDetail|BranchChanges|ChangedFileList|OverflowMenu|TimersList|Composer|OperatorEntry|OperatorPage|OperatorChangeCard|OperatorPane|Work[A-Za-z]+|GlanceRow|KeyPress|Dash[A-Za-z]+|NeedsYouView|Settle|SidebarLine)\\.qml").match(w).hasMatch())
+            if (QRegularExpression("(Main|Sidebar|Settings|ArchivedPane|ChatPane|ChatDock|DockChip|ModalFrame|ArtifactViewer|PullsPanel|PullDetail|PullComments|DiffFiles|BranchDetail|BranchChanges|ChangedFileList|OverflowMenu|TimersList|Composer|OperatorEntry|OperatorPage|OperatorChangeCard|OperatorPane|Work[A-Za-z]+|GlanceRow|KeyPress|Dash[A-Za-z]+|NeedsYouView|Settle|SidebarLine)\\.qml").match(w).hasMatch())
                 out << w;
         return out.join("\n");
     }

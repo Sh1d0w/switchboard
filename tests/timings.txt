@@ -10,6 +10,7 @@ androidSettingsCard 2.5
 appOpensOnTheDashboard 1.3
 approvalModalShowsHowARemoteEndEnded 3.2
 approvalRequestsFromOtherDevices 0.2
+archivedChatsPage 4.6
 artifactCacheShowsOnlyWhatIsStillNewest 0.6
 artifactDismissRaceStaysDismissed 3.9
 artifactDownloadsEachKind 4.5

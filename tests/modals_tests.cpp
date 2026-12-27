@@ -119,9 +119,11 @@ void SwitchboardTests::windowModalsCloseOnEscape() {
     QTRY_VERIFY(!automations->property("visible").toBool());
 
     // the archive-delete confirmation: ESC cancels (the deletion needs its own button)
-    QObject *archiveDelete = modal("archiveDelete");
+    QObject *archiveDelete = modal("archiveConfirm");
     QVERIFY(archiveDelete);
-    QMetaObject::invokeMethod(archiveDelete, "ask", Q_ARG(QVariant, mw.pid), Q_ARG(QVariant, 3));
+    winDo(w, "settings.openArchived('')");
+    QTRY_VERIFY(modal("settings")->property("opened").toBool());
+    QMetaObject::invokeMethod(modal("archivedPane"), "ask", Q_ARG(QVariant, (QVariantList{QVariantMap{{"id", "h9"}, {"project_id", mw.pid}, {"title", "Old checkout spike"}, {"agents", 1}, {"artifacts", 2}, {"holds", QVariantMap{{"state", "clear"}}}}})));
     QTRY_VERIFY(archiveDelete->property("opened").toBool());
     closesOnEsc(archiveDelete);
     noProjectWrites();
@@ -277,8 +279,10 @@ QObject *SwitchboardTests::openModal(MainWindowHarness &mw, QQuickWindow *w, con
         emit b.approvalsChanged();
         name = "approvalRequest";
     } else if (key == "archive-delete") {
-        QMetaObject::invokeMethod(w->findChild<QObject *>("archiveDelete"), "ask", Q_ARG(QVariant, mw.pid), Q_ARG(QVariant, 14));
-        name = "archiveDelete";
+        winDo(w, "settings.openArchived('')");
+        up("settings");
+        QMetaObject::invokeMethod(w->findChild<QObject *>("archivedPane"), "ask", Q_ARG(QVariant, (QVariantList{QVariantMap{{"id", "h9"}, {"project_id", mw.pid}, {"title", "Old checkout spike"}, {"agents", 1}, {"artifacts", 2}, {"holds", QVariantMap{{"state", "clear"}}}}})));
+        name = "archiveConfirm";
     } else if (key == "machine-usage") {
         winDo(w, "settings.openTab(4)");
         up("settings");
@@ -502,7 +506,7 @@ void SwitchboardTests::modalsShareOneFrame_data() {
     QTest::addColumn<int>("height"); // (0: by its content)
     const std::initializer_list<std::tuple<const char *, int, int>> all{
         {"confirm", 440, 0}, {"approve", 440, 0}, {"archive-delete", 440, 0}, {"pulls", 640, 0}, {"memory", 640, 0}, {"skills", 640, 240},
-        {"mcp-connect", 640, 0}, {"mcp-tools", 640, 0}, {"or-models", 640, 0}, {"skill-file", 640, 240}, {"settings-5", 960, 600}, {"project-danger", 960, 600},
+        {"mcp-connect", 640, 0}, {"mcp-tools", 640, 0}, {"or-models", 640, 0}, {"skill-file", 640, 240}, {"settings-5", 960, 720}, {"project-danger", 960, 600},
         {"new-project", 960, 600}, {"automations", 960, 600}, {"artifacts", 960, 0}, {"machine-usage", 960, 0}, {"help", 960, 0}, {"memory-note", 960, 0}, {"artifact", 1392, 852}};
     for (auto [key, width, height] : all)
         QTest::newRow(key) << QString(key) << width << height;

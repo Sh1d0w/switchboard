@@ -5,8 +5,7 @@ import QtQuick.Layouts
 import Switchboard
 
 // The projects; the arrow on one opens its agents. A project's row shows how many of them are
-// working and how many need you. Helpers that finished move to the project's archive,
-// which is collapsed by default and searchable. What's wrong with the server or a machine is a
+// working and how many need you. Archived ones are in Settings. What's wrong with the server or a machine is a
 // line above Settings, only while it lasts.
 Rectangle {
     id: side
@@ -98,7 +97,7 @@ Rectangle {
                 required property string detail
                 required property double since
                 width: list.width
-                sourceComponent: ({ project: projectRow, agent: agentRow, archived: agentRow, archive: archiveRow, search: searchRow, pending: pendingRow })[rowType]
+                sourceComponent: ({ project: projectRow, agent: agentRow, pending: pendingRow })[rowType]
             }
         }
 
@@ -300,7 +299,7 @@ Rectangle {
         }
     }
 
-    // ---- an agent (active or archived) ----
+    // ---- an agent ----
     // Its actions show over the row's right end on hover, so nothing moves. Delete asks once
     // more in place: the first click arms it (the row tints, the trash becomes a pill saying
     // what goes with it), a second click within a few seconds deletes.
@@ -310,7 +309,6 @@ Rectangle {
             id: row
             readonly property var r: parent
             readonly property bool selected: side.view === "chat" && r.threadId === backend.threadId
-            readonly property bool isArchived: r.rowType === "archived"
             readonly property bool busy: r.agentState === "working" || r.agentState === "needs"
             property bool armed: false
             property double armedAt: 0 // (a double click on the trash doesn't delete)
@@ -348,7 +346,7 @@ Rectangle {
                     Layout.fillWidth: true
                     text: r.title
                     // (muted too: another top-level chat, outside the main chat's team)
-                    color: isArchived ? Ui.muted : selected ? Ui.strong : r.kind !== "sub" ? Ui.muted : Ui.text
+                    color: selected ? Ui.strong : r.kind !== "sub" ? Ui.muted : Ui.text
                     font.pixelSize: Ui.fontBody
                     font.weight: r.unread ? Font.DemiBold : Font.Normal
                     elide: Text.ElideRight
@@ -358,7 +356,7 @@ Rectangle {
                     visible: r.agentState !== "idle" // (the quiet state needs no word)
                     wordOnly: true
                     agentState: r.agentState
-                    opacity: row.showActions ? 0 : isArchived ? 0.7 : 1
+                    opacity: row.showActions ? 0 : 1
                     Behavior on opacity { NumberAnimation { duration: Ui.fast } }
                 }
             }
@@ -383,13 +381,13 @@ Rectangle {
                     anchors.centerIn: parent
                     spacing: 0
                     IconButton {
-                        visible: !row.busy && !row.armed && !(isArchived && r.consult === "ended") // (an ended consult stays a read-only record)
+                        visible: !row.busy && !row.armed
                         implicitWidth: 24; implicitHeight: 22
-                        icon: isArchived ? "archive-restore" : "archive"
+                        icon: "archive"
                         iconSize: 14
                         tint: Ui.muted
-                        tip: isArchived ? qsTr("Restore from archive") : qsTr("Archive")
-                        onClicked: backend.archiveThread(r.threadId, !isArchived)
+                        tip: qsTr("Archive")
+                        onClicked: backend.archiveThread(r.threadId, true)
                     }
                     IconButton {
                         visible: !row.armed && r.kind !== "orchestrator" // (a coordinator goes with its project)
@@ -584,136 +582,6 @@ Rectangle {
             HoverHandler { id: pwHover }
             Tip.shown: pwHover.hovered && !prow.armed
             Tip.text: qsTr("Can start when another agent finishes")
-        }
-    }
-
-    // ---- "Archived · N" (collapsed by default), with "Delete archived…" on hover ----
-    Component {
-        id: archiveRow
-        Item {
-            readonly property var r: parent
-            implicitHeight: 30
-            Row {
-                x: 34
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: 6
-                Icon {
-                    anchors.verticalCenter: parent.verticalCenter
-                    name: "chevron-right"
-                    size: 14
-                    color: arHover.hovered ? Ui.text : Ui.muted
-                    rotation: r.expanded ? 90 : 0
-                    Behavior on rotation { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
-                }
-                Text { textFormat: Text.PlainText; anchors.verticalCenter: parent.verticalCenter; text: qsTr("Archived · %1").arg(r.count); color: arHover.hovered ? Ui.text : Ui.muted; font.pixelSize: Ui.fontSmall }
-            }
-            HoverHandler { id: arHover; cursorShape: Qt.PointingHandCursor }
-            TapHandler { onTapped: backend.toggleArchive(r.projectId) }
-            IconButton {
-                anchors.right: parent.right
-                anchors.rightMargin: 8
-                anchors.verticalCenter: parent.verticalCenter
-                implicitWidth: 24; implicitHeight: 22
-                icon: "trash-2"
-                iconSize: 14
-                tint: Ui.muted
-                hoverTint: Ui.bad
-                tip: qsTr("Delete archived chats…")
-                opacity: arHover.hovered ? 1 : 0
-                visible: opacity > 0
-                Behavior on opacity { NumberAnimation { duration: Ui.fast } }
-                onClicked: archiveDelete.ask(r.projectId, r.count)
-            }
-        }
-    }
-
-    // ---- "Delete archived…": all of a project's archive, or what's been there a while ----
-    ModalFrame {
-        id: archiveDelete
-        objectName: "archiveDelete"
-        size: "small"
-        title: qsTr("Delete archived chats")
-        initialFocus: keepArchived
-        property string projectId: ""
-        property int count: 0
-        readonly property var ages: [0, 7, 30, 90]
-        // (the least it can take first: archived more than 90 days ago)
-        function ask(pid, n) { projectId = pid; count = n; age.currentIndex = ages.length - 1; open() }
-        ColumnLayout {
-            Layout.fillWidth: true
-            Layout.topMargin: 4
-            spacing: 6
-            FieldLabel { topPadding: 0; text: qsTr("Which ones") }
-            Select {
-                id: age
-                Layout.fillWidth: true
-                Accessible.name: qsTr("Which ones")
-                model: [qsTr("All archived chats (%1)").arg(archiveDelete.count), qsTr("Archived more than 7 days ago"),
-                        qsTr("Archived more than 30 days ago"), qsTr("Archived more than 90 days ago")]
-            }
-        }
-        Text {
-            Layout.fillWidth: true
-            Layout.topMargin: 4
-            textFormat: Text.PlainText
-            wrapMode: Text.Wrap
-            text: qsTr("Their agents, branches, transcripts, workspaces and the attachments only they used go too. Pull requests, pushed branches and project memory stay. Chats that are working, or hold work that's nowhere else, stay.")
-            color: Ui.muted
-            font.pixelSize: Ui.fontBody
-        }
-        footer: [
-            PrimaryButton { id: keepArchived; objectName: "archiveKeep"; text: qsTr("Cancel"); quiet: true; onClicked: archiveDelete.close() },
-            PrimaryButton {
-                objectName: "archiveDeleteGo"
-                text: qsTr("Delete chats")
-                tone: Ui.bad
-                onClicked: {
-                    backend.deleteArchived(archiveDelete.projectId, archiveDelete.ages[age.currentIndex])
-                    archiveDelete.close()
-                }
-            }
-        ]
-    }
-
-    // ---- search inside the archive ----
-    Component {
-        id: searchRow
-        Item {
-            readonly property var r: parent
-            implicitHeight: 36
-            Rectangle {
-                anchors.fill: parent
-                anchors.leftMargin: 32
-                anchors.rightMargin: 6
-                anchors.topMargin: 3
-                anchors.bottomMargin: 3
-                radius: Ui.rowCorner
-                color: Ui.surface
-                border.color: q.activeFocus ? Ui.accent : Ui.line
-                Behavior on border.color { ColorAnimation { duration: Ui.fast } }
-                Icon { x: 9; anchors.verticalCenter: parent.verticalCenter; name: "search"; size: 14; color: q.activeFocus ? Ui.text : Ui.muted }
-                TextInput {
-                    id: q
-                    anchors.fill: parent
-                    anchors.leftMargin: 28
-                    anchors.rightMargin: 8
-                    verticalAlignment: TextInput.AlignVCenter
-                    color: Ui.strong
-                    font.pixelSize: Ui.fontBody
-                    selectByMouse: true
-                    clip: true
-                    text: r.title
-                    onTextEdited: backend.setArchiveQuery(r.projectId, text)
-                    Text {
-                        textFormat: Text.PlainText
-                        visible: q.text === ""
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: qsTr("Search archived")
-                        color: Ui.muted
-                        font: q.font
-                    }
-                }
-            }
         }
     }
 }

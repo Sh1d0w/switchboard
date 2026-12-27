@@ -52,22 +52,17 @@ Rectangle {
                 id: hl
                 property Item target: null
                 onTargetChanged: Qt.callLater(view.show, target)
-                readonly property color tint: target && target.danger ? Ui.bad : Ui.accentInk
+                readonly property bool danger: !!target && target.danger
                 visible: target !== null
                 x: 0
                 y: target ? target.y : 0
                 width: view.width
                 height: target ? target.height : 0
                 radius: Ui.rowCorner
-                color: Qt.rgba(tint.r, tint.g, tint.b, 0.14)
+                color: danger ? Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.14) : Ui.selection
                 Behavior on y { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
                 Behavior on color { ColorAnimation { duration: Ui.normal } }
                 FocusRing { target: nav; inset: true; corner: hl.radius }
-                Rectangle { // the edge mark
-                    x: 0; width: 3; radius: width / 2
-                    y: 8; height: parent.height - 16
-                    color: hl.tint
-                }
             }
             Column {
                 id: navCol
@@ -84,7 +79,7 @@ Rectangle {
                         readonly property bool danger: !isGroup && modelData.danger === true
                         readonly property bool on: !isGroup && shown && nav.current === modelData.key
                         readonly property bool marked: !isGroup && !!nav.marks[modelData.key]
-                        readonly property color ink: danger ? Ui.bad : Ui.accentInk
+                        readonly property color ink: danger ? Ui.bad : Ui.strong
                         visible: shown
                         width: navCol.width
                         height: !shown ? 0 : isGroup ? (index > 0 ? nav.rowHeight : 22) : nav.rowHeight

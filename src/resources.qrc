@@ -150,6 +150,7 @@
         <file>ConfirmDialog.qml</file>
         <file>ApprovalRequest.qml</file>
         <file>ChatSettingsPane.qml</file>
+        <file>ArchivedPane.qml</file>
         <file>NotificationsPane.qml</file>
         <file>GitConnections.qml</file>
         <file>RepoPolicy.qml</file>

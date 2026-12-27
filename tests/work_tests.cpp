@@ -115,11 +115,11 @@ void SwitchboardTests::workTabListsAndOpens() {
     // ---- Mark all seen: what is still new, no more
     QObject *menu = w->findChild<QObject *>("workMenu");
     auto keys = [&] { QStringList k; for (const QVariant &i : asVariant(menu->property("items")).toList()) k << i.toMap()["key"].toString(); return k.join(" "); };
-    QTRY_COMPARE(keys(), QString("seen memory skills tools"));
+    QTRY_COMPARE(keys(), QString("seen memory skills tools archived"));
     QMetaObject::invokeMethod(menu, "picked", Q_ARG(QString, "seen"));
     QTRY_COMPARE(work.marks.size(), 5);
     QCOMPARE(work.marks[4]["cards"].toArray().size(), 1);
-    QTRY_COMPARE(keys(), QString("memory skills tools"));
+    QTRY_COMPARE(keys(), QString("memory skills tools archived"));
     QTRY_COMPARE(dotsOn(w), 0);
 
     // ---- an agent's chat, and back to the tab

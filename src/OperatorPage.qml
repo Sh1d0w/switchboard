@@ -238,11 +238,11 @@ Item {
                     color: Ui.muted
                     font.pixelSize: Ui.fontBody
                 }
-                Flow {
-                    width: parent.width
+                Grid {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    columns: parent.width >= 480 ? 2 : 1
                     spacing: 8
-                    // (centred: each line's room shared out on both sides)
-                    leftPadding: Math.max(0, Math.floor((width - childrenRect.width) / 2)) // (whole pixels: a half-pixel x clips a chip's border)
+                    horizontalItemAlignment: Grid.AlignHCenter
                     Repeater {
                         model: [qsTr("Run a health check"), qsTr("What did agents cost this week?"),
                                 qsTr("Anything waiting on me?"), qsTr("Which models are slow?")]

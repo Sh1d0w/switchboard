@@ -65,7 +65,6 @@ ColumnLayout {
     }
 
     SettingsSection {
-        title: qsTr("Operator")
         SettingsCard {
             padding: 0
             spacing: 0

@@ -6,7 +6,7 @@ import QtQuick.Layouts
 // Settings: a panel with its sections listed on the left and the open one on the right,
 // each with its own scroll. The sections keep their numbers (openTab(i) from elsewhere):
 // 0 Models, 1 Connections, 2 Usage, 3 Server, 4 Machines, 5 Chat, 6 Backups, 7 Web search,
-// 8 Export, 9 Notifications, 10 Docker & devices, 11 Operator, 12 Security.
+// 8 Export, 9 Notifications, 10 Docker & devices, 11 Operator, 12 Security, 13 Archived chats.
 // Every page stays made while the panel is, so what's typed in one survives a visit to
 // another; a page loads what it shows when it's opened.
 ModalFrame {
@@ -14,7 +14,7 @@ ModalFrame {
     size: "large"
     title: qsTr("Settings")
     closeName: "settingsClose"
-    fixedHeight: 600
+    fixedHeight: 720
     // (what changes is saved at once; a key half typed or a pairing code would be lost)
     form: true
     holdOpen: securityPane.pairing
@@ -26,7 +26,8 @@ ModalFrame {
         { key: 1, icon: "plug", name: qsTr("Connections"), blurb: qsTr("Git hosts, outside tools, and which repositories projects may use.") },
         { key: 11, icon: "headset", name: qsTr("Operator"), visible: backend.operatorSupported, blurb: qsTr("The server's own assistant: its model, its daily cap, and what it may propose.") },
         { key: 7, icon: "globe", name: qsTr("Web search"), visible: backend.ownerSurface, blurb: qsTr("How agents search the web. Only the search words leave this server.") },
-        { key: 5, icon: "messages-square", name: qsTr("Chat"), blurb: qsTr("How chats and the window look, and how long archived chats are kept.") },
+        { key: 5, icon: "messages-square", name: qsTr("Chat"), blurb: qsTr("How chats and the window look.") },
+        { key: 13, icon: "archive", name: qsTr("Archived chats"), blurb: qsTr("Every project's: find one to read or bring back, and clear out old ones.") },
         { key: 9, icon: "bell", name: qsTr("Notifications"), blurb: qsTr("How agents reach you when you're not looking: a notification, a chime, or nothing.") },
         { group: qsTr("Server") },
         { key: 3, icon: "server", name: qsTr("Server"), blurb: qsTr("The server this app works with, and its version.") },
@@ -44,15 +45,15 @@ ModalFrame {
     // what a page loads when it's opened
     function loadTab(i) {
         tab = i
-        modelsPane.err = usagePane.err = serverPane.err = chatPane.err = exportPane.err = "" // (an old error isn't news)
+        modelsPane.err = usagePane.err = serverPane.err = exportPane.err = "" // (an old error isn't news)
         if (i === 0) { backend.reloadModels(true); modelsPane.loadMemSearch(); modelsPane.loadAdvisor() }
         if (i === 1) connectionsPane.loadPolicy() // (the repository policy)
         if (i === 2) usagePane.load()
         if (i === 3) backend.loadServer()
-        if (i === 5) chatPane.loadRetention()
         if (i === 7) webSearchPane.load()
         if (i === 8) exportPane.load()
         if (i === 11) { backend.loadOperatorSettings(); backend.reloadModels() } // (today's use moves)
+        if (i === 13) archivedPane.load()
         if (i === 12) backend.loadSecurityData() // (the devices, confirmations and audit move)
     }
     function openTab(i) { backend.loadConnections(); loadTab(i); open() }
@@ -61,6 +62,8 @@ ModalFrame {
     onAboutToHide: securityPane.clearSecrets()
     // Machines, with a machine's sheet open on a tab (a resource notice's Open)
     function openMachine(id, which) { openTab(4); machinesPane.showMachine(id, which) }
+    // Archived chats, a project's only ("" every project's)
+    function openArchived(projectId) { archivedPane.project = projectId; openTab(13) }
     // a section opened on one of its parts (Connections: "git", "tools", "repos")
     function openPart(i, part) { if (i === 1) connectionsPane.part = part; openTab(i) }
 
@@ -156,7 +159,7 @@ ModalFrame {
                 }
                 PanelPage {
                     current: dlg.tab === 5
-                    ChatSettingsPane { id: chatPane; Layout.fillWidth: true }
+                    ChatSettingsPane { Layout.fillWidth: true }
                 }
                 PanelPage {
                     current: dlg.tab === 6
@@ -190,6 +193,14 @@ ModalFrame {
                 PanelPage {
                     current: dlg.tab === 12
                     SecurityPane { id: securityPane; Layout.fillWidth: true }
+                }
+                ArchivedPane { // (its own scroll: its list can be long)
+                    id: archivedPane
+                    objectName: "archivedPane"
+                    anchors.fill: parent
+                    visible: dlg.tab === 13
+                    active: dlg.opened && dlg.tab === 13
+                    onOpened: dlg.close()
                 }
             }
         }

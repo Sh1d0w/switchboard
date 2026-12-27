@@ -157,11 +157,9 @@ Item {
         Layout.fillWidth: true
         textFormat: Text.PlainText
         elide: Text.ElideRight
-        color: Ui.muted
-        font.pixelSize: Ui.fontSmall
-        font.weight: Font.Medium
-        font.capitalization: Font.AllUppercase
-        font.letterSpacing: 0.6
+        color: Ui.strong
+        font.pixelSize: Ui.fontBody
+        font.weight: Font.DemiBold
     }
 
     function short(sha) { return (sha || "").slice(0, 7) }
@@ -327,8 +325,7 @@ Item {
                         readonly property var look: pd.pv ? Ui.prLook(pd.pv.state, !!pd.pv.draft) : ({ text: "", tint: Ui.muted })
                         text: look.text
                         tint: look.tint
-                        filled: true
-                        ink: Ui.light ? tint : Qt.lighter(tint, 1.15)
+                        plain: true
                     }
                     Item { Layout.fillWidth: true }
                 }
@@ -495,12 +492,13 @@ Item {
                         id: gates
                         objectName: "pullGates"
                         Layout.fillWidth: true
-                        spacing: 6
+                        spacing: 18
                         Repeater {
                             model: pd.shownGates(pd.pv)
                             delegate: Chip {
                                 required property var modelData
                                 objectName: "pullGate"
+                                plain: true
                                 readonly property var stage: modelData.state ? Ui.stageLook(modelData.state)
                                                              : pd.pv && pd.noChecks(pd.pv, modelData) ? { icon: "circle-dashed", tint: Ui.muted }
                                                              : pd.pv && pd.checksPending(pd.pv, modelData) ? Ui.stageLook("running") : null
@@ -650,6 +648,7 @@ Item {
                             }
                         }
                         SettingsCard {
+                            bare: true
                             visible: pd.passed.length + pd.pending.length > 0
                             padding: 0
                             spacing: 0
@@ -658,8 +657,6 @@ Item {
                                 delegate: RowLayout {
                                     required property var modelData
                                     Layout.fillWidth: true
-                                    Layout.leftMargin: 14
-                                    Layout.rightMargin: 14
                                     Layout.topMargin: 6
                                     Layout.bottomMargin: 6
                                     spacing: 10
@@ -728,6 +725,7 @@ Item {
                         spacing: 8
                         SectionLabel { text: pd.commits.length === 1 ? qsTr("Commits · 1") : qsTr("Commits · %1, newest first").arg(pd.commits.length) }
                         SettingsCard {
+                            bare: true
                             padding: 0
                             spacing: 0
                             Repeater {
@@ -736,8 +734,6 @@ Item {
                                     required property var modelData
                                     required property int index
                                     Layout.fillWidth: true
-                                    Layout.leftMargin: 14
-                                    Layout.rightMargin: 14
                                     Layout.topMargin: 8
                                     Layout.bottomMargin: 8
                                     spacing: 12
@@ -758,7 +754,8 @@ Item {
                         spacing: 8
                         SectionLabel { text: qsTr("Agent") }
                         SettingsCard {
-                            padding: 14
+                            bare: true
+                            padding: 0
                             RowLayout {
                                 Layout.fillWidth: true
                                 spacing: 10
@@ -825,6 +822,7 @@ Item {
                                             color: Ui.muted; font.pixelSize: Ui.fontBody; textFormat: Text.PlainText
                                         }
                                         Chip {
+                                            plain: true
                                             readonly property var look: rr.modelData.state === "open" ? Ui.checksLook(rr.modelData.checks || "unknown") : Ui.prLook(rr.modelData.state, false)
                                             text: look.text
                                             tint: look.tint
@@ -990,6 +988,7 @@ Item {
                     visible: mb.mode === "ready" || mb.mode === "blocked" || mb.mode === "merging" || mb.mode === "moved" || mb.mode === "confirm"
                     enabled: pd.canMerge
                     busy: pd.merging
+                    quiet: pd.tab !== "overview" && mb.mode !== "confirm" && mb.mode !== "merging" // (there the comment's own button leads)
                     icon: "git-merge"
                     text: mb.mode === "confirm" ? qsTr("Confirm merge")
                         : mb.mode === "ready" || mb.mode === "merging" ? pd.methodAt(pd.short(pd.pv ? pd.pv.head_sha : "")) : qsTr("Merge")

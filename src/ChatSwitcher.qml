@@ -12,7 +12,7 @@ PaletteFrame {
     keyHint: "Ctrl+E"
     enterLabel: qsTr("Open chat")
     emptyTitle: qsTr("No coordinator or agent matches “%1”").arg(query)
-    emptyText: qsTr("This list has each project's coordinator and the agents at work. Finished and idle agents are under their project in the sidebar, and archived ones in its archive.")
+    emptyText: qsTr("This list has each project's coordinator and the agents at work. Finished and idle agents are under their project in the sidebar, and archived ones in Settings.")
 
     // every row, the open project's first (the sidebar's order otherwise)
     readonly property var all: {
@@ -69,11 +69,10 @@ PaletteFrame {
             Layout.topMargin: 8
             Layout.fillWidth: true
             textFormat: Text.StyledText
-            text: sw.mark(String(p.name || "").toUpperCase(), sw.query.trim())
+            text: sw.mark(String(p.name || ""), sw.query.trim())
             color: Ui.muted
             font.pixelSize: Ui.fontSmall
             font.weight: Font.DemiBold
-            font.letterSpacing: 1.1
             elide: Text.ElideRight
         }
         Text {

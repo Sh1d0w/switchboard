@@ -334,9 +334,9 @@ Item {
                                 id: sevText
                                 anchors.centerIn: parent
                                 textFormat: Text.PlainText
-                                text: (fi.item.severity || "").toUpperCase()
+                                text: fi.item.severity === "urgent" ? qsTr("Urgent") : qsTr("Attention")
                                 color: fi.item.severity === "urgent" ? Ui.bad : Ui.warn
-                                font.pixelSize: Ui.fontSmall; font.family: Ui.mono; font.letterSpacing: 0.6
+                                font.pixelSize: Ui.fontSmall; font.weight: Font.Medium
                             }
                         }
                     }

@@ -265,7 +265,7 @@ Popup {
             Layout.fillWidth: true
             visible: cp.recent.length > 0
             spacing: 6
-            Text { textFormat: Text.PlainText; text: qsTr("Recent"); color: Ui.muted; font.pixelSize: Ui.fontSmall; font.letterSpacing: 0.6 }
+            Text { textFormat: Text.PlainText; text: qsTr("Recent"); color: Ui.muted; font.pixelSize: Ui.fontSmall }
             Row {
                 spacing: 6
                 Repeater {

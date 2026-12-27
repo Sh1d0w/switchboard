@@ -191,12 +191,14 @@ ColumnLayout {
                                 }
                                 PrimaryButton {
                                     visible: row.modelData.auth === "header" && row.modelData.status !== "connected" && !row.replacing
+                                    quiet: true
                                     text: qsTr("Replace key")
                                     icon: "key-round"
                                     onClicked: row.replacing = true
                                 }
                                 PrimaryButton {
                                     visible: row.modelData.auth === "oauth" && row.modelData.status !== "connected"
+                                    quiet: true
                                     text: row.modelData.status === "needs_auth" ? qsTr("Sign in again") : qsTr("Sign in")
                                     icon: "log-in"
                                     onClicked: connectDlg.openSignIn(row.modelData)

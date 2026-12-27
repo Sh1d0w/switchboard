@@ -297,7 +297,6 @@ Item {
                             color: Ui.muted
                             font.pixelSize: Ui.fontSmall
                             font.weight: Font.DemiBold
-                            font.letterSpacing: 0.4
                         }
                         Rectangle { Layout.fillWidth: true; Layout.leftMargin: 4; implicitHeight: 1; color: Ui.line }
                     }

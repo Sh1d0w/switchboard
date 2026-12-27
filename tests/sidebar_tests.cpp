@@ -16,12 +16,10 @@ void SwitchboardTests::threadModelUpdatesRowsInPlace() {
     m.update({row("p"), row("a", "working"), row("c"), row("b")}); // a helper appears
     QCOMPARE(inserted.count(), 1);
     QCOMPARE(m.data(m.index(2), ThreadModel::IdRole).toString(), QString("c"));
-    // a helper moves to the archive (new key) while the archive opens: removes and inserts
-    m.update({row("p"), row("a", "working"), row("b"), row("archive"), row("search"), row("x:c")});
+    m.update({row("p"), row("a", "working"), row("b")}); // it's archived
     QCOMPARE(removed.count(), 1);
-    QCOMPARE(inserted.count(), 4);
     m.update({row("p")}); // the project collapses
-    QCOMPARE(removed.count(), 6);
+    QCOMPARE(removed.count(), 3);
     QCOMPARE(reset.count(), 0);
     QCOMPARE(m.rowCount(), 1);
     QCOMPARE(m.data(m.index(0), ThreadModel::DepthRole).toInt(), 0); // typed default
@@ -430,6 +428,7 @@ void SwitchboardTests::deleteArchivedSaysWhatItKept() {
         return true;
     };
     Backend b(host.url());
+    const auto from = [](const char *project) { return QVariantList{QVariantMap{{"project", project}, {"ids", QVariantList{"a", "b"}}}}; };
     QSignalSpy toast(&b, &Backend::toast);
     for (const auto &[body, words] : std::initializer_list<std::pair<const char *, const char *>>{
              {R"({"deleted":["a","b"],"skipped":[]})", "Deleting 2 archived chats"},
@@ -439,7 +438,7 @@ void SwitchboardTests::deleteArchivedSaysWhatItKept() {
              {R"({"deleted":[],"skipped":[{"id":"a"},{"id":"b"}]})", "No archived chats to delete · 2 kept: 2 in use"}}) {
         answer = body;
         toast.clear();
-        b.deleteArchived("pj", 30);
+        b.deleteArchived(from("pj"));
         QTRY_COMPARE(toast.size(), 1);
         QCOMPARE(toast.at(0).at(0).toString(), QString::fromUtf8(words));
         if (!answer.contains("\"deleted\":[]"))
@@ -463,7 +462,7 @@ void SwitchboardTests::deleteArchivedSaysWhatItKept() {
     answer = R"({"deleted":["a"],"skipped":[{"id":"c","code":"unsaved"}]})";
     for (const bool first : {true, false}) { // (the event before the answer, and after it)
         toast.clear();
-        b.deleteArchived("pj", 30);
+        b.deleteArchived(from("pj"));
         if (first) b.handleEvent(ended);
         QTRY_COMPARE(toast.size(), 1);
         if (!first) b.handleEvent(ended);
@@ -472,8 +471,8 @@ void SwitchboardTests::deleteArchivedSaysWhatItKept() {
     }
     // two projects at once: each its own
     toast.clear();
-    b.deleteArchived("pj", 30);
-    b.deleteArchived("pj2", 30);
+    b.deleteArchived(from("pj"));
+    b.deleteArchived(from("pj2"));
     b.handleEvent(after);
     QTRY_COMPARE(toast.size(), 2);
     QStringList said{toast.at(0).at(0).toString(), toast.at(1).at(0).toString()};
@@ -484,8 +483,8 @@ void SwitchboardTests::deleteArchivedSaysWhatItKept() {
     // one project twice before the first ended: each event counts what both kept, a chat once
     answer = R"({"deleted":["a","b","d"],"skipped":[{"id":"c","code":"unsaved"}]})";
     toast.clear();
-    b.deleteArchived("pj", 30);
-    b.deleteArchived("pj", 30);
+    b.deleteArchived(from("pj"));
+    b.deleteArchived(from("pj"));
     QTRY_COMPARE(toast.size(), 2);
     for (int i = 0; i < 2; ++i) {
         b.handleEvent(after);
@@ -494,15 +493,15 @@ void SwitchboardTests::deleteArchivedSaysWhatItKept() {
     alone();
     // ... both events before either answer
     toast.clear();
-    b.deleteArchived("pj", 30);
-    b.deleteArchived("pj", 30);
+    b.deleteArchived(from("pj"));
+    b.deleteArchived(from("pj"));
     b.handleEvent(after);
     b.handleEvent(after);
     QTRY_COMPARE(toast.size(), 2);
     alone();
     // ... and not one the first kept and the second deleted
     toast.clear();
-    b.deleteArchived("pj", 30);
+    b.deleteArchived(from("pj"));
     QTRY_COMPARE(toast.size(), 1);
     b.handleEvent({{"type", "thread_deleted"}, {"project_id", "pj"}, {"payload", QVariantMap{{"id", "c"}}}});
     b.handleEvent(after);
@@ -510,12 +509,12 @@ void SwitchboardTests::deleteArchivedSaysWhatItKept() {
     // the event can come just before the answer or just after it: the last toast tells both
     answer = R"({"deleted":["a","b","d"],"skipped":[{"id":"c","code":"unsaved"}]})";
     toast.clear();
-    b.deleteArchived("pj", 30);
+    b.deleteArchived(from("pj"));
     b.handleEvent(after);
     QTRY_COMPARE(toast.size(), 1);
     QCOMPARE(toast.at(0).at(0).toString(), QString::fromUtf8("Deleting 1 archived chat · 3 kept: 1 with unsaved work, 1 with work that isn't merged, 1 that changed meanwhile, or failed"));
     toast.clear();
-    b.deleteArchived("pj", 30);
+    b.deleteArchived(from("pj"));
     QTRY_COMPARE(toast.size(), 1);
     b.handleEvent(after);
     QCOMPARE(toast.last().at(0).toString(), QString("3 archived chats weren't deleted: 1 with unsaved work, 1 with work that isn't merged, 1 that changed meanwhile, or failed"));
@@ -549,7 +548,7 @@ void SwitchboardTests::pendingSpawnsFollowTheirChat() {
         order << v.toMap().value("key").toString();
         depth.insert(order.last(), v.toMap().value("depth").toInt());
     }
-    QCOMPARE(order, (QStringList{"p:pj", "t:h1", "w:ps_b", "w:ps_c", "t:co2", "t:k1", "w:ps_a", "t:solo", "a:pj"}));
+    QCOMPARE(order, (QStringList{"p:pj", "t:h1", "w:ps_b", "w:ps_c", "t:co2", "t:k1", "w:ps_a", "t:solo"}));
     QCOMPARE(depth.value("w:ps_b"), 1);
     QCOMPARE(depth.value("w:ps_c"), 1);
     QCOMPARE(depth.value("w:ps_a"), 2);
@@ -1003,7 +1002,7 @@ void SwitchboardTests::sidebarListsOtherTopLevelChats() {
     QStringList ids;
     for (int i = 0; i < m->rowCount(); ++i)
         ids << m->data(m->index(i), ThreadModel::RowTypeRole).toString() + ":" + m->data(m->index(i), ThreadModel::IdRole).toString();
-    QCOMPARE(ids, QStringList({"project:main", "agent:h1", "agent:solo", "agent:soloh", "archive:"}));
+    QCOMPARE(ids, QStringList({"project:main", "agent:h1", "agent:solo", "agent:soloh"}));
     QCOMPARE(m->data(m->index(2), ThreadModel::KindRole).toString(), QString("chat")); // shown muted
     QCOMPARE(m->data(m->index(3), ThreadModel::DepthRole).toInt(), 2);
     QCOMPARE(m->data(m->index(0), ThreadModel::CountRole).toInt(), 3);

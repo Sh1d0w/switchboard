@@ -3,9 +3,8 @@
 #include <QAbstractListModel>
 #include <QVariantMap>
 
-// The sidebar as one flat list: project rows, their agents, an archive header, the archive
-// search field and archived agents; pending spawns (refused at the agent limit) after a
-// project's agents. update() diffs against the current rows by "key".
+// The sidebar as one flat list: project rows and their agents, pending spawns (refused at the
+// agent limit) after them. update() diffs against the current rows by "key".
 class ThreadModel : public QAbstractListModel {
     Q_OBJECT
 public:

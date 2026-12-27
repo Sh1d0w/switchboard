@@ -10,6 +10,7 @@ Rectangle {
     property alias elide: label.elide
     property color tint: Ui.muted
     property bool filled: false
+    property bool plain: false // its glyph and words alone, in a row of facts
     property color ink: tint // the text's and icon's colour
     property bool clickable: false
     property string tip: ""
@@ -23,18 +24,19 @@ Rectangle {
     // the full name
     property int maximumWidth: -1
     onTurningChanged: if (!turning) firstIcon.rotation = 0
-    width: maximumWidth > 0 ? Math.min(content.implicitWidth + 14, maximumWidth) : implicitWidth
-    implicitWidth: content.implicitWidth + 14
+    width: maximumWidth > 0 ? Math.min(content.implicitWidth + 2 * pad, maximumWidth) : implicitWidth
+    implicitWidth: content.implicitWidth + 2 * pad
+    readonly property int pad: plain ? 0 : 7
     implicitHeight: 20
     clip: true
     radius: clickable ? height / 2 : Ui.thumbCorner
-    color: filled ? Qt.rgba(tint.r, tint.g, tint.b, hover.hovered && clickable ? 0.28 : 0.18)  : hover.hovered && clickable ? Ui.fillHot : Ui.fill
+    color: plain ? "transparent" : filled ? Qt.rgba(tint.r, tint.g, tint.b, hover.hovered && clickable ? 0.28 : 0.18)  : hover.hovered && clickable ? Ui.fillHot : Ui.fill
     Behavior on color { ColorAnimation { duration: Ui.fast } }
     Row {
         id: content
         anchors.verticalCenter: parent.verticalCenter
         anchors.left: parent.left
-        anchors.leftMargin: 7 // the chip's padding, from the left: when capped the text elides
+        anchors.leftMargin: chip.pad // the chip's padding, from the left: when capped the text elides
                               // at the right edge instead of the row centre-splitting its overflow
         spacing: 4
         Icon {
@@ -63,7 +65,7 @@ Rectangle {
             // from maximumWidth, not from the chip's own width: that width is derived from this
             // text's, and reading it back here is a binding loop Qt breaks with a zero width
             width: chip.maximumWidth > 0
-                ? Math.max(0, Math.min(implicitWidth, chip.maximumWidth - 14 - (chip.icon !== "" ? 16 : 0) - (chip.icon2 !== "" ? 16 : 0)))
+                ? Math.max(0, Math.min(implicitWidth, chip.maximumWidth - 2 * chip.pad - (chip.icon !== "" ? 16 : 0) - (chip.icon2 !== "" ? 16 : 0)))
                 : implicitWidth
         }
     }

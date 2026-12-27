@@ -231,10 +231,9 @@ Item {
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
                             textFormat: Text.PlainText
-                            text: (sect.provider.name || "").toUpperCase()
+                            text: sect.provider.name || ""
                             color: Ui.muted
                             font.pixelSize: Ui.fontSmall
-                            font.letterSpacing: 1.1
                             font.weight: Font.DemiBold
                         }
                     }
