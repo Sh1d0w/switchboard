@@ -19,6 +19,9 @@ Item {
     property bool closed: false     // read only (an ended consult agent): nothing is sent
     property bool coordinator: false // (the model list: a coordinator's mentions start agents)
     property bool modelChip: false  // the chat's model and effort beside the attach button (ModelChip.qml)
+    property alias modelSource: chip.source
+    property alias modelProject: chip.project
+    property alias noModel: chip.noModel
     signal pickModel()
     property bool modelPickerOpen: false
     readonly property alias modelChipItem: chip // (its picker opens above it)

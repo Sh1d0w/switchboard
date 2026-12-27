@@ -1823,11 +1823,13 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         if (row >= 0) {
             m_items[row].status = "answered";
             m_items[row].meta.insert("answer", text("text"));
+            if (text("via") == QLatin1String("operator"))
+                m_items[row].meta.insert("via", QStringLiteral("operator"));
             update(row, live);
             return true;
         }
         it.kind = "system";
-        it.title = tr("You answered: %1").arg(oneLine(text("text"), 120));
+        it.title = (text("via") == QLatin1String("operator") ? tr("Answered via Operator: %1") : tr("You answered: %1")).arg(oneLine(text("text"), 120));
         it.meta = {{"icon", "answer"}};
     } else if (type == "error" && text("kind") == "model_unreachable") {
         // the chat waits for its model and carries on by itself: not a failure to act on (CHAT-018)
@@ -1992,6 +1994,10 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         it.meta = p;
     } else if (type == "op_health") { // Operator's health check: one line per area (server data)
         it.kind = "op_health";
+        it.meta = p;
+    } else if (type == "op_news") { // what a chat Operator follows came to
+        it.kind = "op_news";
+        it.title = text("title");
         it.meta = p;
     } else if (type == "op_feed_post") { // Operator posted to the Dashboard's feed (Undo takes it off)
         it.kind = "op_feed_post";

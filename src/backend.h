@@ -350,6 +350,8 @@ public:
     // The server has Operator (/whoami "operator": true): without it nothing of it shows and
     // no /operator route is called.
     Q_PROPERTY(bool operatorSupported READ operatorSupported NOTIFY serverChanged)
+    // one conversation over every project (/whoami "operator_global"): no scope to pick
+    Q_PROPERTY(bool operatorGlobal READ operatorGlobal NOTIFY serverChanged)
     // the open conversation's transcript (the chat's row delegates show it)
     Q_PROPERTY(ChatModel *operatorChat READ operatorChat CONSTANT)
     // {enabled, model_id, model_ok, model_local, daily_cap, used_today, proposable}; {} until read
@@ -934,13 +936,14 @@ public:
     QString operatorConversationId() const { return m_opConvId; }
     QVariantMap operatorConversation() const { return m_opConvs.value(m_opConvId).toMap(); }
     QString operatorScope() const { return m_opScope; }
+    bool operatorGlobal() const { return m_server.value("operator_global").toBool(); }
     QString operatorAbout() const { return m_opAbout.value(m_opConvId); }
     bool operatorHistoryLoading() const { return m_opHistoryLoading; }
     bool operatorSending() const { return m_opCreating || m_opSending > 0; }
     QStringList operatorUndone() const { return QStringList(m_opUndone.cbegin(), m_opUndone.cend()); }
     // Settings' Operator tab: the settings as the server has them now (used_today moves)
     Q_INVOKABLE void loadOperatorSettings();
-    // PUT /operator/settings with these fields (enabled, model_id, daily_cap)
+    // PUT /operator/settings with these fields (enabled, model_id, effort, context, daily_cap)
     Q_INVOKABLE void setOperatorSettings(const QVariantMap &fields);
     Q_INVOKABLE void openOperatorConversation(const QString &id);
     // a new conversation in this scope (a project id, "" Server): made with its first message
@@ -949,8 +952,11 @@ public:
     // comes back with operatorSendFailed.
     Q_INVOKABLE void operatorSend(const QString &text);
     Q_INVOKABLE void operatorStop();
-    // approve or deny a proposal; done() when the answer came, whatever it was
-    Q_INVOKABLE void answerProposal(const QString &id, const QString &answer, const QJSValue &done = QJSValue());
+    // approve or deny a proposal; done() when the answer came, whatever it was. One whose change
+    // Settings confirms opens the confirmation dialog, which names it by its title.
+    Q_INVOKABLE void answerProposal(const QString &id, const QString &answer, const QString &title, const QJSValue &done = QJSValue());
+    // the open conversation stops hearing back from this chat (the chat works on)
+    Q_INVOKABLE void unfollowOperatorChat(const QString &chat);
     Q_INVOKABLE void deleteOperatorConversation(const QString &id);
     Q_INVOKABLE void clearOperatorConversations(const QJSValue &done = QJSValue());
     // a new conversation about this chat, in its project (the chat's menu); operatorRequested

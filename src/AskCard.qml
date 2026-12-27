@@ -13,6 +13,7 @@ ColumnLayout {
     property var ask: ({ kind: "text", options: [], allow_other: true })
     property bool pending: true
     property string answer: ""
+    property bool viaOperator: false // Operator's card gave it, approved by the user
 
     signal linkActivated(string link) // a link in the question was clicked
 
@@ -241,8 +242,8 @@ ColumnLayout {
     Text {
         textFormat: Text.PlainText
         Layout.fillWidth: true
-        visible: !card.pending && card.answer !== "" && (card.kind === "text" || card.kind === "confirm" || card.chosen.some(c => !card.options.some(o => o.label === c)))
-        text: qsTr("You answered: %1").arg(card.answer)
+        visible: !card.pending && card.answer !== "" && (card.viaOperator || card.kind === "text" || card.kind === "confirm" || card.chosen.some(c => !card.options.some(o => o.label === c)))
+        text: (card.viaOperator ? qsTr("Answered via Operator: %1") : qsTr("You answered: %1")).arg(card.answer)
         color: Ui.muted
         font.pixelSize: Ui.fontBody
         wrapMode: Text.Wrap

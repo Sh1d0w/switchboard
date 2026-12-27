@@ -73,6 +73,7 @@
         <file>OperatorEntry.qml</file>
         <file>OperatorPage.qml</file>
         <file>OperatorChangeCard.qml</file>
+        <file>OperatorFollowing.qml</file>
         <file>OperatorPane.qml</file>
         <file>OverviewPanel.qml</file>
         <file>GlanceSection.qml</file>

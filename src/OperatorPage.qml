@@ -3,22 +3,25 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 // Operator: the server's own assistant (switchboard-core: docs/site/reference/operator.md), in
-// place of the chat while it shows (the sidebar's entry, Ctrl+O). A conversation is about
-// the server or one project (its scope, picked in the header: a new conversation in that
-// scope); the header's list reopens the older ones. Its transcript is the chat's rows
+// place of the chat while it shows (the sidebar's entry, Ctrl+O). A conversation is over every
+// project (backend.operatorGlobal; an older server's is about the server or one project, its
+// scope picked in the header); the header's list reopens the older ones, and one from when a
+// conversation had a scope is only read. Its transcript is the chat's rows
 // (backend.operatorChat), with Operator's own: a change it proposes (Approve / Deny), its health
-// check and its feed posts (Undo). Nothing in its text leads out of the app: links are plain
+// check, news of a chat it follows and its feed posts (Undo). Nothing in its text leads out of the app: links are plain
 // text, its deep links buttons.
 Item {
     id: page
     objectName: "operatorPage"
     property alias composer: box.input
-    readonly property bool menuOpen: scopeMenu.visible || convMenu.visible // (Esc closes them first)
+    readonly property bool menuOpen: scopeMenu.visible || convMenu.visible || following.open || modelPicker.visible // (Esc closes them first)
     signal openSettings() // Settings → Operator
     signal openThread(string id)
 
     readonly property var conv: backend.operatorConversation
     readonly property bool running: !!conv.running
+    readonly property bool readOnly: !!conv.read_only
+    readonly property bool global: backend.operatorGlobal
     readonly property var settings: backend.operatorSettings
     readonly property bool loaded: settings.enabled !== undefined
     // what keeps it from answering ("" nothing): off, no model, or a model that can't
@@ -34,9 +37,18 @@ Item {
         const p = backend.projects.find(x => x.id === scope)
         return p ? (p.name || p.id) : (named || scope)
     }
+    // a conversation's second line in the list
+    function convSub(c) {
+        if (!page.global || (c.scope || "") !== "")
+            return scopeName(c.scope || "", c.scope_name) + (c.read_only ? " · " + qsTr("only to read") : "")
+        const n = (c.following || []).length
+        return n > 0 ? qsTr("Following %n chats", "", n) : c.origin_name ? qsTr("From %1").arg(c.origin_name) : ""
+    }
     readonly property string scopeLabel: scopeName(backend.operatorScope, conv.scope === backend.operatorScope ? conv.scope_name : "")
 
-    // The first time it shows: a new conversation about the open project (or the server)
+    function startNew() { backend.newOperatorConversation(backend.operatorScope); box.input.forceActiveFocus() }
+
+    // The first time it shows: a new conversation (an older server: about the open project)
     property bool started: false
     onVisibleChanged: {
         if (!visible || started)
@@ -87,6 +99,7 @@ Item {
                 Chip { // the scope: picking another starts a new conversation there
                     id: scopeChip
                     objectName: "operatorScope"
+                    visible: !page.global
                     icon: backend.operatorScope === "" ? "server" : "folder-git-2"
                     text: page.scopeLabel
                     tint: Ui.text
@@ -116,7 +129,7 @@ Item {
                     text: qsTr("New conversation")
                     quiet: true
                     implicitHeight: 30
-                    onClicked: { backend.newOperatorConversation(backend.operatorScope); box.input.forceActiveFocus() }
+                    onClicked: page.startNew()
                 }
             }
             Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Ui.line; opacity: 0.6 }
@@ -221,6 +234,7 @@ Item {
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
                     text: backend.operatorAbout !== "" ? qsTr("Ask about %1: why it is stuck, what it did, what it costs.").arg((markdown.revision, markdown.chatTitled(backend.operatorAbout)))
+                        : page.global ? qsTr("Ask about any project, its agents or the server. It can message agents and start work once you approve.")
                         : backend.operatorScope === "" ? qsTr("Ask about the server: its health, models, machines and what agents cost.")
                         : qsTr("Ask about %1: its agents, why one is stuck, its settings.").arg(page.scopeLabel)
                     color: Ui.muted
@@ -249,8 +263,44 @@ Item {
             }
         }
 
+        OperatorFollowing {
+            id: following
+            Layout.fillWidth: true
+            conv: page.conv
+            onOpenThread: (id) => page.openThread(id)
+        }
+
+        // ---- from when a conversation had one project: only read ----
+        Rectangle {
+            objectName: "operatorReadOnly"
+            visible: page.readOnly
+            Layout.fillWidth: true
+            Layout.margins: 14
+            implicitHeight: oldRow.implicitHeight + 20
+            radius: Ui.cardCorner
+            color: Ui.surface
+            border.color: Ui.line
+            RowLayout {
+                id: oldRow
+                x: 14; y: 10
+                width: parent.width - 28
+                spacing: 10
+                Icon { name: "history"; size: 15; color: Ui.muted }
+                Text {
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    text: qsTr("This conversation is from when Operator knew one project at a time, %1. You can read it and answer its cards; start a new one to go on.").arg(page.scopeLabel)
+                    color: Ui.text
+                    font.pixelSize: Ui.fontBody
+                }
+                PrimaryButton { objectName: "operatorReadOnlyNew"; text: qsTr("New conversation"); icon: "plus"; quiet: true; implicitHeight: 30; onClicked: page.startNew() }
+            }
+        }
+
         Composer {
             id: box
+            visible: !page.readOnly
             Layout.fillWidth: true
             overlay: page
             extras: false // (no project's files, skills, @models or #artifacts)
@@ -258,8 +308,15 @@ Item {
             canSendNow: false // (a message sent while it works waits for its turn to end)
             inputName: "operatorInput"
             scopeIcon: backend.operatorScope === "" ? "server" : "folder-git-2"
-            scopeText: page.scopeLabel
-            placeholder: page.running ? qsTr("Queued until Operator's turn ends") : qsTr("Ask Operator about your server, agents or settings")
+            scopeText: page.global ? "" : page.scopeLabel
+            modelChip: page.global && page.loaded
+            modelSource: ({ model_id: page.settings.model_id || "", effort: page.settings.effort || "" })
+            modelProject: ({})
+            noModel: qsTr("No model")
+            modelPickerOpen: modelPicker.visible
+            onPickModel: modelPicker.open()
+            placeholder: page.running ? qsTr("Queued until Operator's turn ends")
+                       : page.global ? qsTr("Ask Operator about your projects, agents or server") : qsTr("Ask Operator about your server, agents or settings")
             onSubmitted: (text) => { list.atEnd = true; backend.operatorSend(text) }
             onStopRequested: backend.operatorStop()
         }
@@ -377,6 +434,18 @@ Item {
         }
     }
 
+    ModelPicker { // Operator's model and effort, as Settings → Operator sets them
+        id: modelPicker
+        objectName: "operatorModelPicker"
+        chip: box.modelChipItem
+        source: box.modelSource
+        defaultEffort: ""
+        models: Ui.operatorModels
+        note: qsTr("Its provider sees text from every project. Only models that passed the tool-call test are listed.")
+        effortTip: qsTr("Default: the model's own.")
+        apply: (id, effort) => backend.setOperatorSettings({ model_id: id, effort: effort })
+    }
+
     PickMenu {
         id: scopeMenu
         objectName: "operatorScopeMenu"
@@ -397,8 +466,8 @@ Item {
         current: backend.operatorConversationId
         deletable: true
         rows: backend.operatorConversations.map(c => ({ id: c.id, title: c.title || qsTr("New conversation"),
-                                                       sub: page.scopeName(c.scope || "", c.scope_name),
-                                                       icon: (c.scope || "") === "" ? "server" : "folder-git-2",
+                                                       sub: page.convSub(c),
+                                                       icon: (c.scope || "") !== "" ? "folder-git-2" : page.global ? "message-square" : "server",
                                                        waiting: c.waiting || 0, running: !!c.running }))
         onPicked: (id) => backend.openOperatorConversation(id)
         onDeleted: (id) => backend.deleteOperatorConversation(id)

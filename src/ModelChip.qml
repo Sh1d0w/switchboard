@@ -3,18 +3,22 @@ import QtQuick.Controls
 import Switchboard
 
 // The chat's model and effort (MODEL-006), the one place they show; a consult agent can't switch.
+// Operator's box shows Operator's own (source: its model_id and effort; project: no defaults).
 //   ModelChip { onClicked: picker.open() }
 Rectangle {
     id: modelChip
     objectName: "modelChip"
     signal clicked()
     property bool open: false // its picker shows
-    readonly property var t: backend.thread
+    property string noModel: qsTr("Default model")
+    property var source: backend.thread
+    property var project: backend.project
+    readonly property var t: source
     readonly property bool locked: (t.consult || "") !== ""
     readonly property var effortLevels: (((backend.models, backend.modelInfo(t.model_id || "")).caps || {}).efforts) || []
     readonly property string effortOwn: t.effort && effortLevels.indexOf(t.effort) >= 0 ? t.effort : ""
     readonly property string effortProject: {
-        const d = backend.project.default_effort || ""
+        const d = modelChip.project.default_effort || ""
         return d !== "" && effortLevels.indexOf(d) >= 0 ? d : ""
     }
     readonly property string effortShown: effortOwn || effortProject
@@ -41,9 +45,9 @@ Rectangle {
             anchors.verticalCenter: parent.verticalCenter
             width: fit(Math.max(0, Math.min(implicitWidth, modelChip.width - modelChip.besides)))
             pixelSize: Ui.fontBody
-            readonly property string modelId: modelChip.t.model_id || backend.project.default_model || ""
+            readonly property string modelId: modelChip.t.model_id || modelChip.project.default_model || ""
             readonly property var parts: (backend.models, backend.providers, backend.modelParts(modelId))
-            name: modelId === "" ? qsTr("Default model") : parts.name
+            name: modelId === "" ? modelChip.noModel : parts.name
             account: parts.shared ? parts.account : ""
         }
         Row { // the effort in effect

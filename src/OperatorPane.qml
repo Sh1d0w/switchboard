@@ -11,8 +11,8 @@ ColumnLayout {
     spacing: 28
     readonly property var s: backend.operatorSettings
     readonly property bool loaded: s.enabled !== undefined
-    // models Operator can run on: on, and passed the tool-call test
-    readonly property var usable: backend.models.filter(m => m.tested && m.enabled !== false && (m.caps || {}).tools === true)
+    readonly property var usable: Ui.operatorModels
+    readonly property bool global: backend.operatorGlobal
     // what the model's provider is, and where ("Anthropic · api.anthropic.com")
     function providerOf(modelId) {
         const m = backend.models.find(x => x.id === modelId)
@@ -43,11 +43,20 @@ ColumnLayout {
         stop_chat: qsTr("Stopping an agent"),
         restart_chat: qsTr("Restarting an agent"),
         retry_start: qsTr("Retrying an agent's start"),
-        send_message: qsTr("Sending a message to an agent")
+        send_message: qsTr("Sending a message to an agent"),
+        start_chat: qsTr("Starting a chat"),
+        answer_question: qsTr("Answering an agent's question"),
+        mark_done: qsTr("Marking a chat done"),
+        create_automation: qsTr("Creating an automation"),
+        edit_automation: qsTr("Editing an automation, or turning it on or off"),
+        run_automation: qsTr("Running an automation once"),
+        edit_memory: qsTr("Editing a project's memory")
     })
     // a server that proposes messages (send_message): messaging needs a card then, and only
     // starting agents stays the user's; an older one writes drafts for both
-    readonly property bool proposesMessages: (s.proposable || []).indexOf("send_message") >= 0
+    readonly property bool proposesMessages: proposes("send_message")
+    function proposes(k) { return (s.proposable || []).indexOf(k) >= 0 }
+    function tokens(n) { return Number(n || 0).toLocaleString(Qt.locale(), "f", 0) }
     function kindName(k) {
         if (kindNames[k])
             return kindNames[k]
@@ -62,7 +71,7 @@ ColumnLayout {
             spacing: 0
             SettingRow {
                 title: qsTr("Operator")
-                description: qsTr("The server's own assistant: it reads agents, models, machines and settings, and proposes changes for you to approve.")
+                description: qsTr("The server's own assistant: it reads agents, models, machines and settings, and proposes changes and work for you to approve.")
                 hint: qsTr("It runs inside the server, not in a container, and changes nothing on its own: every change is a card you approve or deny.")
                 controlWidth: 60
                 MiniSwitch {
@@ -87,6 +96,16 @@ ColumnLayout {
                     onPicked: (id) => { if (id !== value) backend.setOperatorSettings({ model_id: id }) }
                 }
                 below: [
+                    Text {
+                        objectName: "operatorProviderNote"
+                        visible: pane.global
+                        Layout.fillWidth: true
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        text: qsTr("This model's provider sees text from every project; a local model keeps it on your network. Claude subscription models aren't listed: they only run inside an agent's container.")
+                        color: Ui.muted
+                        font.pixelSize: Ui.fontBody
+                    },
                     RowLayout { // what it reads leaves this network
                         objectName: "operatorRemote"
                         visible: pane.loaded && !!pane.s.model_id && pane.s.model_local === false
@@ -112,6 +131,47 @@ ColumnLayout {
                         font.pixelSize: Ui.fontBody
                     }
                 ]
+            }
+            SettingRow {
+                visible: pane.global
+                title: qsTr("Effort")
+                description: (pane.s.efforts || []).length > 0 ? qsTr("How much the model reasons before each step.") : qsTr("This model has no effort levels to choose from.")
+                controlWidth: 220
+                Select {
+                    objectName: "operatorEffort"
+                    Layout.preferredWidth: 160
+                    readonly property var keys: [""].concat(pane.s.efforts || [])
+                    enabled: pane.loaded && keys.length > 1
+                    Accessible.name: qsTr("Operator's effort")
+                    meterKeys: keys
+                    model: keys.map(l => l ? Ui.effortName(l) : qsTr("Default"))
+                    currentIndex: Math.max(0, keys.indexOf(pane.s.effort || ""))
+                    onActivated: (i) => { if (keys[i] !== (pane.s.effort || "")) backend.setOperatorSettings({ effort: keys[i] }) }
+                }
+            }
+            SettingRow {
+                visible: pane.global
+                title: qsTr("Context size")
+                description: (pane.s.context_model || 0) > 0
+                    ? qsTr("The most tokens a step sends; a longer conversation is summarised to fit. This model takes %1.").arg(pane.tokens(pane.s.context_model))
+                    : qsTr("The most tokens a step sends; a longer conversation is summarised to fit.")
+                controlWidth: 220
+                Select {
+                    objectName: "operatorContext"
+                    Layout.preferredWidth: 160
+                    // (sizes the model takes, and the one set now whatever it is)
+                    readonly property var sizes: {
+                        const most = pane.s.context_model || 1000000, now = pane.s.context || 0
+                        const list = [32000, 64000, 100000, 200000, 500000, 1000000].filter(n => n <= most)
+                        if (now > 0 && list.indexOf(now) < 0) list.push(now)
+                        return [0].concat(list.sort((a, b) => a - b))
+                    }
+                    enabled: pane.loaded
+                    Accessible.name: qsTr("Operator's context size")
+                    model: sizes.map(n => n === 0 ? qsTr("Default (%1)").arg(pane.tokens(pane.s.context_default || 100000)) : pane.tokens(n))
+                    currentIndex: sizes.indexOf(pane.s.context || 0)
+                    onActivated: (i) => { if (sizes[i] !== (pane.s.context || 0)) backend.setOperatorSettings({ context: sizes[i] }) }
+                }
             }
             SettingRow {
                 title: qsTr("Daily token cap")
@@ -183,9 +243,10 @@ ColumnLayout {
                         // tightening permissions are proposals, so they aren't here)
                         model: [qsTr("Keys, tokens and passwords"), qsTr("Connections, sign-ins and connected tools"),
                                 qsTr("Env, secrets and setup scripts"), qsTr("Loosening permissions, network access"),
-                                qsTr("Turning automations on or editing them"),
-                                pane.proposesMessages ? qsTr("Starting agents") : qsTr("Messaging or starting agents (it writes drafts)"),
-                                qsTr("Deleting, archiving and retention"), qsTr("Updates and backups")]
+                                pane.proposes("edit_automation") ? "" : qsTr("Turning automations on or editing them"),
+                                pane.proposes("start_chat") ? qsTr("Agents' requests for a permission")
+                                    : pane.proposesMessages ? qsTr("Starting agents") : qsTr("Messaging or starting agents (it writes drafts)"),
+                                qsTr("Deleting, archiving and retention"), qsTr("Updates and backups")].filter(t => t !== "")
                         delegate: RowLayout {
                             required property string modelData
                             spacing: 6
