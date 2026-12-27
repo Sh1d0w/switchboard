@@ -1,11 +1,116 @@
 #!/bin/sh
+# Builds the tests and runs them in several processes at once, balanced by tests/timings.txt.
+#
+#   bin/test             every test
+#   bin/test --fast      those under a second (a test tests/timings.txt doesn't have runs too)
+#   bin/test NAME...     only these (NAME or NAME:row), in one process
+#   bin/test --record    one at a time, and write tests/timings.txt
 set -eu
 
 ROOT="$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)"
+TIMINGS="$ROOT/tests/timings.txt"
+
+# This container's CPU quota, where nproc counts the machine's CPUs.
+cpus() {
+    n="$(nproc)"
+    if read -r quota period 2>/dev/null </sys/fs/cgroup/cpu.max && [ "$quota" != max ]; then
+        q=$(((quota + period - 1) / period))
+        [ "$q" -ge "$n" ] || n="$q"
+    fi
+    echo "$n"
+}
+
+mode=full
+case "${1:-}" in
+--fast) mode=fast; shift ;;
+--record) mode=record; shift ;;
+-*) sed -n '2,7s/^# \{0,1\}//p' "$0"; [ "$1" = --help ] && exit 0 || exit 2 ;;
+esac
+[ "$mode" = full ] || [ $# = 0 ] || { echo "bin/test: --$mode takes no test names" >&2; exit 2; }
+
+CPUS="$(cpus)"
 mkdir -p "$ROOT/build/tests"
 cd "$ROOT/build/tests"
 
 qmake6 "$ROOT/tests/switchboard_tests.pro"
 # (MAKEFLAGS=-j4 keeps a busy machine responsive: a -j here would override it)
-case " ${MAKEFLAGS:-} " in *" -j"*|*"j"[0-9]*) make ;; *) make -j"$(nproc)" ;; esac
-QT_QPA_PLATFORM=offscreen ./switchboard_tests
+case " ${MAKEFLAGS:-} " in *" -j"*|*"j"[0-9]*) make ;; *) make -j"$CPUS" ;; esac
+
+export QT_QPA_PLATFORM=offscreen
+[ $# = 0 ] || exec ./switchboard_tests "$@"
+
+# More than 4 processes in 4 CPUs failed the web canvas tests, which wait on a starting Chromium.
+PROCS=4
+[ "$CPUS" -ge "$PROCS" ] || PROCS="$CPUS"
+[ "$mode" != record ] || PROCS=1
+
+started="$(date +%s)"
+rm -rf run
+mkdir run
+./switchboard_tests -functions 2>run/functions.err | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)()$/\1/p' >run/all
+[ -s run/all ] || { cat run/functions.err >&2; echo "bin/test: switchboard_tests lists no tests" >&2; exit 1; }
+touch run/timings
+[ ! -f "$TIMINGS" ] || grep -v '^#' "$TIMINGS" >run/timings || true
+
+# the longest first, each to the process with the least so far
+awk -v fast="$([ "$mode" = fast ] && echo 1 || echo 0)" '
+    NR == FNR { took[$1] = $2; next }
+    { t = ($1 in took) ? took[$1] : 0.1; if (!fast || t < 1) print t, $1 }' run/timings run/all |
+    sort -k1,1gr -k2,2 |
+    awk -v n="$PROCS" '{
+        best = 1
+        for (i = 2; i <= n; i++) if (load[i] + 0 < load[best] + 0) best = i
+        load[best] += $1
+        print $2 > ("run/tests." best)
+    }'
+
+pids=
+trap 'kill $pids 2>/dev/null || true' INT TERM
+for list in run/tests.*; do
+    i="${list##*.}"
+    # shellcheck disable=SC2046 # (one word per test name)
+    ./switchboard_tests -o "run/log.$i,txt" -o "run/log.$i.xml,xml" $(cat "$list") >"run/out.$i" 2>&1 &
+    pids="$pids $!"
+done
+failed=0
+i=0
+for pid in $pids; do
+    i=$((i + 1))
+    code=0
+    wait "$pid" || code=$?
+    if [ "$code" != 0 ]; then
+        failed=1
+        echo "---- process $i of $PROCS ended with $code (build/tests/run/log.$i) ----"
+        # the failures; and where it stopped, when it never came to its totals
+        awk '/^(PASS|SKIP|QDEBUG|QINFO|QWARN|Totals|\*\*\*)/ { on = 0 } /^(FAIL!|XPASS|QFATAL|QSYSTEM)/ { on = 1 } on' "run/log.$i"
+        grep -q '^Totals:' "run/log.$i" || tail -n 30 "run/log.$i" "run/out.$i"
+    fi
+done
+
+# every process runs initTestCase and cleanupTestCase: they count once
+cat run/tests.* >run/picked
+awk '
+    FNR == NR { want[$1] = 1; next }
+    /^(PASS|FAIL!|SKIP|XPASS) *: / {
+        name = $0; sub(/^[^:]*: *[A-Za-z0-9_]*::/, "", name)
+        test = name; sub(/\(.*/, "", test)
+        delete want[test]
+        if (test ~ /^(init|cleanup)TestCase$/ && seen[$1 test]++) next
+        if ($1 ~ /^PASS/) pass++; else if ($1 ~ /^SKIP/) skip++; else fail++
+    }
+    END {
+        for (t in want) { print "did not run: " t; gone++ }
+        printf "%d passed, %d failed, %d skipped", pass, fail, skip
+        exit (gone || fail) ? 1 : 0
+    }' run/picked run/log.? || failed=1
+echo " in $(($(date +%s) - started)) s ($PROCS at once)"
+
+if [ "$mode" = record ] && [ "$failed" = 0 ]; then
+    {
+        echo "# How long each test takes alone, in seconds: bin/test --record writes this."
+        echo "# A test that isn't here is a quick one. From 1 second on, a test is only in the full run."
+        awk -F'"' '/<TestFunction / { name = $2 }
+            /<Duration / && name { if ($2 >= 100) printf "%s %.1f\n", name, $2 / 1000; name = "" }' run/log.1.xml | LC_ALL=C sort
+    } >"$TIMINGS"
+fi
+exit "$failed"
