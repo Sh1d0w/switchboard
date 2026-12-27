@@ -1566,6 +1566,7 @@ private:
     bool m_opLive = false;                // the stream's replay is over (ready)
     bool m_opListDirty = false, m_opSettingsDirty = false; // (the replay's changes, told at ready)
     QTimer m_opReconnect;
+    int m_opRetryMs = 1500;               // the first wait before asking again (tests make it short)
     int m_opFailures = 0;                 // streams (or snapshots) in a row that never came up
     void syncOperator();                  // open or close Operator's stream as the server allows
     bool operatorAllowed() const;         // the server has Operator and its stream may be open now

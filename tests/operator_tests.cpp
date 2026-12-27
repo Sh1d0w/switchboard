@@ -490,6 +490,7 @@ void SwitchboardTests::operatorStreamFollowsTheServer() {
         return true;
     };
     Backend b(host.url());
+    b.m_opRetryMs = 100; // (the fake server ends each stream, so every event waits for the next)
     b.m_connected = true;
     b.m_server = QVariantMap{{"version", "1.5.0"}, {"api", 3}, {"api_min", 1}};
     emit b.serverChanged();
@@ -536,7 +537,7 @@ void SwitchboardTests::operatorStreamFollowsTheServer() {
     QVERIFY(b.operatorSettings().isEmpty());
     QTest::qWait(300);
     const qsizetype asked = host.log.size();
-    QTest::qWait(2500);
+    QTest::qWait(500); // (several retries long)
     int after = 0;
     for (qsizetype i = asked; i < host.log.size(); ++i)
         after += host.log[i].path.startsWith("/operator");
@@ -607,6 +608,7 @@ void SwitchboardTests::operatorPageInTheWindow() {
     QVERIFY(mw.ready);
     seedWindow(mw.backend, mw.pid);
     Backend &b = mw.backend;
+    b.m_opRetryMs = 100;
     b.m_threads.insert("tdraft01", QVariantMap{{"id", "tdraft01"}, {"project_id", mw.pid}, {"parent_id", "main"}, {"kind", "sub"}, {"role", "coder"},
                                                {"title", "Retry the build"}, {"status", "idle"}, {"created", 1}, {"branch", "sb/y"}});
     b.rebuildTree();
@@ -921,6 +923,7 @@ void SwitchboardTests::operatorOverEveryProject() {
     QVERIFY(mw.ready);
     seedWindow(mw.backend, mw.pid);
     Backend &b = mw.backend;
+    b.m_opRetryMs = 100;
     b.m_providers = {QVariantMap{{"id", "pv"}, {"name", "Local"}, {"kind", "ollama"}, {"base_url", "http://127.0.0.1:11434"}},
                      QVariantMap{{"id", "pv_s"}, {"name", "Max"}, {"kind", "claude-subscription"}}};
     b.m_models = {QVariantMap{{"id", "pv/nomic-embed"}, {"name", "nomic-embed"}, {"provider_id", "pv"}, {"tested", true}, {"caps", QVariantMap()}},
@@ -1134,6 +1137,7 @@ void SwitchboardTests::operatorSettingsAndEntryPoints() {
     QVERIFY(mw.ready);
     seedWindow(mw.backend, mw.pid);
     Backend &b = mw.backend;
+    b.m_opRetryMs = 100;
     b.m_providers = {QVariantMap{{"id", "pv"}, {"name", "Local"}, {"kind", "ollama"}, {"base_url", "http://127.0.0.1:11434"}},
                      QVariantMap{{"id", "pv_r"}, {"name", "Lab"}, {"kind", "openai"}, {"base_url", "https://llm.example.net:8443/v1"}}};
     b.m_models = {QVariantMap{{"id", "pv/qwen"}, {"name", "qwen"}, {"provider_id", "pv"}, {"tested", true}, {"caps", QVariantMap{{"tools", true}}}},
@@ -1365,6 +1369,7 @@ void SwitchboardTests::operatorConversationsAndStates() {
     QVERIFY(mw.ready);
     seedWindow(mw.backend, mw.pid);
     Backend &b = mw.backend;
+    b.m_opRetryMs = 100;
     for (const char *id : {"tdraft01", "tother01"})
         b.m_threads.insert(id, QVariantMap{{"id", id}, {"project_id", mw.pid}, {"parent_id", "main"}, {"kind", "sub"}, {"role", "coder"},
                                            {"title", QString("Agent ") + id}, {"status", "idle"}, {"created", 1}, {"branch", "sb/y"}});
