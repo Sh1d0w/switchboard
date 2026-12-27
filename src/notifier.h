@@ -172,6 +172,7 @@ private:
     void modelWaitEnded(const QString &threadId);
     void flush();
     void showNeeds();
+    void showMachines();
     void showDone();
     void closeShown(Shown &s);
     void chime();
@@ -207,6 +208,7 @@ private:
     // chats whose wait was given up (Backend::modelWaitEnded): told as failed, until their next turn
     QSet<QString> m_waitFailed;
     Shown m_needs, m_done;
+    Shown m_machines; // machines' notices, which aren't in Needs you (Ui.machineNotice)
     int m_nextKey = 1, m_testKey = 0;
     qint64 m_lastFinish = 0;            // the newest run_finished event taken (a replay is older)
     qint64 m_lastChime = -1;

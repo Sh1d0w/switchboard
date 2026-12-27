@@ -797,6 +797,11 @@ void Backend::setError(const QString &e) {
     emit errorChanged();
 }
 
+// setTransferTimeout's end: a cancel before Qt 6.11, its own error since.
+static bool stalled(const QNetworkReply *r) {
+    return r->error() == QNetworkReply::TimeoutError || r->error() == QNetworkReply::OperationCanceledError;
+}
+
 void Backend::setConnected(bool c) {
     if (c == m_connected)
         return;
@@ -905,7 +910,7 @@ void Backend::callKeyed(const QString &method, const QString &path, const QVaria
             // mode needs a paired device): the gate and the token follow (deviceRefused)
             if (status == 401)
                 deviceRefused(err, true, m_base, sentToken);
-        } else if (reply->error() == QNetworkReply::OperationCanceledError) { // (the transfer timed out)
+        } else if (stalled(reply)) {
             err = timedOut();
         } else if (reply->error() != QNetworkReply::NoError) {
             err = reply->errorString();
@@ -4558,7 +4563,7 @@ int Backend::uploadAttachment(const QString &threadId, const QString &fileUrl, c
         m_uploads.remove(handle);
         if (reply->property("sbCancelled").toBool())
             return; // removed before it finished
-        if (reply->error() == QNetworkReply::OperationCanceledError) // the transfer timed out
+        if (stalled(reply))
             return finish(tr("The upload timed out."), {});
         const QVariant json = QJsonDocument::fromJson(reply->readAll()).toVariant();
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
@@ -5382,7 +5387,7 @@ void Backend::startBlobJob(const QString &sha, const QString &path) {
         if (reply->property("sbWriteFailed").toBool())
             return endBlobJob(path, tr("couldn't save it to %1").arg(path));
         if (status >= 300 || reply->error() != QNetworkReply::NoError) {
-            QString why = reply->error() == QNetworkReply::OperationCanceledError ? timedOut() : reply->errorString();
+            QString why = stalled(reply) ? timedOut() : reply->errorString();
             if (status == 404)
                 why = tr("the server no longer has it");
             if (status == 404)
@@ -6021,7 +6026,7 @@ void Backend::openStream() {
         // (silent for too long, or no answer to the attempt; one that was live and closed is asked
         //  for again first: the server closes it to re-scope a device)
         const bool gateway = status == 502 || status == 504;
-        if (r->error() == QNetworkReply::OperationCanceledError || gateway || (status == 0 && !m_streamLive))
+        if (stalled(r) || gateway || (status == 0 && !m_streamLive))
             setConnected(false);
         // (a paired device's live stream also closes when an Owner re-scopes it: /whoami says
         //  its scope now, and the surface follows. Asked when a stream that was live ended —
