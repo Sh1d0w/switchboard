@@ -43846,6 +43846,7 @@ private slots:
         // ---- a piece left open is open on the way back
         auto *page = w->findChild<QQuickItem *>("workPage");
         tap(w, workNamed(page, "Speed up the checkout API"));
+        QTRY_COMPARE(b.m_workView.value("cards").toList().value(1).toMap().value("seen").toInt(), 56);
         for (const char *there : {"win.view = 'operator'", "win.pickTab('chat')"}) {
             winDo(w, there);
             QCOMPARE(page->property("openId").toString(), QString());
@@ -43853,6 +43854,20 @@ private slots:
             QCOMPARE(named(page, "workDetailTitle")->property("text").toString(), QString("Speed up the checkout API"));
             QVERIFY(page->property("picked").toBool());
         }
+        // ---- news of it that came meanwhile was seen, though another project is picked
+        QTRY_COMPARE(work.marks.size(), 1);
+        QJsonObject api = work.cards[1].toObject();
+        api["through"] = 70;
+        work.cards[1] = api;
+        const int reads = work.reads;
+        b.loadWork();
+        QTRY_VERIFY(work.reads > reads && !b.m_workLoading);
+        b.selectProject("pj_two");
+        QTRY_COMPARE(work.marks.size(), 2);
+        QCOMPARE(work.marks[1]["chat"].toString(), QString("main"));
+        QCOMPARE(work.marks[1]["cards"].toArray()[0].toObject()["through"].toInt(), 70);
+        b.selectProject(mw.pid);
+        QCOMPARE(view(), QString("work"));
         // ---- the Dashboard and back
         QTest::keyClick(w, Qt::Key_D, Qt::ControlModifier);
         QCOMPARE(view(), QString("dashboard"));

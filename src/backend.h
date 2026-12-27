@@ -1018,6 +1018,7 @@ signals:
     void setupDoneChanged();
     void errorChanged();
     void projectsChanged();
+    void projectClosing(); // another is about to open: this one's work is still here
     void projectChanged();
     void threadsChanged();
     void pendingSpawnsChanged();

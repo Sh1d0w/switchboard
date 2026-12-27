@@ -3861,6 +3861,7 @@ void Backend::deleteProject(const QString &projectId) {
 // Makes another project the open one: its settings, artifacts and build log load; the
 // open chat is left to the caller.
 void Backend::switchProject(const QString &id) {
+    emit projectClosing();
     m_projectId = id;
     m_project.clear();
     for (const auto &p : std::as_const(m_projects))

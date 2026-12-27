@@ -80,7 +80,11 @@ FocusScope {
         kept = ""
         settleCard()
     }
-    Connections { target: backend; function onThreadSelected() { if (wp.visible) backend.loadWork() } }
+    Connections {
+        target: backend
+        function onProjectClosing() { wp.leaveCard() }
+        function onThreadSelected() { if (wp.visible) backend.loadWork() }
+    }
     readonly property bool canBack: visible && detailed && !split
     function markAll() { backend.markWorkSeen(cards.filter(c => c.new).map(c => ({ id: c.id, through: c.through }))) }
 

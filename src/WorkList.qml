@@ -106,7 +106,6 @@ FocusScope {
 
     property alias settling: settle.holding
     property alias settleMs: settle.ms
-    property alias answeredAt: settle.heldAt
     Settle { id: settle; objectName: "workSettle"; onDone: wl.keepPlace() }
 
     Item {
