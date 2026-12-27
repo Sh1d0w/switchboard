@@ -288,6 +288,9 @@ test must not count on another one having run before it. `tests/timings.txt` bal
 says which tests take a second or more; a test it doesn't have runs in `--fast` too.
 `bin/test --record` writes it again: do that when a quick test became slow or a slow one quick.
 
+A test is written in its feature's file, `tests/<feature>_tests.cpp`, and declared under that
+file's name in `tests/switchboard_tests.h`; what the tests share is in `tests/harness.h`.
+
 The tests need Qt only: no Go, no server, no network. They use an in-process fake server, fake
 `ssh`, `scp` and `swbctl` scripts, and the contract fixtures in `tests/fixtures/`, which
 `bin/bump-swbctl <version>` copies from a verified swbctl release together with `swbctl.lock`.

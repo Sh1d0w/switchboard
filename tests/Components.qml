@@ -6,7 +6,7 @@ import Switchboard
 import "qrc:/"
 
 // The app's components with their states, drawn from the real ones so the page can't drift from
-// them (componentsPage in switchboard_tests.cpp; with SB_SHOTS it saves a picture for each theme).
+// them (componentsPage in look_tests.cpp; with SB_SHOTS it saves a picture for each theme).
 ApplicationWindow {
     id: win
     width: 1440
