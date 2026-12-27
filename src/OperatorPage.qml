@@ -203,7 +203,7 @@ Item {
         // ---- a new conversation: what to ask ----
         Item {
             objectName: "operatorEmpty"
-            visible: backend.operatorChat.count === 0 && !backend.operatorHistoryLoading
+            visible: backend.operatorChat.count === 0 && !backend.operatorHistoryLoading && !page.readOnly
             Layout.fillWidth: true
             Layout.preferredHeight: visible ? emptyCol.implicitHeight + 24 : 0
             Column {
@@ -274,8 +274,9 @@ Item {
         Rectangle {
             objectName: "operatorReadOnly"
             visible: page.readOnly
-            Layout.fillWidth: true
-            Layout.margins: 14
+            Layout.alignment: Qt.AlignHCenter
+            Layout.preferredWidth: Math.min(800, page.width - 40)
+            Layout.bottomMargin: 18
             implicitHeight: oldRow.implicitHeight + 20
             radius: Ui.cardCorner
             color: Ui.surface
