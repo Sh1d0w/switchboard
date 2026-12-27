@@ -85,6 +85,7 @@ Item {
             case "op_proposal": return opProposalC
             case "op_health": return opHealthC
             case "op_feed_post": return opPostC
+            case "op_news": return opNewsC
             case "approval": {
                 const action = msg.meta.action
                 return action === "skill_save" || action === "skill_import" || action === "skill_delete" ? skillApprovalC : action === "automation_save" ? automationApprovalC
@@ -1892,6 +1893,7 @@ Item {
                         ask: msg.meta.ask || ({ kind: "text", options: [], allow_other: true })
                         pending: qbox.pending
                         answer: msg.meta.answer || ""
+                        viaOperator: msg.meta.via === "operator"
                         onLinkActivated: (link) => backend.openLink(link)
                     }
                 }
@@ -1954,7 +1956,54 @@ Item {
     // ---- Operator: a change it proposes (Approve / Deny) ----
     Component {
         id: opProposalC
-        OperatorChangeCard { proposal: msg.meta }
+        OperatorChangeCard { proposal: msg.meta; onOpenThread: (id) => msg.openThread(id) }
+    }
+
+    // ---- Operator: what a chat it follows came to; a click opens the chat ----
+    Component {
+        id: opNewsC
+        Item {
+            id: news
+            objectName: "operatorNews"
+            readonly property string named: {
+                const chat = msg.title || msg.meta.chat || "", project = msg.meta.project_name || ""
+                return project !== "" ? chat + " (" + project + ")" : chat
+            }
+            readonly property string said: {
+                const what = ({ finished: qsTr("finished"), failed: qsTr("failed"), stopped: qsTr("was stopped"), asks: qsTr("asks you something") })[msg.meta.news] || msg.meta.news || ""
+                return news.named + " " + what
+            }
+            implicitHeight: nrow.implicitHeight + 4
+            RowLayout {
+                id: nrow
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: Math.min(implicitWidth, parent.width)
+                spacing: 8
+                Icon {
+                    Layout.alignment: Qt.AlignTop
+                    Layout.topMargin: 1
+                    name: ({ finished: "circle-check", failed: "circle-x", stopped: "square", asks: "circle-help" })[msg.meta.news] || "message-square"
+                    size: 13
+                    color: msg.meta.news === "failed" ? Ui.bad : msg.meta.news === "asks" ? Ui.warn : Ui.muted
+                }
+                Text {
+                    objectName: "operatorNewsText"
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: Math.ceil(implicitWidth)
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    text: msg.meta.held ? news.said + " · " + qsTr("Operator looks at it with your next message") : news.said
+                    color: Ui.muted
+                    font.pixelSize: Ui.fontSmall
+                    font.underline: newsHover.hovered
+                }
+            }
+            HoverHandler { id: newsHover; target: nrow; cursorShape: Qt.PointingHandCursor }
+            TapHandler { onTapped: msg.openThread(msg.meta.chat || "") }
+            Accessible.role: Accessible.Button
+            Accessible.name: news.said
+            Accessible.onPressAction: msg.openThread(msg.meta.chat || "")
+        }
     }
 
     // ---- Operator: its health check, one line per area (server data, no model text) ----

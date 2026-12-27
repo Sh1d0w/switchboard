@@ -11,6 +11,14 @@ import QtQuick.Layouts
 Popup {
     id: picker
     property Item chip: null // the composer's model chip
+    // whose model it is: the open chat's, or (Operator's page) Operator's: then apply(id, effort)
+    // sets it instead of the chat's calls
+    property var source: backend.thread
+    property string defaultEffort: backend.project.default_effort || ""
+    property var models: backend.models
+    property string note: qsTr("Switching writes a handoff summary and starts a new session. Files and branch stay as they are.")
+    property string effortTip: qsTr("Default: %1. Changing it re-reads the conversation once.").arg(Ui.effortDefaultHint(projectLevel))
+    property var apply: null
     readonly property bool anchored: chip !== null && chip.visible
     parent: anchored ? chip : Overlay.overlay
     readonly property real winHeight: Overlay.overlay ? Overlay.overlay.height : 700
@@ -30,7 +38,7 @@ Popup {
     exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Ui.fast } }
     background: Glass {}
 
-    readonly property string current: backend.thread.model_id || ""
+    readonly property string current: source.model_id || ""
     onAboutToShow: {
         backend.reloadModels()
         place()
@@ -46,16 +54,16 @@ Popup {
     readonly property var target: (backend.models, backend.models.find(m => m.id === targetId) || null)
     readonly property var efforts: (target && target.caps && target.caps.efforts) || []
     // the row's room is kept whenever some model has levels, so nothing moves as the choice does
-    readonly property bool anyEfforts: backend.models.some(m => ((m.caps && m.caps.efforts) || []).length > 0)
+    readonly property bool anyEfforts: models.some(m => ((m.caps && m.caps.efforts) || []).length > 0)
     property string effort: "" // the level chosen for it ("": the default)
     // the project's default, when the model chosen takes it (what Default gives it)
     readonly property string projectLevel: {
-        const d = backend.project.default_effort || ""
+        const d = defaultEffort
         return d !== "" && efforts.indexOf(d) >= 0 ? d : ""
     }
     // what a model starts at: the chat's level when it has it (as the server keeps it on a switch)
     function effortFor(r) {
-        const cur = backend.thread.effort || ""
+        const cur = source.effort || ""
         const ef = (r && r.caps && r.caps.efforts) || []
         return cur !== "" && ef.indexOf(cur) >= 0 ? cur : ""
     }
@@ -68,11 +76,11 @@ Popup {
     contentItem: ModelList {
         id: list
         active: false
-        models: backend.models
+        models: picker.models
         value: picker.current
         steady: picker.anchored
         bodyMax: Math.max(140, Math.min(360, picker.room - 106 - (effortBox.visible ? effortBox.implicitHeight + 23 : 0)))
-        note: qsTr("Switching writes a handoff summary and starts a new session. Files and branch stay as they are.")
+        note: picker.note
         // ← and → choose the effort while the search is empty, Alt+← and Alt+→ always (else
         // they move in it)
         arrow: (dir, e) => {
@@ -106,7 +114,7 @@ Popup {
                         font.pixelSize: Ui.fontSmall
                         elide: Text.ElideRight
                     }
-                    InfoTip { text: qsTr("Default: %1. Changing it re-reads the conversation once.").arg(Ui.effortDefaultHint(picker.projectLevel)) + " " + qsTr("← and → change it, with Alt while searching.") }
+                    InfoTip { text: picker.effortTip + " " + qsTr("← and → change it, with Alt while searching.") }
                 }
                 Segmented {
                     objectName: "effortRow"
@@ -142,7 +150,9 @@ Popup {
         if (!r) return
         const levels = (r.caps && r.caps.efforts) || []
         const chosen = r.id === targetId && levels.length > 0 ? effort : effortFor(r)
-        if (r.id !== current) {
+        if (apply) {
+            if (r.id !== current || chosen !== (source.effort || "")) apply(r.id, chosen)
+        } else if (r.id !== current) {
             // the level chosen, when it isn't what the switch gives anyway (the chat's own when the
             // new model has it, else the default): "" too, else the chat's own would carry over
             if (chosen !== effortFor(r)) backend.setModel(r.id, chosen)

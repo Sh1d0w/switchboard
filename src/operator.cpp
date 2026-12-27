@@ -18,7 +18,7 @@ static QString pathId(const QString &id) { return QString::fromLatin1(QUrl::toPe
 // the chat's row delegates, which know many more rows (a pull request's card opens its address
 // in the browser, a file's opens the file, an approval answers for the open chat): none of them
 // may be made by Operator's stream, whatever it carries. Operator's own rows (a proposal, the
-// health check, a feed post) show their fields as plain text, so they pass whole.
+// health check, a feed post, news of a chat) show their fields as plain text, so they pass whole.
 QVariantMap Backend::operatorTranscriptEvent(const QVariantMap &ev) {
     static const QHash<QString, QStringList> fields = {
         {"user_message", {"text", "chat"}},
@@ -32,7 +32,7 @@ QVariantMap Backend::operatorTranscriptEvent(const QVariantMap &ev) {
         {"run_finished", {"reason", "note"}},
         {"error", {"message"}},
     };
-    static const QSet<QString> own = {"op_proposal", "op_health", "op_feed_post"};
+    static const QSet<QString> own = {"op_proposal", "op_health", "op_feed_post", "op_news"};
     const QString type = ev.value("type").toString();
     if (own.contains(type))
         return ev;
@@ -405,7 +405,7 @@ void Backend::newOperatorConversation(const QString &scope) {
         return;
     ++m_opGen;
     m_opConvId.clear();
-    m_opScope = scope;
+    m_opScope = operatorGlobal() ? QString() : scope;
     m_opBuffer.clear();
     m_opHistoryLoading = false;
     m_opChat.clear();
@@ -484,6 +484,19 @@ void Backend::deleteOperatorConversation(const QString &id) {
     });
 }
 
+void Backend::unfollowOperatorChat(const QString &chat) {
+    if (m_opConvId.isEmpty() || chat.isEmpty())
+        return;
+    call("DELETE", "/operator/conversations/" + pathId(m_opConvId) + "/following/" + pathId(chat), {}, [this](const QString &err, const QVariant &data) {
+        if (!err.isEmpty()) {
+            emit toast(tr("Operator still follows it: %1").arg(err));
+            return;
+        }
+        putOperatorConversation(data.toMap());
+        operatorListChanged();
+    });
+}
+
 void Backend::clearOperatorConversations(const QJSValue &done) {
     QJSValue fn = done;
     call("DELETE", "/operator/conversations", {}, [this, fn](const QString &err, const QVariant &) mutable {
@@ -529,7 +542,7 @@ void Backend::applyProposal(const QVariantMap &proposal) {
     m_opChat.apply(QVariantMap{{"type", "op_proposal"}, {"thread_id", m_opConvId}, {"payload", proposal}});
 }
 
-void Backend::answerProposal(const QString &id, const QString &answer, const QJSValue &done) {
+void Backend::answerProposal(const QString &id, const QString &answer, const QString &title, const QJSValue &done) {
     QJSValue fn = done;
     auto finish = [fn]() mutable {
         if (fn.isCallable())
@@ -537,22 +550,28 @@ void Backend::answerProposal(const QString &id, const QString &answer, const QJS
     };
     if (id.isEmpty() || (answer != "approve" && answer != "deny"))
         return finish();
-    callStatus("POST", "/operator/proposals/" + pathId(id) + "/answer", QVariantMap{{"answer", answer}},
-               [this, finish](int status, const QString &err, const QVariant &data) mutable {
-                   if (err.isEmpty()) {
-                       applyProposal(data.toMap());
-                   } else if (status == 409) { // answered meanwhile (elsewhere, or expired): as it is now
-                       emit toast(err);
-                       call("GET", "/operator/proposals", {}, [this](const QString &e, const QVariant &list) {
-                           if (e.isEmpty())
-                               for (const QVariant &p : list.toList())
-                                   applyProposal(p.toMap());
-                       });
-                   } else {
-                       emit toast(tr("Not answered: %1").arg(err));
-                   }
-                   finish();
-               });
+    auto answered = [this, finish](int status, const QString &err, const QVariant &data) mutable {
+        if (err.isEmpty()) {
+            applyProposal(data.toMap());
+        } else if (status == 409) { // answered meanwhile (elsewhere, or expired): as it is now
+            emit toast(err);
+            call("GET", "/operator/proposals", {}, [this](const QString &e, const QVariant &list) {
+                if (e.isEmpty())
+                    for (const QVariant &p : list.toList())
+                        applyProposal(p.toMap());
+            });
+        } else if (err != QLatin1String("cancelled")) { // (the confirmation given up: the card waits on)
+            emit toast(tr("Not answered: %1").arg(err));
+        }
+        finish();
+    };
+    const QString path = "/operator/proposals/" + pathId(id) + "/answer";
+    callKeyed("POST", path, QVariantMap{{"answer", answer}}, "confirm_required",
+              [this, answered, path, title](int status, const QString &err, const QVariant &data, const QByteArray &sent) mutable {
+                  if (status == 409 && err == "confirm_required")
+                      return holdConfirmed(m_base, dialBase(), "POST", path, tr("Operator: %1").arg(title), sent, "application/json", answered);
+                  answered(status, err, data);
+              });
 }
 
 void Backend::undoOperatorPost(const QString &itemId) {

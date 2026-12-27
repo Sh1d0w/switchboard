@@ -1595,9 +1595,27 @@ struct FakeOperator {
                 return true;
             }
             QJsonObject p = proposals.value(parts[3]);
+            if (p["confirm"].toBool() && r.body["answer"].toString() == "approve" && r.headers.value("X-Switchboard-Confirm") != "sbd_op") {
+                status = 409;
+                body = R"({"error":"confirm_required"})";
+                return true;
+            }
             p["state"] = r.body["answer"].toString() == "approve" ? approveAs : "denied";
             putProposal(p);
             body = json(p);
+        } else if (r.method == "DELETE" && parts.size() == 6 && parts[4] == "following") {
+            QJsonObject c = convs.value(parts[3]);
+            QJsonArray left;
+            for (const QJsonValue &f : c["following"].toArray())
+                if (f["chat"].toString() != parts[5])
+                    left.append(f);
+            c["following"] = left;
+            c["updated"] = c["updated"].toInteger() + 1;
+            putConv(c);
+            body = json(c);
+        } else if (r.method == "POST" && r.path == "/auth/confirm") {
+            status = 201;
+            body = R"({"confirmation_id":"cf_op","token":"sbd_op","expires_at":1893456000000})";
         } else if (r.method == "GET" && r.path == "/operator/proposals") {
             QJsonArray list;
             for (const QJsonObject &p : proposals)
@@ -40289,6 +40307,19 @@ Rectangle {
         QCOMPARE(items[3].title, QString("Weekly cost"));
         QCOMPARE(items[4].meta.value("icon").toString(), QString("warning"));
         QCOMPARE(items[5].meta.value("icon").toString(), QString("stop"));
+        m.apply(ev(15, "op_news", {{"chat", "h1"}, {"title", "Booking flow"}, {"news", "finished"}, {"held", false}}));
+        QCOMPARE(m.items().last().kind, QString("op_news"));
+        QCOMPARE(m.items().last().title, QString("Booking flow"));
+    }
+
+    // An answer Operator's card gave is said to be: on the question's card, and on its own row.
+    void answeredViaOperator() {
+        ChatModel m;
+        m.apply(ev(1, "question", {{"id", "q1"}, {"text", "Which port?"}}));
+        m.apply(ev(2, "answer", {{"id", "q1"}, {"text", "8080"}, {"via", "operator"}}));
+        QCOMPARE(m.items()[0].meta.value("via").toString(), QString("operator"));
+        m.apply(ev(3, "answer", {{"id", "gone"}, {"text", "Yes"}, {"via", "operator"}}));
+        QCOMPARE(m.items()[1].title, QString("Answered via Operator: Yes"));
     }
 
     // Operator's server stores a step's reasoning at the step's end, after the text that streamed
@@ -41056,7 +41087,7 @@ private slots:
                          && st.contains("Operator: You asked me to tell the orchestrator.") && !st.contains("(none)"),
                      qPrintable(st));
             // (a setting's card keeps its diff)
-            QVERIFY(!named(cardOf("pr_2"), "changeMessage")->isVisible());
+            QVERIFY(!named(cardOf("pr_2"), "changeMessage"));
             QCOMPARE(itemsNamed(cardOf("pr_2"), "changeAfter").size(), 1);
             mw.shot(w, "operator-send-message");
             QVERIFY2(asked(mw.host, "POST", "/threads/tdraft01/messages").isEmpty(), "the app sent the message itself");
@@ -41140,6 +41171,219 @@ private slots:
         emit b.serverChanged();
         QTRY_COMPARE(view(), QString("chat"));
         QTRY_VERIFY(!entry->isVisible());
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+        QVERIFY2(operatorWarnings(mw).isEmpty(), qPrintable(operatorWarnings(mw)));
+    }
+
+    // A server whose conversations are over every project (operator_global): no scope anywhere, the
+    // model and effort in the message box, the chats Operator follows with a way to stop, their
+    // news as rows that open the chat, a card that asks for a confirmation on Approve alone, the
+    // texts of a new chat's card whole, and an old project conversation that is only read.
+    void operatorOverEveryProject() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        Backend &b = mw.backend;
+        b.m_providers = {QVariantMap{{"id", "pv"}, {"name", "Local"}, {"kind", "ollama"}, {"base_url", "http://127.0.0.1:11434"}},
+                         QVariantMap{{"id", "pv_s"}, {"name", "Max"}, {"kind", "claude-subscription"}}};
+        b.m_models = {QVariantMap{{"id", "pv/nomic-embed"}, {"name", "nomic-embed"}, {"provider_id", "pv"}, {"tested", true}, {"caps", QVariantMap()}},
+                      QVariantMap{{"id", "pv/qwen"}, {"name", "qwen"}, {"provider_id", "pv"}, {"tested", true},
+                                  {"caps", QVariantMap{{"tools", true}, {"efforts", QStringList{"low", "medium", "high"}}}}},
+                      QVariantMap{{"id", "pv_s/opus"}, {"name", "opus"}, {"provider_id", "pv_s"}, {"tested", true}, {"caps", QVariantMap{{"tools", true}}}}};
+        b.m_modelsLoaded = true;
+        const QVariantList models = b.m_models, providers = b.m_providers;
+        FakeOperator op;
+        op.settings["model_id"] = "pv/qwen";
+        op.settings["efforts"] = QJsonArray{"low", "medium", "high"};
+        op.settings["effort"] = "";
+        op.settings["context"] = 0;
+        op.settings["context_default"] = 100000;
+        op.settings["context_model"] = 262144;
+        op.settings["proposable"] = QJsonArray{"send_message", "start_chat", "edit_automation", "edit_memory"};
+        QJsonObject legacy = FakeOperator::conv("op_legacy", mw.pid, "Why is Demo stuck", 0, false, 5);
+        legacy["read_only"] = true;
+        op.convs["op_legacy"] = legacy;
+        QJsonObject c = FakeOperator::conv("op_all", "", "Get both launches moving", 0, false, 100);
+        auto followed = [](const QString &chat, const QString &title, const QString &project, const QString &state) {
+            return QJsonObject{{"chat", chat}, {"title", title}, {"project", "pj_x"}, {"project_name", project}, {"state", state}, {"since", 1}};
+        };
+        c["following"] = QJsonArray{followed("h1", "Booking flow", "Harbor Lights", "working"), followed("t2", "Price import", "Tide Tables", "asks")};
+        op.convs["op_all"] = c;
+        mw.custom = [&op, &b, models, providers](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.method == "GET" && r.path == "/whoami") {
+                body = QJsonDocument(QJsonObject::fromVariantMap(b.m_server)).toJson(QJsonDocument::Compact);
+                return true;
+            }
+            if (r.method == "GET" && (r.path == "/models" || r.path == "/providers")) {
+                body = QJsonDocument(QJsonArray::fromVariantList(r.path == "/models" ? models : providers)).toJson(QJsonDocument::Compact);
+                return true;
+            }
+            return op.handle(r, status, body);
+        };
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        b.m_server = QVariantMap{{"version", "1.20.0"}, {"api", 4}, {"api_min", 1}, {"operator", true}, {"operator_global", true}};
+        emit b.serverChanged();
+        QTRY_COMPARE(b.operatorConversations().size(), 2);
+        QTest::keyClick(w, Qt::Key_O, Qt::ControlModifier);
+        auto *page = w->findChild<QQuickItem *>("operatorPage");
+        QVERIFY(page);
+        QTRY_VERIFY(page->isVisible());
+
+        // ---- new: no scope, the model and its effort in the box ----
+        QCOMPARE(b.operatorScope(), QString());
+        QVERIFY(!w->findChild<QQuickItem *>("operatorScope")->isVisible());
+        for (QQuickItem *s : itemsNamed(page, "composerScope"))
+            QVERIFY(!s->isVisible());
+        QQuickItem *chip = named(page, "modelChip");
+        QVERIFY(chip && chip->isVisible());
+        QVERIFY2(textsIn(chip).contains("qwen") && textsIn(chip).contains("Default"), qPrintable(textsIn(chip)));
+        QVERIFY(!named(page, "operatorFollowing")->isVisible());
+        mw.shot(w, "operator-global-new");
+        QObject *picker = w->findChild<QObject *>("operatorModelPicker");
+        QVERIFY(picker);
+        QStringList offered;
+        for (const QVariant &m : asVariant(picker->property("models")).toList())
+            offered << m.toMap().value("id").toString();
+        QCOMPARE(offered, QStringList{"pv/qwen"}); // (a Claude subscription's can't run it, nor an embedding one)
+        tapItem(w, chip);
+        QTRY_VERIFY(picker->property("opened").toBool());
+        mw.shot(w, "operator-global-model");
+        picker->setProperty("effort", "high");
+        QMetaObject::invokeMethod(picker, "chooseModel", Q_ARG(QVariant, picker->property("target")));
+        QTRY_COMPARE(asked(mw.host, "PUT", "/operator/settings").size(), 1);
+        QCOMPARE(asked(mw.host, "PUT", "/operator/settings")[0], (QJsonObject{{"model_id", "pv/qwen"}, {"effort", "high"}}));
+        QTRY_VERIFY(textsIn(chip).contains("High"));
+        QTRY_VERIFY(!picker->property("visible").toBool());
+
+        // ---- following ----
+        b.openOperatorConversation("op_all");
+        QTRY_VERIFY(!b.operatorHistoryLoading());
+        QQuickItem *line = named(page, "operatorFollowingLine");
+        QTRY_VERIFY(line && line->isVisible());
+        QCOMPARE(named(page, "operatorFollowingText")->property("text").toString(), QString("Following 2 chats"));
+        tapItem(w, line);
+        QObject *list = w->findChild<QObject *>("operatorFollowingList");
+        QTRY_VERIFY(list && list->property("opened").toBool());
+        QTRY_COMPARE(itemsNamed(w->contentItem(), "operatorFollowed").size(), 2);
+        const QString rows = textsIn(w->contentItem());
+        QVERIFY2(rows.contains("Booking flow") && rows.contains("Tide Tables") && rows.contains("needs you"), qPrintable(rows));
+        mw.shot(w, "operator-global-following");
+        tapItem(w, itemsNamed(w->contentItem(), "operatorUnfollow").value(1));
+        QTRY_COMPARE(op.count(mw.host, "DELETE", "/operator/conversations/op_all/following/t2"), 1);
+        QTRY_VERIFY(named(page, "operatorFollowingText")->property("text").toString().startsWith("Following 1 chat")); // (no translator here: "1 chats")
+        pressEscapeOnPopup(w, list);
+        QTRY_VERIFY(!list->property("visible").toBool());
+        c = op.convs["op_all"];
+        c["following_paused"] = true;
+        c["updated"] = 500;
+        op.putConv(c);
+        QTRY_VERIFY_WITH_TIMEOUT(named(page, "operatorFollowingText")->property("text").toString().contains("paused"), 6000);
+
+        // ---- a card Settings would confirm ----
+        QJsonObject guarded = FakeOperator::proposal("pr_c", "op_all");
+        guarded["confirm"] = true;
+        op.putProposal(guarded);
+        auto cardOf = [page](const QString &id) -> QQuickItem * {
+            for (QQuickItem *i : itemsNamed(page, "operatorChange"))
+                if (asVariant(i->property("proposal")).toMap().value("id").toString() == id)
+                    return i;
+            return nullptr;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(cardOf("pr_c") && cardOf("pr_c")->isVisible(), 6000);
+        QVERIFY(named(cardOf("pr_c"), "changeConfirm")->isVisible());
+        mw.shot(w, "operator-global-confirm-card");
+        QSignalSpy toast(&b, &Backend::toast);
+        tapItem(w, named(cardOf("pr_c"), "changeApprove"));
+        QTRY_VERIFY(b.confirmWaiting());
+        QCOMPARE(b.confirmPurpose(), QString("Operator: Change Demo · machines"));
+        QCOMPARE(b.confirmPath(), QString("/operator/proposals/pr_c/answer"));
+        // given up: the card waits on, nothing said
+        b.cancelConfirmWait();
+        QTRY_VERIFY(!cardOf("pr_c")->property("busy").toBool());
+        QVERIFY(cardOf("pr_c")->property("waiting").toBool());
+        QCOMPARE(toast.size(), 0);
+        QTRY_VERIFY(!w->findChild<QObject *>("confirmDialog") || !w->findChild<QObject *>("confirmDialog")->property("visible").toBool());
+        QTest::qWait(300); // (the dialog's fade: it takes the clicks until it is gone)
+        tapItem(w, named(cardOf("pr_c"), "changeApprove"));
+        QTRY_VERIFY(b.confirmWaiting());
+        b.confirmWithSecret("right");
+        QTRY_VERIFY(!b.confirmWaiting());
+        QTRY_COMPARE(named(cardOf("pr_c"), "changeState")->property("text").toString(), QString("Applied"));
+        QCOMPARE(toast.size(), 0);
+        QTest::qWait(300);
+
+        // ---- a new chat's card: its fields as lines, its message whole, the chat it started ----
+        QJsonObject start = FakeOperator::proposal("pr_s", "op_all", "Lets the agent push its branch to Harbor Lights' repositories");
+        start["kind"] = "start_chat";
+        start["title"] = "Start a chat · Fix the tide import (Harbor Lights)";
+        start["changes"] = QJsonArray{QJsonObject{{"field", "title"}, {"label", "Chat"}, {"before", ""}, {"after", "Fix the tide import"}},
+                                      QJsonObject{{"field", "text"}, {"label", "First message"}, {"before", ""}, {"after", "Find why the import stops.\nThen fix it."}, {"text", true}},
+                                      QJsonObject{{"field", "push"}, {"label", "May push its branch"}, {"before", ""}, {"after", "yes"}}};
+        start["chat"] = "h1";
+        op.putProposal(start);
+        QTRY_VERIFY_WITH_TIMEOUT(cardOf("pr_s") && cardOf("pr_s")->isVisible(), 6000);
+        QQuickItem *sc = cardOf("pr_s");
+        QCOMPARE(named(sc, "changeMessageText")->property("text").toString(), QString("Find why the import stops.\nThen fix it."));
+        QVERIFY(itemsNamed(sc, "changeBefore").isEmpty());
+        QVERIFY2(textsIn(sc).contains("May push its branch") && !textsIn(sc).contains("(none)"), qPrintable(textsIn(sc)));
+        QVERIFY(!named(sc, "changeConfirm")->isVisible());
+        QVERIFY(!named(sc, "changeOpenChat")->isVisible());
+        mw.shot(w, "operator-global-start-chat");
+        tapItem(w, named(sc, "changeApprove"));
+        QTRY_VERIFY(named(cardOf("pr_s"), "changeOpenChat")->isVisible());
+
+        // ---- news of a followed chat: a line that opens it ----
+        op.push("op_news", "op_all", QJsonObject{{"chat", "h1"}, {"title", "Booking flow"}, {"project", mw.pid}, {"project_name", "Harbor Lights"}, {"news", "finished"}, {"held", true}});
+        QTRY_VERIFY_WITH_TIMEOUT(!itemsNamed(page, "operatorNews").isEmpty(), 6000);
+        QQuickItem *news = itemsNamed(page, "operatorNews").value(0);
+        QCOMPARE(named(news, "operatorNewsText")->property("text").toString(),
+                 QString("Booking flow (Harbor Lights) finished · Operator looks at it with your next message"));
+        mw.shot(w, "operator-global-news");
+        tapItem(w, news);
+        QTRY_COMPARE(w->property("view").toString(), QString("chat"));
+        QTRY_COMPARE(b.threadId(), QString("h1"));
+
+        // ---- an old project conversation: only read ----
+        QTest::keyClick(w, Qt::Key_O, Qt::ControlModifier);
+        QTRY_VERIFY(page->isVisible());
+        b.openOperatorConversation("op_legacy");
+        QTRY_VERIFY(!b.operatorHistoryLoading());
+        QQuickItem *old = named(page, "operatorReadOnly");
+        QTRY_VERIFY(old && old->isVisible());
+        QVERIFY(!w->findChild<QQuickItem *>("operatorInputSend")->isVisible());
+        mw.shot(w, "operator-global-read-only");
+        tapItem(w, named(old, "operatorReadOnlyNew"));
+        QTRY_COMPARE(b.operatorConversationId(), QString());
+        QVERIFY(!old->isVisible());
+        b.operatorSend("What is running?");
+        QTRY_COMPARE(asked(mw.host, "POST", "/operator/conversations").size(), 1);
+        QCOMPARE(asked(mw.host, "POST", "/operator/conversations")[0], (QJsonObject{{"scope", ""}}));
+
+        // ---- Settings → Operator: effort, context, who sees it all ----
+        QObject *settings = w->findChild<QObject *>("settings");
+        QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, 11));
+        auto *effort = w->findChild<QQuickItem *>("operatorEffort");
+        QTRY_VERIFY(effort && effort->isVisible());
+        QTRY_COMPARE(effort->property("currentIndex").toInt(), 3);
+        QMetaObject::invokeMethod(effort, "activated", Q_ARG(int, 1));
+        QTRY_COMPARE(asked(mw.host, "PUT", "/operator/settings").size(), 2);
+        QCOMPARE(asked(mw.host, "PUT", "/operator/settings")[1], (QJsonObject{{"effort", "low"}}));
+        auto *context = w->findChild<QQuickItem *>("operatorContext");
+        QCOMPARE(asVariant(context->property("sizes")).toList(), (QVariantList{0, 32000, 64000, 100000, 200000})); // (the model takes 262,144)
+        QMetaObject::invokeMethod(context, "activated", Q_ARG(int, 4));
+        QTRY_COMPARE(asked(mw.host, "PUT", "/operator/settings").size(), 3);
+        QCOMPARE(asked(mw.host, "PUT", "/operator/settings")[2], (QJsonObject{{"context", 200000}}));
+        QTRY_COMPARE(context->property("currentIndex").toInt(), 4);
+        QVERIFY(textsIn(w->findChild<QQuickItem *>("operatorProviderNote")).isEmpty()
+                || w->findChild<QQuickItem *>("operatorProviderNote")->isVisible());
+        const QString note = w->findChild<QQuickItem *>("operatorProviderNote")->property("text").toString();
+        QVERIFY2(note.contains("text from every project") && note.contains("Claude subscription"), qPrintable(note));
+        const QString yours = textsIn(w->findChild<QQuickItem *>("operatorYours"));
+        QVERIFY2(!yours.contains("Starting agents") && !yours.contains("Turning automations on"), qPrintable(yours));
+        QVERIFY(textsIn(w->findChild<QQuickItem *>("operatorProposable")).contains("Editing a project's memory"));
+        mw.shot(w, "operator-global-settings");
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
         QVERIFY2(operatorWarnings(mw).isEmpty(), qPrintable(operatorWarnings(mw)));
     }

@@ -1,4 +1,5 @@
 {
+  "Following %n chats": { "one": "Following %n chat", "other": "Following %n chats" },
   "%n models chosen.": { "one": "%n model chosen.", "other": "%n models chosen." },
   "Installed. %n repositories available.": { "one": "Installed. %n repository available.", "other": "Installed. %n repositories available." },
   "%n tools": { "one": "%n tool", "other": "%n tools" },

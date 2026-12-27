@@ -442,6 +442,11 @@ QtObject {
     function effortDefaultHint(projectLevel) {
         return projectLevel ? qsTr("project's: %1").arg(effortName(projectLevel)) : qsTr("the model's own")
     }
+    // Models Operator can run on: they passed the tool-call test. A Claude subscription's
+    // only run inside an agent's container.
+    readonly property var operatorModels: backend.models.filter(m => m.tested && !m.untested
+        && (m.caps || {}).tools !== false && !/embed/i.test(m.name)
+        && (backend.providers.find(p => p.id === m.provider_id) || {}).kind !== "claude-subscription")
     // The window's shortcuts (Main.qml binds these strings; the cheat sheet and the palettes
     // name them): only these, no others (the cheat sheet lists them)
     readonly property var keys: ({
