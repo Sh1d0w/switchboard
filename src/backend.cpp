@@ -3781,7 +3781,7 @@ void Backend::forgetBulkDelete(const QString &projectId) {
 
 void Backend::deleteArchived(const QVariantList &requests) {
     struct Told { // one toast for all the projects
-        int left, deleted = 0;
+        int left, deleted = 0, agents = 0;
         QVariantList skipped;
     };
     auto told = std::make_shared<Told>(Told{int(requests.size())});
@@ -3792,7 +3792,7 @@ void Backend::deleteArchived(const QVariantList &requests) {
         QVariantMap body{{"ids", want.value("ids")}};
         if (want.value("discard").toBool())
             body.insert("discard_work", true);
-        call("POST", "/projects/" + projectId + "/archive/delete", body, [this, projectId, told](const QString &err, const QVariant &res) {
+        call("POST", "/projects/" + projectId + "/archive/delete", body, [this, projectId, told, ids = want.value("ids").toList()](const QString &err, const QVariant &res) {
             BulkDelete &mine = m_bulkDeletes[projectId];
             mine.asked = qMax(0, mine.asked - 1);
             --told->left;
@@ -3807,12 +3807,20 @@ void Backend::deleteArchived(const QVariantList &requests) {
                 mine.kept = keptOnce(mine.kept, skipped);
                 mine.running += ended.isEmpty() && planned > 0;
                 forgetBulkDelete(projectId);
-                told->deleted += ended.value("deleted", planned).toInt();
+                const int gone = ended.value("deleted", planned).toInt();
+                int agents = 0; // (the answer lists a chat's agents too)
+                for (const QVariant &id : r.value("deleted").toList())
+                    agents += !ids.contains(id);
+                told->deleted += gone;
+                told->agents += qMin(agents, qMax(0, gone - 1));
                 told->skipped += skipped;
             }
             if (told->left > 0 || (!err.isEmpty() && told->deleted == 0 && told->skipped.isEmpty()))
                 return;
-            QString msg = told->deleted == 0 ? tr("No archived chats to delete") : told->deleted == 1 ? tr("Deleting 1 archived chat") : tr("Deleting %1 archived chats").arg(told->deleted);
+            const int chats = told->deleted - told->agents;
+            QString msg = chats == 0 ? tr("No archived chats to delete") : chats == 1 ? tr("Deleting 1 archived chat") : tr("Deleting %1 archived chats").arg(chats);
+            if (told->agents > 0)
+                msg += told->agents == 1 ? tr(", with 1 agent") : tr(", with %1 agents").arg(told->agents);
             if (!told->skipped.isEmpty())
                 msg += " · " + tr("%1 kept: %2").arg(told->skipped.size()).arg(whyKept(told->skipped));
             emit toast(msg);

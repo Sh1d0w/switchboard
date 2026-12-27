@@ -351,7 +351,16 @@ QQuickWebEngineProfile *PreviewSandbox::profile() {
 
 QUrl PreviewSandbox::page(const QString &html, const QString &kind) {
     const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    m_pages.insert(id, {html.toUtf8(), kind == "mermaid" || kind == "pr" ? kind : "html"});
+    QByteArray body = html.toUtf8();
+    if (kind == "pr") { // read as part of the app: its own font, which Chromium doesn't see
+        static const QByteArray font = [] {
+            QFile f(QStringLiteral(":/fonts/InterVariable.ttf"));
+            return f.open(QIODevice::ReadOnly) ? "<style>@font-face{font-family:Inter;font-weight:100 900;src:url(data:font/ttf;base64," + f.readAll().toBase64() + ")}" : QByteArray("<style>");
+        }();
+        if (const qsizetype at = body.indexOf("<style>"); at >= 0)
+            body.replace(at, 7, font);
+    }
+    m_pages.insert(id, {body, kind == "mermaid" || kind == "pr" ? kind : "html"});
     m_order.append(id);
     while (m_order.size() > 4) // older pages are no longer shown
         m_pages.remove(m_order.takeFirst());

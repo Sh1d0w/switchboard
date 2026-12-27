@@ -280,12 +280,6 @@ ColumnLayout {
                     width: 34; height: 34
                     Rectangle {
                         anchors.centerIn: parent
-                        width: 34; height: 34; radius: Ui.rowCorner
-                        color: Qt.rgba(pane.lampTint.r, pane.lampTint.g, pane.lampTint.b, 0.12)
-                        Behavior on color { ColorAnimation { duration: Ui.normal } }
-                    }
-                    Rectangle {
-                        anchors.centerIn: parent
                         width: 10; height: 10; radius: height / 2
                         color: pane.lampTint
                         opacity: 0

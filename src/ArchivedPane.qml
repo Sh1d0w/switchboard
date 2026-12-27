@@ -495,7 +495,7 @@ Item {
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
                         text: pane.pickedHeld.length === 0 ? qsTr("Their transcripts and branches go for good. Merged work and pull requests stay.")
-                            : pane.pickedHeld.length === 1 ? qsTr("1 of them may hold work that's nowhere else.") : qsTr("%1 of them may hold work that's nowhere else.").arg(pane.pickedHeld.length)
+                            : pane.pickedChats.length === 1 && !pane.pickedChats[0].agents ? qsTr("It may hold work that's nowhere else.") : pane.pickedHeld.length === 1 ? qsTr("1 of them may hold work that's nowhere else.") : qsTr("%1 of them may hold work that's nowhere else.").arg(pane.pickedHeld.length)
                         color: pane.pickedHeld.length === 0 ? Ui.muted : Ui.bad
                         font.pixelSize: Ui.fontSmall
                     }

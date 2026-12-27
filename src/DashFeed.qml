@@ -296,18 +296,13 @@ Item {
                 anchors.topMargin: unread ? 8 : 6
                 anchors.bottomMargin: unread ? 10 : 6
                 spacing: 10
-                Rectangle {
-                    Layout.preferredWidth: 22; Layout.preferredHeight: 22
+                Icon {
+                    objectName: "feedIcon"
                     Layout.alignment: Qt.AlignTop
-                    radius: Ui.thumbCorner
-                    color: page.soft(fi.tone, fi.unread ? 0.16 : 0.08)
-                    Icon {
-                        objectName: "feedIcon"
-                        anchors.centerIn: parent
-                        name: fi.fromOperator ? "headset" : page.feedIcon(fi.item.kind)
-                        size: 13
-                        color: fi.unread ? fi.tone : page.soft(Ui.muted, 0.9)
-                    }
+                    Layout.topMargin: 1
+                    name: fi.fromOperator ? "headset" : page.feedIcon(fi.item.kind)
+                    size: 16
+                    color: fi.unread ? fi.tone : Ui.muted
                 }
                 ColumnLayout {
                     Layout.fillWidth: true

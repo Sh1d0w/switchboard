@@ -24,7 +24,7 @@ QtObject {
     readonly property color lineBase: theme.line
     // What is read: the theme's own colours, taken towards black or white until they read (4.5:1)
     // on every ground the app puts them on. Themes differ widely; most are left as they are.
-    readonly property var grounds: [bg, surface, raised, selection]
+    readonly property var grounds: [bg, surface, raised, selection].concat(theme.translucent ? [glassWorst] : [])
     readonly property color text: readable(theme.foreground, grounds)
     readonly property color strong: readable(theme.strong, grounds)
     readonly property color muted: readable(theme.muted, grounds, text)
@@ -89,6 +89,11 @@ QtObject {
     property int slowGlass: 0
     readonly property bool glass: theme.translucent && slowGlass < 2
     readonly property real glassTint: 0.84
+    readonly property real glassFlat: 0.7
+    readonly property color glassWorst: { // raised over the least like it that can be behind
+        const v = light ? glassFlat : 1 - glassFlat, t = 1 - glassTint
+        return Qt.rgba(raised.r * glassTint + v * t, raised.g * glassTint + v * t, raised.b * glassTint + v * t, 1)
+    }
     function glassPace(ms) { slowGlass = ms > 40 ? slowGlass + 1 : 0 }
     readonly property color sidebarGlass: Qt.alpha(sidebar, theme.blur ? 0.8 : 1)
 

@@ -432,6 +432,7 @@ void SwitchboardTests::deleteArchivedSaysWhatItKept() {
     QSignalSpy toast(&b, &Backend::toast);
     for (const auto &[body, words] : std::initializer_list<std::pair<const char *, const char *>>{
              {R"({"deleted":["a","b"],"skipped":[]})", "Deleting 2 archived chats"},
+             {R"({"deleted":["a","b","a1"],"skipped":[]})", "Deleting 2 archived chats, with 1 agent"},
              {R"({"deleted":["a"],"skipped":[{"id":"b","reason":"it holds unsaved work","code":"unsaved"}]})", "Deleting 1 archived chat · 1 kept: it holds unsaved work"},
              {R"({"deleted":[],"skipped":[{"id":"a","code":"unsaved"},{"id":"b","code":"unsaved"},{"id":"c","code":"unknown"},{"id":"d","code":"working"}]})",
               "No archived chats to delete · 4 kept: 2 with unsaved work, 1 whose work couldn't be checked, 1 in use"},

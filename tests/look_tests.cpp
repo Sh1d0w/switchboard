@@ -371,7 +371,7 @@ void SwitchboardTests::textReadsInEveryTheme() {
         QVERIFY2(h.load("import QtQuick\nItem {}"), qPrintable(h.warnings.join("\n")));
         const auto color = [&](const char *name) { return h.eval(h.view.rootObject(), QString("Ui.") + name).value<QColor>(); };
         for (const char *ink : {"text", "strong", "muted", "accentInk", "ok", "warn", "bad", "link", "agent"})
-            for (const char *ground : {"bg", "surface", "raised", "selection"}) {
+            for (const char *ground : {"bg", "surface", "raised", "selection", "glassWorst"}) {
                 const double a = lum(color(ink)), b = lum(color(ground)), ratio = (qMax(a, b) + .05) / (qMin(a, b) + .05);
                 QVERIFY2(ratio >= 4.45, qPrintable(QString("%1: %2 on %3 is %4:1").arg(it.key(), ink, ground).arg(ratio)));
             }

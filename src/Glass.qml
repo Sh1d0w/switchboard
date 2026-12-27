@@ -10,9 +10,10 @@ Item {
     property real radius: Ui.cardCorner
     property color color: Ui.raised
     property bool floats: true // (a dialog that fills the window has no edge and no shadow)
+    property bool solid: false // (a document is read on a plain ground)
     property int over: 0       // the modals open that are no reason to stay solid: the dialog itself
     // (only the page can be blurred: over another dialog it would show the page through both)
-    readonly property bool blurred: Ui.glass && floats && Ui.modals <= over && page !== null
+    readonly property bool blurred: Ui.glass && floats && !solid && Ui.modals <= over && page !== null
                                     && GraphicsInfo.api !== GraphicsInfo.Software && GraphicsInfo.api !== GraphicsInfo.Unknown
     readonly property Item page: ApplicationWindow.contentItem
 
@@ -77,7 +78,10 @@ Item {
                 blurEnabled: true
                 blur: 1
                 blurMax: 32
-                saturation: 0.3
+                // (what's behind keeps a third of its range, by the app's own ground: a bright picture
+                // under a dark dialog would take its words with it. Ui.glassWorst is the worst of it)
+                contrast: -Ui.glassFlat
+                brightness: Ui.light ? Ui.glassFlat / 2 : -Ui.glassFlat / 2
                 maskEnabled: true
                 maskSource: shape
             }

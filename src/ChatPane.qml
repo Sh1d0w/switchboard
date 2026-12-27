@@ -787,15 +787,10 @@ Rectangle {
                     anchors.horizontalCenter: parent.horizontalCenter
                     size: 52
                 }
-                Rectangle {
+                Icon {
                     visible: !pane.isLean
                     anchors.horizontalCenter: parent.horizontalCenter
-                    width: 52; height: 52; radius: Ui.cardCorner
-                    gradient: Gradient {
-                        GradientStop { position: 0; color: Qt.lighter(Ui.accent, 1.2) }
-                        GradientStop { position: 1; color: Ui.accent }
-                    }
-                    Icon { anchors.centerIn: parent; name: pane.isHelper ? "bot" : "message-square"; size: 26; color: Ui.accentText }
+                    name: pane.isHelper ? "bot" : "message-square"; size: 28; color: Ui.muted
                 }
                 Text {
                     textFormat: Text.PlainText
