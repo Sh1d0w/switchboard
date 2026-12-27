@@ -30,6 +30,10 @@ ColumnLayout {
     property bool sent: false // the answer is on its way (one answer per question)
     readonly property bool open: pending && !sent
 
+    function write() { // the answer in one's own words, or the first option where that's ruled out
+        if (otherAllowed) { writing = true; free.forceActiveFocus() }
+        else nextItemInFocusChain().forceActiveFocus()
+    }
     function send(text) {
         if (!open || text.trim() === "") return
         sent = true
@@ -204,7 +208,7 @@ ColumnLayout {
             font.pixelSize: Ui.fontBody
             font.underline: activeFocus
             activeFocusOnTab: card.open
-            function act() { card.writing = true; free.forceActiveFocus() }
+            function act() { card.write() }
             FocusRing {}
             Keys.onSpacePressed: act()
             Keys.onReturnPressed: act()

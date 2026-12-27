@@ -14276,7 +14276,7 @@ private slots:
         QJsonArray listed{mk("h1", "running", 1e9), mk("h2", "failed", 0), mk("h4", "preparing", 0), mk("h5", "stopped", 0), mk("h7", "running", 3e9)};
         const QJsonObject m1{{"id", "m1"}, {"name", "gmktec"}, {"online", true}, {"capability", QJsonObject{{"docker", QJsonObject{{"tier", "vm"}}}}}};
         const QJsonObject notice{{"id", "ib_res"}, {"kind", "resource"}, {"project_id", ""}, {"thread_id", ""}, {"created", now},
-                                 {"body", R"({"action":"resource_notice","machine_id":"m1","kind":"docker","cause":"capability","title":"Docker for agents can't run on gmktec","text":"qemu isn't installed"})"}};
+                                 {"body", R"({"action":"resource_notice","machine_id":"m1","kind":"browser","cause":"limit","title":"Agents wait for a browser on gmktec","text":"It runs 2 at once, and both are busy"})"}};
         s.inbox.append(notice);
         b.m_inbox = s.inbox.toVariantList();
         auto overview = mw.custom;
@@ -14326,24 +14326,16 @@ private slots:
         QTRY_VERIFY(!itemsNamed(w->contentItem(), "resourceStops").isEmpty());
         mw.shot(w, "resources-chat-list");
 
-        // Needs you: the machine's notice opens its Resources
-        QQuickItem *inbox = w->findChild<QQuickItem *>("needsYou");
-        QVERIFY(inbox);
-        openNeeds(w, "ib_res"); // (as the Overview's row: scrolled to it)
-        QQuickItem *open = nullptr;
-        QTRY_VERIFY([&] { for (QQuickItem *o : itemsNamed(w->contentItem(), "inboxResourceOpen")) if (o->isVisible()) { open = o; return true; } return false; }());
-        QVERIFY(settledOn(*w, open)); // (scrolled to)
-        QTRY_VERIFY(open->mapToScene({0, 0}).y() > 0 && open->mapToScene({0, open->height()}).y() < w->height());
-        QTRY_VERIFY2(textsIn(w->contentItem()).contains("Docker for agents can't run on gmktec"), qPrintable(textsIn(w->contentItem())));
-        // (Dismiss beside it: answered with anything, nothing goes to a chat)
-        QQuickItem *dismiss = nullptr;
-        for (QQuickItem *d : itemsNamed(w->contentItem(), "inboxResourceDismiss")) if (d->isVisible()) dismiss = d;
-        QVERIFY(dismiss);
-        QCOMPARE(dismiss->parentItem(), open->parentItem());
-        mw.shot(w, "resources-inbox-notice");
-        QTest::mouseClick(w, Qt::LeftButton, {}, open->mapToScene({open->width() / 2, open->height() / 2}).toPoint());
-        QQuickItem *tab = nullptr;
+        // a machine's notice shows with the machine, where it's dismissed; Needs you leaves it out
+        openNeeds(w);
+        QQuickItem *needs = w->findChild<QQuickItem *>("needsYou");
+        QTRY_VERIFY(needs->isVisible());
+        QVERIFY(!textsIn(needs).contains("Agents wait for a browser"));
+        emit mw.notifier->openItem(b.m_inbox.last().toMap());
+        QQuickItem *tab = nullptr, *dismiss = nullptr;
         QTRY_VERIFY((tab = itemsNamed(w->contentItem(), "machineResources").value(0)) && tab->isVisible());
+        QTRY_VERIFY((dismiss = itemsNamed(tab, "machineNoticeDismiss").value(0)) && dismiss->isVisible());
+        QVERIFY2(textsIn(tab).contains("Agents wait for a browser on gmktec"), qPrintable(textsIn(tab)));
         mw.shot(w, "resources-machine-from-notice");
         QMetaObject::invokeMethod(dismiss, "clicked");
         QTRY_COMPARE(mw.host.count("POST", "/inbox/ib_res/answer"), 1);
@@ -14746,18 +14738,10 @@ private slots:
         QTRY_VERIFY2(textsIn(w->contentItem()).contains("On (default)"), "the default again");
         QMetaObject::invokeMethod(w->findChild<QObject *>("projectDlg"), "close");
 
-        // the machine's notice: Open → its Resources; Check again
-        QTRY_VERIFY_WITH_TIMEOUT(std::any_of(b.inbox().cbegin(), b.inbox().cend(), [](const QVariant &v) { return v.toMap().value("kind") == "resource"; }), 10000);
-        QString nid;
-        for (const QVariant &v : b.inbox()) if (v.toMap().value("kind") == "resource") nid = v.toMap().value("id").toString();
-        QQuickItem *inbox = w->findChild<QQuickItem *>("needsYou");
-        openNeeds(w, nid);
-        QQuickItem *open = nullptr;
-        QTRY_VERIFY([&] { for (QQuickItem *o : itemsNamed(w->contentItem(), "inboxResourceOpen")) if (o->isVisible()) { open = o; return true; } return false; }());
-        QVERIFY(settledOn(*w, open)); // (scrolled to)
-        QTRY_VERIFY(open->mapToScene({0, 0}).y() > 0 && open->mapToScene({0, open->height()}).y() < 860);
-        mw.shot(w, "e2e-notice");
-        QTest::mouseClick(w, Qt::LeftButton, {}, open->mapToScene({open->width() / 2, open->height() / 2}).toPoint());
+        // the machine's notice opens its Resources; Check again
+        QVariantMap notice;
+        QTRY_VERIFY_WITH_TIMEOUT([&] { for (const QVariant &v : b.inbox()) if (v.toMap().value("kind") == "resource") notice = v.toMap(); return !notice.isEmpty(); }(), 10000);
+        emit mw.notifier->openItem(notice);
         QTRY_VERIFY_WITH_TIMEOUT(!visibleTexts("machineCanRun").isEmpty(), 10000);
         QVERIFY2(visibleTexts("machineCanRun").value(0).startsWith("Docker can't run here: "), qPrintable(visibleTexts("machineCanRun").join("|")));
         QCOMPARE(visibleTexts("machineResourcesHead"), QStringList{"Nothing running"});
@@ -14767,13 +14751,6 @@ private slots:
         QVERIFY(again);
         QTest::mouseClick(w, Qt::LeftButton, {}, again->mapToScene({again->width() / 2, again->height() / 2}).toPoint());
         QTRY_VERIFY_WITH_TIMEOUT(!again->property("busy").toBool(), 10000);
-
-        // Dismiss: the notice goes, and nothing is sent to a chat
-        openNeeds(w, nid);
-        QQuickItem *dismiss = nullptr;
-        QTRY_VERIFY([&] { for (QQuickItem *o : itemsNamed(w->contentItem(), "inboxResourceDismiss")) if (o->isVisible()) { dismiss = o; return true; } return false; }());
-        QMetaObject::invokeMethod(dismiss, "clicked");
-        QTRY_VERIFY_WITH_TIMEOUT(std::none_of(b.inbox().cbegin(), b.inbox().cend(), [&](const QVariant &v) { return v.toMap().value("id") == nid; }), 10000);
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     }
 
@@ -19548,7 +19525,9 @@ private slots:
                                  {"body", "Should coupon codes ignore case?"}},
                      signIn("ib_s1", mw.pid), signIn("ib_s2", "pj_other"),
                      QVariantMap{{"id", "ib_m"}, {"kind", "resource"}, {"project_id", ""}, {"thread_id", ""}, {"created", now - 60000},
-                                 {"body", R"({"machine_id":"m1","cause":"limit","title":"Agents wait for a browser on nas","text":"It runs 2 at once, and both are busy"})"}}};
+                                 {"body", R"({"machine_id":"m1","cause":"limit","title":"Agents wait for a browser on nas","text":"It runs 2 at once, and both are busy"})"}},
+                     QVariantMap{{"id", "ib_t"}, {"kind", "resource"}, {"project_id", ""}, {"thread_id", ""}, {"created", now - 60000},
+                                 {"body", R"({"machine_id":"m1","cause":"token","title":"Someone else may hold the token of studio","text":"Rotate it"})"}}};
         b.m_secDevices = {QVariantMap{{"id", "dev_p"}, {"name", "Pixel 9"}}};
         b.m_approvals = {QVariantMap{{"id", "cf_1"}, {"device_id", "dev_p"}, {"method", "POST"}, {"path", "/api/v1/machines"}, {"purpose", "Add the machine nas"},
                                      {"expires_at", now + b.clockOffset() + 252000}}};
@@ -19557,9 +19536,9 @@ private slots:
         emit b.approvalsChanged();
         QTRY_VERIFY(card->isVisible());
         const QString t = textsIn(card);
-        for (const char *x : {"Server", "Pixel 9 asks: “Add the machine nas”", "left to approve or deny", "Review", "Jira needs you to sign in again", "Sign in",
-                              "Agents wait for a browser on nas", "It runs 2 at once, and both are busy"})
+        for (const char *x : {"Server", "Pixel 9 asks: “Add the machine nas”", "left to approve or deny", "Review", "Jira needs you to sign in again", "Sign in", "Someone else may hold the token of studio"})
             QVERIFY2(t.contains(x), qPrintable(QString("missing: %1 in %2").arg(x, t)));
+        QVERIFY(!textsIn(page).contains("Agents wait for a browser")); // (a machine's notice shows with the machine, and isn't counted)
         QCOMPARE(itemsNamed(card, "dashServerRow").size(), 3);
         QCOMPARE(page->property("needCount").toInt(), 4);
         QQuickItem *entry = w->findChild<QQuickItem *>("dashboardEntry");
@@ -19580,10 +19559,13 @@ private slots:
         tap(1);
         QCOMPARE(settings.size(), 1);
         tap(2);
-        QCOMPARE(machine.size(), 1);
-        QCOMPARE(machine.at(0).at(0).toString(), QString("m1"));
+        QCOMPARE(settings.size(), 2);
         tap(0);
         QCOMPARE(review.size(), 1);
+        emit mw.notifier->openItem(b.m_inbox.at(3).toMap()); // (a machine's notice opens that machine, not Needs you)
+        QTRY_COMPARE(machine.size(), 1);
+        QCOMPARE(machine.at(0).at(0).toString(), QString("m1"));
+        QCOMPARE(page->property("mode").toString(), QString("all"));
 
         b.m_approvals.clear();
         b.m_inbox = {b.m_inbox.first()};
@@ -19800,6 +19782,8 @@ private slots:
         QVERIFY(other);
         QTest::mouseClick(w, Qt::LeftButton, {}, middleOf(other));
         QTRY_VERIFY(!itemsNamed(page, "workAskWhole").isEmpty());
+        for (const char c : QByteArray("trim")) QTest::keyClick(w, c); // (the field has the keyboard)
+        QTRY_COMPARE(w->activeFocusItem()->property("text").toString(), QString("trim"));
         mw.shot(w, "dashboard-answer-in-words");
 
         // ---- an alert is read in place, then marked read: the row goes with the server's answer
@@ -19878,6 +19862,12 @@ private slots:
         QCOMPARE(b.threadId(), QString("main"));
         QTest::keyClick(w, Qt::Key_D, Qt::ControlModifier); // (opened anew: All)
         QTRY_COMPARE(page->property("mode").toString(), QString("all"));
+        // from a card's Review, Esc goes back to the cards first
+        QMetaObject::invokeMethod(page, "openNeeds", Q_ARG(QVariant, "ib_p"));
+        QTRY_VERIFY(needs->isVisible());
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_COMPARE(page->property("mode").toString(), QString("all"));
+        QVERIFY(page->isVisible());
         b.m_inbox.clear();
         emit b.inboxChanged();
         QMetaObject::invokeMethod(page, "openNeeds", Q_ARG(QVariant, ""));
@@ -42673,6 +42663,62 @@ private slots:
         QVERIFY(opens >= 1);
         QTest::qWait(2000); // (and it does not loop: the gate stands in for the app, the stream stays closed)
         QCOMPARE(streamOpens, opens);
+    }
+
+    // Not connected is said for a server that went away without refusing: every connection cut, or
+    // taken and never answered. One stream that closes and comes back says nothing.
+    void lostStreamSaysNotConnected() {
+        enum { Live, Cut, Hang } mode = Live;
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        QList<QPointer<QTcpSocket>> streams;
+        connect(&server, &QTcpServer::newConnection, &server, [&] {
+            while (QTcpSocket *sock = server.nextPendingConnection()) {
+                if (mode == Cut) {
+                    sock->abort();
+                    sock->deleteLater();
+                    continue;
+                }
+                connect(sock, &QTcpSocket::readyRead, sock, [&, sock] {
+                    const QByteArray req = sock->readAll();
+                    if (mode != Live)
+                        return;
+                    if (req.startsWith("GET /api/v1/stream")) {
+                        streams << sock;
+                        sock->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\nevent: ready\ndata: {}\n\n");
+                        return;
+                    }
+                    const QByteArray body = req.startsWith("GET /api/v1/whoami") ? R"({"version":"1.0.0","api":2,"api_min":1})" : req.startsWith("GET /api/v1/last_event") ? R"({"id":1})" : "[]";
+                    sock->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: " + QByteArray::number(body.size()) + "\r\n\r\n" + body);
+                    sock->disconnectFromHost();
+                });
+            }
+        });
+        const auto closeStreams = [&] {
+            for (const auto &s : std::as_const(streams))
+                if (s) s->abort();
+            streams.clear();
+        };
+        Backend b("http://127.0.0.1:" + QString::number(server.serverPort()));
+        b.m_streamStallMs = 1000000;
+        b.refresh();
+        QTRY_VERIFY(b.connected() && b.m_streamLive);
+        QSignalSpy changed(&b, &Backend::connectedChanged);
+        closeStreams();
+        QTRY_VERIFY(!b.m_streamLive);
+        QTRY_VERIFY(b.m_streamLive);
+        QCOMPARE(changed.size(), 0);
+
+        mode = Cut;
+        closeStreams();
+        QTRY_VERIFY(!b.connected());
+        mode = Live;
+        QTRY_VERIFY(b.connected() && b.m_streamLive);
+
+        mode = Hang;
+        b.m_streamStallMs = 300;
+        closeStreams();
+        QTRY_VERIFY(!b.connected());
     }
 
     // A 401 without the device check's words is not the server's refusal of this token (a

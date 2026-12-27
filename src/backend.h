@@ -1540,6 +1540,7 @@ private:
     qint64 m_clockOffset = 0;
     bool m_clockKnown = false;
     bool m_streamLive = false; // the stream is past its replay
+    int m_streamStallMs = 45000; // the server pings every 20 s: this long without a byte is a dead connection
     void serverClock(qint64 serverMs);
     static qint64 httpDate(const QByteArray &header);
     // Chats waiting for their model (CHAT-018): a status error is read again from the chat's record

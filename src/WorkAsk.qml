@@ -22,7 +22,7 @@ Rectangle {
     signal answered()
     signal noteTapped()
     signal linkActivated(string link)
-    function open() { if (question && inPlace) full = true; else opened() }
+    function open() { if (question && inPlace) { full = true; whole.item.write() } else opened() }
     Timer { running: wa.sent !== ""; interval: 6000; onTriggered: wa.sent = "" } // (it didn't go through)
     Layout.fillWidth: true
     implicitHeight: (full ? whole.implicitHeight : askCol.implicitHeight) + 20
@@ -95,7 +95,6 @@ Rectangle {
             itemId: wa.item.id
             question: wa.item.body
             ask: wa.a
-            writing: true
             onSentChanged: if (sent) wa.answered()
             onLinkActivated: (link) => wa.linkActivated(link)
         }

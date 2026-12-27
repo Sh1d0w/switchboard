@@ -26,6 +26,11 @@ ColumnLayout {
     readonly property var image: (backend.resourceShared, backend.resourceShared.find(s => s.machine_id === mid && s.kind === "docker-image") || null)
     readonly property var acap: machine && machine.capability && machine.capability.android ? machine.capability.android : ({})
     readonly property var bcap: Res.capOf(machine ? machine.capability : null, "browser")
+    readonly property var notices: backend.inbox.filter(i => {
+        if (!Ui.machineNotice(i)) return false
+        const words = JSON.parse(i.body || "{}")
+        return words.machine_id === mid && words.cause !== "capability"
+    })
     readonly property bool cant: cap.tier === "none" || acap.tier === "none" || bcap.tier === "none"
     readonly property var all: (backend.resources, backend.threads, backend.machineResources(mid).sort(Res.byWorst))
     readonly property var rows: all.filter(r => r.state !== "stopped")
@@ -114,6 +119,27 @@ ColumnLayout {
                 view.stoppingAll = true
                 backend.request("POST", "/machines/" + encodeURIComponent(view.mid) + "/resources/stop", {}, (e) => { view.stoppingAll = false; if (e) backend.toast(e) })
             }
+        }
+    }
+
+    // ---- what its agents ran into (what it can't run is said below) ----
+    Repeater {
+        model: KeyedModel { key: "id"; rows: view.notices }
+        delegate: RowLayout {
+            id: notice
+            required property var modelData
+            readonly property var words: JSON.parse(modelData.body || "{}")
+            objectName: "machineNotice"
+            Layout.fillWidth: true
+            spacing: 8
+            Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 1; name: "triangle-alert"; size: 15; color: Ui.warn }
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 2
+                Text { Layout.fillWidth: true; textFormat: Text.PlainText; wrapMode: Text.Wrap; text: notice.words.title || ""; color: Ui.text; font.pixelSize: Ui.fontBody }
+                Text { visible: text !== ""; Layout.fillWidth: true; textFormat: Text.PlainText; wrapMode: Text.Wrap; text: notice.words.text || ""; color: Ui.muted; font.pixelSize: Ui.fontBody }
+            }
+            PrimaryButton { objectName: "machineNoticeDismiss"; Layout.alignment: Qt.AlignTop; quiet: true; implicitHeight: 28; text: qsTr("Dismiss"); onClicked: backend.answer(notice.modelData.id, "dismiss") }
         }
     }
 

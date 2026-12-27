@@ -309,12 +309,15 @@ QtObject {
     // What needs you: in a project, on the server, and all of it (one count for the sidebar and the Dashboard)
     readonly property var workItems: backend.inbox.filter(i => i.kind !== "mcp_auth" && i.kind !== "resource")
     readonly property int needCount: workItems.length + serverItems.length + backend.approvalRequests.length
+    // A machine's Docker, Android or browser notice: it shows with the machine (its Resources), not
+    // on the Dashboard. A refused token rotation is the Owner's to settle, so it does.
+    function machineNotice(item) { return item.kind === "resource" && JSON.parse(item.body || "{}").cause !== "token" }
     // What waits on the server itself, not in a project: a tool's sign-in (one a tool, however many
-    // projects use it) and a machine's notice.
+    // projects use it) and a refused token rotation.
     readonly property var serverItems: {
         const seen = {}
         return backend.inbox.filter(i => {
-            if (i.kind !== "mcp_auth") return i.kind === "resource"
+            if (i.kind !== "mcp_auth") return i.kind === "resource" && !machineNotice(i)
             const id = JSON.parse(i.body || "{}").server_id || i.id
             return seen[id] ? false : (seen[id] = true)
         })

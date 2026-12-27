@@ -65,7 +65,13 @@ ApplicationWindow {
         view = "dashboard"
         dashboardPage.openNeeds(id)
     }
-    function leavePage() { view = view === "dashboard" && needsFrom === "operator" ? "operator" : "chat" }
+    function leavePage() {
+        if (view === "dashboard" && dashboardPage.mode === "needs" && needsFrom === "") {
+            dashboardPage.mode = "all"
+            return dashboardPage.forceActiveFocus()
+        }
+        view = view === "dashboard" && needsFrom === "operator" ? "operator" : "chat"
+    }
     function openProject(id) {
         view = "chat"
         if (id !== backend.projectId) backend.selectProject(id)
@@ -456,6 +462,7 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 visible: win.view === "dashboard"
+                onModeChanged: if (mode === "all") win.needsFrom = ""
                 onOpenChat: (threadId) => { win.view = "chat"; backend.selectThread(threadId) }
                 onOpenProject: (id) => win.openProject(id)
                 onOpenWork: (id, card) => win.openWork(id, card)
@@ -612,7 +619,7 @@ ApplicationWindow {
     }
     Connections { // a click on a desktop notification (notifier.cpp, which brought the window forward)
         target: notifier
-        function onOpenItem(item) { win.openNeeds(item.id) } // (in full, where it's answered)
+        function onOpenItem(item) { Ui.machineNotice(item) ? Ui.openServerItem(item) : win.openNeeds(item.id) } // (where it's settled)
         function onOpenInbox() { win.openNeeds("") } // (several at once)
         function onOpenApproval(id) { backend.reviewApproval(id) }
         function onOpenChat(projectId, threadId) { // a chat that finished its turn

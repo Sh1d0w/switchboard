@@ -2890,6 +2890,8 @@ void Backend::startStream() {
             m_streamStarting = false;
             if (status == 426) // (as the stream's own 426: held until /whoami changes)
                 return holdStream(err);
+            if (status == 0) // (no answer at all)
+                setConnected(false);
             m_reconnect.start();
             return;
         }
@@ -6000,8 +6002,7 @@ void Backend::openStream() {
     url.setQuery(q);
     QNetworkRequest req = serverRequest(url);
     req.setRawHeader("Accept", "text/event-stream");
-    // The server pings every 20 s, so a silent 45 s means the connection is dead.
-    req.setTransferTimeout(45000);
+    req.setTransferTimeout(m_streamStallMs);
     req.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
     const int gen = ++m_streamGeneration;
     m_streamBuf.clear();
@@ -6017,7 +6018,10 @@ void Backend::openStream() {
         m_stream = nullptr;
         r->deleteLater();
         const int status = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        if (r->error() == QNetworkReply::ConnectionRefusedError)
+        // (silent for too long, or no answer to the attempt; one that was live and closed is asked
+        //  for again first: the server closes it to re-scope a device)
+        const bool gateway = status == 502 || status == 504;
+        if (r->error() == QNetworkReply::OperationCanceledError || gateway || (status == 0 && !m_streamLive))
             setConnected(false);
         // (a paired device's live stream also closes when an Owner re-scopes it: /whoami says
         //  its scope now, and the surface follows. Asked when a stream that was live ended —

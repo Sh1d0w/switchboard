@@ -28,7 +28,7 @@ ColumnLayout {
     onVisibleChanged: if (!visible) markId = ""
     Timer { id: unmark; interval: 1600; onTriggered: view.markId = "" }
     // (a tool that several projects use needs one sign-in)
-    readonly property var items: backend.inbox.filter(i => i.kind !== "mcp_auth" || Ui.serverItems.some(s => s.id === i.id))
+    readonly property var items: backend.inbox.filter(i => i.kind !== "mcp_auth" && i.kind !== "resource" || Ui.serverItems.some(s => s.id === i.id))
     readonly property var approvals: backend.approvalRequests
     property real nowMs: Date.now() + backend.clockOffset
     Timer {
