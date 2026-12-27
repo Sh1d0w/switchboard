@@ -89,7 +89,7 @@ PaletteFrame {
             anchors.leftMargin: 12
             anchors.rightMargin: 12
             spacing: 10
-            Icon { name: row.modelData.icon; size: 15; color: row.modelData.danger ? Ui.bad : Ui.muted }
+            Icon { name: row.modelData.icon; size: 15; color: row.modelData.danger ? Ui.bad : Ui.mutedOn(row.ListView.isCurrentItem) }
             Text {
                 objectName: "actionLabel"
                 textFormat: Text.StyledText
@@ -103,7 +103,7 @@ PaletteFrame {
                 visible: (row.modelData.detail || "") !== ""
                 textFormat: Text.PlainText
                 text: row.modelData.detail || ""
-                color: Ui.muted
+                color: Ui.mutedOn(row.ListView.isCurrentItem)
                 font.pixelSize: Ui.fontSmall
                 elide: Text.ElideRight
             }

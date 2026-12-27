@@ -532,7 +532,7 @@ Item {
                                             Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 1; name: modelData.icon; size: 14; color: Ui.text }
                                             Text { Layout.fillWidth: true; textFormat: Text.PlainText; wrapMode: Text.Wrap; text: modelData.title; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
                                         }
-                                        Text { Layout.fillWidth: true; textFormat: Text.PlainText; wrapMode: Text.Wrap; text: modelData.text; color: Ui.muted; font.pixelSize: Ui.fontSmall }
+                                        Text { Layout.fillWidth: true; textFormat: Text.PlainText; wrapMode: Text.Wrap; text: modelData.text; color: Ui.mutedOn(on); font.pixelSize: Ui.fontSmall }
                                     }
                                 }
                                 HoverHandler { id: rh; cursorShape: Qt.PointingHandCursor }

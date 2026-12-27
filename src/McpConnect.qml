@@ -236,7 +236,7 @@ ModalFrame {
                         spacing: 8
                         Icon { name: sel ? "circle-check" : "circle"; size: 14; color: sel ? Ui.strong : Ui.muted }
                         Text { textFormat: Text.PlainText; text: modelData.url; color: Ui.strong; font.pixelSize: Ui.fontBody; font.family: Ui.mono }
-                        Text { Layout.fillWidth: true; textFormat: Text.PlainText; text: modelData.note; color: Ui.muted; font.pixelSize: Ui.fontSmall; elide: Text.ElideRight }
+                        Text { Layout.fillWidth: true; textFormat: Text.PlainText; text: modelData.note; color: Ui.mutedOn(sel); font.pixelSize: Ui.fontSmall; elide: Text.ElideRight }
                     }
                     HoverHandler { id: ah; cursorShape: Qt.PointingHandCursor }
                     TapHandler { onTapped: address.text = modelData.url }

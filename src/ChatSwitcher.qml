@@ -135,7 +135,7 @@ PaletteFrame {
             spacing: 8
             Item {
                 implicitWidth: 16; implicitHeight: 16
-                Icon { anchors.centerIn: parent; visible: row.coord; name: "workflow"; size: 14; color: Ui.muted }
+                Icon { anchors.centerIn: parent; visible: row.coord; name: "workflow"; size: 14; color: Ui.mutedOn(row.selected) }
                 AgentState { anchors.centerIn: parent; visible: !row.coord; agentState: row.modelData.agentState; compact: true }
             }
             Text {
@@ -152,15 +152,15 @@ PaletteFrame {
                 implicitWidth: curT.implicitWidth + 12; implicitHeight: 18
                 radius: Ui.thumbCorner
                 color: Ui.fill
-                Text { id: curT; anchors.centerIn: parent; textFormat: Text.PlainText; text: qsTr("current"); color: Ui.muted; font.pixelSize: Ui.fontSmall }
+                Text { id: curT; anchors.centerIn: parent; textFormat: Text.PlainText; text: qsTr("current"); color: Ui.mutedOn(row.selected); font.pixelSize: Ui.fontSmall }
             }
             Icon { // (a consult agent: @model in its parent's chat)
                 visible: !row.coord && (row.modelData.consult || "") !== ""
-                name: "messages-square"; size: 13; color: Ui.muted
+                name: "messages-square"; size: 13; color: Ui.mutedOn(row.selected)
             }
             Icon { // a chat an automation started
                 visible: !row.coord && (backend.threads, backend.threadAutomation(row.modelData.threadId)) !== ""
-                name: "calendar-clock"; size: 13; color: Ui.muted
+                name: "calendar-clock"; size: 13; color: Ui.mutedOn(row.selected)
             }
             Text {
                 Layout.fillWidth: true
@@ -171,7 +171,7 @@ PaletteFrame {
                     const role = sw.mark(m.role || "", sw.query.trim())
                     return m.under ? qsTr("%1 · under %2").arg(role).arg(sw.mark(m.under, "")) : role
                 }
-                color: Ui.muted
+                color: Ui.mutedOn(row.selected)
                 font.pixelSize: Ui.fontSmall
                 elide: Text.ElideRight
             }
@@ -179,7 +179,7 @@ PaletteFrame {
                 visible: row.coord
                 textFormat: Text.PlainText
                 text: (backend.models, backend.modelLabel(row.modelData.modelId || ""))
-                color: Ui.muted
+                color: Ui.mutedOn(row.selected)
                 font.pixelSize: Ui.fontSmall
                 elide: Text.ElideRight
                 Layout.maximumWidth: 200

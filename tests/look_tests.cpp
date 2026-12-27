@@ -372,7 +372,8 @@ void SwitchboardTests::textReadsInEveryTheme() {
         const auto color = [&](const char *name) { return h.eval(h.view.rootObject(), (QByteArray(name).startsWith("Qt.") ? QString() : QString("Ui.")) + name).value<QColor>(); };
         for (const char *ink : {"text", "strong", "muted", "accentInk", "ok", "warn", "bad", "link", "agent"})
             for (const char *ground : {"bg", "surface", "raised", "selection", "glassWorst", "Qt.tint(Ui.bg, Ui.fillHot)", "Qt.tint(Ui.surface, Ui.fillHot)", "Qt.tint(Ui.raised, Ui.fillHot)", "Qt.tint(Ui.glassWorst, Ui.fillHot)"}) {
-                const double a = lum(color(ink)), b = lum(color(ground)), ratio = (qMax(a, b) + .05) / (qMin(a, b) + .05);
+                const bool picked = QByteArray(ground).startsWith("Qt.");
+                const double a = lum(color(picked && !strcmp(ink, "muted") ? "mutedPicked" : ink)), b = lum(color(ground)), ratio = (qMax(a, b) + .05) / (qMin(a, b) + .05);
                 QVERIFY2(ratio >= 4.45, qPrintable(QString("%1: %2 on %3 is %4:1").arg(it.key(), ink, ground).arg(ratio)));
             }
         if (it.key().startsWith("midtone selection")) QVERIFY(color("muted") != color("text"));

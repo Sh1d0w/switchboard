@@ -166,7 +166,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 textFormat: Text.PlainText
                 text: mr.modelData.open ? qsTr("Hide older models") : mr.modelData.count === 1 ? qsTr("1 older model") : qsTr("%1 older models").arg(mr.modelData.count || 0)
-                color: Ui.muted
+                color: Ui.mutedOn(mr.lit)
                 font.pixelSize: Ui.fontBody
             }
             Text {
@@ -187,7 +187,7 @@ ColumnLayout {
                 Layout.minimumWidth: 40
                 textFormat: Text.StyledText
                 text: visible ? ml.mark(mr.modelData.account) : ""
-                color: Ui.muted
+                color: Ui.mutedOn(mr.lit)
                 font.pixelSize: Ui.fontSmall
                 elide: Text.ElideRight
             }
@@ -204,7 +204,7 @@ ColumnLayout {
                 Layout.maximumWidth: mr.width / 2
                 textFormat: Text.PlainText
                 text: mr.modelData.note || mr.modelData.context || ""
-                color: Ui.muted
+                color: Ui.mutedOn(mr.lit)
                 font.pixelSize: Ui.fontSmall
                 elide: Text.ElideRight
             }

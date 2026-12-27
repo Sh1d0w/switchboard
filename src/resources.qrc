@@ -163,6 +163,7 @@
         <file>Segmented.qml</file>
         <file>OpenRouterModels.qml</file>
         <file>MachinesPane.qml</file>
+        <file>PickMark.qml</file>
         <file>WebSearchPane.qml</file>
         <file>MachineUsage.qml</file>
         <file>MachineStorage.qml</file>

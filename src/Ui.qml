@@ -19,18 +19,18 @@ QtObject {
     }
     readonly property color lit: Qt.rgba(text.r, text.g, text.b, 0.08) // a row under the pointer, on raised (selection is nearly that colour)
     readonly property color fill: Qt.rgba(text.r, text.g, text.b, 0.08)     // quiet buttons, chips, a row of choices
-    readonly property color fillHot: Qt.alpha(theme.foreground, light ? 0.14 : 0.12) // under the pointer, or picked
+    readonly property color fillHot: Qt.alpha(theme.foreground, 0.14) // under the pointer, or picked
     readonly property color line: Qt.rgba(lineBase.r, lineBase.g, lineBase.b, 0.55)
     readonly property color lineBase: theme.line
     // What is read: the theme's own colours, taken towards black or white until they read (4.5:1)
     // on every ground the app puts them on. Themes differ widely; most are left as they are.
-    readonly property var grounds: {
-        const under = [bg, surface, raised].concat(theme.translucent ? [glassWorst] : [])
-        return under.concat([selection], under.map(g => Qt.tint(g, fillHot)))
-    }
-    readonly property color text: readable(theme.foreground, grounds)
-    readonly property color strong: readable(theme.strong, grounds)
+    readonly property var grounds: [bg, surface, raised, selection].concat(theme.translucent ? [glassWorst] : [])
+    readonly property var picked: grounds.filter(g => g !== selection).map(g => Qt.tint(g, fillHot))
+    readonly property color text: readable(theme.foreground, grounds.concat(picked))
+    readonly property color strong: readable(theme.strong, grounds.concat(picked))
     readonly property color muted: readable(theme.muted, grounds, text)
+    readonly property color mutedPicked: readable(muted, picked, text)
+    function mutedOn(isPicked) { return isPicked ? mutedPicked : muted }
     // the tooltip's ground (a step above a modal; white in a light theme) and its text
     readonly property color tipGround: light ? "#ffffff" : Qt.lighter(theme.surface, 1.35)
     readonly property color tipInk: readable(theme.foreground, [tipGround])
@@ -294,7 +294,7 @@ QtObject {
     // a fill under the pointer or pressed: a step away from the words on it, so they still read
     function stepped(fill, ink, by) { return ink.hslLightness > fill.hslLightness ? Qt.darker(fill, by) : Qt.lighter(fill, by) }
     // a colour of the theme as words and icons, on the plain grounds and on its own soft fill
-    function tinted(c) { return readable(c, grounds.concat([Qt.tint(raised, Qt.alpha(c, 0.18))])) }
+    function tinted(c) { return readable(c, grounds.concat(picked, [Qt.tint(raised, Qt.alpha(c, 0.18))])) }
     // A request's status as one glyph, first match wins (also the severity order: rank), with
     // its word; null for none. The dock's pill and the coordinator's Overview panel say the same.
     function prGlyph(pr) {

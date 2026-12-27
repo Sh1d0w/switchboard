@@ -558,7 +558,7 @@ ModalFrame {
                                 visible: row.snippet === ""
                                 text: [br.chatName(row.thread), row.author !== "" && row.author !== row.thread ? qsTr("edited by %1").arg(br.editor(row.author)) : "",
                                        row.versions === 1 ? qsTr("1 version") : qsTr("%1 versions").arg(row.versions), br.sizeText(row.bytes)].filter(x => x).join("  ·  ")
-                                color: Ui.muted
+                                color: Ui.mutedOn(row.checked)
                                 font.pixelSize: Ui.fontSmall
                                 elide: Text.ElideRight
                             }
@@ -567,7 +567,7 @@ ModalFrame {
                                 width: parent.width
                                 visible: row.snippet !== ""
                                 text: (Ui.accent, br.highlight(row.snippet))
-                                color: Ui.muted
+                                color: Ui.mutedOn(row.checked)
                                 font.pixelSize: Ui.fontBody
                                 elide: Text.ElideRight
                                 maximumLineCount: 1
@@ -577,7 +577,7 @@ ModalFrame {
                         Text {
                             textFormat: Text.PlainText
                             text: (br.now, br.ago(row.updated))
-                            color: Ui.muted
+                            color: Ui.mutedOn(row.checked)
                             font.pixelSize: Ui.fontSmall
                         }
 

@@ -138,7 +138,7 @@ ColumnLayout {
                     width: 15; height: 15
                     radius: card.kind === "choice" ? height / 2 : height / 4
                     color: opt.isChosen ? Ui.accent : "transparent"
-                    border.color: opt.isChosen ? Ui.accent : Ui.muted
+                    border.color: opt.isChosen ? Ui.accent : Ui.mutedOn(opt.isChosen || optHover.hovered)
                     border.width: 1.5
                     Icon {
                         anchors.centerIn: parent
@@ -173,7 +173,7 @@ ColumnLayout {
                         Layout.fillWidth: true
                         visible: !!opt.modelData.description
                         text: opt.modelData.description || ""
-                        color: Ui.muted
+                        color: Ui.mutedOn(opt.isChosen || optHover.hovered)
                         font.pixelSize: Ui.fontBody
                         wrapMode: Text.Wrap
                     }

@@ -166,21 +166,7 @@ ColumnLayout {
                             spacing: 8
                             IconTile { size: 30; icon: card.modelData.icon; tint: card.on ? Ui.strong : Ui.muted }
                             Item { Layout.fillWidth: true }
-                            Rectangle { // the pick
-                                implicitWidth: 18; implicitHeight: 18; radius: height / 2
-                                color: card.on ? Ui.accent : "transparent"
-                                border.width: card.on ? 0 : 1.5
-                                border.color: Ui.line
-                                Behavior on color { ColorAnimation { duration: Ui.normal } }
-                                Icon {
-                                    anchors.centerIn: parent
-                                    name: "check"; size: 12; color: Ui.accentText
-                                    opacity: card.on ? 1 : 0
-                                    scale: card.on ? 1 : 0.5
-                                    Behavior on opacity { NumberAnimation { duration: Ui.normal } }
-                                    Behavior on scale { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutBack } }
-                                }
-                            }
+                            PickMark { on: card.on }
                         }
                         Text {
                             textFormat: Text.PlainText
@@ -195,7 +181,7 @@ ColumnLayout {
                             Layout.fillWidth: true
                             Layout.topMargin: -6
                             text: card.modelData.hint
-                            color: Ui.muted; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap
+                            color: Ui.mutedOn(card.on); font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap
                         }
                     }
                     HoverHandler { id: cardHover; cursorShape: Qt.PointingHandCursor }

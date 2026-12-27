@@ -241,8 +241,9 @@ ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 2
                         Text { textFormat: Text.PlainText; text: modelData.name; color: Ui.strong; font.pixelSize: Ui.fontLarge; font.weight: Font.DemiBold }
-                        Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: modelData.status; color: Ui.muted; font.pixelSize: Ui.fontBody; elide: Text.ElideRight }
+                        Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: modelData.status; color: Ui.mutedOn(sel); font.pixelSize: Ui.fontBody; elide: Text.ElideRight }
                     }
+                    PickMark { on: sel }
                 }
                 HoverHandler { id: pHover; cursorShape: Qt.PointingHandCursor }
                 TapHandler { onTapped: { git.provider = modelData.key; git.err = "" } }

@@ -561,7 +561,7 @@ Popup {
                     // when the joined line doesn't fit, the count is dropped rather than
                     // elided right after the separator
                     text: row.usable && subFit.implicitWidth > parent.width ? row.subWho : row.subLabel
-                    color: Ui.muted
+                    color: Ui.mutedOn(row.selected)
                     font.pixelSize: Ui.fontSmall
                 }
             }

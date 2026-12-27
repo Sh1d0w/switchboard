@@ -260,7 +260,7 @@ ModalFrame {
                                 textFormat: Text.PlainText
                                 Layout.fillWidth: true
                                 text: row.modelData.id
-                                color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono
+                                color: Ui.mutedOn(row.on); font.pixelSize: Ui.fontSmall; font.family: Ui.mono
                                 elide: Text.ElideMiddle
                             }
                             RowLayout { // why it can't drive an agent
@@ -286,7 +286,7 @@ ModalFrame {
                                 anchors.right: parent.right
                                 textFormat: Text.PlainText
                                 text: qsTr("%1 context").arg(om.ctx(row.modelData.context))
-                                color: Ui.muted; font.pixelSize: Ui.fontSmall
+                                color: Ui.mutedOn(row.on); font.pixelSize: Ui.fontSmall
                             }
                         }
                     }
