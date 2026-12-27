@@ -101,7 +101,6 @@ ColumnLayout {
         implicitHeight: trust.implicitHeight + 18
         radius: Ui.cardCorner
         color: Qt.rgba(Ui.ok.r, Ui.ok.g, Ui.ok.b, 0.08)
-        border.color: Qt.rgba(Ui.ok.r, Ui.ok.g, Ui.ok.b, 0.3)
         RowLayout {
             id: trust
             x: 12; y: 9
@@ -154,7 +153,6 @@ ColumnLayout {
                 implicitHeight: visible ? wait.implicitHeight + 20 : 0
                 radius: Ui.cardCorner
                 color: Ui.accentSoft
-                border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.4)
                 opacity: visible ? 1 : 0
                 Behavior on opacity { NumberAnimation { duration: Ui.normal } }
                 RowLayout {

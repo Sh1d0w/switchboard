@@ -27,44 +27,23 @@ Rectangle {
     readonly property color tint: destructive ? Ui.bad : Ui.warn
     readonly property var automation: meta.automation || null
 
-    implicitHeight: col.implicitHeight + 28
+    implicitHeight: col.implicitHeight + (bare ? 0 : 28)
     radius: Ui.cardCorner
-    color: Qt.rgba(tint.r, tint.g, tint.b, pending ? 0.08 : 0.035)
-    border.color: Qt.rgba(tint.r, tint.g, tint.b, pending ? 0.55 : 0.2)
-    Behavior on color { ColorAnimation { duration: Ui.normal } }
-    Behavior on border.color { ColorAnimation { duration: Ui.normal } }
-
-    // a slow breath on the border while it waits for you
-    Rectangle {
-        anchors.fill: parent
-        radius: parent.radius
-        color: "transparent"
-        border.width: 1.5
-        border.color: card.tint
-        opacity: 0
-        visible: card.pending
-        SequentialAnimation on opacity {
-            running: card.pending
-            loops: Animation.Infinite
-            NumberAnimation { to: 0.45; duration: 1400; easing.type: Easing.InOutSine }
-            NumberAnimation { to: 0; duration: 1400; easing.type: Easing.InOutSine }
-        }
-    }
+    color: bare ? "transparent" : Ui.surface
+    border.color: bare ? "transparent" : Ui.line
+    property bool bare: false // (in a card of Needs you, which is its ground)
+    readonly property int pad: bare ? 0 : 16
 
     ColumnLayout {
         id: col
-        x: 16; y: 14
-        width: parent.width - 32
+        x: card.pad; y: card.bare ? 0 : 14
+        width: parent.width - 2 * card.pad
         spacing: 10
 
         RowLayout {
             Layout.fillWidth: true
             spacing: 10
-            Rectangle {
-                implicitWidth: 30; implicitHeight: 30; radius: Ui.rowCorner
-                color: Qt.rgba(card.tint.r, card.tint.g, card.tint.b, 0.16)
-                Icon { anchors.centerIn: parent; name: "plug"; size: 16; color: card.tint }
-            }
+            Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 1; name: "plug"; size: 16; color: Ui.muted }
             Column {
                 Layout.fillWidth: true
                 spacing: 2
@@ -97,8 +76,7 @@ Rectangle {
             visible: card.keys.length > 0
             implicitHeight: argCol.implicitHeight + 16
             radius: Ui.rowCorner
-            color: Ui.sidebar
-            border.color: Ui.line
+            color: Ui.fill
             ColumnLayout {
                 id: argCol
                 x: 12; y: 8
@@ -181,15 +159,15 @@ Rectangle {
             visible: card.pending
             Layout.fillWidth: true
             spacing: 8
-            PrimaryButton { text: qsTr("Decline"); quiet: true; onClicked: backend.answer(card.meta.id, "deny") }
-            PrimaryButton { text: qsTr("Approve"); icon: "check"; tone: card.destructive ? Ui.bad : Ui.accent; onClicked: backend.answer(card.meta.id, "approve") }
             PrimaryButton {
                 text: qsTr("Approve and always allow this tool")
-                icon: "shield-check"
                 quiet: true
                 flat: true
                 onClicked: backend.approveAlways(card.meta.id)
             }
+            Item { Layout.fillWidth: true }
+            PrimaryButton { text: qsTr("Decline"); quiet: true; onClicked: backend.answer(card.meta.id, "deny") }
+            PrimaryButton { text: qsTr("Approve"); tone: card.destructive ? Ui.bad : Ui.accent; onClicked: backend.answer(card.meta.id, "approve") }
         }
 
         // how it ended

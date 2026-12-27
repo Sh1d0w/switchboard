@@ -233,8 +233,8 @@ Rectangle {
             width: 32; height: 32
             radius: Ui.rowCorner
             readonly property color tint: card.slides ? Ui.warn : Ui.link
-            color: Qt.rgba(tint.r, tint.g, tint.b, 0.16)
-            Icon { anchors.centerIn: parent; name: card.slides ? "presentation" : "file-text"; size: 16; color: badge.tint }
+            color: "transparent"
+            Icon { anchors.centerIn: parent; name: card.slides ? "presentation" : "file-text"; size: 19; color: badge.tint }
         }
         Column {
             anchors.left: badge.right

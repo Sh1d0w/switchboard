@@ -23,11 +23,9 @@ Rectangle {
     readonly property bool canPR: !!(p.allow_pr || (before && before.allow_pr))
     implicitHeight: col.implicitHeight + 28
     radius: Ui.cardCorner
-    color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, pending ? 0.08 : 0.03)
-    border.color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, pending ? 0.5 : 0.18)
+    color: Ui.surface
+    border.color: Ui.line
     opacity: pending ? 1 : 0.85
-    Behavior on color { ColorAnimation { duration: Ui.normal } }
-    Behavior on border.color { ColorAnimation { duration: Ui.normal } }
     Behavior on opacity { NumberAnimation { duration: Ui.normal } }
 
     function when(a) { return a ? schedule.describe(a.cron || "", a.once_at || 0, a.tz || backend.serverTz) : "" }
@@ -60,7 +58,7 @@ Rectangle {
 
         RowLayout {
             spacing: 8
-            Icon { name: "calendar-clock"; size: 16; color: Ui.warn }
+            Icon { name: "calendar-clock"; size: 16; color: Ui.muted }
             Text {
                 textFormat: Text.PlainText
                 text: card.editing ? qsTr("The agent wants to change an automation") : qsTr("The agent wants to create an automation")
@@ -259,7 +257,6 @@ Rectangle {
             implicitHeight: pushRow.implicitHeight + 14
             radius: Ui.rowCorner
             color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.08)
-            border.color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.35)
             RowLayout {
                 id: pushRow
                 x: 10; y: 7
@@ -279,10 +276,12 @@ Rectangle {
         }
         RowLayout {
             visible: card.pending
+            Layout.fillWidth: true
             spacing: 8
-            PrimaryButton { text: qsTr("Approve"); icon: "check"; onClicked: backend.answer(card.meta.id, "approve") }
-            PrimaryButton { text: qsTr("Review in editor"); icon: "pencil"; quiet: true; onClicked: backend.reviewAutomation(card.meta) }
-            PrimaryButton { text: qsTr("Decline"); quiet: true; flat: true; onClicked: backend.answer(card.meta.id, "deny") }
+            PrimaryButton { text: qsTr("Review in editor"); quiet: true; flat: true; onClicked: backend.reviewAutomation(card.meta) }
+            Item { Layout.fillWidth: true }
+            PrimaryButton { text: qsTr("Decline"); quiet: true; onClicked: backend.answer(card.meta.id, "deny") }
+            PrimaryButton { text: qsTr("Approve"); onClicked: backend.answer(card.meta.id, "approve") }
         }
         RowLayout { // resolved
             visible: !card.pending

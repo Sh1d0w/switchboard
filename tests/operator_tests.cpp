@@ -586,6 +586,15 @@ void SwitchboardTests::tapItem(QQuickWindow *w, QQuickItem *i) {
     QTest::mouseClick(w, Qt::LeftButton, {}, at);
 }
 
+// Opens a ••• menu and picks one of its items.
+void SwitchboardTests::pickFrom(QQuickWindow *w, const char *menu, const QString &key)
+{
+    tapItem(w, w->findChild<QQuickItem *>(menu));
+    QQuickItem *item = nullptr;
+    QTRY_VERIFY((item = named(w->contentItem(), qPrintable("rowMenu_" + key))) && item->isVisible());
+    tapItem(w, item);
+}
+
 // the window's Operator files and the transcript's, said nothing
 QString SwitchboardTests::operatorWarnings(const MainWindowHarness &mw) {
     QStringList out;
@@ -875,7 +884,7 @@ void SwitchboardTests::operatorPageInTheWindow() {
     QTRY_VERIFY(!send->property("stopMode").toBool());
 
     // ---- another conversation, from the list ----
-    tapItem(w, w->findChild<QQuickItem *>("operatorConversations"));
+    pickFrom(w, "operatorMenu", "earlier");
     QObject *convMenu = w->findChild<QObject *>("operatorConversationMenu");
     QVERIFY(convMenu);
     QTRY_VERIFY(convMenu->property("visible").toBool());
@@ -897,7 +906,7 @@ void SwitchboardTests::operatorPageInTheWindow() {
 
     // ---- Esc: an open menu first, then the page; the gate turned off leaves too ----
     QTRY_VERIFY(!convMenu->property("visible").toBool());
-    tapItem(w, w->findChild<QQuickItem *>("operatorConversations"));
+    pickFrom(w, "operatorMenu", "earlier");
     QTRY_VERIFY(convMenu->property("opened").toBool());
     pressEscapeOnPopup(w, convMenu);
     QTRY_VERIFY(!convMenu->property("visible").toBool());
@@ -1445,11 +1454,11 @@ void SwitchboardTests::operatorConversationsAndStates() {
 
     // ---- New conversation; one deleted from the list ----
     QCOMPARE(b.operatorConversationId(), QString("op_new1"));
-    tapItem(w, w->findChild<QQuickItem *>("operatorNew"));
+    pickFrom(w, "operatorMenu", "new");
     QTRY_COMPARE(b.operatorConversationId(), QString());
     QCOMPARE(b.operatorScope(), QString()); // (in the same scope)
     QTRY_VERIFY(w->findChild<QQuickItem *>("operatorEmpty")->isVisible());
-    tapItem(w, w->findChild<QQuickItem *>("operatorConversations"));
+    pickFrom(w, "operatorMenu", "earlier");
     QObject *convMenu = w->findChild<QObject *>("operatorConversationMenu");
     QTRY_VERIFY(convMenu->property("opened").toBool());
     QQuickItem *twoRow = nullptr;

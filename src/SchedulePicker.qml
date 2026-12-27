@@ -329,7 +329,6 @@ ColumnLayout {
         implicitHeight: pcol.implicitHeight + 20
         radius: Ui.rowCorner
         color: sp.error !== "" ? Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.08) : Ui.accentSoft
-        border.color: sp.error !== "" ? Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.35) : Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.25)
         Behavior on color { ColorAnimation { duration: Ui.normal } }
         Behavior on implicitHeight { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
         ColumnLayout {

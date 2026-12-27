@@ -238,7 +238,6 @@ ColumnLayout {
         implicitHeight: sudoCol.implicitHeight + 28
         radius: Ui.cardCorner
         color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.08)
-        border.color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.45)
         onVisibleChanged: if (visible) { appear.start(); pw.text = ""; pw.forceActiveFocus() }
         opacity: 0
         transform: Translate { id: sudoSlide }
@@ -273,7 +272,6 @@ ColumnLayout {
         implicitHeight: authRow.implicitHeight + 24
         radius: Ui.cardCorner
         color: Ui.accentSoft
-        border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.5)
         RowLayout {
             id: authRow
             x: 14; y: 12
@@ -302,7 +300,6 @@ ColumnLayout {
         implicitHeight: signCol.implicitHeight + 24
         radius: Ui.cardCorner
         color: Ui.accentSoft
-        border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.5)
         ColumnLayout {
             id: signCol
             x: 14; y: 12
@@ -368,7 +365,6 @@ ColumnLayout {
         implicitHeight: errCol.implicitHeight + 24
         radius: Ui.cardCorner
         color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.08)
-        border.color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.45)
         ColumnLayout {
             id: errCol
             x: 14; y: 12

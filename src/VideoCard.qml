@@ -149,8 +149,8 @@ Rectangle {
         Rectangle {
             implicitWidth: 30; implicitHeight: 30
             radius: Ui.rowCorner
-            color: Ui.accentSoft
-            Icon { anchors.centerIn: parent; name: "film"; size: 16; color: Ui.accentInk }
+            color: "transparent"
+            Icon { anchors.centerIn: parent; name: "film"; size: 19; color: Ui.text }
         }
         Column {
             Layout.fillWidth: true

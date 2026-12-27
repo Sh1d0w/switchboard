@@ -221,14 +221,14 @@ ModalFrame {
                             Rectangle {
                                 implicitWidth: 30; implicitHeight: 30
                                 radius: Ui.rowCorner
-                                color: Ui.accentSoft
+                                color: "transparent"
                                 Icon {
                                     id: rowIcon
                                     anchors.centerIn: parent
                                     readonly property bool coming: viewer.opening === row.modelData.id && !row.on
                                     name: coming ? "loader" : Ui.artifactIcon(row.modelData.kind)
-                                    size: 15
-                                    color: Ui.accentInk
+                                    size: 18
+                                    color: Ui.text
                                     RotationAnimator on rotation { running: rowIcon.coming; from: 0; to: 360; duration: 900; loops: Animation.Infinite; onStopped: if (target) target.rotation = 0 }
                                 }
                             }

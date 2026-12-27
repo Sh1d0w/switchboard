@@ -21,11 +21,10 @@ Rectangle {
     signal openThread(string id)
     property bool busy: false // an answer is on its way
 
-    implicitHeight: col.implicitHeight + 26
+    implicitHeight: col.implicitHeight + 28
     radius: Ui.cardCorner
-    color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, waiting ? 0.07 : 0.03)
-    border.color: waiting ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.45) : Ui.line
-    Behavior on color { ColorAnimation { duration: Ui.normal } }
+    color: Ui.surface
+    border.color: Ui.line
 
     function answer(a) {
         if (busy)
@@ -36,34 +35,35 @@ Rectangle {
 
     ColumnLayout {
         id: col
-        x: 16; y: 13
-        width: parent.width - 32
+        x: 18; y: 14
+        width: parent.width - 36
         spacing: 8
         RowLayout { // what it changes, and where
             Layout.fillWidth: true
-            spacing: 8
-            Icon { name: "headset"; size: 16; color: Ui.accentInk; Layout.alignment: Qt.AlignTop; Layout.topMargin: 1 }
+            spacing: 10
             Text {
                 objectName: "changeTitle"
                 Layout.fillWidth: true
+                Layout.maximumWidth: Math.ceil(implicitWidth)
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
                 text: card.proposal.title || ""
                 color: Ui.strong
-                font.pixelSize: Ui.fontBody
+                font.pixelSize: Ui.fontLarge
                 font.weight: Font.DemiBold
             }
             Text { // (the name is clipped by the server: the id says which one it is)
                 objectName: "changeTarget"
                 visible: text !== ""
                 Layout.alignment: Qt.AlignTop
-                Layout.topMargin: 2
+                Layout.topMargin: 4
                 textFormat: Text.PlainText
                 text: card.target.id || ""
                 color: Ui.muted
                 font.pixelSize: Ui.fontSmall
                 font.family: Ui.mono
             }
+            Item { Layout.fillWidth: true }
         }
         Repeater { // the change, field by field: before (red), after (green)
             model: card.proposal.changes || []
@@ -114,12 +114,10 @@ Rectangle {
                         id: textBox
                         required property var modelData
                         objectName: "changeMessage"
-                        readonly property color tint: modelData.gone ? Ui.bad : Ui.accent
                         Layout.fillWidth: true
                         implicitHeight: messageText.implicitHeight + 16
                         radius: Ui.rowCorner
-                        color: modelData.gone ? Qt.rgba(tint.r, tint.g, tint.b, 0.08) : Ui.accentSoft
-                        border.color: Qt.rgba(tint.r, tint.g, tint.b, 0.25)
+                        color: modelData.gone ? Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.08) : Ui.fill
                         TextEdit { // (selectable: the user may copy it)
                             id: messageText
                             objectName: "changeMessageText"
@@ -202,39 +200,40 @@ Rectangle {
             font.pixelSize: Ui.fontSmall
             font.italic: true
         }
-        RowLayout {
+        Text {
             objectName: "changeConfirm"
             visible: card.waiting && !!card.proposal.confirm
             Layout.fillWidth: true
-            spacing: 6
-            Icon { name: "shield-check"; size: 14; color: Ui.muted; Layout.alignment: Qt.AlignTop; Layout.topMargin: 1 }
-            Text {
-                Layout.fillWidth: true
-                textFormat: Text.PlainText
-                wrapMode: Text.Wrap
-                text: qsTr("Approving asks for a second device to confirm, as Settings does.")
-                color: Ui.muted
-                font.pixelSize: Ui.fontSmall
-            }
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            text: qsTr("Approving asks for your second device")
+            color: Ui.muted
+            font.pixelSize: Ui.fontBody
         }
         RowLayout {
             visible: card.waiting
+            Layout.alignment: Qt.AlignRight
+            Layout.topMargin: 4
             spacing: 8
-            PrimaryButton { objectName: "changeApprove"; text: qsTr("Approve"); icon: "check"; busy: card.busy; enabled: !card.busy; onClicked: card.answer("approve") }
             PrimaryButton { objectName: "changeDeny"; text: qsTr("Deny"); quiet: true; enabled: !card.busy; onClicked: card.answer("deny") }
+            PrimaryButton { objectName: "changeApprove"; text: qsTr("Approve"); busy: card.busy; enabled: !card.busy; onClicked: card.answer("approve") }
         }
         RowLayout { // how it ended
             visible: !card.waiting
             spacing: 6
-            Chip {
+            Icon { name: changeState.icon; visible: name !== ""; size: 16; color: changeState.tint }
+            Text {
+                id: changeState
                 objectName: "changeState"
                 readonly property string phase: card.phase
-                icon: phase === "applied" ? "check" : phase === "failed" ? "circle-alert" : phase === "denied" ? "x" : ""
+                readonly property string icon: phase === "applied" ? "check" : phase === "denied" || phase === "cancelled" ? "x" : phase === "expired" ? "clock" : "circle-alert"
+                readonly property color tint: phase === "applied" ? Ui.ok : phase === "failed" ? Ui.bad : phase === "stale" ? Ui.warn : Ui.muted
+                textFormat: Text.PlainText
                 text: ({ applied: qsTr("Applied"), denied: qsTr("Denied"), stale: qsTr("Not applied: something changed since"),
                          expired: qsTr("Expired"), cancelled: qsTr("Cancelled"), failed: qsTr("Failed") })[phase] || phase
-                tint: phase === "applied" ? Ui.ok : phase === "failed" ? Ui.bad : phase === "stale" ? Ui.warn : Ui.muted
-                filled: true
-                implicitHeight: 22
+                color: tint
+                font.pixelSize: Ui.fontBody
+                font.weight: Font.Medium
             }
             Text {
                 visible: card.phase === "failed" && (card.proposal.error || "") !== ""

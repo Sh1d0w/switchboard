@@ -724,8 +724,8 @@ Popup {
                     Rectangle {
                         implicitWidth: 28; implicitHeight: 28
                         radius: Ui.rowCorner
-                        color: Ui.accentSoft
-                        Icon { anchors.centerIn: parent; name: "film"; size: 15; color: Ui.accentInk }
+                        color: "transparent"
+                        Icon { anchors.centerIn: parent; name: "film"; size: 18; color: Ui.text }
                     }
                     Column {
                         Layout.fillWidth: true

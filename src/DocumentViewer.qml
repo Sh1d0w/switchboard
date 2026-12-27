@@ -445,8 +445,8 @@ Rectangle {
                 width: 28; height: 28; radius: Ui.rowCorner
                 anchors.verticalCenter: parent.verticalCenter
                 readonly property color tint: viewer.slides ? Ui.warn : Ui.link
-                color: Qt.rgba(tint.r, tint.g, tint.b, 0.16)
-                Icon { anchors.centerIn: parent; name: viewer.slides ? "presentation" : "file-text"; size: 15; color: parent.tint }
+                color: "transparent"
+                Icon { anchors.centerIn: parent; name: viewer.slides ? "presentation" : "file-text"; size: 18; color: parent.tint }
             }
             Column {
                 anchors.verticalCenter: parent.verticalCenter

@@ -266,7 +266,6 @@ Item {
                     height: 54
                     radius: Ui.rowCorner
                     color: Ui.selection
-                    border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.35)
                     Behavior on y { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
                 }
                 ScrollBar.vertical: ScrollBar { policy: list.contentHeight > list.height ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff }
@@ -313,12 +312,12 @@ Item {
                             implicitWidth: 32; implicitHeight: 32
                             radius: Ui.rowCorner
                             readonly property color tint: row.armed ? Ui.warn : Ui.accent
-                            color: row.current || row.armed ? Qt.rgba(tint.r, tint.g, tint.b, 0.24) : Qt.rgba(tint.r, tint.g, tint.b, 0.12)
+                            color: "transparent"
                             Behavior on color { ColorAnimation { duration: Ui.fast } }
                             Icon {
                                 anchors.centerIn: parent
                                 name: row.isAction ? row.modelData.icon : row.modelData.source === "project" ? "notebook-pen" : "wand-sparkles"
-                                size: 15
+                                size: 18
                                 color: parent.tint
                             }
                         }

@@ -24,7 +24,7 @@ Column {
         implicitHeight: whatCol.implicitHeight + 20
         radius: Ui.cardCorner
         color: Qt.tint(Ui.raised, Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.06))
-        border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.35)
+        border.color: Ui.line
         Column {
             id: whatCol
             x: 10; y: 10
@@ -58,14 +58,14 @@ Column {
                     Rectangle {
                         Layout.alignment: Qt.AlignTop
                         implicitWidth: 20; implicitHeight: 20; radius: height / 2
-                        color: Ui.accentSoft
+                        color: "transparent"
                         Text { anchors.centerIn: parent; textFormat: Text.PlainText; text: row.modelData.n || ""; color: Ui.accentInk; font.pixelSize: Ui.fontSmall; font.bold: true }
                     }
                     Icon {
                         Layout.alignment: Qt.AlignTop
                         Layout.topMargin: 3
                         name: row.status === "done" ? "check" : row.status === "partly" ? "circle-alert" : "x"
-                        size: 14
+                        size: 17
                         color: row.status === "done" ? Ui.ok : row.status === "partly" ? Ui.warn : Ui.bad
                         Accessible.name: row.status === "done" ? qsTr("Done") : row.status === "partly" ? qsTr("Partly done") : qsTr("Not done")
                     }

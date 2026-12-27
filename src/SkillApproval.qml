@@ -91,21 +91,21 @@ Rectangle {
         if (files[path] !== undefined) viewer.showText((m.name || "") + "/" + path, files[path])
     }
     SkillFileViewer { id: viewer }
-    implicitHeight: col.implicitHeight + 28
+    implicitHeight: col.implicitHeight + (bare ? 0 : 28)
     radius: Ui.cardCorner
-    color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, pending ? 0.08 : 0.035)
-    border.color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, pending ? 0.5 : 0.2)
-    Behavior on color { ColorAnimation { duration: Ui.normal } }
-    Behavior on border.color { ColorAnimation { duration: Ui.normal } }
+    color: bare ? "transparent" : Ui.surface
+    border.color: bare ? "transparent" : Ui.line
+    property bool bare: false // (in a card of Needs you, which is its ground)
+    readonly property int pad: bare ? 0 : 16
 
     ColumnLayout {
         id: col
-        x: 16; y: 14
-        width: parent.width - 32
+        x: card.pad; y: card.bare ? 0 : 14
+        width: parent.width - 2 * card.pad
         spacing: 9
         RowLayout {
             spacing: 8
-            Icon { name: card.action === "skill_delete" ? "trash-2" : card.action === "skill_import" ? "download" : "wand-sparkles"; size: 15; color: Ui.warn }
+            Icon { name: card.action === "skill_delete" ? "trash-2" : card.action === "skill_import" ? "download" : "wand-sparkles"; size: 16; color: Ui.muted }
             Text {
                 textFormat: Text.PlainText
                 text: card.verb
@@ -214,7 +214,6 @@ Rectangle {
             implicitHeight: scriptWarn.implicitHeight + 14
             radius: Ui.rowCorner
             color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.1)
-            border.color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.45)
             RowLayout {
                 anchors.fill: parent
                 anchors.margins: 7
@@ -309,21 +308,20 @@ Rectangle {
         RowLayout {
             visible: card.pending
             spacing: 8
-            PrimaryButton { // approving what was read: all of it
-                objectName: "skillApprove"
-                text: card.action === "skill_import" ? qsTr("Install skill") : card.action === "skill_delete" ? qsTr("Delete skill") : qsTr("Save skill")
-                icon: card.action === "skill_delete" ? "trash-2" : "check"
-                enabled: card.read
-                onClicked: backend.answer(card.meta.id, "approve")
-            }
-            PrimaryButton { text: qsTr("Decline"); quiet: true; onClicked: backend.answer(card.meta.id, "deny") }
             Text {
                 Layout.fillWidth: true
-                Layout.leftMargin: 6
                 textFormat: Text.PlainText
                 text: card.action === "skill_delete" ? "" : card.read ? qsTr("Agents follow skills like your own instructions.") : qsTr("Read it all first (Read all): agents follow skills like your own instructions.")
                 color: Ui.muted; font.pixelSize: Ui.fontSmall
                 wrapMode: Text.Wrap
+            }
+            PrimaryButton { text: qsTr("Decline"); quiet: true; onClicked: backend.answer(card.meta.id, "deny") }
+            PrimaryButton { // approving what was read: all of it
+                objectName: "skillApprove"
+                text: card.action === "skill_import" ? qsTr("Install skill") : card.action === "skill_delete" ? qsTr("Delete skill") : qsTr("Save skill")
+                tone: card.action === "skill_delete" ? Ui.bad : Ui.accent
+                enabled: card.read
+                onClicked: backend.answer(card.meta.id, "approve")
             }
         }
         Row {

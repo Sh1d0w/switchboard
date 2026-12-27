@@ -212,7 +212,6 @@ Item {
                 highlight: Rectangle {
                     radius: Ui.rowCorner
                     color: Ui.selection
-                    border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.35)
                 }
                 ScrollBar.vertical: ScrollBar { policy: list.contentHeight > list.height ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff }
                 section.property: "provider_id"

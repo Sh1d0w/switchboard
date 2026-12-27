@@ -190,7 +190,6 @@ Item {
                 highlight: Rectangle {
                     radius: Ui.rowCorner
                     color: Ui.selection
-                    border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.35)
                 }
                 ScrollBar.vertical: ScrollBar { policy: list.contentHeight > list.height ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff }
                 delegate: Item {
@@ -208,9 +207,9 @@ Item {
                         Rectangle { // its kind
                             implicitWidth: 30; implicitHeight: 30
                             radius: Ui.rowCorner
-                            color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, row.current ? 0.24 : 0.12)
+                            color: "transparent"
                             Behavior on color { ColorAnimation { duration: Ui.fast } }
-                            Icon { anchors.centerIn: parent; name: Ui.artifactIcon(row.modelData.kind); size: 15; color: Ui.accentInk }
+                            Icon { anchors.centerIn: parent; name: Ui.artifactIcon(row.modelData.kind); size: 18; color: Ui.text }
                         }
                         Text {
                             Layout.fillWidth: true

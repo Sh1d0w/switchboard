@@ -105,11 +105,9 @@ ColumnLayout {
             Layout.fillWidth: true
             implicitHeight: optRow.implicitHeight + 18
             radius: Ui.rowCorner
-            color: isChosen ? Ui.accentSoft : optHover.hovered && card.pending ? Ui.selection : "transparent"
-            border.color: isChosen ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.6) : optHover.hovered && card.pending ? Qt.rgba(Ui.lineBase.r, Ui.lineBase.g, Ui.lineBase.b, 0.95) : Ui.line
+            color: isChosen ? Ui.accentSoft : optHover.hovered && card.pending ? Ui.fillHot : Ui.fill
             opacity: card.pending || isChosen ? 1 : 0.45
             Behavior on color { ColorAnimation { duration: Ui.fast } }
-            Behavior on border.color { ColorAnimation { duration: Ui.fast } }
             // keyboard: Tab to an option, Space or Enter to pick it
             activeFocusOnTab: card.open
             function act() { card.kind === "choice" ? card.send(modelData.label) : card.toggle(modelData.label) }

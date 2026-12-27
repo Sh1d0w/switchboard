@@ -242,7 +242,7 @@ ColumnLayout {
                 radius: Ui.rowCorner
                 opacity: newer ? 0.55 : 1
                 color: chosen ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.08) : bh.hovered && !newer ? Ui.surface : "transparent"
-                border.color: chosen ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.6) : Ui.line
+                border.color: chosen ? "transparent" : Ui.line
                 Behavior on color { ColorAnimation { duration: Ui.fast } }
                 Behavior on border.color { ColorAnimation { duration: Ui.fast } }
                 HoverHandler { id: bh; cursorShape: brow.newer ? Qt.ArrowCursor : Qt.PointingHandCursor }

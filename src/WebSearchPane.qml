@@ -151,7 +151,7 @@ ColumnLayout {
                     implicitHeight: cardCol.implicitHeight + 28
                     radius: Ui.cardCorner
                     color: on ? Ui.accentSoft : cardHover.hovered ? Qt.tint(Ui.surface, Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.6)) : Ui.surface
-                    border.color: on ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.6) : Ui.line
+                    border.color: on ? "transparent" : Ui.line
                     Behavior on color { ColorAnimation { duration: Ui.normal } }
                     Behavior on border.color { ColorAnimation { duration: Ui.normal } }
                     scale: cardTap.pressed ? 0.98 : 1
@@ -164,7 +164,7 @@ ColumnLayout {
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: 8
-                            IconTile { size: 30; icon: card.modelData.icon; tint: card.on ? Ui.accentInk : Ui.muted }
+                            IconTile { size: 30; icon: card.modelData.icon; tint: card.on ? Ui.strong : Ui.muted }
                             Item { Layout.fillWidth: true }
                             Rectangle { // the pick
                                 implicitWidth: 18; implicitHeight: 18; radius: height / 2

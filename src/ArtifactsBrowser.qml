@@ -506,10 +506,10 @@ ModalFrame {
                             Rectangle {
                                 anchors.fill: parent
                                 radius: Ui.rowCorner
-                                color: Ui.accentSoft
+                                color: "transparent"
                                 opacity: tile.box ? 0 : 1
                                 Behavior on opacity { NumberAnimation { duration: Ui.fast } }
-                                Icon { anchors.centerIn: parent; name: br.kindIcon(row.kind); size: 17; color: Ui.accentInk }
+                                Icon { anchors.centerIn: parent; name: br.kindIcon(row.kind); size: 20; color: Ui.text }
                             }
                             Rectangle {
                                 anchors.centerIn: parent
@@ -661,12 +661,12 @@ ModalFrame {
                     anchors.horizontalCenter: parent.horizontalCenter
                     width: 52; height: 52
                     radius: Ui.cardCorner
-                    color: parent.state === "error" ? Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.14) : Ui.accentSoft
+                    color: "transparent"
                     Icon {
                         anchors.centerIn: parent
                         name: parent.parent.state === "nomatch" ? "search" : parent.parent.state === "error" ? "circle-alert" : "file-text"
                         size: 24
-                        color: parent.parent.state === "error" ? Ui.bad : Ui.accentInk
+                        color: parent.parent.state === "error" ? Ui.bad : Ui.text
                     }
                 }
                 Text {

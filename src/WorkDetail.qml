@@ -162,7 +162,7 @@ Item {
                     implicitHeight: (question ? askCard : other).implicitHeight + 28
                     radius: Ui.rowCorner
                     color: Ui.surface
-                    border.color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.55)
+                    border.color: Ui.line
                     AskCard {
                         id: askCard
                         visible: askBox.question

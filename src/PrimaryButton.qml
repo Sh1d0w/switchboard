@@ -1,7 +1,7 @@
 import QtQuick
 
-// The one emphasised action on a surface; quiet for secondary ones (outlined), flat for
-// actions repeated in rows (no outline until hovered). An icon can lead the label
+// The one emphasised action on a surface; quiet for secondary ones (a soft fill), flat for
+// actions repeated in rows (no fill until hovered). An icon can lead the label
 // (icon: "plus") or follow it (trailingIcon: "external-link" for links that leave the app).
 Rectangle {
     id: b
@@ -18,10 +18,8 @@ Rectangle {
     implicitHeight: 34
     radius: height / 2
     opacity: enabled ? 1 : 0.45
-    color: quiet ? (hover.hovered ? Ui.lit : "transparent")
+    color: quiet ? (hover.hovered ? Ui.fillHot : flat ? "transparent" : Ui.fill)
                  : (press.pressed ? Ui.stepped(tone, ink, 1.15) : hover.hovered ? Ui.stepped(tone, ink, 1.08) : tone)
-    border.color: !quiet || flat ? "transparent" : tone === Ui.accent ? Ui.line : Qt.rgba(tone.r, tone.g, tone.b, 0.6)
-    border.width: 1
     scale: press.pressed ? 0.97 : 1
     Behavior on color { ColorAnimation { duration: Ui.fast } }
     Behavior on scale { NumberAnimation { duration: Ui.fast; easing.type: Easing.OutCubic } }

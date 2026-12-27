@@ -9,7 +9,7 @@ Rectangle {
     property var options: []
     property string current: ""
     property bool small: false
-    // the picked one's tint, by key (default the accent)
+    // the picked one's tint, by key (default none: a plain step up)
     property var tints: ({})
     signal picked(string key)
     property bool repick: false // picking the current one counts too (to confirm it)
@@ -22,8 +22,7 @@ Rectangle {
     implicitWidth: options.length * cellMin + 4
     implicitHeight: (small ? 24 : 30) + (meters ? 16 : 0) // (meters: above each label)
     radius: height / 2
-    color: Qt.rgba(Ui.bg.r, Ui.bg.g, Ui.bg.b, 0.55)
-    border.color: Ui.line
+    color: Ui.fill
     opacity: enabled ? 1 : 0.5
     // one Tab stop: Left and Right pick the choice beside it
     function step(d) {
@@ -43,9 +42,8 @@ Rectangle {
         width: seg.cellW
         height: seg.height - 4
         radius: height / 2
-        readonly property color tint: seg.tints[seg.current] || Ui.accent
-        color: Qt.rgba(tint.r, tint.g, tint.b, 0.22)
-        border.color: Qt.rgba(tint.r, tint.g, tint.b, 0.6)
+        readonly property color tint: seg.tints[seg.current] || Ui.text
+        color: Qt.rgba(tint.r, tint.g, tint.b, seg.tints[seg.current] ? 0.22 : 0.16)
         Behavior on x { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
         Behavior on color { ColorAnimation { duration: Ui.normal } }
     }

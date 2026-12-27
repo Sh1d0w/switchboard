@@ -18,6 +18,8 @@ QtObject {
         return m
     }
     readonly property color lit: Qt.rgba(text.r, text.g, text.b, 0.08) // a row under the pointer, on raised (selection is nearly that colour)
+    readonly property color fill: Qt.rgba(text.r, text.g, text.b, 0.08)     // quiet buttons, chips, a row of choices
+    readonly property color fillHot: Qt.rgba(text.r, text.g, text.b, 0.14)
     readonly property color line: Qt.rgba(lineBase.r, lineBase.g, lineBase.b, 0.55)
     readonly property color lineBase: theme.line
     // What is read: the theme's own colours, taken towards black or white until they read (4.5:1)

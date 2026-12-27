@@ -62,10 +62,10 @@ Rectangle {
     NumberAnimation { id: grow; target: chip; property: "width"; duration: Ui.normal; easing.type: Easing.OutCubic }
 
     radius: height / 2
-    color: active ? Ui.accentSoft : hovered ? Ui.selection : dim || flat ? "transparent" : Ui.surface
+    color: active ? Ui.accentSoft : hovered ? Ui.selection : dim || flat ? "transparent" : Ui.fill
     Behavior on color { enabled: chip.animate; ColorAnimation { duration: Ui.fast } }
     // the border; flash() takes it to the accent and back once (new numbers, the panel closed)
-    property color edge: active ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.55) : flat ? "transparent" : Ui.line
+    property color edge: "transparent"
     Behavior on edge { enabled: chip.animate; ColorAnimation { duration: Ui.fast } }
     property real lit: 0
     border.width: 1

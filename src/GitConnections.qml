@@ -229,14 +229,14 @@ ColumnLayout {
                 implicitHeight: 64
                 radius: Ui.cardCorner
                 color: sel ? Ui.accentSoft : pHover.hovered ? Qt.tint(Ui.surface, Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.6)) : Ui.surface
-                border.color: sel ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.6) : Ui.line
+                border.color: sel ? "transparent" : Ui.line
                 Behavior on color { ColorAnimation { duration: Ui.normal } }
                 Behavior on border.color { ColorAnimation { duration: Ui.normal } }
                 RowLayout {
                     anchors.fill: parent
                     anchors.margins: 14
                     spacing: 12
-                    IconTile { icon: modelData.icon; tint: sel ? Ui.accentInk : Ui.text; status: parent.parent.lamp }
+                    IconTile { icon: modelData.icon; tint: sel ? Ui.strong : Ui.text; status: parent.parent.lamp }
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 2

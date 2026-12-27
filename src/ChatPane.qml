@@ -441,7 +441,6 @@ Rectangle {
             implicitHeight: visible ? dcol.implicitHeight + 24 : 0
             radius: Ui.cardCorner
             color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.08)
-            border.color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.5)
             ColumnLayout {
                 id: dcol
                 x: 14; y: 12

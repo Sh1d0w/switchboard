@@ -188,7 +188,7 @@ ColumnLayout {
                             }
                         }
                     }
-                    leading: IconTile { icon: row.m.id === "local" ? "server" : "monitor"; tint: Ui.accentInk; status: pane.stateTint(row.m) }
+                    leading: IconTile { icon: row.m.id === "local" ? "server" : "monitor"; status: pane.stateTint(row.m) }
                     badges: [
                         Chip {
                             visible: !!row.m.outdated || !row.m.online || row.m.state === "draining"
@@ -251,7 +251,6 @@ ColumnLayout {
                         implicitHeight: remRow.implicitHeight + 16
                         radius: Ui.rowCorner
                         color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.08)
-                        border.color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.35)
                         RowLayout {
                             id: remRow
                             x: 12; y: 8

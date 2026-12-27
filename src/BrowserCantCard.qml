@@ -39,7 +39,7 @@ Item {
         height: col.implicitHeight + 28
         radius: Ui.cardCorner
         color: Ui.surface
-        border.color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.45)
+        border.color: Ui.line
         ColumnLayout {
             id: col
             x: 18; y: 14

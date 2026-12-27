@@ -342,7 +342,6 @@ ColumnLayout {
         implicitHeight: errCol.implicitHeight + 28
         radius: Ui.cardCorner
         color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.08)
-        border.color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.4)
         ColumnLayout {
             id: errCol
             x: 16; y: 14

@@ -653,6 +653,7 @@ private: // (helpers of one or two features, written beside their tests)
     static QList<QJsonObject> asked(const MockGitHost &host, const QString &method, const QString &path);
     static QString shownTextIn(QQuickItem *root);
     static void tapItem(QQuickWindow *w, QQuickItem *i);
+    static void pickFrom(QQuickWindow *w, const char *menu, const QString &key);
     static QString operatorWarnings(const MainWindowHarness &mw);
 
     // Every project's work as GET /work answers it, for the Dashboard: one with a question and an

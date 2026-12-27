@@ -332,7 +332,7 @@ ModalFrame {
         implicitHeight: chCol.implicitHeight + 28
         radius: Ui.cardCorner
         color: on ? Qt.rgba(tint.r, tint.g, tint.b, 0.09) : chHover.hovered ? Qt.tint(Ui.surface, Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.45)) : Ui.surface
-        border.color: on ? Qt.rgba(tint.r, tint.g, tint.b, 0.6) : chHover.hovered ? Qt.rgba(Ui.lineBase.r, Ui.lineBase.g, Ui.lineBase.b, 0.95) : Ui.line
+        border.color: on ? "transparent" : Ui.line
         Behavior on color { ColorAnimation { duration: Ui.normal } }
         Behavior on border.color { ColorAnimation { duration: Ui.normal } }
         ColumnLayout {
@@ -895,7 +895,7 @@ ModalFrame {
                                     title: modelData.name
                                     subtitle: secretsCard.scopes[modelData.scope] || ""
                                     leadingWidth: 34
-                                    leading: IconTile { icon: "key-round"; tint: Ui.accentInk }
+                                    leading: IconTile { icon: "key-round" }
                                     badges: Chip { text: srow.modelData.scope; tint: Ui.accentInk }
                                     metaWidth: 70
                                     meta: Text { Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; textFormat: Text.PlainText; text: "•••••••"; color: Ui.muted }
@@ -1357,7 +1357,7 @@ ModalFrame {
                                     title: a.name || ""
                                     subtitle: a.once_at > 0 || a.cron ? schedule.describe(a.cron || "", a.once_at || 0, a.tz || backend.serverTz) : (a.describe || "")
                                     leadingWidth: 34
-                                    leading: IconTile { icon: "calendar-clock"; tint: arow.a.enabled ? Ui.accentInk : Ui.muted }
+                                    leading: IconTile { icon: "calendar-clock"; tint: arow.a.enabled ? Ui.strong : Ui.muted }
                                     badges: Chip { visible: !arow.a.enabled; text: qsTr("paused"); tint: Ui.muted }
                                     metaWidth: 150
                                     meta: Text {

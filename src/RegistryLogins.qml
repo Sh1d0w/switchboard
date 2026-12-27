@@ -123,7 +123,7 @@ SettingsSection {
                 divider: index > 0
                 title: modelData.host + " · " + modelData.username
                 leadingWidth: 34
-                leading: IconTile { icon: "key-round"; tint: Ui.accentInk }
+                leading: IconTile { icon: "key-round" }
                 actionsWidth: 110
                 actions: ConfirmButton {
                     objectName: "registryLoginRemove"

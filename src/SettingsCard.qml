@@ -17,7 +17,7 @@ Rectangle {
     implicitHeight: body.implicitHeight + 2 * padding
     radius: Ui.cardCorner
     color: tinted ? Qt.rgba(tone.r, tone.g, tone.b, 0.08) : Ui.surface
-    border.color: tinted ? Qt.rgba(tone.r, tone.g, tone.b, 0.38) : Ui.line
+    border.color: tinted ? "transparent" : Ui.line
     Behavior on color { ColorAnimation { duration: Ui.normal } }
     Behavior on border.color { ColorAnimation { duration: Ui.normal } }
     ColumnLayout {

@@ -168,7 +168,7 @@ ModalFrame {
                 implicitHeight: 32
                 radius: height / 2
                 color: sel ? Ui.accentSoft : ph.hovered ? Ui.surface : "transparent"
-                border.color: sel ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.7) : Ui.line
+                border.color: sel ? "transparent" : Ui.line
                 Behavior on color { ColorAnimation { duration: Ui.fast } }
                 Behavior on border.color { ColorAnimation { duration: Ui.fast } }
                 Row {
@@ -229,7 +229,7 @@ ModalFrame {
                     implicitHeight: 40
                     radius: Ui.rowCorner
                     color: sel ? Ui.accentSoft : ah.hovered ? Ui.surface : "transparent"
-                    border.color: sel ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.5) : Ui.line
+                    border.color: sel ? "transparent" : Ui.line
                     RowLayout {
                         anchors.fill: parent
                         anchors.leftMargin: 10; anchors.rightMargin: 10
@@ -364,7 +364,6 @@ ModalFrame {
         implicitHeight: visible ? flow.implicitHeight + 24 : 0
         radius: Ui.cardCorner
         color: Ui.accentSoft
-        border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.4)
         opacity: visible ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: Ui.normal } }
         ColumnLayout {

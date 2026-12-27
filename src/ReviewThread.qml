@@ -34,7 +34,7 @@ Item {
         height: col.implicitHeight + 20
         radius: Ui.cardCorner
         color: Ui.surface
-        border.color: th.draft ? Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.45) : Ui.line
+        border.color: Ui.line
         clip: true
         Behavior on height { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
         Rectangle { width: 3; height: parent.height; color: th.tint; opacity: 0.85 }
@@ -222,8 +222,8 @@ Item {
                         Layout.alignment: Qt.AlignTop
                         implicitWidth: 24; implicitHeight: 24
                         radius: height / 2
-                        color: modelData.author === "agent" ? Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.18) : Ui.accentSoft
-                        Icon { anchors.centerIn: parent; name: modelData.author === "agent" ? "bot" : "user"; size: 13; color: modelData.author === "agent" ? Ui.agent : Ui.accentInk }
+                        color: "transparent"
+                        Icon { anchors.centerIn: parent; name: modelData.author === "agent" ? "bot" : "user"; size: 16; color: modelData.author === "agent" ? Ui.agent : Ui.text }
                     }
                     ColumnLayout {
                         Layout.fillWidth: true

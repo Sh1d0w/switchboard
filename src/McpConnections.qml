@@ -134,9 +134,9 @@ ColumnLayout {
                         Rectangle {
                             Layout.alignment: Qt.AlignTop
                             implicitWidth: 32; implicitHeight: 32; radius: Ui.rowCorner
-                            color: Qt.rgba(row.lk.tint.r, row.lk.tint.g, row.lk.tint.b, 0.14)
+                            color: "transparent"
                             Behavior on color { ColorAnimation { duration: Ui.normal } }
-                            Icon { anchors.centerIn: parent; name: row.modelData.status === "connected" ? "plug" : "unplug"; size: 16; color: row.lk.tint }
+                            Icon { anchors.centerIn: parent; name: row.modelData.status === "connected" ? "plug" : "unplug"; size: 19; color: row.lk.tint }
                         }
                         ColumnLayout {
                             Layout.fillWidth: true
@@ -284,7 +284,7 @@ ColumnLayout {
                     title: mc.projectName(group.modelData)
                     subtitle: qsTr("%n servers of its own", "", group.mine.length)
                     leadingWidth: 30
-                    leading: IconTile { icon: "folder-git-2"; size: 30; tint: Ui.accentInk }
+                    leading: IconTile { icon: "folder-git-2"; size: 30 }
                     actionsWidth: 160
                     actions: PrimaryButton {
                         text: qsTr("Open its settings")

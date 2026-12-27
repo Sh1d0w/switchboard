@@ -150,7 +150,7 @@ ColumnLayout {
         implicitHeight: capCol.implicitHeight + 24
         radius: Ui.cardCorner
         color: view.cant ? Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.08) : Ui.surface
-        border.color: view.cant ? Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.4) : Ui.line
+        border.color: view.cant ? "transparent" : Ui.line
         ColumnLayout {
             id: capCol
             x: 14; y: 12

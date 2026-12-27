@@ -173,6 +173,7 @@ ColumnLayout {
                     text: col.mcp ? qsTr("Approve %1: %2").arg(col.req.server_name || "").arg(col.req.title || col.req.tool || "") : ""
                 }
                 McpApprovalCard {
+                    bare: true
                     Layout.fillWidth: true
                     visible: col.mcp
                     meta: visible ? Object.assign({ id: modelData.id }, col.req) : ({})
@@ -242,6 +243,7 @@ ColumnLayout {
                     commit: col.req && col.req.commit || ""
                 }
                 SkillApproval { // the whole skill, to read before saving it
+                    bare: true
                     Layout.fillWidth: true
                     visible: !!col.req && (col.req.action || "").startsWith("skill_")
                     meta: visible ? Object.assign({ id: modelData.id }, col.req) : ({})

@@ -383,7 +383,6 @@ FocusScope {
                         Rectangle {
                             radius: height / 2
                             color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.14)
-                            border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.45)
                             implicitWidth: pillText.implicitWidth + 16
                             implicitHeight: 22
                             Text {

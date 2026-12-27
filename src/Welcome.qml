@@ -137,7 +137,7 @@ Rectangle {
                     implicitHeight: settledHeight
                     radius: Ui.cardCorner
                     color: chosen ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.08) : optHover.hovered ? Ui.surface : "transparent"
-                    border.color: chosen ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.6) : optHover.hovered ? Qt.rgba(Ui.lineBase.r, Ui.lineBase.g, Ui.lineBase.b, 0.95) : Ui.line
+                    border.color: chosen ? "transparent" : Ui.line
                     Behavior on color { ColorAnimation { duration: Ui.fast } }
                     Behavior on border.color { ColorAnimation { duration: Ui.fast } }
                     Behavior on implicitHeight { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }

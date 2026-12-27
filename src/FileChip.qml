@@ -51,9 +51,9 @@ Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         width: 36; height: 36
         radius: Ui.rowCorner
-        color: Qt.rgba(chip.tint.r, chip.tint.g, chip.tint.b, 0.16)
+        color: "transparent"
         Behavior on color { ColorAnimation { duration: Ui.normal } }
-        Icon { anchors.centerIn: parent; name: chip.kind; size: 18; color: chip.tint }
+        Icon { anchors.centerIn: parent; name: chip.kind; size: 21; color: chip.tint }
     }
     Column {
         anchors.left: badge.right
