@@ -12,8 +12,12 @@ void SwitchboardTests::initTestCase() {
     Tip::registerType();
     // Nothing reaches GitHub, a browser or the user's data: a stand-in swbctl (the shared
     // Swbctl reads SB_SWBCTL when it's made), links caught here, data in a temporary home
-    QVERIFY(m_data.isValid() && m_swbctlDir.isValid() && m_cfg.isValid());
+    QVERIFY(m_data.isValid() && m_swbctlDir.isValid() && m_cfg.isValid() && m_cache.isValid());
     qputenv("XDG_DATA_HOME", m_data.path().toUtf8());
+    // (compiled QML stays shared: Qt writes those files whole)
+    if (qEnvironmentVariableIsEmpty("QML_DISK_CACHE_PATH"))
+        qputenv("QML_DISK_CACHE_PATH", (QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/qmlcache").toUtf8());
+    qputenv("XDG_CACHE_HOME", m_cache.path().toUtf8());
     // (every Backend the suite constructs loads a device token: pointed at the real one, a
     // parse failure there would rename the developer's file to .corrupt)
     qputenv("XDG_CONFIG_HOME", m_cfg.path().toUtf8());

@@ -10,6 +10,7 @@ public:
     QList<QUrl> m_opened; // what the app opened in a browser (none opens during the tests)
     QTemporaryDir m_data; // XDG_DATA_HOME for every test: no copy of swbctl lands in the real one
     QTemporaryDir m_swbctlDir; // the stand-in swbctl that SB_SWBCTL names for every test
+    QTemporaryDir m_cache; // XDG_CACHE_HOME: test processes run side by side, and each clears its posters
     QTemporaryDir m_cfg; // XDG_CONFIG_HOME for every test: no Backend reads the developer's real device-tokens file
     // Two Anthropic accounts (Work, Personal) with Claude Opus 5.5 on each, and OpenRouter; a
     // coordinator and a plain chat in one project.
