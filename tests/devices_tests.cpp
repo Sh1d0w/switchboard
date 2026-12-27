@@ -1013,6 +1013,8 @@ void SwitchboardTests::androidMachineView() {
     QTest::qWait(550);
     h.click(freeBtn);
     QTRY_COMPARE(host.count("POST", "/machines/m1/storage/clean"), 1);
+    // (off until that one is done and the storage read again, which may make it anew)
+    QTRY_VERIFY((sys = itemsNamed(h.view.contentItem(), "clean:resource_shared:android-35").value(0)) && sys->childItems().value(0)->isEnabled());
     h.click(sys);
     QTRY_VERIFY2(h.texts().contains("Remove? Chats' devices on it go too"), qPrintable(h.texts()));
 
