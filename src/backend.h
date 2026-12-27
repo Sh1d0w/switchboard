@@ -1428,10 +1428,12 @@ private:
     bool m_workAllLoading = false;
     QTimer m_workAllTimer;
     int m_workAllReadAfter = -1;
+    int m_workAllRetryMs = 5000; // after a failed read, doubling to a minute
     QHash<QString, QVariantList> m_allPulls; // by project, on a server without GET /work
     void workAllMoved(const QString &project = {});
     void readWorkAll();
-    void loadAllPulls();
+    void readWorkAllSoon();
+    void loadPullsOf(const QSet<QString> &moved, bool all);
     void composeWorkAll();
     QVariantList m_feed;
     QString m_feedNext;

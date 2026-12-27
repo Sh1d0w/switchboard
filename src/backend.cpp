@@ -139,10 +139,10 @@ Backend::Backend(const QString &baseUrl, QObject *parent)
     connect(&m_workAllTimer, &QTimer::timeout, this, &Backend::readWorkAll);
     connect(this, &Backend::serverChanged, this, [this] { workAllMoved(); }); // (updated, or its first answer)
     connect(this, &Backend::connectedChanged, this, [this] { workAllMoved(); });
-    connect(this, &Backend::projectsChanged, this, [this] { workAllMoved(); });
-    connect(this, &Backend::approvalsChanged, this, [this] { workAllMoved(); });
+    for (auto changed : {&Backend::projectsChanged, &Backend::approvalsChanged})
+        connect(this, changed, this, [this] { workAllSupported() ? workAllMoved() : readWorkAllSoon(); });
     for (auto changed : {&Backend::threadsChanged, &Backend::inboxChanged, &Backend::automationsChanged, &Backend::feedChanged, &Backend::helpersChanged})
-        connect(this, changed, this, &Backend::composeWorkAll); // (an older server's rows)
+        connect(this, changed, this, [this] { if (!workAllSupported()) readWorkAllSoon(); }); // (an older server's rows)
     // A timer's events can come in twos (fired, then ended): one reload for them.
     m_timersTimer.setSingleShot(true);
     m_timersTimer.setInterval(150);
@@ -168,6 +168,7 @@ Backend::Backend(const QString &baseUrl, QObject *parent)
     connect(&m_modelWaitTimer, &QTimer::timeout, this, [this] { askModelWaits(); });
     // Inbox items mark agents as "needs you" in the sidebar.
     connect(this, &Backend::inboxChanged, this, &Backend::scheduleTree);
+    QSettings().remove("sidebar/collapsed"); // (what sidebar/open replaced)
     for (const QString &id : QSettings().value("sidebar/open").toStringList())
         m_expanded.insert(id);
     m_showDetails = QSettings().value("chat/showDetails", false).toBool();

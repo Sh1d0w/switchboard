@@ -22,7 +22,7 @@ FocusScope {
     objectName: "overviewPanel"
     // the artifact the Artifacts view is opening (its row shows a loader meanwhile)
     property string openingArtifact: ""
-    signal openInbox()
+    signal openNeeds()
     signal openInboxAt(string id)
     signal openPulls()
     signal openPull(var pr) // one request, in the app's preview
@@ -358,9 +358,9 @@ FocusScope {
                 icon: "inbox"
                 tint: Ui.bad
                 count: panel.needs.length
-                linkText: qsTr("Inbox")
+                linkText: qsTr("All")
                 linkTip: qsTr("Every project's questions and approvals")
-                onLinkClicked: panel.openInbox()
+                onLinkClicked: panel.openNeeds()
                 empty: panel.needs.length === 0
                 emptyText: qsTr("Nothing waiting on you.")
                 emptyIcon: "check-check"

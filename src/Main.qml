@@ -483,7 +483,7 @@ ApplicationWindow {
                 Layout.fillHeight: true
                 visible: win.panelShown
                 openingArtifact: artifactViewer.opening
-                onOpenInbox: win.openNeeds("")
+                onOpenNeeds: win.openNeeds("")
                 onOpenInboxAt: (id) => win.openNeeds(id)
                 onOpenPulls: win.inspect("pulls")
                 onOpenPull: (pr) => win.openPull(pr)

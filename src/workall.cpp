@@ -11,6 +11,7 @@
 
 namespace {
 constexpr int kRows = 3, kAsks = 2; // (as the server cuts them)
+constexpr int kRetryMs = 5000;
 const QStringList kGroups{"needs", "ready", "new", "working"};
 
 int countOf(const QVariantMap &project, const char *group) { return project.value("counts").toMap().value(group).toInt(); }
@@ -53,7 +54,11 @@ void Backend::workAllMoved(const QString &project) {
         m_workAllWhole = true;
     else
         m_workAllStale.insert(project);
-    if (!m_workAllTimer.isActive())
+    readWorkAllSoon();
+}
+
+void Backend::readWorkAllSoon() {
+    if (m_workAllReadAfter >= 0 && (!m_workAllTimer.isActive() || m_workAllTimer.remainingTime() > m_workAllReadAfter)) // (a retry can be further off)
         m_workAllTimer.start(m_workAllReadAfter);
 }
 
@@ -68,9 +73,8 @@ void Backend::readWorkAll() {
     if (!m_connected || m_server.isEmpty()) // (connecting reads it)
         return;
     if (!workAllSupported()) {
-        m_workAllWhole = false;
-        m_workAllStale.clear();
-        loadAllPulls();
+        const bool all = std::exchange(m_workAllWhole, false);
+        loadPullsOf(std::exchange(m_workAllStale, {}), all);
         composeWorkAll();
         return;
     }
@@ -86,7 +90,12 @@ void Backend::readWorkAll() {
         if (!err.isEmpty()) {
             m_workAllError = err; // (what was read before stays on screen)
             m_workAllWhole = true; // (the next read is a whole one: which project changed is lost)
+            if (m_workAllReadAfter >= 0) {
+                m_workAllTimer.start(m_workAllRetryMs);
+                m_workAllRetryMs = std::min(m_workAllRetryMs * 2, 60000);
+            }
         } else {
+            m_workAllRetryMs = kRetryMs;
             m_workAllError.clear();
             const QVariantMap answer = data.toMap();
             if (project.isEmpty()) {
@@ -107,16 +116,22 @@ void Backend::readWorkAll() {
 }
 
 // (only for a server without GET /work: it says itself which requests are ready)
-void Backend::loadAllPulls() {
+void Backend::loadPullsOf(const QSet<QString> &moved, bool all) {
+    QSet<QString> here;
     for (const QVariant &v : std::as_const(m_projects)) {
         const QString pid = v.toMap().value("id").toString();
+        here.insert(pid);
+        if (!all && !moved.contains(pid) && m_allPulls.contains(pid))
+            continue;
+        m_allPulls.tryEmplace(pid);
         loadShared("/projects/" + pid + "/pulls", [this, pid](const QString &err, const QVariant &data) {
-            if (!err.isEmpty() || m_allPulls.value(pid) == data.toList())
+            if (!err.isEmpty() || !m_allPulls.contains(pid) || m_allPulls.value(pid) == data.toList())
                 return;
             m_allPulls[pid] = data.toList();
-            composeWorkAll();
+            readWorkAllSoon();
         });
     }
+    m_allPulls.removeIf([&](auto it) { return !here.contains(it.key()); });
 }
 
 void Backend::composeWorkAll() {
@@ -134,22 +149,11 @@ void Backend::composeWorkAll() {
         }
         return id;
     };
-    QVariantList serverItems;
-    QSet<QString> signIns;
     for (const QVariant &v : std::as_const(m_inbox)) {
         const QVariantMap item = v.toMap();
-        const QString kind = item.value("kind").toString();
-        if (kind == "mcp_auth") {
-            const QString tool = QJsonDocument::fromJson(item.value("body").toString().toUtf8()).object().value("server_id").toString();
-            if (signIns.contains(tool))
-                continue;
-            signIns.insert(tool);
-            serverItems << item;
-        } else if (kind == "resource") {
-            serverItems << item;
-        } else if (!item.value("thread_id").toString().isEmpty()) {
-            asksOf[pieceOf(item.value("thread_id").toString())] << item;
-        }
+        const QString kind = item.value("kind").toString(), chat = item.value("thread_id").toString();
+        if (kind != "mcp_auth" && kind != "resource" && !chat.isEmpty())
+            asksOf[pieceOf(chat)] << item;
     }
     for (const QVariant &v : std::as_const(m_threads)) {
         const QVariantMap t = v.toMap();
@@ -223,7 +227,7 @@ void Backend::composeWorkAll() {
                                 {"more", std::max(0, int(rows.size()) - kRows)}, {"updated", latest}};
     }
     sortProjects(projects);
-    const QVariantMap next{{"projects", projects}, {"server", QVariantMap{{"items", serverItems}, {"approvals", approvalRequests()}}}};
+    const QVariantMap next{{"projects", projects}};
     if (next == m_workAll)
         return;
     m_workAll = next;

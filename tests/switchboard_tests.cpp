@@ -19947,6 +19947,14 @@ private slots:
         moved("pj_two");
         QTRY_COMPARE(b.workAllError(), QString("the database is locked"));
         QCOMPARE(b.workAll().value("projects").toList().size(), 5);
+        // and it is read again by itself, sooner when something changes
+        QVERIFY(b.m_workAllTimer.isActive() && b.m_workAllRetryMs == 10000);
+        b.m_workAllRetryMs = 20;
+        moved("pj_two");
+        QTRY_VERIFY(b.m_workAllRetryMs > 40);
+        seed.status = 200;
+        QTRY_VERIFY(b.workAllError().isEmpty());
+        QCOMPARE(b.m_workAllRetryMs, 5000);
     }
 
     // A server without GET /work: the same shape from the chats, the inbox, the requests, the
@@ -19971,7 +19979,10 @@ private slots:
         b.m_inbox = {b.m_inbox.first(), QVariantMap{{"id", "ib_s"}, {"kind", "mcp_auth"}, {"project_id", mw.pid}, {"body", R"({"server_id":"ms_jira","server_name":"Jira"})"}}};
         b.m_feed = QJsonArray{seed.feed[0]}.toVariantList();
         const auto before = mw.custom;
+        QStringList pullReads;
         mw.custom = [&, before](const MockGitHost::Req &r, int &st, QByteArray &body) {
+            if (r.path.endsWith("/pulls"))
+                pullReads << r.path.section('/', 2, 2);
             if (r.path == "/projects/pj_two/pulls") {
                 body = QJsonDocument(QJsonArray{QJsonObject{{"repo", "website"}, {"number", 41}, {"title", "Faster checkout"}, {"state", "open"}, {"draft", false}, {"checks", "passing"}, {"updated", seed.now}},
                                                 QJsonObject{{"repo", "website"}, {"number", 42}, {"title", "A draft"}, {"state", "open"}, {"draft", true}, {"checks", "passing"}},
@@ -19993,11 +20004,36 @@ private slots:
         QCOMPARE(rows(mw.pid), QStringList({"agent needs h1", "agent working h2"}));
         QTRY_COMPARE(rows("pj_api"), QStringList({"automation needs au_1", "chat working solo"}));
         QCOMPARE(rows("pj_docs"), QStringList());
-        QCOMPARE(b.workAll().value("server").toMap().value("items").toList().size(), 1);
         QCOMPARE(seed.reads, 0); // (never asked for what it doesn't have)
         b.m_inbox.removeFirst();
+        pullReads.clear();
         emit b.inboxChanged();
         QTRY_COMPARE(rows(mw.pid), QStringList({"agent working h2"}));
+        QCOMPARE(pullReads, QStringList());
+        // a request moved: its project's are read, no other's
+        QVariantMap pr = streamEvent(91, "pulls", "", {});
+        pr["project_id"] = "pj_two";
+        b.handleEvent(pr);
+        QTRY_COMPARE(pullReads, QStringList{"pj_two"});
+        // a deleted project's go
+        b.m_projects.removeIf([](const QVariant &p) { return p.toMap().value("id") == "pj_two"; });
+        emit b.projectsChanged();
+        QTRY_VERIFY(!b.m_allPulls.contains("pj_two"));
+        QCOMPARE(pullReads.size(), 1);
+        // many changes, one new list; nothing while the page isn't shown
+        b.setProperty("workAllReadAfter", 50);
+        QTRY_VERIFY(!b.m_workAllTimer.isActive());
+        QSignalSpy composed(&b, &Backend::workAllChanged);
+        for (int i = 1; i <= 10; ++i) {
+            QVariantMap t = b.m_threads.value("solo").toMap();
+            t["updated"] = seed.now + i;
+            b.m_threads.insert("solo", t);
+            emit b.threadsChanged();
+        }
+        QTRY_COMPARE(composed.size(), 1);
+        b.setProperty("workAllReadAfter", -1);
+        emit b.threadsChanged();
+        QVERIFY(!b.m_workAllTimer.isActive());
     }
 
     // The server meters requests with no event: while the page stays open, a chat changing
