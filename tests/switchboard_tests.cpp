@@ -14337,6 +14337,13 @@ private slots:
         QTRY_VERIFY((dismiss = itemsNamed(tab, "machineNoticeDismiss").value(0)) && dismiss->isVisible());
         QVERIFY2(textsIn(tab).contains("Agents wait for a browser on gmktec"), qPrintable(textsIn(tab)));
         mw.shot(w, "resources-machine-from-notice");
+        // another notification clicked over it: Needs you, with nothing left in front
+        emit mw.notifier->openInbox();
+        QObject *sheet = w->findChild<QObject *>("machineSheet");
+        QTRY_VERIFY(needs->isVisible() && !sheet->property("visible").toBool());
+        emit mw.notifier->openItem(b.m_inbox.last().toMap());
+        QTRY_VERIFY(sheet->property("opened").toBool());
+        QTRY_VERIFY((dismiss = itemsNamed(w->contentItem(), "machineNoticeDismiss").value(0)) && dismiss->isVisible());
         QMetaObject::invokeMethod(dismiss, "clicked");
         QTRY_COMPARE(mw.host.count("POST", "/inbox/ib_res/answer"), 1);
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));

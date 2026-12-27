@@ -68,6 +68,7 @@ ColumnLayout {
     // a price per hour as typed: "0.12", "1.5", "3" (0: nothing extra, shown empty)
     function priceText(p) { return p > 0 ? String(Math.round(p * 10000) / 10000) : "" }
     Component.onCompleted: backend.loadMachines()
+    onVisibleChanged: if (!visible) usageSheet.close() // (Settings closed under it: a notification's click)
     function showMachine(id, which) {
         const m = backend.machines.find(x => x.id === id)
         if (m) usageSheet.show(m, which)
