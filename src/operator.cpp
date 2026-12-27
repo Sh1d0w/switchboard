@@ -524,12 +524,19 @@ void Backend::askOperatorAbout(const QString &threadId) {
             if (p.toMap().value("id") == project)
                 name = p.toMap().value("name").toString();
         const QString title = t.value("title").toString().simplified();
-        if (m_opConvId.isEmpty() || m_opConvs.value(m_opConvId).toMap().value("read_only").toBool())
+        const bool readOnly = m_opConvs.value(m_opConvId).toMap().value("read_only").toBool();
+        if (m_opConvId.isEmpty() || readOnly) {
+            QString open;
             for (const QVariant &c : operatorConversations()) // (the newest first)
                 if (!c.toMap().value("read_only").toBool()) {
-                    openOperatorConversation(c.toMap().value("id").toString());
+                    open = c.toMap().value("id").toString();
                     break;
                 }
+            if (!open.isEmpty())
+                openOperatorConversation(open);
+            else if (readOnly)
+                newOperatorConversation({});
+        }
         emit operatorRequested();
         emit operatorDraft(threadId == mainOf(project) || title.isEmpty() ? tr("About %1's coordinator: ").arg(name) : tr("About “%1” in %2: ").arg(title, name));
         return;

@@ -407,7 +407,7 @@ QtObject {
         if ((card.checked_by || []).some(s => s.state === "failed")) return { icon: "circle-x", tint: bad }
         return { icon: "circle-check", tint: card.group === "earlier" ? muted : ok }
     }
-    function workLine(card) { return card.group === "working" && card.steps && card.steps.now ? card.steps.now : card.outcome || "" }
+    function workLine(card) { return card.group === "working" && card.steps && card.steps.now ? card.steps.now : card.outcome || (card.group === "earlier" && card.status === "stopped" ? qsTr("Stopped") : "") }
     function workNew(kind) {
         return ({ question: qsTr("New question"), approval: qsTr("New approval"), report: qsTr("New result"), checks_failing: qsTr("Checks failing"), check: qsTr("New check"),
                   pull_ready: qsTr("Ready"), pull_merged: qsTr("Merged"), stopped: qsTr("Stopped"), proof: qsTr("New proof") })[kind] || qsTr("New")

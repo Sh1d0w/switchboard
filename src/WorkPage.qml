@@ -35,7 +35,7 @@ FocusScope {
     readonly property bool detailed: card !== null && (split || picked)
     function openCard(id) { // (one that isn't here yet opens as it comes)
         const c = cards.find(c => c.id === id)
-        if (!c) { wanted = id; return }
+        if (!c) { wanted = id; wantedAfter = backend.workAsked; backend.loadWork(); return }
         wanted = ""
         if (id !== openId || !picked) leaveCard()
         show(c)
@@ -44,6 +44,7 @@ FocusScope {
         if (!split) Qt.callLater(() => { if (opened.item) opened.item.forceActiveFocus() })
     }
     property string wanted: ""
+    property int wantedAfter: 0 // (a list asked for before it was wanted says nothing of it)
     property string kept: "" // what was open when the page was left: open again on the way back
     function show(c) {
         since = c.seen
@@ -63,6 +64,7 @@ FocusScope {
         if (wanted !== "" && backend.workLoaded) {
             const id = wanted
             if (cards.some(c => c.id === id)) return openCard(id)
+            if (backend.workRead <= wantedAfter) return
             wanted = "" // (no card for it: its chat has it)
             return backend.selectThread(id)
         }
@@ -175,7 +177,7 @@ FocusScope {
                 onPicked: (k) => {
                     if (k === "seen") wp.markAll()
                     else if (k === "tools") backend.openProjectSettings(backend.projectId, "network")
-                    else if (k === "operator") backend.askOperatorAbout(backend.threadId)
+                    else if (k === "operator") backend.askOperatorAbout(backend.work.chat || backend.threadId)
                     else wp.inspect(k)
                 }
             }

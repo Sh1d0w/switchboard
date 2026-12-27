@@ -43805,6 +43805,18 @@ private slots:
             QTest::mouseClick(w, Qt::LeftButton, {}, tabs->mapToScene(QPointF(tabs->width() * (at ? 0.75 : 0.25), tabs->height() / 2)).toPoint());
         };
 
+        // ---- the project the app opened by itself, its page not shown yet: from the Dashboard to its own tab
+        for (const char *kept : {"chat", "work", ""}) {
+            b.setPref("project/" + mw.pid + "/tab", kept);
+            winDo(w, "win.view = 'dashboard'");
+            const QScopedValueRollback opening(b.m_autoSelecting, true);
+            winDo(w, "win.shownProject = ''");
+            emit b.projectChanged();
+            QCOMPARE(view(), QString("dashboard"));
+            QTest::keyClick(w, Qt::Key_D, Qt::ControlModifier);
+            QCOMPARE(view(), QString(*kept ? kept : "work"));
+        }
+
         // ---- one with no work: Chat, though it was looked for
         b.selectProject("pj_two");
         QTRY_VERIFY(b.workLoaded());
@@ -44295,6 +44307,20 @@ private slots:
         QCOMPARE(named(page, "workDetailTitle")->property("text").toString(), QString("Cut the autumn-drop promo"));
         QTRY_COMPARE(work.marks.size(), 1);
         w->setProperty("view", "dashboard");
+        // ---- a list asked for before the piece was wanted says nothing of it: the next one has it
+        QJsonObject late = work.cards[2].toObject();
+        late["id"] = "h8"; late["title"] = "Trim the promo";
+        mw.custom = [&, before = mw.custom](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            const int reads = work.reads;
+            const bool mine = before(r, status, body);
+            if (work.reads > reads && work.cards.size() == 5) work.cards.append(late);
+            return mine;
+        };
+        b.m_threads.insert("h8", QVariantMap{{"id", "h8"}, {"project_id", mw.pid}, {"parent_id", "main"}, {"kind", "sub"}, {"title", "Trim the promo"}, {"status", "idle"}});
+        open("h8");
+        QTRY_COMPARE(page->property("openId").toString(), QString("h8"));
+        QCOMPARE(w->property("view").toString(), QString("work"));
+        w->setProperty("view", "dashboard");
         open("");
         QCOMPARE(w->property("view").toString(), QString("chat"));
         QCOMPARE(b.threadId(), QString("main"));
@@ -44346,6 +44372,12 @@ private slots:
         QTest::qWait(100);
         for (const auto &r : mw.host.log)
             QVERIFY2(r.method != "POST" || !r.path.startsWith("/operator"), qPrintable(r.path));
+
+        // ---- only conversations of before, which take no messages: a new one
+        b.openOperatorConversation("op_legacy");
+        b.m_opConvs.remove("op_all");
+        b.askOperatorAbout("h1");
+        QCOMPARE(b.operatorConversationId(), QString());
 
         b.m_server.remove("operator_global");
         emit b.serverChanged();

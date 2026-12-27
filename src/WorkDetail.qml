@@ -17,7 +17,8 @@ Item {
     readonly property var fresh: card.news.filter(n => n.id > since)
     readonly property var news: fresh.length ? fresh.slice(0, 10) : card.news.slice(0, 5)
     readonly property var stateLook: ({ needs: { text: qsTr("Needs you"), icon: "circle-alert", tint: Ui.bad }, ready: { text: qsTr("Ready to merge"), icon: "git-merge", tint: Ui.ok },
-                                        working: { text: qsTr("Working"), icon: "", tint: Ui.accentInk } })[card.group] || null
+                                        working: { text: qsTr("Working"), icon: "", tint: Ui.accentInk } })[card.group]
+                                    || (card.group === "earlier" && card.status === "stopped" && card.outcome === "" ? { text: qsTr("Stopped"), icon: "", tint: Ui.muted } : null)
     readonly property string step: card.group === "working" && card.steps && card.steps.now ? card.steps.now : ""
     readonly property string cardId: card.id
     onCardIdChanged: flick.contentY = 0

@@ -49,7 +49,7 @@ ApplicationWindow {
     // project, but the chat the app opens by itself at start doesn't (backend.autoSelecting).
     property string view: "dashboard"
     readonly property bool onProject: view === "chat" || view === "work"
-    property string projectView: "chat" // the tab under the Dashboard or Operator
+    property string projectView: "" // the tab under the Dashboard or Operator ("": not shown yet, so the one kept)
     // A project opens on the tab last picked there, and on Chat while it has no work
     property bool tabPicked: false
     readonly property string keptTab: (backend.projectId, view, String(backend.pref("project/" + backend.projectId + "/tab", "")))
@@ -63,7 +63,8 @@ ApplicationWindow {
         view = tab
     }
     property string shownProject: "" // the project last shown, to tell a switch from a refresh
-    function toggleView(page) { view = view === page ? projectView : page }
+    function showProject() { view = projectView || projectTab() }
+    function toggleView(page) { if (view === page) showProject(); else view = page }
     function openDashboard() {
         if (!automations.opened) return toggleView("dashboard")
         automations.pressEscape()
@@ -84,11 +85,11 @@ ApplicationWindow {
             dashboardPage.mode = "all"
             return dashboardPage.forceActiveFocus()
         }
-        view = view === "dashboard" && needsFrom === "operator" ? "operator" : projectView
+        if (view === "dashboard" && needsFrom === "operator") view = "operator"; else showProject()
     }
     function openProject(id) {
         if (id !== backend.projectId) return backend.selectProject(id) // (its page follows: onProjectChanged)
-        view = projectView
+        showProject()
         backend.openMain()
     }
     function openChat(id) { view = "chat"; backend.selectThread(id) }
@@ -318,7 +319,7 @@ ApplicationWindow {
         const views = ["pulls", "artifacts", "memory", "skills"]
         if (views.indexOf(what) >= 0) {
             if (backend.threadId === "") return
-            if (!win.onProject) win.view = win.projectView // (the views belong to the project that shows)
+            if (!win.onProject) win.showProject() // (the views belong to the project that shows)
             Qt.callLater(() => win.inspect(what))
         } else if (what === "tools") backend.openProjectSettings(backend.projectId, "network")
         else if (what === "project") projectDlg.openFor(true)
@@ -412,6 +413,8 @@ ApplicationWindow {
             win.shownProject = backend.projectId
             if (!backend.autoSelecting)
                 win.view = win.projectTab()
+            else if (!win.onProject)
+                win.projectView = ""
         }
         function onThreadRequested(id) { // the open chat asked for again: show it
             if (!backend.autoSelecting && id === backend.threadId) win.view = backend.projectOpening ? win.projectTab() : "chat"
@@ -656,7 +659,7 @@ ApplicationWindow {
         target: backend
         function onSettingsRequested(tab) { if (tab === 1) settings.openPart(1, "tools"); else settings.openTab(tab) }
         // (Operator gone from the server, /whoami says: its page goes with it)
-        function onServerChanged() { if (win.view === "operator" && !backend.operatorSupported) win.view = win.projectView }
+        function onServerChanged() { if (win.view === "operator" && !backend.operatorSupported) win.showProject() }
         function onOperatorRequested() { win.view = "operator" }
         // a deep link's draft: that chat, the text in its composer (never sent from here)
         function onDraftRequested(threadId, text) {

@@ -172,6 +172,8 @@ class Backend : public QObject {
     Q_PROPERTY(bool workSupported READ workSupported NOTIFY serverChanged)
     Q_PROPERTY(QVariantMap work READ work NOTIFY workChanged)
     Q_PROPERTY(bool workLoaded READ workLoaded NOTIFY workChanged)
+    Q_PROPERTY(int workAsked READ workAsked NOTIFY workChanged) // reads begun, counted; and the one work is from
+    Q_PROPERTY(int workRead READ workRead NOTIFY workChanged)
     // how long after a change they are read again (ms); below 0: nothing shows them, not at all
     Q_PROPERTY(int workReadAfter MEMBER m_workReadAfter NOTIFY workReadAfterChanged)
     Q_PROPERTY(QString workError READ workError NOTIFY workChanged)
@@ -248,6 +250,8 @@ public:
     bool feedSupported() const;
     bool workSupported() const;
     QVariantMap work() const { return m_workView; }
+    int workAsked() const { return m_workAsked; }
+    int workRead() const { return m_workRead; }
     bool workLoaded() const { return !m_workView.isEmpty(); }
     QString workError() const { return m_workError; }
     Q_INVOKABLE void loadWork();                            // the open coordinator's cards
@@ -1422,6 +1426,7 @@ private:
     QString m_workError;
     QString m_workChat; // whose m_workView is (or is being read)
     bool m_workLoading = false;
+    int m_workAsked = 0, m_workRead = 0;
     bool m_workAgain = false;
     QTimer m_workTimer;
     int m_workReadAfter = -1;

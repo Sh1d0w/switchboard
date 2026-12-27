@@ -3153,12 +3153,14 @@ void Backend::loadWork() {
     }
     m_workLoading = true;
     const QString chat = m_workChat;
-    call("GET", "/projects/" + m_projectId + "/work?chat=" + chat, {}, [this, chat](const QString &err, const QVariant &data) {
+    call("GET", "/projects/" + m_projectId + "/work?chat=" + chat, {}, [this, chat, asked = ++m_workAsked](const QString &err, const QVariant &data) {
         m_workLoading = false;
         if (chat == m_workChat) {
             m_workError = err; // (what was read before stays on screen)
-            if (err.isEmpty())
+            if (err.isEmpty()) {
                 m_workView = data.toMap();
+                m_workRead = asked;
+            }
             emit workChanged();
         }
         if (m_workAgain || chat != m_workChat) {
