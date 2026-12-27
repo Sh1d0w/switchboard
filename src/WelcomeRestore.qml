@@ -154,7 +154,7 @@ Flickable {
                     Layout.fillWidth: true
                     implicitHeight: oc.implicitHeight + 24
                     radius: Ui.cardCorner
-                    color: chosen ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.08) : oh.hovered ? Ui.surface : "transparent"
+                    color: chosen ? Ui.fill : oh.hovered ? Ui.surface : "transparent"
                     border.color: chosen ? "transparent" : Ui.line
                     Behavior on color { ColorAnimation { duration: Ui.fast } }
                     Behavior on border.color { ColorAnimation { duration: Ui.fast } }

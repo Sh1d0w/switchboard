@@ -122,9 +122,8 @@ Popup {
             currentIndex: 0
             highlightMoveDuration: 0
             highlight: Rectangle {
-                color: Ui.selection
+                color: Ui.fillHot
                 radius: Ui.rowCorner
-                Rectangle { x: 0; anchors.verticalCenter: parent.verticalCenter; width: 3; height: parent.height - 18; radius: width / 2; color: Ui.accent }
             }
             section.property: "group"
             section.delegate: pal.sectionDelegate

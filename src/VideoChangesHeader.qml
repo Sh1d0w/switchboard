@@ -23,7 +23,7 @@ Column {
         width: ch.width
         implicitHeight: whatCol.implicitHeight + 20
         radius: Ui.cardCorner
-        color: Qt.tint(Ui.raised, Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.06))
+        color: Ui.raised
         border.color: Ui.line
         Column {
             id: whatCol

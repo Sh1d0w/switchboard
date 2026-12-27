@@ -382,7 +382,7 @@ FocusScope {
                         // the Dashboard's Answer pill: everything is answered in the Needs you sheet
                         Rectangle {
                             radius: height / 2
-                            color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.14)
+                            color: Ui.fill
                             implicitWidth: pillText.implicitWidth + 16
                             implicitHeight: 22
                             Text {

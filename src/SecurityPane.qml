@@ -419,7 +419,7 @@ ColumnLayout {
                     Layout.fillWidth: true
                     implicitHeight: codeRow.implicitHeight + 16
                     radius: Ui.rowCorner
-                    color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.08)
+                    color: Ui.fill
                     RowLayout {
                         id: codeRow
                         anchors.left: parent.left

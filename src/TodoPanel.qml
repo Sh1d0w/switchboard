@@ -293,7 +293,7 @@ Item {
                     anchors.topMargin: 1
                     anchors.bottomMargin: 1
                     radius: Ui.rowCorner
-                    color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.08)
+                    color: Ui.fill
                     opacity: row.active ? 1 : 0
                     Behavior on opacity { NumberAnimation { duration: Ui.normal } }
                 }

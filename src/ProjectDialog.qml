@@ -1093,7 +1093,7 @@ ModalFrame {
                             Choice {
                                 icon: "shield-check"
                                 title: qsTr("Ask me first")
-                                text: qsTr("Every command and file edit waits for your approval in the chat (and the inbox). Unanswered requests are denied after 30 minutes.")
+                                text: qsTr("Every command and file edit waits for your approval in the chat (and in Needs you). Unanswered requests are denied after 30 minutes.")
                                 on: dlg.permission === "ask"
                                 onPicked: dlg.permission = "ask"
                             }

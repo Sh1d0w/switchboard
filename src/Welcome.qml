@@ -136,7 +136,7 @@ Rectangle {
                     readonly property real settledHeight: optCol.implicitHeight + 28 // (what implicitHeight animates to)
                     implicitHeight: settledHeight
                     radius: Ui.cardCorner
-                    color: chosen ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.08) : optHover.hovered ? Ui.surface : "transparent"
+                    color: chosen ? Ui.fill : optHover.hovered ? Ui.surface : "transparent"
                     border.color: chosen ? "transparent" : Ui.line
                     Behavior on color { ColorAnimation { duration: Ui.fast } }
                     Behavior on border.color { ColorAnimation { duration: Ui.fast } }

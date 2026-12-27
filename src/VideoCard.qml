@@ -26,7 +26,7 @@ Rectangle {
     implicitHeight: posterBox.height + 54
     radius: Ui.cardCorner
     color: hover.hovered ? Ui.raised : Ui.surface
-    border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, hover.hovered || activeFocus ? 0.6 : 0.3)
+    border.color: activeFocus ? Ui.accent : hover.hovered ? Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.6) : Ui.line
     Behavior on color { ColorAnimation { duration: Ui.fast } }
     Behavior on border.color { ColorAnimation { duration: Ui.fast } }
     activeFocusOnTab: true

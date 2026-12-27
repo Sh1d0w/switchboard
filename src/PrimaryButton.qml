@@ -17,13 +17,14 @@ Rectangle {
     implicitWidth: content.implicitWidth + 30
     implicitHeight: 34
     radius: height / 2
-    opacity: enabled ? 1 : 0.45
-    color: quiet ? (hover.hovered ? Ui.fillHot : flat ? "transparent" : Ui.fill)
+    opacity: enabled || !quiet ? 1 : 0.45
+    readonly property bool off: !enabled && !quiet
+    color: off ? Ui.fill : quiet ? (hover.hovered ? Ui.fillHot : flat ? "transparent" : Ui.fill)
                  : (press.pressed ? Ui.stepped(tone, ink, 1.15) : hover.hovered ? Ui.stepped(tone, ink, 1.08) : tone)
     scale: press.pressed ? 0.97 : 1
     Behavior on color { ColorAnimation { duration: Ui.fast } }
     Behavior on scale { NumberAnimation { duration: Ui.fast; easing.type: Easing.OutCubic } }
-    readonly property color ink: b.quiet && b.tone !== Ui.accent ? b.tone : b.quiet ? (b.flat && !hover.hovered ? Ui.text : Ui.strong) : b.tone === Ui.accent ? Ui.accentText : Ui.bg
+    readonly property color ink: b.off ? Qt.alpha(Ui.text, 0.45) : b.quiet && b.tone !== Ui.accent ? b.tone : b.quiet ? (b.flat && !hover.hovered ? Ui.text : Ui.strong) : b.tone === Ui.accent ? Ui.accentText : Ui.bg
     Row {
         id: content
         anchors.centerIn: parent

@@ -453,7 +453,7 @@ Item {
                         width: sendNowRow.implicitWidth + 16
                         height: 22
                         radius: height / 2
-                        color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, sendNowHover.hovered ? 0.18 : 0.08)
+                        color: sendNowHover.hovered ? Ui.fillHot : Ui.fill
                         Behavior on color { ColorAnimation { duration: Ui.fast } }
                         Row {
                             id: sendNowRow

@@ -150,8 +150,7 @@ PaletteFrame {
                 visible: row.here
                 implicitWidth: curT.implicitWidth + 12; implicitHeight: 18
                 radius: Ui.thumbCorner
-                color: "transparent"
-                border.color: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.55)
+                color: Ui.fill
                 Text { id: curT; anchors.centerIn: parent; textFormat: Text.PlainText; text: qsTr("current"); color: Ui.muted; font.pixelSize: Ui.fontSmall }
             }
             Icon { // (a consult agent: @model in its parent's chat)
