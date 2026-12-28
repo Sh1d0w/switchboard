@@ -16,7 +16,7 @@ your mesh.
 
 </div>
 
-<img src="docs/images/chat.webp" width="100%" alt="The app's coordinator chat: a Storefront project where the coordinator started three agents in parallel on different models, two opened draft pull requests, one question waits in the inbox, and the overview beside the chat lists agents, pull requests and artifacts.">
+<img src="docs/images/chat.webp" width="100%" alt="A Storefront project's chat: the coordinator started three agents in parallel, one reported and opened a pull request, one needs a decision and one is working; beside it the project's work, with an approval and a question to answer, a pull request ready to merge and what is being worked on.">
 
 You tell a project's **coordinator** what you want. It plans the work and hands it to
 **agents**, each in its own container on its own branch, on whichever model suits the job:
@@ -27,31 +27,46 @@ This repository is the desktop app. The server that holds your projects and runs
 [switchboard-core](https://github.com/Sh1d0w/switchboard-core), and the app sets it up for you
 the first time you open it. The Android app is
 [on Google Play](https://play.google.com/store/apps/details?id=com.beyondrealitystudio.switchboard),
-with the same chats, Dashboard and inbox, and a notification when an agent needs you.
+with the same Dashboard, projects and chats, and a notification when an agent needs you.
 
 <h2 id="features" align="center">The features</h2>
 
 ## Set it up where you live
 
-<img src="docs/images/machines-setup.webp" width="100%" alt="Settings, Machines: this machine and a GPU box online, a NAS offline, and the add-a-machine form.">
+<img src="docs/images/machines-setup.webp" width="100%" alt="Settings, Machines: the server itself and a GPU box online, a NAS offline, and the add-a-machine form.">
 
 Give the app a Linux computer you can SSH into and it installs the server there: Docker, git,
 the network, checked by hash on both ends. No accounts and no cloud relay — your mesh is the
 lock: Tailscale, Headscale or your own. Add more machines over SSH afterwards and work follows
 the labels you set.
 
-## See every agent at once
+## See what needs you first
 
-<img src="docs/images/dashboard.webp" width="100%" alt="The Dashboard: three tiles for what needs you, what's at work and what's done today; the feed with an urgent deploy alert; tasks moving now with their progress; the inbox; machines with their load; the pull requests across projects; today's cost, tokens and requests.">
+<img src="docs/images/dashboard.webp" width="100%" alt="The Dashboard: a card for each project. Storefront has an approval to review, a question with its answers as buttons and a pull request ready to merge; Billing API has an urgent alert and a failed automation; Mobile app has a request to merge and an agent at work; two projects are quiet. Today's cost is at the top, the feed beside the cards.">
 
-The **Dashboard** (Ctrl+D) shows what is running, who is waiting on you, each agent's
-task list, your machines and today's spend. Questions, approvals and review comments wait in
-one inbox, on your phone too. What your agents and automations post — an alert, a
-checklist, a digest — lands in the Dashboard's feed, pinned items first, alerts marked.
+The **Dashboard** (Ctrl+D) has a card for each project, with the work that needs you first: a
+question you answer right there, an approval, then what is being worked on, then pull requests
+ready to merge and new results, the latest first. A project with nothing going on is one line.
+**Needs you**, at the top of the page, holds everything that waits, in full, on your phone too.
+
+<img src="docs/images/needs-you.webp" width="100%" alt="Needs you: an approval to push a branch, with its exact commit, Deny and Approve; and an agent's question about tax rounding with two answers, one recommended.">
+
+In the sidebar each project is one row, and its arrow opens its agents. A line above Settings shows
+only while the server, its backups or a machine need a look.
+
+## Open a project on its work
+
+<img src="docs/images/work.webp" width="100%" alt="A project's Work tab: the list groups what needs you, what is ready to merge, new results and what is being worked on; the opened piece shows its screenshots, its pull request with passing checks, the reviewer and tester that passed it, and the agent's report.">
+
+A project opens on two tabs. **Work** is what its agents did, a row for each piece; the one you
+open shows beside the list, with its outcome, its proof (pictures, videos), its pull requests
+and their checks, who checked it and the agent's report. **Chat** is the coordinator's chat, with
+the same work in a slim column beside it. **Review and merge** opens the pull request: nothing
+merges from a card.
 
 ## One coordinator. Agents beside it.
 
-<img src="docs/images/pulls.webp" width="520" alt="The pull requests panel of a chat: an open one with failing checks and conflicts, and a closed one with reviews.">
+<img src="docs/images/agents.webp" width="100%" alt="Three agents in the coordinator's chat: one reported, one needs a decision, one is two steps into five; under them the pull request the first one opened, and the coordinator's summary.">
 
 Every project has a coordinator chat. You describe the job, it plans the workflow, and starts
 agents in parallel, each in its own container on its own branch, on the model that fits. They
@@ -84,7 +99,7 @@ marked is what it revises. Every version is kept.
 
 ## Your models, at frontier level
 
-<img src="docs/images/models.webp" width="100%" alt="Settings, Models: a Claude subscription, an Anthropic API key with the advisor's model marked, and a self-hosted vLLM server on a GPU box, each with its models and capabilities.">
+<img src="docs/images/models.webp" width="100%" alt="Settings, Models: a Claude subscription, an Anthropic API key, and a self-hosted vLLM server on a GPU box, each with its models and capabilities.">
 
 Run vLLM, llama.cpp or Ollama on your own GPU and work them like a frontier team, at your
 electricity bill instead of a per-token one. Anthropic, OpenAI, Google and OpenRouter sit beside
@@ -99,16 +114,17 @@ This machine, a workstation, a GPU box, a mini PC: chats run where the labels fi
 there. Each machine reports its load, disk and the Tailscale it runs under. A machine that loses
 its connection reads offline after 45 seconds, but for five minutes nothing is taken of its
 chats: a flaky link doesn't lose running work, and a message to a chat whose home it is waits
-the rest of the grace instead of failing.
+the rest of the grace instead of failing. What a machine can't run (Docker, Android devices,
+browsers) is in its Resources, in Settings → Machines, not on your Dashboard.
 
 ## Work on a schedule, news in one feed
 
 <img src="docs/images/automations.webp" width="100%" alt="The Automations editor: schedules, instructions, project and model for each run.">
-<img src="docs/images/feed.webp" width="100%" alt="The Dashboard feed: an urgent staging-deploy alert, a pinned release checklist and the morning digest.">
 
 Automations run on their own model and schedule: "every night at 2, update the dependencies and
-open a draft PR if the tests pass". What your agents and automations post lands in the
-Dashboard feed, pinned items first, alerts marked.
+open a draft PR if the tests pass". What your agents and automations post (a digest, a checklist,
+a reminder) lands in the feed beside the Dashboard's cards, which goes when it's empty; an urgent
+alert is a row on its project's card.
 
 ## Agents that run apps and cut video
 
@@ -124,8 +140,8 @@ to music, and return recordings you can annotate frame by frame.
 <img src="docs/images/context.webp" width="623" alt="The context panel: 89,400 of 200,000 tokens, broken down by conversation, tool results, instructions and cache.">
 
 The context gauge shows what the model actually holds, category by category, and how much came
-from cache. Today's spend, tokens and requests sit on the Dashboard, so a local model's work
-shows up as what it costs you to run.
+from cache. Today's cost is at the top of the Dashboard; click it for the tokens and requests
+behind it (Settings → Usage), so a local model's work shows up as what it costs you to run.
 
 ## What agents learn stays
 
@@ -137,10 +153,11 @@ project's own, loaded when a task matches or started with a slash command.
 
 ## Run honestly, kept private
 
-<img src="docs/images/operator.webp" width="100%" alt="Operator answering a health check and proposing a machine change as a card, with Approve and Deny.">
+<img src="docs/images/operator.webp" width="100%" alt="Operator answering a health check, then proposing a message to the Billing API project's coordinator as a card: the whole text, what it does, Deny and Approve.">
 
-**Operator**, the server's own assistant (Ctrl+O), reads the server for you — why an agent
-is stuck, what the week cost, which models are slow — and proposes changes as cards you approve.
+**Operator**, the server's own assistant (Ctrl+O), is one chat for every project. It reads the
+server for you — why an agent is stuck, what the week cost, which models are slow — and proposes
+changes, or a message to an agent, as cards that show exactly what you approve.
 It can even fix the project's build: it proposes a new bootstrap script, and the image rebuilds
 only once you approve it.
 
@@ -151,6 +168,8 @@ and backups are encrypted, restorable, and yours.
 
 - **Connected tools.** MCP servers per project, with the approvals they need.
 - **Web search.** Through your server, under your project's rules.
+- **Archived chats.** Every project's on one page (Settings → Archived chats): find, open,
+  restore or delete them, and choose how long they are kept.
 - **Export.** Chats, usage and cost as JSON Lines in a zip, whenever you want them (Settings → Export).
 - **Looks like your desktop.** The app follows your Omarchy theme as it changes, F1 lists every
   shortcut, and every modal closes on Esc.

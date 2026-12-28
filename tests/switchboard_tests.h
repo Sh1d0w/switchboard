@@ -1257,6 +1257,7 @@ private slots:
     void dashboardNeedsYou();
     void dashboardFirstReadAndFailures();
     void workAllFollowsTheEvents();
+    void workAllKeepsItsOrder();
     void workAllOnAnOlderServer();
     void dashboardUsageFollowsTheChats();
     void dashboardFeedColumn();

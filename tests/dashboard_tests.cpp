@@ -424,7 +424,7 @@ void SwitchboardTests::workAllFollowsTheEvents() {
     seed.set("pj_docs", {DashSeed::row("agent", "d1", "needs", "Rewrite the intro", "", seed.now)});
     moved("pj_docs");
     QTRY_COMPARE(b.workAll().value("projects").toList().size(), 5);
-    QTRY_VERIFY(b.workAll().value("projects").toList().at(1).toMap().value("project_id") == "pj_docs"); // (as the server sorts: after the one with a request to merge too)
+    QTRY_VERIFY(b.workAll().value("projects").toList().at(1).toMap().value("project_id") == "pj_docs"); // (as the server sorts: after the one that is also being worked on)
     moved("pj_two");
     moved("pj_api");
     QTRY_COMPARE(seed.reads, 4);
@@ -448,6 +448,41 @@ void SwitchboardTests::workAllFollowsTheEvents() {
     seed.status = 200;
     QTRY_VERIFY(b.workAllError().isEmpty());
     QCOMPARE(b.m_workAllRetryMs, 5000);
+}
+
+// By need, by being worked on, by the latest activity, then by id: the same after a whole read, one project's read and an older server's order.
+void SwitchboardTests::workAllKeepsItsOrder() {
+    MainWindowHarness mw;
+    QVERIFY(mw.ready);
+    seedWindow(mw.backend, mw.pid);
+    DashSeed seed;
+    seed.apply(mw);
+    Backend &b = mw.backend;
+    const auto row = [](const char *group) { return QJsonArray{DashSeed::row("agent", group, group, group, "", 1)}; };
+    const QJsonArray sorted{DashSeed::project("asks", row("needs"), 10), DashSeed::project("works-new", row("working"), 30), DashSeed::project("works-a", row("working"), 20),
+                            DashSeed::project("works-b", row("working"), 20), DashSeed::project("result", row("new"), 90), DashSeed::project("merge", row("ready"), 80), DashSeed::project("quiet", {}, 70)};
+    const QStringList want{"asks", "works-new", "works-a", "works-b", "result", "merge", "quiet"};
+    const auto order = [&] {
+        QStringList out;
+        for (const QVariant &p : b.workAll().value("projects").toList()) out << p.toMap().value("project_id").toString();
+        return out;
+    };
+    b.setProperty("workAllReadAfter", 0);
+    for (int shift = 0; shift < sorted.size(); ++shift) {
+        seed.projects = {};
+        for (int i = 0; i < sorted.size(); ++i) seed.projects.append(sorted[(i + shift) % sorted.size()]);
+        const int reads = seed.reads;
+        b.loadWorkAll();
+        QTRY_VERIFY(seed.reads > reads && !b.m_workAllLoading);
+        QCOMPARE(order(), want);
+    }
+    for (const char *id : {"works-b", "quiet", "asks", "works-a"}) {
+        const int reads = seed.reads;
+        b.handleEvent(streamEvent(90, "work", "", {{"project", id}}));
+        QTRY_VERIFY(seed.reads > reads && !b.m_workAllLoading);
+        QCOMPARE(seed.asked.last(), QString(id));
+        QCOMPARE(order(), want);
+    }
 }
 
 // A server without GET /work: the same shape from the chats, the inbox, the requests, the
@@ -513,6 +548,22 @@ void SwitchboardTests::workAllOnAnOlderServer() {
     emit b.projectsChanged();
     QTRY_VERIFY(!b.m_allPulls.contains("pj_two"));
     QCOMPARE(pullReads.size(), 1);
+    // equal times: by id, in whatever order the chats are held
+    const QVariantMap solo = b.m_threads.value("solo").toMap();
+    const QStringList ids{"s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8"};
+    for (const QString &id : ids) {
+        QVariantMap t = solo;
+        t["id"] = id;
+        t["updated"] = seed.now + 60000;
+        b.m_threads.insert(id, t);
+    }
+    const auto autos = std::exchange(b.m_automations, {});
+    emit b.threadsChanged();
+    QTRY_COMPARE(rows("pj_api"), QStringList({"chat working s1", "chat working s2", "chat working s3"}));
+    for (const QString &id : ids) b.m_threads.remove(id);
+    b.m_automations = autos;
+    emit b.threadsChanged();
+    QTRY_COMPARE(rows("pj_api"), QStringList({"automation needs au_1", "chat working solo"}));
     // many changes, one new list; nothing while the page isn't shown
     b.setProperty("workAllReadAfter", 50);
     QTRY_VERIFY(!b.m_workAllTimer.isActive());
