@@ -2,6 +2,8 @@
 # Recaptures the README pictures into docs/images from the test harness (needs xvfb-run and
 # ImageMagick 7). SB_README_MEDIA: a folder with poster.png (1280x720) and checkout.jpg
 # (1280x800) for video-browser.webp; without it that picture is left as it is.
+# The Dashboard, Needs you and Work are switchboard-core's docs pictures (SB_CORE: its checkout,
+# beside this one by default; without it those three are left as they are).
 set -eu
 
 ROOT="$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)"
@@ -13,29 +15,54 @@ cd "$ROOT/build/tests"
 qmake6 "$ROOT/tests/switchboard_tests.pro"
 case " ${MAKEFLAGS:-} " in *" -j"*|*"j"[0-9]*) make ;; *) make -j"$(nproc)" ;; esac
 
+# the palette of switchboard-core's docs pictures, for every harness
+THEME="$RAW/home/.local/state/omarchy/current/theme"
+mkdir -p "$THEME"
+cat > "$THEME/colors.toml" <<'EOF'
+accent = "#7aa2f7"
+background = "#1a1b26"
+lighter_background = "#24283b"
+dark_background = "#16161e"
+selection = "#283457"
+muted = "#414868"
+foreground = "#a9b1d6"
+bright_foreground = "#c0caf5"
+dark_foreground = "#565f89"
+red = "#f7768e"
+green = "#9ece6a"
+yellow = "#e0af68"
+cyan = "#7dcfff"
+magenta = "#bb9af7"
+EOF
+
 # Berlin time, as the automations' schedules are
-TZ=Europe/Berlin SB_SHOTS="$RAW" SB_README_SHOTS="$RAW" SB_SHOTS_GPU=1 \
+HOME="$RAW/home" TZ=Europe/Berlin SB_SHOTS="$RAW" SB_README_SHOTS="$RAW" SB_SHOTS_GPU=1 \
     xvfb-run -a -s "-screen 0 1920x1200x24" ./switchboard_tests -platform xcb \
-    readmeCaptures readmeMoreCaptures consultChatsInTheApp pullsPanelGroupsByHelper \
-    contextGaugePanelShowsBreakdown memoryOpensLargeAndScrolls operatorPageInTheWindow docMachineShots
+    readmeCaptures readmeMoreCaptures consultChatsInTheApp \
+    contextGaugePanelShowsBreakdown memoryOpensLargeAndScrolls docMachineShots
 
 cd "$RAW"
 w() { magick "$1" ${2:+-crop "$2" +repage} ${3:+-resize "$3!"} -quality 90 "$OUT/$4"; }
-w window-*-readme-chat.png "" 1200x924 chat.webp
-w window-*-readme-dashboard.png "" "" dashboard.webp
-w window-*-readme-feed.png 1320x634+0+0 "" feed.webp
+pad() { magick "$1" -bordercolor "%[pixel:p{0,0}]" -border 24 -quality 90 "$OUT/$2"; } # (a pane has no margin of its own)
+w window-*-readme-chat.png "" "" chat.webp
+w window-*-readme-chat.png 808x340+290+342 "" agents.webp
 w window-*-readme-canvas.png "" 1200x644 canvas.webp
-w window-*-readme-advisor.png 1480x705+0+0 1200x572 advisor.webp
-w window-*-readme-models.png 980x628+250+200 "" models.webp
-w readme-machines.png "" "" machines.webp
-w readme-automations.png 1040x716+180+70 "" automations.webp
-w consult-cards.png 1100x560+0+0 "" consult.webp
-w pulls-this-chat.png 520x250+0+0 "" pulls.webp
+w window-*-readme-advisor.png "" "" advisor.webp
+w window-*-readme-models.png 960x720+260+210 "" models.webp
+pad readme-machines.png machines.webp
+w readme-automations.png 1008x648+196+126 "" automations.webp
+w consult-cards.png 1100x514+0+0 "" consult.webp
 w context-panel-breakdown-dark.png 623x446+0+0 "" context.webp
-w window-*-memory-list.png 900x780+210+40 "" memory.webp
-w window-*-operator-proposal.png 1320x640+0+0 "" operator.webp
-w machines-pane.png "" "" machines-setup.webp
+w window-*-memory-list.png 680x542+320+159 "" memory.webp
+w window-*-readme-operator.png "" "" operator.webp
+pad machines-pane.png machines-setup.webp
 cp readme-first-run.png "$OUT/first-run.png"
+DOCS="${SB_CORE:-$ROOT/../switchboard-core}/docs/site/assets"
+if [ -d "$DOCS" ]; then
+    w "$DOCS/dashboard.png" "" "" dashboard.webp
+    w "$DOCS/needs-you.png" 800x514+452+48 "" needs-you.webp
+    w "$DOCS/project-work.png" "" "" work.webp
+fi
 if [ -f readme-video.png ]; then
     magick readme-video.png readme-browser.png -append -quality 90 "$OUT/video-browser.webp"
 fi
