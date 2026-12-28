@@ -1102,8 +1102,8 @@ void SwitchboardTests::pullDetailStageGates() {
     struct Case { const char *shot; QJsonArray stages; QStringList icons; const char *bar; };
     const Case cases[] = {
         {"blocked", {gate("tester", false, "Tester can't run", "blocked", "Tester: it failed to run 2 times: its model is rate-limited"), gate("reviewer", false, "Reviewer waits for the tester", "waiting", "Reviewer: the tester hasn't passed")},
-         {"ban", "circle-dashed"}, "Can't merge yet: tester can't run, reviewer waits for the tester."},
-        {"running", {gate("tester", true, "Tester passed", "passed"), gate("reviewer", false, "Reviewer running", "running", "Reviewer: still working")}, {"circle-check", "loader"}, "Can't merge yet: reviewer running."},
+         {"ban", "clock fading"}, "Can't merge yet: tester can't run, reviewer waits for the tester."},
+        {"running", {gate("tester", true, "Tester passed", "passed"), gate("reviewer", false, "Reviewer running", "running", "Reviewer: still working")}, {"circle-check", "loader turning"}, "Can't merge yet: reviewer running."},
         {"failed", {gate("tester", false, "Tester failed", "failed", "Tester: it found something to fix")}, {"circle-x"}, "Can't merge yet: tester failed."},
         {"not-needed", {gate("tester", true, "Tester not needed", "not_needed", "Tester: no code changed"), gate("reviewer", false, "Reviewer hasn't passed", "missing", "Reviewer: it hasn't run")}, {"minus", "circle-x"}, "Can't merge yet: reviewer hasn't passed."},
         // (ones the coordinator started: one more each, without a state when there was no verdict)
@@ -1117,7 +1117,7 @@ void SwitchboardTests::pullDetailStageGates() {
         QStringList icons;
         for (QQuickItem *g : itemsNamed(qobject_cast<QQuickItem *>(h.find("pullGates")), "pullGate"))
             if (g->property("text").toString().contains(QRegularExpression("^(Tester|Reviewer)")))
-                icons << g->property("icon").toString();
+                icons << g->property("icon").toString() + (g->property("turning").toBool() ? " turning" : "") + (g->property("fading").toBool() ? " fading" : "");
         QCOMPARE(icons, c.icons);
         QVERIFY(h.texts().contains("planner skipped"));
         h.shot(QByteArray("pull-detail-stages-") + c.shot);

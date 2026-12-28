@@ -403,7 +403,7 @@ QtObject {
     // How a stage stands on a request.
     function stageLook(state) {
         return ({ passed: { icon: "circle-check", tint: ok }, not_needed: { icon: "minus", tint: muted }, skipped: { icon: "minus", tint: muted },
-                  running: { icon: "loader", tint: warn }, unread: { icon: "circle-dashed", tint: warn }, waiting: { icon: "circle-dashed", tint: warn },
+                  running: { icon: "loader", tint: warn }, unread: { icon: "circle-dashed", tint: warn }, waiting: { icon: "clock", tint: muted },
                   stale: { icon: "circle-alert", tint: warn }, blocked: { icon: "ban", tint: bad } })[state]
             || { icon: "circle-x", tint: bad }
     }

@@ -19,11 +19,13 @@ Rectangle {
     property string icon: "" // optional, before the text (a name from src/icons)
     property string icon2: "" // optional, a second icon after the first (the resources chip's kinds)
     property bool turning: false // the first icon turns (a loader: something getting ready)
+    property bool fading: false // the first icon slowly dims and comes back (something waiting its turn)
     // when > 0 the chip never grows past it and its text elides (a long repository name would
     // otherwise paint past its cell and under the header's buttons); the tip and ariaName carry
     // the full name
     property int maximumWidth: -1
     onTurningChanged: if (!turning) firstIcon.rotation = 0
+    onFadingChanged: if (!fading) firstIcon.opacity = 1
     width: maximumWidth > 0 ? Math.min(content.implicitWidth + 2 * pad, maximumWidth) : implicitWidth
     implicitWidth: content.implicitWidth + 2 * pad
     readonly property int pad: plain ? 0 : 7
@@ -47,6 +49,7 @@ Rectangle {
             size: 12
             color: label.color
             RotationAnimation on rotation { running: chip.turning && chip.visible; from: 0; to: 360; duration: 1100; loops: Animation.Infinite }
+            SlowFade on opacity { running: chip.fading && chip.visible }
         }
         Icon {
             anchors.verticalCenter: parent.verticalCenter
