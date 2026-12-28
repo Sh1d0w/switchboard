@@ -75,6 +75,20 @@ void BlobParts::putAside() {
         return;
     m_open = false;
     const qint64 first = missing(0);
+    if (m_sparse && !m_readers.isEmpty()) {
+        // a player reads on past the gap: its first part goes on in a file of its own, and the
+        // one it has open is gone with it
+        QFile part(m_path + ".part");
+        if (first > 0 && m_file.seek(0) && part.open(QIODevice::WriteOnly))
+            for (qint64 left = first; left > 0;) {
+                const QByteArray piece = m_file.read(std::min<qint64>(left, 1024 * 1024));
+                if (piece.isEmpty() || part.write(piece) != piece.size())
+                    break;
+                left -= piece.size();
+            }
+        QFile::remove(m_path + ".sparse");
+        return;
+    }
     m_here.clear();
     if (first > 0)
         m_here.insert(0, first);
@@ -105,6 +119,15 @@ qint64 BlobParts::received() const {
     for (auto it = m_here.begin(); it != m_here.end(); ++it)
         n += it.value() - it.key();
     return n;
+}
+
+QVariantList BlobParts::spans() const {
+    QMutexLocker l(&m_lock);
+    QVariantList out;
+    for (auto it = m_here.begin(); m_total > 0 && it != m_here.end(); ++it)
+        if (it.value() - it.key() >= m_total / 100)
+            out.append(QPointF(double(it.key()) / m_total, double(it.value()) / m_total));
+    return out;
 }
 
 bool BlobParts::complete() const {

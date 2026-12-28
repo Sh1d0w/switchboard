@@ -27,6 +27,7 @@ class BlobPlayer : public QMediaPlayer {
     Q_PROPERTY(bool pictured READ pictured NOTIFY picturedChanged) // a frame of the video has shown
     Q_PROPERTY(double received READ received NOTIFY progressed)
     Q_PROPERTY(double total READ total NOTIFY progressed) // (-1: not known yet)
+    Q_PROPERTY(QVariantList downloaded READ downloaded NOTIFY progressed) // (BlobParts::spans)
 public:
     explicit BlobPlayer(QObject *parent = nullptr);
     ~BlobPlayer() override;
@@ -39,6 +40,7 @@ public:
     bool pictured() const { return m_pictured; }
     double received() const { return m_received; }
     double total() const { return m_total; }
+    QVariantList downloaded() const;
 
     // (these stand in for QMediaPlayer's own: QML finds them first)
     Q_INVOKABLE void play();

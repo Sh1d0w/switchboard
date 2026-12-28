@@ -166,12 +166,13 @@ Rectangle {
         fillMode: Image.PreserveAspectFit
         asynchronous: true
     }
-    Rectangle {
+    VideoProgress {
+        objectName: "videoWaiting"
         anchors.centerIn: parent
-        width: 44; height: width; radius: width / 2
-        color: Qt.rgba(0, 0, 0, 0.55)
-        visible: spinner.running
-        Spinner { id: spinner; objectName: "videoSpinner"; anchors.centerIn: parent; running: box.loading || player.waiting; size: 24; tint: "white" }
+        visible: box.loading || player.waiting
+        ring: box.large ? 56 : 44
+        received: player.received
+        total: player.total
     }
 
     TapHandler { onTapped: box.toggle() }
@@ -209,6 +210,17 @@ Rectangle {
             anchors.verticalCenter: parent.verticalCenter
             height: 16
             Rectangle { anchors.verticalCenter: parent.verticalCenter; width: parent.width; height: 4; radius: height / 2; color: Qt.rgba(1, 1, 1, 0.3) }
+            Repeater { // what is downloaded
+                model: player.downloaded
+                Rectangle {
+                    required property point modelData
+                    anchors.verticalCenter: parent.verticalCenter
+                    x: track.width * modelData.x
+                    width: track.width * (modelData.y - modelData.x)
+                    height: 4; radius: height / 2
+                    color: Qt.rgba(1, 1, 1, 0.45)
+                }
+            }
             Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
                 width: player.duration > 0 ? parent.width * player.position / player.duration : 0

@@ -218,7 +218,7 @@ Popup {
     readonly property string loadLine: {
         const parts = [qsTr("Loading the preview")]
         if (total > 0)
-            parts.push(qsTr("%1 of %2").arg(Ui.fileSize(received).replace(/ .*$/, "")).arg(Ui.fileSize(total)))
+            parts.push(Ui.sizeOf(received, total))
         const secs = (Date.now() - loadStart) / 1000
         if (duration > 20 * 60 && secs > 5 && received > 0 && total > received) // (a long one: how long still)
             parts.push(Ui.timeLeft((total - received) / (received / secs)))
@@ -913,24 +913,13 @@ Popup {
                             asynchronous: true
                             opacity: vv.loadError !== "" ? 0.25 : 0.6
                         }
-                        Column { // loading
+                        VideoProgress { // loading
                             objectName: "videoLoading"
                             anchors.centerIn: parent
                             visible: vv.loading
-                            spacing: 12
-                            Item {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                width: 56; height: 56
-                                Rectangle { anchors.fill: parent; radius: height / 2; color: Qt.rgba(0, 0, 0, 0.45) }
-                                ProgressRing { anchors.fill: parent; value: vv.total > 0 ? vv.received / vv.total : -1 }
-                            }
-                            Rectangle {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                width: loadText.implicitWidth + 20; height: loadText.implicitHeight + 10
-                                radius: Ui.thumbCorner
-                                color: Qt.rgba(0, 0, 0, 0.55)
-                                Text { id: loadText; anchors.centerIn: parent; textFormat: Text.PlainText; text: vv.loadLine; color: "white"; font.pixelSize: Ui.fontBody }
-                            }
+                            received: vv.received
+                            total: vv.total
+                            text: vv.loadLine
                         }
                         Rectangle { // failed
                             objectName: "videoError"
@@ -1294,29 +1283,6 @@ Popup {
             Icon { name: bn.warn ? "circle-help" : "info"; size: 14; color: bn.warn ? Ui.warn : Ui.accentInk }
             Text { Layout.fillWidth: true; textFormat: Text.PlainText; text: bn.text; elide: Text.ElideRight; color: Ui.strong; font.pixelSize: Ui.fontBody }
             PrimaryButton { implicitHeight: 24; quiet: true; text: bn.action; onClicked: bn.acted() }
-        }
-    }
-    // a ring that fills (value 0…1; -1 turns)
-    component ProgressRing: Item {
-        id: pr
-        property real value: -1
-        Spinner { anchors.centerIn: parent; size: parent.width - 8; running: pr.value < 0; tint: "white" }
-        Canvas {
-            anchors.fill: parent
-            visible: pr.value >= 0
-            property real v: pr.value
-            onVChanged: requestPaint()
-            onPaint: {
-                const c = getContext("2d")
-                c.reset()
-                const r = width / 2 - 4
-                c.lineWidth = 3
-                c.strokeStyle = "rgba(255,255,255,0.25)"
-                c.beginPath(); c.arc(width / 2, height / 2, r, 0, Math.PI * 2); c.stroke()
-                c.strokeStyle = "white"
-                c.lineCap = "round"
-                c.beginPath(); c.arc(width / 2, height / 2, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.max(0.02, v)); c.stroke()
-            }
         }
     }
 }

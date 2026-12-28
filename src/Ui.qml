@@ -127,6 +127,12 @@ QtObject {
         if (bytes >= 1024) return qsTr("%1 KB").arg(Math.round(bytes / 1024))
         return qsTr("%1 bytes").arg(bytes)
     }
+    // How much of a download is here, in its size's own unit: "1.2 of 4.9 MB"
+    function sizeOf(received, total) {
+        const unit = total >= 1073741824 ? 1073741824 : total >= 1048576 ? 1048576 : total >= 1024 ? 1024 : 1
+        const got = Math.min(received, total) / unit
+        return qsTr("%1 of %2").arg(unit > 1024 ? got.toFixed(1) : Math.round(got)).arg(fileSize(total))
+    }
     // Images the app shows as pictures. SVG is shown as a file: it's markup, and may come
     // from an agent. The mime is matched however it is cased, as Android's Blobs match it.
     function isImage(mime) {

@@ -545,6 +545,8 @@ void SwitchboardTests::blobPutAsideKeepsItsStart() {
         StreamRead jump(&stream, 1'500'000, 1000);
         QTRY_VERIFY(jump.done);
     }
+    QCOMPARE(parts->spans().size(), 2);
+    QCOMPARE(parts->spans().at(0).toPointF().y(), double(300 * 1024) / video.size());
     QVERIFY(b.cancelBlobFetch(handle));
     QVERIFY(!b.cancelBlobFetch(handle));
     const QString path = cachedAt(sha, "v.mp4");
@@ -555,6 +557,37 @@ void SwitchboardTests::blobPutAsideKeepsItsStart() {
     QTRY_COMPARE(done, path);
     QCOMPARE(host.log.last().headers.value("range"), "bytes=" + QByteArray::number(300 * 1024) + "-");
     QCOMPARE(bytesOf(path), video);
+}
+
+// The rest won't come, with a gap in what did, while a player has it: it reads on past the gap,
+// and the first part is still kept for the next download.
+void SwitchboardTests::blobLostKeepsWhatAPlayerReads() {
+    TempCache cache;
+    VideoHost host;
+    Backend b(host.url());
+    b.m_baseChecked = true;
+    const QByteArray video = blobOf(2 * 1024 * 1024);
+    const QString sha = VideoHost::sha(video);
+    host.blobs.insert(sha, video);
+    host.blobHold = 300 * 1024;
+    std::shared_ptr<BlobParts> parts;
+    b.cacheBlob(sha, "v.mp4", [](const QString &) {}, [](const QString &) {}, nullptr, b.newBlobHandle(),
+                [&](const std::shared_ptr<BlobParts> &p) { parts = p; });
+    QTRY_COMPARE(parts->received(), 300 * 1024);
+    host.blobHold = 50 * 1024;
+    BlobStream stream(parts);
+    {
+        StreamRead jump(&stream, 1'500'000, 1000);
+        QTRY_VERIFY(jump.done);
+    }
+    QTRY_COMPARE(parts->received(), 350 * 1024);
+    const QString path = cachedAt(sha, "v.mp4");
+    b.endBlobJob(path, "lost");
+    StreamRead past(&stream, 1'520'000, 1000);
+    QTRY_VERIFY(past.done);
+    QCOMPARE(past.got, video.mid(1'520'000, 1000));
+    QCOMPARE(bytesOf(path + ".part"), video.left(300 * 1024));
+    QVERIFY(!QFile::exists(path + ".sparse"));
 }
 
 // A server (or a proxy before it) that ignores Range: the file comes whole, from its start, and

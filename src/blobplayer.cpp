@@ -61,8 +61,11 @@ void BlobPlayer::open() {
     m_received = 0;
     m_total = -1;
     emit progressed();
-    if (m_video.scheme() != Backend::videoScheme)
-        return setSource(m_video);
+    if (m_video.scheme() != Backend::videoScheme) {
+        setSource(m_video);
+        emit progressed();
+        return;
+    }
     if (!m_backend)
         return;
     const int handle = m_handle = m_backend->newBlobHandle();
@@ -72,12 +75,15 @@ void BlobPlayer::open() {
             if (!self || handle != m_handle)
                 return;
             m_handle = 0;
-            if (m_stream) // (it plays on from the same file)
+            if (m_stream) { // (it plays on from the same file)
+                emit progressed();
                 return;
+            }
             if (m_parts) // (all of it came at once)
                 disconnect(m_parts.get(), nullptr, this, nullptr);
             m_parts.reset();
             setSource(QUrl::fromLocalFile(path));
+            emit progressed();
             doAsked();
         },
         [this, self = QPointer(this), handle](const QString &why) {
@@ -106,6 +112,12 @@ void BlobPlayer::open() {
             else
                 connect(parts.get(), &BlobParts::totalKnown, this, &BlobPlayer::startStream, Qt::ConnectionType(Qt::QueuedConnection | Qt::SingleShotConnection));
         });
+}
+
+QVariantList BlobPlayer::downloaded() const {
+    if (m_parts)
+        return m_parts->spans();
+    return QMediaPlayer::source().isEmpty() ? QVariantList() : QVariantList{QPointF(0, 1)};
 }
 
 void BlobPlayer::startStream() {

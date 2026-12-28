@@ -115,12 +115,12 @@ Item {
         anchors.margins: 12
         fillMode: VideoOutput.PreserveAspectFit
     }
-    Rectangle {
+    VideoProgress {
+        objectName: "videoWaiting"
         anchors.centerIn: parent
-        width: 48; height: width; radius: width / 2
-        color: Qt.rgba(0, 0, 0, 0.55)
-        visible: spinner.running
-        Spinner { id: spinner; objectName: "videoWaiting"; anchors.centerIn: parent; size: 28; running: player.waiting && player.pictured; tint: "white" }
+        visible: player.waiting && player.pictured
+        received: player.received
+        total: player.total
     }
     Connections {
         target: vo.videoSink

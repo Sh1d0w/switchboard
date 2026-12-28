@@ -1410,6 +1410,7 @@ private slots:
     void blobStreamJumpsAhead();
     void blobStreamSurvivesADrop();
     void blobPutAsideKeepsItsStart();
+    void blobLostKeepsWhatAPlayerReads();
     void blobServerWithoutRanges();
     void blobPlayerPlaysWhileItComes();
     void blobPlayerPlaysWhatCameOfALostOne();

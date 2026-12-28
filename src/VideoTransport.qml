@@ -101,6 +101,7 @@ Rectangle {
             Layout.preferredHeight: 24
             duration: tb.viewer.duration
             position: tb.stage.aimedTime
+            downloaded: tb.stage.player.downloaded
             rangeFrom: tb.viewer.rangeFrom
             rangeTo: tb.viewer.rangeTo
             rangeMode: tb.viewer.rangeMode

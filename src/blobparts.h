@@ -5,6 +5,8 @@
 #include <QMap>
 #include <QMutex>
 #include <QObject>
+#include <QPointF>
+#include <QVariantList>
 #include <QWaitCondition>
 #include <memory>
 
@@ -31,6 +33,8 @@ public:
 
     qint64 total() const;    // -1 until the server said
     qint64 received() const; // bytes here, wherever they are
+    // the stretches here, x to y as fractions of it (a tiny one, such as a file's index, left out)
+    QVariantList spans() const;
     bool complete() const;
     qint64 missingFrom(qint64 at) const; // the first byte at or after `at` that isn't here
     qint64 hereFrom(qint64 at) const;    // the next one that is (-1: none)
