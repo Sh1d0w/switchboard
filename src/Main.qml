@@ -274,7 +274,8 @@ ApplicationWindow {
             pullsPanel.openDetail(pr.repo, pr.number)
         }
         if (pr.project_id && pr.project_id !== backend.projectId) {
-            backend.selectProject(pr.project_id)
+            if (dashboardPage.pieceShown) backend.selectProjectBehind(pr.project_id) // (Back finds the piece)
+            else backend.selectProject(pr.project_id)
             Qt.callLater(show) // (after its chat took the keyboard: onViewChanged)
         } else show()
     }

@@ -645,6 +645,7 @@ void SwitchboardTests::workOpensFromTheDashboard() {
     work.serve(mw);
     Backend &b = mw.backend;
     b.m_server.insert("work_all", true);
+    b.m_server.insert("pull_preview", true);
     b.m_threads.insert("w_main", QVariantMap{{"id", "w_main"}, {"project_id", "pj_two"}, {"parent_id", ""}, {"kind", "orchestrator"}, {"title", "Website chat"}, {"status", "idle"}, {"created", 1}});
     b.m_threads.insert("h9", QVariantMap{{"id", "h9"}, {"project_id", mw.pid}, {"parent_id", "main"}, {"kind", "sub"}, {"title", "No card"}, {"status", "idle"}});
     bool broken = false;
@@ -704,9 +705,17 @@ void SwitchboardTests::workOpensFromTheDashboard() {
     QCOMPARE(work.reads, reads);
     QJsonObject promo = work.cards[2].toObject();
     promo["outcome"] = "Ten seconds, silent"; promo["through"] = 91;
+    promo["proof"] = QJsonArray{QJsonObject{{"sha", QString(64, 'a')}, {"mime", "image/png"}, {"name", "promo.png"}}};
     work.cards[2] = promo;
     b.handleEvent(streamEvent(91, "work", "", {{"project", mw.pid}}));
     QTRY_COMPARE(named(piece, "workDetailOutcome")->property("text").toString(), QString("Ten seconds, silent"));
+    // ---- its picture shows over it, and closes back to it
+    auto *viewer = w->findChild<QObject *>("workViewer");
+    QMetaObject::invokeMethod(named(piece, "workDetail"), "openMedia", Q_ARG(int, 0));
+    QTRY_VERIFY(viewer->property("opened").toBool());
+    QTest::keyClick(w, Qt::Key_Escape);
+    QTRY_VERIFY(!viewer->property("visible").toBool());
+    QVERIFY(piece->isVisible());
     // ---- Back: the button, Esc, and the Dashboard's own key; what came meanwhile was seen
     tap(w, named(piece, "workBack"));
     QVERIFY(!piece->isVisible());
@@ -748,8 +757,27 @@ void SwitchboardTests::workOpensFromTheDashboard() {
     QTest::keyClick(w, Qt::Key_Escape);
     QCOMPARE(view(), tab);
 
-    // ---- no card for it: its chat; the coordinator's own: the project's
+    // ---- its request and its artifact open in its own project, and close back to it
     winDo(w, "win.view = 'dashboard'");
+    for (const char *what : {"openPull", "openArtifact"}) {
+        const bool pull = what == QByteArray("openPull");
+        b.selectProjectBehind("pj_two");
+        scroll->setProperty("contentY", at);
+        tap(w, row("h5"));
+        QTRY_VERIFY(named(piece, "workDetail"));
+        auto *over = w->findChild<QObject *>(pull ? "pullsDialog" : "artifactViewer");
+        if (pull) QMetaObject::invokeMethod(named(piece, "workDetail"), what, Q_ARG(QVariant, (QVariantMap{{"repo", "website"}, {"number", 7}})));
+        else QMetaObject::invokeMethod(named(piece, "workDetail"), what, Q_ARG(QString, "ar_0123456789"));
+        QTRY_VERIFY(over->property("visible").toBool());
+        QCOMPARE(b.projectId(), mw.pid);
+        QMetaObject::invokeMethod(over, "close");
+        QTRY_VERIFY(!over->property("visible").toBool());
+        QVERIFY(view() == "dashboard" && piece->isVisible());
+        QTest::keyClick(w, Qt::Key_Escape);
+        QVERIFY(!piece->isVisible() && scroll->isVisible());
+    }
+
+    // ---- no card for it: its chat; the coordinator's own: the project's
     scroll->setProperty("contentY", at);
     tap(w, row("h9"));
     QTRY_COMPARE(b.threadId(), QString("h9"));

@@ -207,6 +207,7 @@ FocusScope {
             onOpenPull: (pr) => wp.openPull(pr)
             onOpenMedia: (index) => wp.openMedia(wp.card, index)
             onOpenInboxAt: (id) => wp.openInboxAt(id)
+            onOpenArtifact: (id) => backend.openArtifact(id, 0, false, true)
             onLinkActivated: (link) => backend.openLink(link)
         }
     }

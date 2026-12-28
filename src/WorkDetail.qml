@@ -26,6 +26,7 @@ Item {
     signal back()
     signal openChat()
     signal openPull(var pr)
+    signal openArtifact(string id)
     signal openMedia(int index)
     signal openInboxAt(string id)
     signal linkActivated(string link)
@@ -351,7 +352,7 @@ Item {
                             text: modelData.title
                             end: ((modelData.version || 1) > 1 ? qsTr("v%1 · ").arg(modelData.version) : "") + schedule.ago(modelData.updated || 0, wd.now)
                             clickable: true
-                            onTapped: backend.openArtifact(modelData.id, 0, false, true)
+                            onTapped: wd.openArtifact(modelData.id)
                         }
                     }
                 }

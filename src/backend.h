@@ -690,6 +690,7 @@ public:
     void postBrowser(const QString &threadId, const QString &route, const QByteArray &body, std::function<void(int, const QByteArray &)> done);
     Q_INVOKABLE void reloadProject() { loadProject(); }
     Q_INVOKABLE void selectProject(const QString &id);
+    Q_INVOKABLE void selectProjectBehind(const QString &id); // what shows stays (autoSelecting)
     Q_INVOKABLE void selectThread(const QString &id);
     // push/pr: permission given by this message ("push it", "open a PR").
     // attachments: refs from uploadAttachment ({sha, name, mime, size})

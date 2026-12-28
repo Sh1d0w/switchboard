@@ -3902,6 +3902,11 @@ void Backend::selectProject(const QString &id) {
         findMain(false);
 }
 
+void Backend::selectProjectBehind(const QString &id) {
+    const QScopedValueRollback behind(m_autoSelecting, true);
+    selectProject(id);
+}
+
 void Backend::watchChatUsage(bool on) {
     m_chatUsageWatched = on;
     if (on)

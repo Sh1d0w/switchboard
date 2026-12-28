@@ -27,7 +27,7 @@ Rectangle {
         error = ""
         piece = { project: project, chat: chat, id: id }
         read()
-        back.forceActiveFocus()
+        forceActiveFocus()
     }
     function close() {
         if (!piece) return
@@ -64,7 +64,7 @@ Rectangle {
             if (!shown) openChat(id)
             return
         }
-        const first = card === null, keyed = back.activeFocus
+        const first = card === null, keyed = dp.activeFocus
         if (first) { since = c.seen; sinceAt = c.seen_at || 0 }
         card = c
         if (first) mark()
@@ -82,7 +82,6 @@ Rectangle {
     }
 
     IconButton { // (until the piece is here, with its own)
-        id: back
         objectName: "dashPieceBack"
         visible: !dp.card
         x: 24; y: 16
@@ -118,10 +117,11 @@ Rectangle {
             onOpenPull: (pr) => dp.openPull(Object.assign({ project_id: dp.piece.project }, pr))
             onOpenMedia: (index) => dp.openMedia(dp.card, index)
             onOpenInboxAt: (id) => dp.openInboxAt(id)
+            // (an artifact shows among its own project's)
+            onOpenArtifact: (id) => { backend.selectProjectBehind(dp.piece.project); backend.openArtifact(id, 0, false, true) }
             onLinkActivated: (link) => {
-                // (openLink refuses an artifact of a project that isn't open)
-                const own = dp.card.artifacts.find(a => link.toLowerCase().replace("//", "") === "artifact:" + a.id)
-                if (own) backend.openArtifact(own.id, 0, false, true); else backend.openLink(link)
+                if (link.toLowerCase().startsWith("artifact:")) backend.selectProjectBehind(dp.piece.project)
+                backend.openLink(link)
             }
         }
     }
