@@ -81,6 +81,10 @@ Rectangle {
         function onWorkMoved(project) { if (dp.piece && (project === "" || project === dp.piece.project) && !soon.running) soon.start() }
     }
 
+    // (as on the Work tab: the ring shows for the keyboard, not for a click)
+    Keys.onShortcutOverride: (e) => { if ([Qt.Key_Tab, Qt.Key_Backtab].includes(e.key)) Ui.keyFocus = true; e.accepted = false }
+    PointHandler { onActiveChanged: if (active) Ui.keyFocus = false }
+
     IconButton { // (until the piece is here, with its own)
         objectName: "dashPieceBack"
         visible: !dp.card

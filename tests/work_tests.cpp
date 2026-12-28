@@ -709,6 +709,16 @@ void SwitchboardTests::workOpensFromTheDashboard() {
     work.cards[2] = promo;
     b.handleEvent(streamEvent(91, "work", "", {{"project", mw.pid}}));
     QTRY_COMPARE(named(piece, "workDetailOutcome")->property("text").toString(), QString("Ten seconds, silent"));
+    // ---- Tab goes through what it has, with the ring, and never to the Dashboard under it
+    QSet<QString> reached;
+    for (int i = 0; i < 60; ++i) {
+        QTest::keyClick(w, Qt::Key_Tab);
+        QVERIFY(w->activeFocusItem()->isVisible());
+        for (QQuickItem *p = w->activeFocusItem(); p && p != page; p = p->parentItem())
+            if (!p->objectName().isEmpty()) { reached << p->objectName(); break; }
+    }
+    for (const char *name : {"workBack", "workOpenChat", "workPic"})
+        QVERIFY2(reached.contains(name), qPrintable(QString("%1 not in: %2").arg(name, QStringList(reached.values()).join(" "))));
     // ---- its picture shows over it, and closes back to it
     auto *viewer = w->findChild<QObject *>("workViewer");
     QMetaObject::invokeMethod(named(piece, "workDetail"), "openMedia", Q_ARG(int, 0));

@@ -542,7 +542,7 @@ ApplicationWindow {
                 onSaveImage: (item, from) => imageSaver.save(item, from)
                 // (agents at work change their cards several times a second: beside the chat they can wait a little)
                 Binding { target: backend; property: "workReadAfter"; value: workPage.visible ? 150 : slimWork.visible ? 1500 : -1 }
-                Binding { target: Ui; property: "pageTabs"; value: workPage.visible }
+                Binding { target: Ui; property: "pageTabs"; value: workPage.visible || dashboardPage.pieceShown }
             }
             DashboardPage {
                 id: dashboardPage
