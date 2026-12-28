@@ -12,18 +12,32 @@
 namespace {
 constexpr int kRows = 3, kAsks = 2; // (as the server cuts them)
 constexpr int kRetryMs = 5000;
-const QStringList kGroups{"needs", "ready", "new", "working"};
 
 int countOf(const QVariantMap &project, const char *group) { return project.value("counts").toMap().value(group).toInt(); }
 
-// Those that need the user, then those with something to merge, then the latest changed
+// As the server sorts: by whether it needs the user, whether it is being worked on, its latest activity
 void sortProjects(QVariantList &list) {
-    std::stable_sort(list.begin(), list.end(), [](const QVariant &va, const QVariant &vb) {
+    std::sort(list.begin(), list.end(), [](const QVariant &va, const QVariant &vb) {
         const QVariantMap a = va.toMap(), b = vb.toMap();
-        for (const char *group : {"needs", "ready"})
+        for (const char *group : {"needs", "working"})
             if ((countOf(a, group) > 0) != (countOf(b, group) > 0))
                 return countOf(a, group) > 0;
-        return a.value("updated").toLongLong() > b.value("updated").toLongLong();
+        const qint64 ua = a.value("updated").toLongLong(), ub = b.value("updated").toLongLong();
+        return ua != ub ? ua > ub : a.value("project_id").toString() < b.value("project_id").toString();
+    });
+}
+
+void sortRows(QVariantList &list) {
+    std::sort(list.begin(), list.end(), [](const QVariant &va, const QVariant &vb) {
+        const QVariantMap a = va.toMap(), b = vb.toMap();
+        for (const char *group : {"needs", "working"})
+            if ((a.value("group") == group) != (b.value("group") == group))
+                return a.value("group") == group;
+        const qint64 ua = a.value("updated").toLongLong(), ub = b.value("updated").toLongLong();
+        if (ua != ub)
+            return ua > ub;
+        const QString ka = a.value("kind").toString(), kb = b.value("kind").toString();
+        return ka != kb ? ka < kb : a.value("id").toString() < b.value("id").toString();
     });
 }
 
@@ -98,16 +112,15 @@ void Backend::readWorkAll() {
             m_workAllRetryMs = kRetryMs;
             m_workAllError.clear();
             const QVariantMap answer = data.toMap();
-            if (project.isEmpty()) {
-                m_workAll = answer;
-            } else {
-                QVariantList list = m_workAll.value("projects").toList();
-                list.removeIf([&](const QVariant &p) { return p.toMap().value("project_id") == project; });
-                list += answer.value("projects").toList();
-                sortProjects(list);
-                m_workAll = answer;
-                m_workAll["projects"] = list;
+            QVariantList list = answer.value("projects").toList();
+            if (!project.isEmpty()) {
+                QVariantList others = m_workAll.value("projects").toList();
+                others.removeIf([&](const QVariant &p) { return p.toMap().value("project_id") == project; });
+                list = others + list;
             }
+            sortProjects(list); // (a whole answer too: an older server sorts another way, and one project's change would move them all)
+            m_workAll = answer;
+            m_workAll["projects"] = list;
         }
         emit workAllChanged();
         if (err.isEmpty() && (m_workAllWhole || !m_workAllStale.isEmpty()))
@@ -213,11 +226,7 @@ void Backend::composeWorkAll() {
             if (f.value("project_id") == pid && f.value("kind") == "alert" && f.value("severity") == "urgent" && !f.value("read").toBool())
                 rows << rowOf("alert", f.value("id").toString(), "needs", f.value("title").toString(), f.value("updated").toLongLong());
         }
-        std::stable_sort(rows.begin(), rows.end(), [](const QVariant &va, const QVariant &vb) {
-            const QVariantMap a = va.toMap(), b = vb.toMap();
-            const auto ga = kGroups.indexOf(a.value("group").toString()), gb = kGroups.indexOf(b.value("group").toString());
-            return ga != gb ? ga < gb : a.value("updated").toLongLong() > b.value("updated").toLongLong();
-        });
+        sortRows(rows);
         QVariantMap counts{{"needs", 0}, {"ready", 0}, {"new", 0}, {"working", 0}};
         for (const QVariant &r : std::as_const(rows)) {
             const QString group = r.toMap().value("group").toString();
