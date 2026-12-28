@@ -429,7 +429,7 @@ Rectangle {
                     kind: panel.planPage ? "html" : panel.a.kind
                     source: (panel.planPage ? panel.a.page : panel.a.content) || ""
                     onLinkRequested: (url) => { if (/^artifact:/i.test(url)) backend.openLink(url); else panel.pendingLink = url }
-                    onJavaScriptConsoleMessage: (level, message, line, sourceId) => panel.bridge(message)
+                    onJavaScriptConsoleMessage: (level, message, line, sourceId) => { if (panel.planPage) panel.planAnswer(message); else panel.bridge(message) }
                     onSourceChanged: panel.pageGone()
                     onKindChanged: panel.pageGone()
                     // Esc the page left alone (it didn't preventDefault it): the view closes, as
@@ -1044,6 +1044,36 @@ Rectangle {
         const pid = a.project_id || backend.projectId
         const open = backend.threadId ? backend.threadRow(backend.threadId) : ({})
         return open.id && (!pid || !open.project_id || open.project_id === pid) ? to(open, qsTr("this chat")) : { id: "", title: "", coordinator: false, model: "" }
+    }
+    // ---- a plan's answers ----
+    // A click on an answer in a plan's page is the console line sb-plan {"t":"answer","q":0,"a":1}:
+    // numbers only. The server has the words: it sends the message and marks the plan
+    // (switchboard-core: internal/core/plananswer.go).
+    property bool answering: false
+    function planAnswer(message) {
+        const m = /^sb-plan \{"t":"answer","q":([0-9]),"a":([0-9])\}$/.exec(message)
+        if (!m || answering)
+            return
+        const id = a.id, to = target()
+        const failed = (why) => {
+            backend.toast(why)
+            if (panel.a.id === id && pageLoader.item) // (its buttons wait on this answer: fresh ones)
+                pageLoader.item.reload()
+        }
+        if (!to.id) {
+            failed(qsTr("Not sent: open a chat of this project first."))
+            return
+        }
+        answering = true
+        backend.request("POST", "/artifacts/" + id + "/answer", { version: a.version || 1, q: Number(m[1]), a: Number(m[2]), thread_id: to.id }, (err) => {
+            panel.answering = false
+            if (err)
+                failed(err === "version conflict" ? qsTr("Not sent: the plan changed or was answered meanwhile.") : qsTr("Not sent: %1").arg(err))
+            else
+                backend.toast(qsTr("Answer sent to %1").arg(to.title))
+            if (panel.a.id === id)
+                backend.openArtifact(id, 0, false, false)
+        })
     }
     // The pop-up on a part (another part while one is open takes it over; its text is kept).
     function openComposer(id, label, r, area) {

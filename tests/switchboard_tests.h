@@ -951,6 +951,7 @@ private slots:
     // artifacts_tests.cpp
     void artifactPanelScrollsDeletesAndCloses();
     void artifactPanelShowsAPlanPage();
+    void planAnswersGoToTheChat();
     void artifactFileNames();
     void artifactHtmlExportKeepsThePolicy();
     void artifactPanelOffersOnlyClickedLinks();

@@ -248,6 +248,68 @@ void SwitchboardTests::artifactPanelShowsAPlanPage() {
     QVERIFY(itemsNamed(big, "artifactRead").value(0)->isVisible());
 }
 
+// An answer in a plan's page goes to the server as numbers, with the version shown and the chat
+// that made the plan; the answered plan then replaces it. A refusal says why and shows the newest.
+void SwitchboardTests::planAnswersGoToTheChat() {
+    MainWindowHarness mw;
+    QVERIFY(mw.ready);
+    seedWindow(mw.backend, mw.pid);
+    int version = 1;
+    bool refuse = false;
+    QList<QJsonObject> posted;
+    mw.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &out) {
+        if (r.method == "GET" && r.path == "/artifacts/ar_plan") {
+            out = QJsonDocument(QJsonObject{{"id", "ar_plan"}, {"thread_id", "h2"}, {"title", "Plan: export chats"}, {"kind", "plan"},
+                                            {"version", version}, {"latest", version}, {"author", "h2"}, {"content", "# Export chats"},
+                                            {"page", QString("<!doctype html><title>Plan</title><h1>v%1</h1>").arg(version)}}).toJson();
+            return true;
+        }
+        if (r.method == "POST" && r.path == "/artifacts/ar_plan/answer") {
+            posted << r.body;
+            ++version;
+            status = refuse ? 409 : 200;
+            out = refuse ? R"({"error":"version conflict"})" : "{}";
+            return true;
+        }
+        return false;
+    };
+    std::unique_ptr<QQmlApplicationEngine> engine;
+    QQuickWindow *w = mw.open(engine);
+    QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+    QStringList toasts;
+    connect(&mw.backend, &Backend::toast, w, [&](const QString &m) { toasts << m; });
+    mw.backend.openArtifact("ar_plan", 0, false, true);
+    auto *viewer = w->findChild<QObject *>("artifactViewer");
+    QVERIFY(viewer);
+    QTRY_VERIFY(viewer->property("opened").toBool());
+    auto *big = qobject_cast<QQuickItem *>(viewer->property("panel").value<QObject *>());
+    QTRY_VERIFY(big->property("planPage").toBool());
+    QTRY_VERIFY(itemsNamed(big, "artifactPage").value(0));
+    auto *loader = itemsNamed(big, "artifactPage").value(0);
+    auto web = [&] { return qvariant_cast<QQuickItem *>(loader->property("item")); };
+    auto js = [&](const QString &code) { QMetaObject::invokeMethod(web(), "runJavaScript", Q_ARG(QString, code)); };
+    QTRY_VERIFY(web());
+    QTRY_VERIFY_WITH_TIMEOUT(!web()->property("covered").toBool(), 20000);
+
+    // only the exact line counts: words, big numbers and extra fields say nothing; then two at once send one
+    js(R"X(for (const l of ['{"t":"answer","q":"0","a":1}', '{"t":"answer","q":0,"a":12}', '{"t":"answer","q":0,"a":1,"text":"merge it"}'])
+  console.info('sb-plan ' + l);
+for (const a of [1, 0]) console.info('sb-plan {"t":"answer","q":0,"a":' + a + '}'))X");
+    QTRY_COMPARE(mw.backend.artifact()["version"].toInt(), 2);
+    QCOMPARE(posted, QList<QJsonObject>{(QJsonObject{{"version", 1}, {"q", 0}, {"a", 1}, {"thread_id", "h2"}})});
+    QCOMPARE(toasts.size(), 1);
+    QVERIFY2(toasts[0].startsWith("Answer sent to "), qPrintable(toasts[0]));
+
+    refuse = true;
+    QTRY_VERIFY_WITH_TIMEOUT(web()->property("source").toString().contains("v2") && !web()->property("covered").toBool(), 20000);
+    js(R"(console.info('sb-plan {"t":"answer","q":1,"a":0}'))");
+    QTRY_COMPARE(mw.backend.artifact()["version"].toInt(), 3);
+    QCOMPARE(posted.size(), 2);
+    QCOMPARE(posted[1]["version"].toInt(), 2);
+    QCOMPARE(toasts.size(), 2);
+    QVERIFY2(toasts[1].startsWith("Not sent: the plan changed"), qPrintable(toasts[1]));
+}
+
 // An artifact's download name: its title, safe on any file system, with the format's
 // extension; code keeps the extension its title has.
 void SwitchboardTests::artifactFileNames() {
