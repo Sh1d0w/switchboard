@@ -785,7 +785,7 @@ void SwitchboardTests::workChecksMoveWhileUnderWay() {
     auto icon = [&](int i) { return itemsNamed(w->findChild<QQuickItem *>("workPage"), "workCheckIcon").value(i); };
     auto moving = [&](int i) {
         int n = 0;
-        if (!icon(i)) return n;
+        if (!icon(i)) return -1;
         for (QObject *o : icon(i)->children())
             n += o->inherits("QQuickAbstractAnimation") && o->property("running").toBool();
         return n;
@@ -800,8 +800,8 @@ void SwitchboardTests::workChecksMoveWhileUnderWay() {
     QVERIFY(level());
     mw.shot(w, "work-checks");
 
-    winDo(w, "win.pickTab('chat')"); // (out of sight they ask for no frames)
-    QTRY_VERIFY(moving(0) == 0 && moving(1) == 0);
+    winDo(w, "win.pickTab('chat')"); // (out of sight the piece is gone, and asks for no frames)
+    QTRY_VERIFY(!icon(0) && !icon(1));
     workTab(w);
     QTRY_VERIFY(moving(0) == 1 && moving(1) == 1);
 
