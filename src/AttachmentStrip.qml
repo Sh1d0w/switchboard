@@ -118,7 +118,7 @@ Item {
     function upload(m, uid) {
         const i = indexIn(m, uid)
         const holder = holderOf(chatOf(m))
-        const h = backend.uploadAttachment(holderOf(chatOf(m)), m.get(i).url, m.get(i).name,
+        const h = backend.uploadAttachment(holder, m.get(i).url, m.get(i).name,
             (p, info) => {
                 const j = indexIn(m, uid)
                 if (j < 0) return
