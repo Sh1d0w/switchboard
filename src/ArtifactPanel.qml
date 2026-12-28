@@ -1052,31 +1052,41 @@ Rectangle {
     property bool answering: false
     function planAnswer(message) {
         const m = /^sb-plan \{"t":"answer","q":([0-9]),"a":([0-9])\}$/.exec(message)
-        if (!m || answering)
+        if (!m)
             return
-        const id = a.id, to = target()
-        const failed = (why) => {
-            backend.toast(why)
-            if (panel.a.id === id && pageLoader.item)
-                pageLoader.item.runJavaScript("sbPlan.retry()")
+        const id = a.id, version = a.version || 1, to = target()
+        const retry = () => pageLoader.item.runJavaScript("sbPlan.retry()")
+        if (answering) { // (another plan's answer is still on its way)
+            retry()
+            return
         }
         if (!to.id) {
-            failed(qsTr("Not sent: open a chat of this project first."))
+            backend.toast(qsTr("Not sent: open a chat of this project first."))
+            retry()
             return
         }
         answering = true
-        backend.request("POST", "/artifacts/" + id + "/answer", { version: a.version || 1, q: Number(m[1]), a: Number(m[2]), thread_id: to.id }, (err) => {
+        backend.request("POST", "/artifacts/" + id + "/answer", { version: version, q: Number(m[1]), a: Number(m[2]), thread_id: to.id }, (err, plan) => {
             panel.answering = false
-            const conflict = err === "version conflict"
-            if (err)
-                failed(conflict ? qsTr("Not sent: the plan changed or was answered meanwhile.") : qsTr("Not sent: %1").arg(err))
-            else
+            if (!err)
                 backend.toast(qsTr("Answer sent to %1").arg(to.title))
-            if (panel.a.id !== id)
+            else
+                backend.toast(err === "version conflict" ? qsTr("Not sent: the plan changed or was answered meanwhile.") : qsTr("Not sent: %1").arg(err))
+            if (panel.a.id !== id || (panel.a.version || 1) !== version)
                 return
-            if (pageLoader.item)
-                pageLoader.item.inPlace = !err || conflict
-            backend.openArtifact(id, 0, false, false)
+            const page = pageLoader.item
+            if (!err) {
+                if (page)
+                    page.inPlace = true
+                backend.showAnswered(plan)
+                if (!page || !page.inPlace)
+                    return
+                page.inPlace = false // (sent, but the plan isn't marked: the same page)
+            }
+            if (page)
+                retry()
+            if (err)
+                backend.openArtifact(id, 0, false, false)
         })
     }
     // The pop-up on a part (another part while one is open takes it over; its text is kept).

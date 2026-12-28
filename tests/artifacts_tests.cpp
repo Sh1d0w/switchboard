@@ -254,22 +254,26 @@ void SwitchboardTests::planAnswersGoToTheChat() {
     MainWindowHarness mw;
     QVERIFY(mw.ready);
     seedWindow(mw.backend, mw.pid);
-    int version = 1;
-    bool refuse = false;
+    int version = 1, reads = 0;
+    enum { Marks, Unmarked, Refuses } server = Marks;
     QList<QJsonObject> posted;
+    auto plan = [&] {
+        return QJsonDocument(QJsonObject{{"id", "ar_plan"}, {"thread_id", "h2"}, {"title", "Plan: export chats"}, {"kind", "plan"},
+                                         {"version", version}, {"latest", version}, {"author", "h2"}, {"content", "# Export chats"},
+                                         {"page", QString("<!doctype html><title>Plan</title><h1 style=\"height:3000px\">v%1</h1><script>window.sbPlan = {"
+                                                          "update: p => { document.title += '+' + /v\\d/.exec(p)[0]; return true }, retry: () => { document.title += '+retry' }}</script>").arg(version)}}).toJson();
+    };
     mw.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &out) {
         if (r.method == "GET" && r.path == "/artifacts/ar_plan") {
-            out = QJsonDocument(QJsonObject{{"id", "ar_plan"}, {"thread_id", "h2"}, {"title", "Plan: export chats"}, {"kind", "plan"},
-                                            {"version", version}, {"latest", version}, {"author", "h2"}, {"content", "# Export chats"},
-                                            {"page", QString("<!doctype html><title>Plan</title><h1 style=\"height:3000px\">v%1</h1><script>window.sbPlan = {"
-                                                             "update: p => { document.title += '+' + /v\\d/.exec(p)[0]; return true }, retry: () => { document.title += '+retry' }}</script>").arg(version)}}).toJson();
+            ++reads;
+            out = plan();
             return true;
         }
         if (r.method == "POST" && r.path == "/artifacts/ar_plan/answer") {
             posted << r.body;
-            ++version;
-            status = refuse ? 409 : 200;
-            out = refuse ? R"({"error":"version conflict"})" : "{}";
+            version += server == Marks;
+            status = server == Refuses ? 503 : 200;
+            out = server == Refuses ? R"({"error":"the server is restarting"})" : plan();
             return true;
         }
         return false;
@@ -292,29 +296,32 @@ void SwitchboardTests::planAnswersGoToTheChat() {
     QTRY_VERIFY(web());
     QTRY_VERIFY_WITH_TIMEOUT(!web()->property("covered").toBool(), 20000);
 
-    // only the exact line counts: words, big numbers and extra fields say nothing; then two at once send one
-    js(R"X(scrollTo(0, 700); for (const l of ['{"t":"answer","q":"0","a":1}', '{"t":"answer","q":0,"a":12}', '{"t":"answer","q":0,"a":1,"text":"merge it"}'])
-  console.info('sb-plan ' + l);
-for (const a of [1, 0]) console.info('sb-plan {"t":"answer","q":0,"a":' + a + '}'))X");
+    // only the exact line counts: words, big numbers and extra fields say nothing
+    js(R"X(scrollTo(0, 700); for (const l of ['{"t":"answer","q":"0","a":1}', '{"t":"answer","q":0,"a":12}', '{"t":"answer","q":0,"a":1,"text":"merge it"}', '{"t":"answer","q":0,"a":1}'])
+  console.info('sb-plan ' + l))X");
     QTRY_COMPARE(mw.backend.artifact()["version"].toInt(), 2);
     QCOMPARE(posted, QList<QJsonObject>{(QJsonObject{{"version", 1}, {"q", 0}, {"a", 1}, {"thread_id", "h2"}})});
     QCOMPARE(toasts.size(), 1);
     QVERIFY2(toasts[0].startsWith("Answer sent to "), qPrintable(toasts[0]));
 
-    // the open page takes the answered version: no load, no cover, the reader's place kept
+    // the open page takes the plan the answer came back with: no read, no load, no cover, the reader's place kept
     QQuickItem *page = web();
     const QVariant url = page->property("pageUrl");
     QTRY_COMPARE(page->property("title").toString(), QString("Plan+v2"));
     QCOMPARE(page->property("scrollPosition").toPointF().y(), 700.0);
+    QCOMPARE(reads, 1);
 
-    refuse = true;
+    // sent but not marked, then not sent: the buttons come back, and nothing waits on
+    server = Unmarked;
     js(R"(console.info('sb-plan {"t":"answer","q":1,"a":0}'))");
-    QTRY_COMPARE(mw.backend.artifact()["version"].toInt(), 3);
-    QCOMPARE(posted.size(), 2);
-    QCOMPARE(posted[1]["version"].toInt(), 2);
-    QCOMPARE(toasts.size(), 2);
-    QVERIFY2(toasts[1].startsWith("Not sent: the plan changed"), qPrintable(toasts[1]));
-    QTRY_COMPARE(page->property("title").toString(), QString("Plan+v2+retry+v3"));
+    QTRY_COMPARE(page->property("title").toString(), QString("Plan+v2+retry"));
+    QCOMPARE(page->property("inPlace").toBool(), false);
+    server = Refuses;
+    js(R"(console.info('sb-plan {"t":"answer","q":1,"a":0}'))");
+    QTRY_COMPARE(page->property("title").toString(), QString("Plan+v2+retry+retry"));
+    QCOMPARE(posted.size(), 3);
+    QCOMPARE(posted[2]["version"].toInt(), 2);
+    QCOMPARE(toasts.value(2), QString("Not sent: the server is restarting"));
     QCOMPARE(web(), page);
     QCOMPARE(page->property("pageUrl"), url);
     QVERIFY(!page->property("covered").toBool());
