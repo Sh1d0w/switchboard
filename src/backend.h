@@ -371,6 +371,7 @@ public:
     // The server has Operator (/whoami "operator": true): without it nothing of it shows and
     // no /operator route is called.
     Q_PROPERTY(bool operatorSupported READ operatorSupported NOTIFY serverChanged)
+    Q_PROPERTY(bool operatorFiles READ operatorFiles NOTIFY serverChanged) // its messages take files
     // one conversation over every project (/whoami "operator_global"): no scope to pick
     Q_PROPERTY(bool operatorGlobal READ operatorGlobal NOTIFY serverChanged)
     // the open conversation's transcript (the chat's row delegates show it)
@@ -713,13 +714,14 @@ public:
     // The open chat's "Queued" bubbles, from its record (after a catch-up, a Send now that
     // found nothing waiting)
     void refreshQueued(const QString &id);
-    // Files for the next message: uploads a local file to a chat. progress(fraction),
+    // Files for the next message: uploads a local file to its holder, a chat ("/threads/<id>") or
+    // an Operator conversation ("/operator/conversations/<id>"). progress(fraction),
     // done(error, ref). The handle cancels it.
     // A file over 20 MB goes by the chunked routes when the server has them (uploadLimits),
     // one at a time (the others wait their turn): progress(fraction, {state, sent, total, eta})
     // with state queued | sending | waiting (for the connection) | finishing, eta the seconds
     // left (-1 until known). Smaller files, and every file to an older server, go in one POST.
-    Q_INVOKABLE int uploadAttachment(const QString &threadId, const QString &fileUrl, const QString &name, const QJSValue &progress, const QJSValue &done);
+    Q_INVOKABLE int uploadAttachment(const QString &holder, const QString &fileUrl, const QString &name, const QJSValue &progress, const QJSValue &done);
     Q_INVOKABLE void cancelUpload(int handle);
     QVariantMap uploadLimits() const { return m_uploadLimits; }
     static QVariantMap olderServerLimits(); // a server without GET /uploads/limits
@@ -730,7 +732,7 @@ public:
     QNetworkReply *sendRaw(const QString &method, const QString &path, const QByteArray &body, int timeoutMs, ChunkedUpload::Done done,
                            const QByteArray &type = {});
     // A file removed before sending: the server forgets it at once.
-    Q_INVOKABLE void deleteAttachment(const QString &threadId, const QString &sha);
+    Q_INVOKABLE void deleteAttachment(const QString &holder, const QString &sha);
     // A local file as the composer shows it: {url, name, size, mime, dir, exists}.
     Q_INVOKABLE QVariantMap localFile(const QString &fileUrl) const;
     // What Ctrl+V would attach: an image on the clipboard (saved as a PNG), or copied files.
@@ -960,6 +962,7 @@ public:
     QVariantMap operatorConversation() const { return m_opConvs.value(m_opConvId).toMap(); }
     QString operatorScope() const { return m_opScope; }
     bool operatorGlobal() const { return m_server.value("operator_global").toBool(); }
+    bool operatorFiles() const { return operatorSupported() && m_server.value("operator_files").toBool(); }
     QString operatorAbout() const { return m_opAbout.value(m_opConvId); }
     bool operatorHistoryLoading() const { return m_opHistoryLoading; }
     bool operatorSending() const { return m_opCreating || m_opSending > 0; }
@@ -972,8 +975,13 @@ public:
     // a new conversation in this scope (a project id, "" Server): made with its first message
     Q_INVOKABLE void newOperatorConversation(const QString &scope);
     // The message to the open conversation (made first when it is new). Not sent: the text
-    // comes back with operatorSendFailed.
-    Q_INVOKABLE void operatorSend(const QString &text);
+    // comes back with operatorSendFailed. attachments: refs from uploadAttachment.
+    Q_INVOKABLE void operatorSend(const QString &text, const QVariantList &attachments = {});
+    // Files are uploaded to a conversation, so a new one is made with its first file
+    // (operatorConversationMade, or …NotMade). One nothing is sent to is deleted: when its last
+    // file is removed (discard), when the page leaves it, or at the next start.
+    Q_INVOKABLE void startOperatorDraft();
+    Q_INVOKABLE void discardOperatorDraft();
     Q_INVOKABLE void operatorStop();
     // approve or deny a proposal; done() when the answer came, whatever it was. One whose change
     // Settings confirms opens the confirmation dialog, which names it by its title.
@@ -1013,7 +1021,10 @@ signals:
     void operatorConversationChanged();
     void operatorUndoneChanged();
     void operatorSendingChanged();
-    void operatorSendFailed(const QString &text, const QString &error);
+    void operatorSendFailed(const QString &text, const QString &error, const QVariantList &attachments, const QString &conversation);
+    void operatorConversationMade(const QString &id); // the new one on the page is this one now
+    void operatorConversationNotMade(const QString &error);
+    void operatorFilesDropped(const QString &id); // this conversation ("" the new one) is gone, its waiting files too
     // the Operator page should show (a conversation was made for a chat)
     void operatorRequested();
     void operatorDraft(const QString &text); // for its message box, never sent from here
@@ -1614,6 +1625,8 @@ private:
     QVariantList m_opBuffer;              // the open conversation's live events while its history loads
     int m_opGen = 0;                      // (an answer for a conversation no longer open is dropped)
     bool m_opCreating = false;            // a new conversation is being made (its first message waits)
+    bool m_opDraftWanted = false;         // files wait for the conversation being made
+    QString m_opDraft;                    // the open conversation while it was made for files and nothing is sent
     int m_opSending = 0;                  // messages on their way
     bool m_opFromStart = false;           // the stream open now replays from the first event (after the snapshot)
     bool m_opSettingsStale = false;       // that replay had settings: read again at its end
@@ -1639,7 +1652,12 @@ private:
     void putOperatorConversation(const QVariantMap &conv);
     void operatorListChanged();
     void loadOperatorHistory(const QString &id, int gen, const QVariantList &later);
-    void sendOperatorMessage(const QString &id, const QString &text);
+    void sendOperatorMessage(const QString &id, const QString &text, const QVariantList &attachments);
+    void createOperatorConversation(std::function<void(const QString &err, const QString &id)> done);
+    void takeOperatorConversation(const QString &id);
+    void leaveOperatorDraft(const QString &to);
+    void setOperatorDraft(const QString &id);
+    void forgetOperatorConversation(const QString &id);
     void applyProposal(const QVariantMap &proposal);
 
     QPointer<QNetworkReply> m_stream;

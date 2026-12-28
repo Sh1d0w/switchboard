@@ -10,10 +10,15 @@ import Switchboard
 Item {
     id: strip
     property string chatId: "" // each chat keeps its own files, uploaded to it
+    property string holders: "/threads/" // where the server has such a chat
+    property bool opensNew: false // "" is a chat made with its first file: they wait for adopt()
+    signal needsChat()
+    signal emptied() // its last file was removed (not sent)
     signal openImage(var items, int index) // the waiting pictures (by url), and the one clicked
     readonly property int count: files ? files.count : 0
     property int uploading: 0 // still on their way to the server
     property int failed: 0
+    property var remarks: [] // what the server said of files here: [{name, note}]
     // what the server takes (GET /uploads/limits; an older server: 20 MB a file, 50 MB a message)
     readonly property int maxFiles: backend.uploadLimits.max_files || 10
     readonly property real maxSize: backend.uploadLimits.max_file || 20 * 1024 * 1024
@@ -52,6 +57,7 @@ Item {
             if (m.get(i).uid === uid) return i
         return -1
     }
+    function holderOf(chat) { return chat === "" ? "" : holders + chat }
     function chatOf(m) {
         for (const id in models)
             if (models[id] === m) return id
@@ -59,11 +65,14 @@ Item {
     }
     function recount() {
         let up = 0, bad = 0
+        const said = []
         for (let i = 0; i < files.count; i++) {
             const f = files.get(i)
             if (f.error !== "") bad++
             else if (f.sha === "") up++
+            else if (f.remark !== "") said.push({ name: f.name, note: f.remark })
         }
+        remarks = said
         failed = bad // first: a send waiting for the uploads checks it
         uploading = up
     }
@@ -98,14 +107,18 @@ Item {
         else if (f.size === 0) error = qsTr("The file is empty")
         const uid = ++seq
         files.append({ uid: uid, url: f.url, name: f.name, size: f.size, mime: f.mime || "", image: error === "" && Ui.isImage(f.mime),
-                       progress: 0, sha: "", error: error, handle: 0, phase: "", sent: 0, eta: -1 })
-        if (error === "") upload(files, uid)
+                       progress: 0, sha: "", error: error, handle: 0, phase: "", sent: 0, eta: -1, remark: "" })
+        if (error === "") {
+            if (chatId === "" && opensNew) needsChat()
+            else upload(files, uid)
+        }
         recount()
         Qt.callLater(() => list.positionViewAtEnd())
     }
     function upload(m, uid) {
         const i = indexIn(m, uid)
-        const h = backend.uploadAttachment(chatId, m.get(i).url, m.get(i).name,
+        const holder = holderOf(chatOf(m))
+        const h = backend.uploadAttachment(holder, m.get(i).url, m.get(i).name,
             (p, info) => {
                 const j = indexIn(m, uid)
                 if (j < 0) return
@@ -119,12 +132,12 @@ Item {
             (err, ref) => {
                 const j = indexIn(m, uid)
                 if (j < 0) { // removed meanwhile: the server forgets it too
-                    if (!err && ref) backend.deleteAttachment(chatOf(m), ref.sha)
+                    if (!err && ref) backend.deleteAttachment(holder, ref.sha)
                     return
                 }
                 m.setProperty(j, "handle", 0)
                 if (err) m.setProperty(j, "error", err)
-                else { m.setProperty(j, "sha", ref.sha); m.setProperty(j, "progress", 1) }
+                else { m.setProperty(j, "sha", ref.sha); m.setProperty(j, "remark", ref.note || ""); m.setProperty(j, "progress", 1) }
                 if (m === files) recount()
             })
         m.setProperty(i, "handle", h)
@@ -135,9 +148,35 @@ Item {
         if (i < 0) return
         const f = files.get(i)
         if (f.handle) backend.cancelUpload(f.handle)
-        if (f.sha !== "") backend.deleteAttachment(chatId, f.sha)
+        if (f.sha !== "") backend.deleteAttachment(holderOf(chatId), f.sha)
         files.remove(i)
         recount()
+        if (files.count === 0) emptied()
+    }
+    // the new chat was made: what waited for it uploads to it
+    function adopt(id) {
+        const m = models[""]
+        if (!m) return
+        delete models[""]
+        models[id] = m
+        for (let i = 0; i < m.count; i++)
+            if (m.get(i).sha === "" && m.get(i).error === "" && !m.get(i).handle) upload(m, m.get(i).uid)
+    }
+    function adoptFailed(error) {
+        const m = models[""]
+        for (let i = 0; m && i < m.count; i++)
+            if (m.get(i).sha === "" && m.get(i).error === "") m.setProperty(i, "error", error)
+        recount()
+    }
+    // a chat that is gone (the server drops what it had)
+    function drop(chat) {
+        const m = models[chat]
+        if (!m) return
+        for (let i = 0; i < m.count; i++)
+            if (m.get(i).handle) backend.cancelUpload(m.get(i).handle)
+        m.clear()
+        if (m === files) recount()
+        else { delete models[chat]; m.destroy() }
     }
     // after sending: the files are the message's now
     function clear() {
@@ -149,7 +188,8 @@ Item {
         const out = []
         for (let i = 0; i < files.count; i++) {
             const f = files.get(i)
-            if (f.sha !== "") out.push({ sha: f.sha, name: f.name, mime: f.mime, size: f.size })
+            if (f.sha !== "") out.push(f.remark === "" ? { sha: f.sha, name: f.name, mime: f.mime, size: f.size }
+                                                 : { sha: f.sha, name: f.name, mime: f.mime, size: f.size, note: f.remark })
         }
         return out
     }
@@ -164,7 +204,7 @@ Item {
             const r = refs[i]
             const image = Ui.isImage(r.mime)
             into.append({ uid: ++seq, url: image ? backend.pictureUrl(r.sha) : "", name: r.name, size: r.size, mime: r.mime,
-                           image: image, progress: 1, sha: r.sha, error: "", handle: 0, phase: "", sent: 0, eta: -1 })
+                           image: image, progress: 1, sha: r.sha, error: "", handle: 0, phase: "", sent: 0, eta: -1, remark: r.note || "" })
         }
         recount()
     }

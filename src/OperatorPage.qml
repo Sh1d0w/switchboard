@@ -13,6 +13,9 @@ Item {
     readonly property bool menuOpen: scopeMenu.visible || moreMenu.menuOpen || convMenu.visible || following.open || modelPicker.visible // (Esc closes them first)
     signal openSettings() // Settings → Operator
     signal openThread(string id)
+    signal openImage(var items, int index)
+    signal openDocument(var doc)
+    signal saveImage(var item)
 
     readonly property var conv: backend.operatorConversation
     readonly property bool running: !!conv.running
@@ -73,17 +76,33 @@ Item {
             box.input.forceActiveFocus()
         }
         // not sent: the text comes back (unless something new was written meanwhile)
-        function onOperatorSendFailed(text, error) {
+        function onOperatorSendFailed(text, error, attachments, conversation) {
             backend.toast(qsTr("Not sent: %1").arg(error))
             if (box.input.text.trim() === "") {
                 box.input.text = text
                 box.input.cursorPosition = box.input.length
             }
+            if (attachments.length > 0 && box.strip.countFor(conversation) === 0) box.strip.restoreTo(attachments, conversation)
         }
+        function onOperatorConversationMade(id) { box.strip.adopt(id) }
+        function onOperatorConversationNotMade(error) { box.strip.adoptFailed(error) }
+        function onOperatorFilesDropped(id) {
+            if (id === box.chatId) box.sendQueued = false
+            box.strip.drop(id)
+        }
+    }
+    Connections {
+        target: box.strip
+        function onNeedsChat() { backend.startOperatorDraft() }
+        function onEmptied() { backend.discardOperatorDraft() }
     }
     // another conversation (or a new one): its end shows
     readonly property string convId: backend.operatorConversationId
-    onConvIdChanged: list.atEnd = true
+    onConvIdChanged: {
+        list.atEnd = true
+        if (box.chatId !== "") box.sendQueued = false // (a waiting send stays with its conversation; a new one's goes on once it's made)
+        box.chatId = convId
+    }
 
     ColumnLayout {
         anchors.fill: parent
@@ -242,6 +261,9 @@ Item {
                 working: page.running
                 onOpenThread: (id) => page.openThread(id)
                 onAsk: (text) => backend.operatorSend(text)
+                onOpenImage: (items, index) => page.openImage(items, index)
+                onOpenDocument: (doc) => page.openDocument(doc)
+                onSaveImage: (item) => page.saveImage(item)
             }
         }
 
@@ -338,12 +360,46 @@ Item {
             }
         }
 
+        // ---- where the files of this message go, and what Operator can't open ----
+        Column {
+            id: fileNotes
+            objectName: "operatorFileNotes"
+            readonly property bool remote: page.loaded && page.settings.model_local === false
+            visible: box.visible && box.strip.count > 0 && (remote || box.strip.remarks.length > 0)
+            Layout.alignment: Qt.AlignHCenter
+            Layout.preferredWidth: Math.min(800, page.width - 40) - 32
+            Layout.topMargin: 4
+            spacing: 4
+            Repeater {
+                model: (fileNotes.remote ? [{ icon: "cloud-upload", text: qsTr("What Operator reads of these files goes to %1. Images go as they are.").arg(Ui.providerOf(page.settings.model_id || "") || qsTr("its model's provider")) }] : [])
+                       .concat(box.strip.remarks.map(r => ({ icon: "info", text: qsTr("%1: %2").arg(r.name).arg(r.note) })))
+                delegate: Row {
+                    required property var modelData
+                    spacing: 7
+                    Icon { name: modelData.icon; size: 13; color: Ui.muted; y: 2 }
+                    Text {
+                        width: Math.min(implicitWidth, fileNotes.width - 20)
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        text: modelData.text
+                        color: Ui.muted
+                        font.pixelSize: Ui.fontSmall
+                    }
+                }
+            }
+        }
+
         Composer {
             id: box
+            objectName: "operatorComposer"
             visible: !page.readOnly
             Layout.fillWidth: true
             overlay: page
-            extras: false // (no project's files, skills, @models or #artifacts)
+            extras: false // (no project's skills, @models or #artifacts)
+            files: backend.operatorFiles
+            strip.holders: "/operator/conversations/"
+            strip.opensNew: true
+            onOpenImage: (items, index) => page.openImage(items, index)
             working: page.running
             canSendNow: false // (a message sent while it works waits for its turn to end)
             inputName: "operatorInput"
@@ -357,9 +413,16 @@ Item {
             onPickModel: modelPicker.open()
             placeholder: page.running ? qsTr("Queued until Operator's turn ends")
                        : page.global ? qsTr("Ask Operator about your projects, agents or server") : qsTr("Ask Operator about your server, agents or settings")
-            onSubmitted: (text) => { list.atEnd = true; backend.operatorSend(text) }
+            onSubmitted: (text, push, pr, attachments) => { list.atEnd = true; backend.operatorSend(text, attachments) }
             onStopRequested: backend.operatorStop()
         }
+    }
+
+    DropOverlay {
+        anchors.fill: parent
+        z: 50
+        visible: backend.operatorFiles && !page.readOnly
+        onDropped: (urls) => box.addFiles(urls)
     }
 
     // The menus under the title's chip and its ••• button: a list of rows, Up/Down and Enter pick.

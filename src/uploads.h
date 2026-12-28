@@ -29,7 +29,7 @@ public:
     using Done = std::function<void(int status, const QVariant &json, bool reached)>;
     using Send = std::function<QNetworkReply *(const QString &method, const QString &path, const QByteArray &body, int timeoutMs, Done done)>;
 
-    ChunkedUpload(const QString &threadId, const QString &filePath, const QString &name, qint64 size, qint64 maxFile, Send send,
+    ChunkedUpload(const QString &holder, const QString &filePath, const QString &name, qint64 size, qint64 maxFile, Send send,
                   QObject *parent = nullptr);
     ~ChunkedUpload() override;
 
@@ -68,7 +68,7 @@ private:
     void sample(qint64 sent); // the bytes sent by now, for the time left
     void restartOnce();
 
-    QString m_threadId, m_path, m_name, m_id;
+    QString m_holder, m_path, m_name, m_id;
     qint64 m_size = 0, m_offset = 0, m_maxFile = 0, m_chunk = 8 * 1024 * 1024;
     Send m_send;
     QFile m_file;
