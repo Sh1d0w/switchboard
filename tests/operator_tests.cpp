@@ -1713,6 +1713,16 @@ void SwitchboardTests::operatorFilesInTheWindow() {
     b.deleteOperatorConversation("op_new4");
     QTRY_COMPARE(b.operatorConversationId(), QString());
     QCOMPARE(count(), 0);
+
+    // ---- every one deleted elsewhere: the files waiting in one that isn't open go too ----
+    b.openOperatorConversation("op_old");
+    add({file("notes.txt")});
+    QTRY_VERIFY(uploaded(1));
+    b.newOperatorConversation({});
+    QSignalSpy dropped(&b, &Backend::operatorFilesDropped);
+    op.convs.clear();
+    op.push("op_conversation_deleted", "", QJsonObject{{"id", "*"}});
+    QTRY_VERIFY(std::any_of(dropped.cbegin(), dropped.cend(), [](const QVariantList &a) { return a[0] == "op_old"; }));
     QVERIFY2(mw.warnings.isEmpty(), qPrintable(mw.warnings.join("\n")));
 }
 

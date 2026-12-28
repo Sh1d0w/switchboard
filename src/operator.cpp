@@ -296,11 +296,19 @@ void Backend::handleOperatorEvent(const QVariantMap &ev) {
             // Every conversation there was then. In the replay "then" is in the past: the ones
             // made since (the snapshot's, the open one) stay.
             const qint64 at = ev.value("ts").toLongLong();
-            if (m_opLive || at <= 0)
-                m_opConvs.clear();
-            else
-                for (auto it = m_opConvs.begin(); it != m_opConvs.end();)
-                    it = it->toMap().value("created").toLongLong() <= at ? m_opConvs.erase(it) : std::next(it);
+            QStringList erased;
+            for (auto it = m_opConvs.begin(); it != m_opConvs.end();) {
+                if (!m_opLive && at > 0 && it->toMap().value("created").toLongLong() > at) {
+                    ++it;
+                    continue;
+                }
+                erased.append(it.key());
+                it = m_opConvs.erase(it);
+            }
+            if (erased.contains(m_opDraft))
+                setOperatorDraft({});
+            for (const QString &id : std::as_const(erased))
+                emit operatorFilesDropped(id);
         } else {
             m_opConvs.remove(gone);
             emit operatorFilesDropped(gone);
