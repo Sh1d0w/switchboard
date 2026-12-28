@@ -13,12 +13,14 @@ Rectangle {
     focus: true
     signal openChat(string threadId)
     signal openProject(string projectId)
-    signal openWork(string projectId, string id) // a piece of work, by its chat
     signal openPull(var pr)
     signal openUsage()
+    signal openMedia(var card, int index)
 
     property string mode: "all" // "needs": everything that waits, in full
-    readonly property bool menuOpen: feed.menuOpen
+    readonly property bool menuOpen: feed.menuOpen || piece.menuOpen
+    readonly property alias pieceShown: piece.visible
+    function closePiece() { piece.close() }
     readonly property alias needs: needsView
     function openNeeds(id) {
         mode = "needs"
@@ -32,7 +34,7 @@ Rectangle {
     Timer { interval: 30000; repeat: true; running: page.watched; onTriggered: { page.now = Date.now(); page.readUsage() } }
     Binding { target: backend; property: "workAllReadAfter"; value: page.watched ? 400 : -1 }
     onWatchedChanged: if (watched) Qt.callLater(refresh)
-    onVisibleChanged: if (visible) forceActiveFocus(); else mode = "all"
+    onVisibleChanged: if (visible) forceActiveFocus(); else { piece.close(); mode = "all" }
     Component.onCompleted: { chatsAt = newestChange(); if (watched) Qt.callLater(refresh) }
 
     // ---- data ----
@@ -109,6 +111,7 @@ Rectangle {
         anchors.leftMargin: 24; anchors.rightMargin: 24
         height: 64
         spacing: 16
+        visible: !piece.visible
         Text { textFormat: Text.PlainText; text: qsTr("Dashboard"); color: Ui.strong; font.pixelSize: Ui.fontHead; font.weight: Font.DemiBold }
         Item { Layout.fillWidth: true }
         PrimaryButton {
@@ -125,7 +128,7 @@ Rectangle {
             cellMin: page.width < 560 ? 88 : 112
             current: page.mode
             options: [{ key: "all", label: qsTr("All") }, { key: "needs", label: page.needCount > 0 ? qsTr("Needs you %1").arg(page.needCount) : qsTr("Needs you") }]
-            onPicked: (k) => page.mode = k
+            onPicked: (k) => { piece.close(); page.mode = k }
         }
     }
 
@@ -138,6 +141,7 @@ Rectangle {
         id: scroll
         objectName: "dashScroll"
         enabled: !page.menuOpen // (a tap in the menu would also reach the row under it)
+        visible: !piece.visible
         anchors.left: parent.left; anchors.right: feedSide.left
         anchors.top: bar.bottom; anchors.bottom: parent.bottom
         clip: true
@@ -275,8 +279,8 @@ Rectangle {
                     onOpenProject: page.openProject(project.project_id)
                     onOpenRow: (row) => {
                         if (row.kind === "automation") backend.openAutomation(row.id)
-                        else if (row.kind === "chat") page.openChat(row.id)
-                        else page.openWork(project.project_id, row.kind === "coordinator" ? "" : row.id)
+                        else if (row.kind !== "agent" || !backend.workSupported || !project.chat) page.openChat(row.id)
+                        else page.openPiece(project, row.id)
                     }
                     onOpenPull: (pr) => page.openPull(Object.assign({ project_id: project.project_id }, pr))
                     onOpenInboxAt: (id) => page.openNeeds(id)
@@ -309,7 +313,7 @@ Rectangle {
         id: feedSide
         anchors.right: parent.right; anchors.top: bar.bottom; anchors.bottom: parent.bottom
         width: page.feedBeside ? page.feedWidth + 48 : 0
-        visible: page.feedBeside
+        visible: page.feedBeside && !piece.visible
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         contentWidth: width
@@ -330,6 +334,23 @@ Rectangle {
             backend.patchFeed(item.id, { dismissed: true })
             feedToast.show(qsTr("Dismissed \u201c%1\u201d").arg(item.title), qsTr("Undo"), () => backend.patchFeed(item.id, { dismissed: false }))
         }
+    }
+    // ---- a piece of work, over all of it: Back finds the page as it was left
+    property Item openedFrom: null
+    function openPiece(project, id) {
+        openedFrom = Window.activeFocusItem
+        piece.open(project.project_id, project.chat, id)
+    }
+    DashPiece {
+        id: piece
+        anchors.fill: parent
+        visible: piece.piece !== null && page.mode === "all"
+        now: page.now
+        onClosed: if (page.visible) (page.openedFrom && page.openedFrom.visible ? page.openedFrom : page).forceActiveFocus()
+        onOpenChat: (id) => page.openChat(id)
+        onOpenPull: (pr) => page.openPull(pr)
+        onOpenMedia: (card, index) => page.openMedia(card, index)
+        onOpenInboxAt: (id) => page.openNeeds(id)
     }
     Settle { id: settle; objectName: "dashSettle"; anchors.fill: scroll }
     Toast { id: feedToast; objectName: "feedToast" }

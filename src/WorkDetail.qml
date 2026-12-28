@@ -10,6 +10,7 @@ Item {
     objectName: "workDetail"
     required property var card
     property bool alone: false // (in the list's place: a way back to it)
+    property string backTip: qsTr("Back to the list")
     property double since: 0  // news after this event is new (the mark, as it was when the card was opened)
     property double sinceAt: 0
     property var now: Date.now()
@@ -80,7 +81,7 @@ Item {
         x: body.edge; y: 14
         width: body.width
         spacing: 8
-        IconButton { objectName: "workBack"; Layout.leftMargin: -8; Layout.alignment: Qt.AlignTop; Layout.topMargin: 2; visible: wd.alone; icon: "arrow-left"; tip: qsTr("Back to the list"); onClicked: wd.back() }
+        IconButton { objectName: "workBack"; Layout.leftMargin: -8; Layout.alignment: Qt.AlignTop; Layout.topMargin: 2; visible: wd.alone; icon: "arrow-left"; tip: wd.backTip; onClicked: wd.back() }
         Text {
             objectName: "workDetailTitle"
             Layout.fillWidth: true

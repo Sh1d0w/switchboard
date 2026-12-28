@@ -48,6 +48,7 @@ void Backend::setWorkAllReadAfter(int ms) {
 }
 
 void Backend::workAllMoved(const QString &project) {
+    emit workMoved(project);
     if (m_workAllReadAfter < 0)
         return;
     if (project.isEmpty())

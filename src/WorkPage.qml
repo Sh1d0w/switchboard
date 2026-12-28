@@ -33,18 +33,15 @@ FocusScope {
     property double sinceAt: 0
     readonly property var card: cards.find(c => c.id === openId) || null
     readonly property bool detailed: card !== null && (split || picked)
-    function openCard(id) { // (one that isn't here yet opens as it comes)
+    function openCard(id) {
         const c = cards.find(c => c.id === id)
-        if (!c) { wanted = id; wantedAfter = backend.workAsked; backend.loadWork(); return }
-        wanted = ""
+        if (!c) return
         if (id !== openId || !picked) leaveCard()
         show(c)
         picked = true
         mark(c)
         if (!split) Qt.callLater(() => { if (opened.item) opened.item.forceActiveFocus() })
     }
-    property string wanted: ""
-    property int wantedAfter: 0 // (a list asked for before it was wanted says nothing of it)
     property string kept: "" // what was open when the page was left: open again on the way back
     function show(c) {
         since = c.seen
@@ -60,15 +57,7 @@ FocusScope {
     }
     // (beside the list something shows: the first, until the user picks)
     function settleCard() {
-        if (!visible) return
-        if (wanted !== "" && backend.workLoaded) {
-            const id = wanted
-            if (cards.some(c => c.id === id)) return openCard(id)
-            if (backend.workRead <= wantedAfter) return
-            wanted = "" // (no card for it: its chat has it)
-            return backend.selectThread(id)
-        }
-        if (card) return
+        if (!visible || card) return
         picked = false
         const first = ["needs", "ready", "new", "working", "earlier"].map(g => cards.find(c => c.group === g)).find(c => c)
         if (first) show(first); else openId = ""
@@ -78,7 +67,7 @@ FocusScope {
         if (!visible) { kept = picked ? openId : ""; leaveCard(); openId = ""; list.reset(); return }
         now = Date.now()
         backend.loadWork()
-        if (wanted === "" && cards.some(c => c.id === kept)) openCard(kept)
+        if (cards.some(c => c.id === kept)) openCard(kept)
         kept = ""
         settleCard()
     }
