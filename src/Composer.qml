@@ -317,7 +317,6 @@ Item {
                 }
             }
             Text { // what holds the message back
-                objectName: box.inputName + "Note"
                 Layout.fillWidth: true
                 Layout.preferredWidth: 0 // (it takes the room left, never the model chip's)
                 textFormat: Text.PlainText
