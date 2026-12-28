@@ -155,6 +155,12 @@ void SwitchboardTests::projectOpensOnItsTab() {
     auto view = [&] { return w->property("view").toString(); };
     auto pick = [&](const char *owner, int at) {
         QQuickItem *tabs = named(w->findChild<QQuickItem *>(owner), "projectTabs");
+        // (their cells are made again when the work comes, and lie on each other until the next frame)
+        auto laidOut = [&] {
+            const auto rows = tabs->childItems();
+            return std::any_of(rows.begin(), rows.end(), [](QQuickItem *row) { return row->childItems().size() > 1 && row->childItems()[1]->x() > 0; });
+        };
+        QTRY_VERIFY(laidOut());
         QTest::mouseClick(w, Qt::LeftButton, {}, tabs->mapToScene(QPointF(tabs->width() * (at ? 0.75 : 0.25), tabs->height() / 2)).toPoint());
     };
 
