@@ -21,8 +21,8 @@ Rectangle {
     property bool editing: false
     property bool showSource: false
     property string pendingLink: "" // a link the preview asked to open, waiting for the user
-    // a plan shows as the page the server builds for it (sections, tables, flows): an older
-    // server sends none, and the plan renders natively as before
+    // a plan shows as the page the server builds for it; one that isn't in the plan
+    // format has none and renders natively
     readonly property bool planPage: a.kind === "plan" && !!a.page
     readonly property bool previewable: a.kind === "html" || a.kind === "mermaid" || planPage
     property bool saving: false
@@ -429,7 +429,7 @@ Rectangle {
                     kind: panel.planPage ? "html" : panel.a.kind
                     source: (panel.planPage ? panel.a.page : panel.a.content) || ""
                     onLinkRequested: (url) => { if (/^artifact:/i.test(url)) backend.openLink(url); else panel.pendingLink = url }
-                    onJavaScriptConsoleMessage: (level, message, line, sourceId) => panel.bridge(message)
+                    onJavaScriptConsoleMessage: (level, message, line, sourceId) => { if (panel.planPage) panel.planAnswer(message); else panel.bridge(message) }
                     onSourceChanged: panel.pageGone()
                     onKindChanged: panel.pageGone()
                     // Esc the page left alone (it didn't preventDefault it): the view closes, as
@@ -1044,6 +1044,50 @@ Rectangle {
         const pid = a.project_id || backend.projectId
         const open = backend.threadId ? backend.threadRow(backend.threadId) : ({})
         return open.id && (!pid || !open.project_id || open.project_id === pid) ? to(open, qsTr("this chat")) : { id: "", title: "", coordinator: false, model: "" }
+    }
+    // ---- a plan's answers ----
+    // A click on an answer in a plan's page is the console line sb-plan {"t":"answer","q":0,"a":1}:
+    // numbers only. The server has the words: it sends the message and marks the plan
+    // (switchboard-core: internal/core/plananswer.go).
+    property bool answering: false
+    function planAnswer(message) {
+        const m = /^sb-plan \{"t":"answer","q":([0-9]),"a":([0-9])\}$/.exec(message)
+        if (!m)
+            return
+        const id = a.id, version = a.version || 1, to = target()
+        const retry = () => pageLoader.item.runJavaScript("sbPlan.retry()")
+        if (answering) { // (another plan's answer is still on its way)
+            retry()
+            return
+        }
+        if (!to.id) {
+            backend.toast(qsTr("Not sent: open a chat of this project first."))
+            retry()
+            return
+        }
+        answering = true
+        backend.request("POST", "/artifacts/" + id + "/answer", { version: version, q: Number(m[1]), a: Number(m[2]), thread_id: to.id }, (err, plan) => {
+            panel.answering = false
+            if (!err)
+                backend.toast(qsTr("Answer sent to %1").arg(to.title))
+            else
+                backend.toast(err === "version conflict" ? qsTr("Not sent: the plan changed or was answered meanwhile.") : qsTr("Not sent: %1").arg(err))
+            if (panel.a.id !== id || (panel.a.version || 1) !== version)
+                return
+            const page = pageLoader.item
+            if (!err) {
+                if (page)
+                    page.inPlace = true
+                backend.showAnswered(plan)
+                if (!page || !page.inPlace)
+                    return
+                page.inPlace = false // (sent, but the plan isn't marked: the same page)
+            }
+            if (page)
+                retry()
+            if (err)
+                backend.openArtifact(id, 0, false, false)
+        })
     }
     // The pop-up on a part (another part while one is open takes it over; its text is kept).
     function openComposer(id, label, r, area) {

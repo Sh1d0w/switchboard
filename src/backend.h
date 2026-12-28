@@ -771,6 +771,7 @@ public:
     // user: a click asked for it — stamped on the artifact so Main's reopen guard tells a click
     // from a server-side refresh (which must not re-open a view being dismissed).
     Q_INVOKABLE void openArtifact(const QString &id, int version = 0, bool fromLink = false, bool user = false);
+    Q_INVOKABLE void showAnswered(const QVariantMap &plan) { showArtifact(plan, false); } // what POST /artifacts/{id}/answer gave
     Q_INVOKABLE void closeArtifact();
     // the Artifacts view hides: an artifact clicked before its answer came doesn't open it again
     Q_INVOKABLE void dropArtifactOpens() { ++m_artifactClicks; }
