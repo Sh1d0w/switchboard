@@ -21,6 +21,7 @@ BlobPlayer::BlobPlayer(QObject *parent) : QMediaPlayer(parent) {
                 if (!f.isValid())
                     return;
                 m_lastFrame.start();
+                m_shown = f.startTime() / 1000;
                 if (!std::exchange(m_framed, true))
                     rebase();
                 m_jumped = false;
@@ -230,7 +231,10 @@ void BlobPlayer::tick() {
         // (bytes it leaves unread: the media backend's own buffer is full)
         m_unread = ahead > 0 && r.waiting < 0 ? m_unread + 1 : 0;
         if (complete || m_unread >= 3 || r.at + ahead - m_heldAt >= enough) {
-            rebase();
+            if (!m_jumped && m_shown >= 0) // (its clock ran on while it had no frame to show)
+                setPosition(m_shown);
+            m_framed = false;
+            m_lastFrame.start();
             QMediaPlayer::play();
             m_held = false; // (after it: running stays true)
             setWaiting(false);

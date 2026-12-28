@@ -85,6 +85,7 @@ private:
     bool m_framed = false; // a frame came since the last jump
     bool m_jumped = false; // (paused) the frame of the last jump is still to come
     qint64 m_position = 0;
+    qint64 m_shown = -1; // the time of the frame on screen
     QElapsedTimer m_since; // playing at its own speed since then,
     qint64 m_from = 0;     // from here
     QMetaObject::Connection m_frames;

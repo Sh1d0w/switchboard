@@ -1,5 +1,6 @@
 #include "switchboard_tests.h"
 
+#include <QVideoFrame>
 #include <QVideoSink>
 #include <atomic>
 
@@ -608,13 +609,13 @@ void SwitchboardTests::blobPlayerPlaysWhileItComes() {
     QTRY_VERIFY_WITH_TIMEOUT(player.waiting(), 15000);
     QVERIFY(player.running());
     QCOMPARE(player.playbackState(), QMediaPlayer::PausedState);
-    // paused by the user while it waits: it doesn't start by itself
-    player.pause();
-    QVERIFY(!player.running() && !player.waiting());
-    player.play();
-    QVERIFY(player.running());
-    const qint64 stoodAt = player.position();
+    // it goes on from the frame that stood there (its clock had run on without one)
+    qint64 wentOn = -1;
+    const qint64 stoodAt = sink.videoFrame().startTime() / 1000;
+    connect(&player, &BlobPlayer::waitingChanged, &player, [&] { wentOn = player.position(); }, Qt::SingleShotConnection);
     host.letGo();
+    QTRY_VERIFY(wentOn >= 0);
+    QCOMPARE(wentOn, stoodAt);
     QTRY_VERIFY(player.position() > stoodAt + 500);
     QTRY_VERIFY(!player.waiting());
     QCOMPARE(host.count("GET", "/blobs/"), 1);
@@ -628,10 +629,11 @@ void SwitchboardTests::blobPlayerPlaysWhileItComes() {
     player.setVideo(Backend::videoUrl(sha, "clip.mp4"));
     player.play();
     QTRY_VERIFY_WITH_TIMEOUT(player.waiting() && player.pictured(), 15000);
-    QElapsedTimer t;
-    t.start();
-    player.setVideo(QUrl());
-    QVERIFY2(t.elapsed() < 2000, qPrintable(QString::number(t.elapsed())));
+    player.pause(); // (by the user: it doesn't start by itself)
+    QVERIFY(!player.running() && !player.waiting());
+    player.play();
+    QVERIFY(player.running());
+    player.setVideo(QUrl()); // (would never return: the server sends no more)
     QVERIFY(!player.running() && !player.waiting() && !player.pictured());
     QVERIFY(b.m_blobJobs.isEmpty()); // (nobody waits for it any more)
     QCOMPARE(failed.count(), 0);
