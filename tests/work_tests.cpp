@@ -435,6 +435,7 @@ void SwitchboardTests::workByKeyboard() {
         }
         return out.join(" ");
     };
+    QVERIFY(still(w, page)); // (the keys go by where the rows are)
     QCOMPARE(walk(Qt::Key_Down, 6), QString("h1 h2 h5 h4 earlier earlier"));
     QTest::keyClick(w, Qt::Key_Return);
     QTRY_COMPARE(walk(Qt::Key_Down, 1), QString("h7"));
@@ -453,6 +454,10 @@ void SwitchboardTests::workByKeyboard() {
     }
     for (const char *name : {"projectTabs", "workBack", "workOpenChat", "workPic", "workDetailPull", "workDetailReview", "workDetailArtifact"})
         QVERIFY2(reached.contains(name), qPrintable(QString("%1 not in: %2").arg(name, QStringList(reached.values()).join(" "))));
+    auto ringShows = [w] { return QQmlExpression(qmlContext(w), w, "Ui.keyFocus").evaluate().toBool(); };
+    QVERIFY(ringShows());
+    tap(w, named(page, "workDetailOutcome"));
+    QVERIFY(!ringShows()); // (a click hides the ring)
     QTest::keyClick(w, Qt::Key_Escape);
     QTRY_VERIFY(!named(page, "workDetail"));
     QTRY_COMPARE(on(), QString("h2"));
@@ -634,9 +639,9 @@ void SwitchboardTests::workReviewOpensTheRequest() {
     QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
 }
 
-// A piece of work asked for elsewhere (the Dashboard's row): its project's Work tab with it
-// open, once it is read; one the project has no card for opens its chat, the coordinator's own
-// question the project's chat.
+// A piece of work opened from the Dashboard is over it: the open project and its page stay as they
+// were, and Back finds the Dashboard as it was left. One the project has no card for opens its
+// chat, the coordinator's own question the project's chat.
 void SwitchboardTests::workOpensFromTheDashboard() {
     MainWindowHarness mw;
     QVERIFY(mw.ready);
@@ -644,45 +649,207 @@ void SwitchboardTests::workOpensFromTheDashboard() {
     WorkSeed work;
     work.serve(mw);
     Backend &b = mw.backend;
+    b.m_server.insert("work_all", true);
+    b.m_server.insert("pull_preview", true);
     b.m_threads.insert("w_main", QVariantMap{{"id", "w_main"}, {"project_id", "pj_two"}, {"parent_id", ""}, {"kind", "orchestrator"}, {"title", "Website chat"}, {"status", "idle"}, {"created", 1}});
+    b.m_threads.insert("h9", QVariantMap{{"id", "h9"}, {"project_id", mw.pid}, {"parent_id", "main"}, {"kind", "sub"}, {"title", "No card"}, {"status", "idle"}});
+    bool broken = false;
+    mw.custom = [&, before = mw.custom](const MockGitHost::Req &r, int &status, QByteArray &body) {
+        if (r.path == "/projects/" + mw.pid + "/work" && broken) {
+            status = 500;
+            body = R"({"error":"disk full"})";
+            return true;
+        }
+        if (r.path != "/work") return before(r, status, body);
+        auto row = [&](const char *kind, const char *id, const char *title) {
+            return QJsonObject{{"kind", kind}, {"id", id}, {"group", "new"}, {"title", title}, {"updated", work.now}, {"new", true}, {"asks", QJsonArray{}}, {"pulls", QJsonArray{}}};
+        };
+        const QJsonArray mine{row("agent", "h5", "Cut the autumn-drop promo"), row("agent", "h1", "One to answer"), row("agent", "h9", "No card"), row("coordinator", "main", "The coordinator asks")};
+        body = QJsonDocument(QJsonObject{{"projects", QJsonArray{QJsonObject{{"project_id", "pj_two"}, {"chat", "w_main"}, {"rows", QJsonArray{row("chat", "w1", "One"), row("chat", "w2", "Two"), row("chat", "w3", "Three"), row("chat", "w4", "Four"), row("chat", "w5", "Five"), row("chat", "w6", "Six")}}},
+                                                                 QJsonObject{{"project_id", mw.pid}, {"chat", "main"}, {"rows", mine}}}}}).toJson();
+        return true;
+    };
     std::unique_ptr<QQmlApplicationEngine> engine;
     QQuickWindow *w = mw.open(engine);
     QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
-    w->resize(1440, 900);
+    w->resize(1440, 420);
     b.selectProject("pj_two");
-    w->setProperty("view", "dashboard");
-    auto open = [&](const char *card) { QMetaObject::invokeMethod(w, "openWork", Q_ARG(QVariant, mw.pid), Q_ARG(QVariant, QString(card))); };
-    open("h5");
-    QCOMPARE(b.projectId(), mw.pid);
-    QCOMPARE(w->property("view").toString(), QString("work"));
-    QQuickItem *page = w->findChild<QQuickItem *>("workPage");
-    QTRY_VERIFY(named(page, "workDetail"));
-    QCOMPARE(named(page, "workDetailTitle")->property("text").toString(), QString("Cut the autumn-drop promo"));
-    QTRY_COMPARE(work.marks.size(), 1);
-    w->setProperty("view", "dashboard");
-    QTRY_VERIFY(!b.m_workLoading); // (h5's mark read the list again)
-    // ---- a list asked for before the piece was wanted says nothing of it: the next one has it
-    QJsonObject late = work.cards[2].toObject();
-    late["id"] = "h8"; late["title"] = "Trim the promo";
-    mw.custom = [&, before = mw.custom](const MockGitHost::Req &r, int &status, QByteArray &body) {
-        const int reads = work.reads;
-        const bool mine = before(r, status, body);
-        if (work.reads > reads && work.cards.size() == 5) work.cards.append(late);
-        return mine;
+    auto view = [&] { return w->property("view").toString(); };
+    const QString tab = view();
+    winDo(w, "win.view = 'dashboard'");
+    auto *page = w->findChild<QQuickItem *>("dashboardPage");
+    auto *piece = named(page, "dashPiece");
+    auto *scroll = named(page, "dashScroll");
+    auto row = [&](const char *id) -> QQuickItem * {
+        for (QQuickItem *r : itemsNamed(page, "dashWork"))
+            if (r->property("rowId").toString() == id) return named(r, "dashRow");
+        return nullptr;
     };
-    b.m_threads.insert("h8", QVariantMap{{"id", "h8"}, {"project_id", mw.pid}, {"parent_id", "main"}, {"kind", "sub"}, {"title", "Trim the promo"}, {"status", "idle"}});
-    open("h8");
-    QTRY_COMPARE(page->property("openId").toString(), QString("h8"));
-    QCOMPARE(w->property("view").toString(), QString("work"));
-    w->setProperty("view", "dashboard");
-    open("");
-    QCOMPARE(w->property("view").toString(), QString("chat"));
-    QCOMPARE(b.threadId(), QString("main"));
-    w->setProperty("view", "dashboard");
-    b.m_threads.insert("h9", QVariantMap{{"id", "h9"}, {"project_id", mw.pid}, {"parent_id", "main"}, {"kind", "sub"}, {"title", "No card"}, {"status", "idle"}});
-    open("h9");
+    QTRY_VERIFY(row("h5"));
+    QTRY_VERIFY2(scroll->property("contentHeight").toReal() > scroll->height() + 40, qPrintable(QString("%1 in %2").arg(scroll->property("contentHeight").toReal()).arg(scroll->height())));
+    QVERIFY(still(w, page));
+    const qreal at = scroll->property("contentHeight").toReal() - scroll->height();
+    scroll->setProperty("contentY", at);
+    QSignalSpy views(w, SIGNAL(viewChanged()));
+    QStringList switched; // (projectChanged also tells of its data refreshing)
+    connect(&b, &Backend::projectChanged, w, [&] { if (b.projectId() != "pj_two") switched << b.projectId(); });
+
+    // ---- its own page, with no project's in between; marked as it opens
+    tap(w, row("h5"));
+    QVERIFY(piece->isVisible());
+    QTRY_VERIFY(named(piece, "workDetailTitle"));
+    QCOMPARE(named(piece, "workDetailTitle")->property("text").toString(), QString("Cut the autumn-drop promo"));
+    QTRY_COMPARE(work.marks.size(), 1);
+    QCOMPARE(work.marks[0]["chat"].toString(), QString("main"));
+    QVERIFY(!scroll->isVisible());
+    mw.shot(w, "dashboard-piece");
+    // ---- a change to it is read; another project's isn't
+    QTRY_VERIFY(!piece->property("reading").toBool() && !named(piece, "workDetail")->property("card").toMap()["new"].toBool());
+    auto readsSoon = [&] { // (its timer starts with the event)
+        for (QObject *t : piece->findChildren<QObject *>(Qt::FindDirectChildrenOnly))
+            if (t->inherits("QQmlTimer") && t->property("running").toBool()) return true;
+        return false;
+    };
+    QVERIFY(!readsSoon());
+    b.handleEvent(streamEvent(90, "work", "", {{"project", "pj_two"}}));
+    QVERIFY(!readsSoon());
+    QJsonObject promo = work.cards[2].toObject();
+    promo["outcome"] = "Ten seconds, silent"; promo["through"] = 91;
+    promo["proof"] = QJsonArray{QJsonObject{{"sha", QString(64, 'a')}, {"mime", "image/png"}, {"name", "promo.png"}}};
+    work.cards[2] = promo;
+    b.handleEvent(streamEvent(91, "work", "", {{"project", mw.pid}}));
+    QVERIFY(readsSoon());
+    QTRY_COMPARE(named(piece, "workDetailOutcome")->property("text").toString(), QString("Ten seconds, silent"));
+    // ---- Tab goes through what it has, with the ring, and never to the Dashboard under it
+    QSet<QString> reached;
+    for (int i = 0; i < 60; ++i) {
+        QTest::keyClick(w, Qt::Key_Tab);
+        QVERIFY(w->activeFocusItem()->isVisible());
+        for (QQuickItem *p = w->activeFocusItem(); p && p != page; p = p->parentItem())
+            if (!p->objectName().isEmpty()) { reached << p->objectName(); break; }
+    }
+    for (const char *name : {"workBack", "workOpenChat", "workPic"})
+        QVERIFY2(reached.contains(name), qPrintable(QString("%1 not in: %2").arg(name, QStringList(reached.values()).join(" "))));
+    auto ringShows = [w] { return QQmlExpression(qmlContext(w), w, "Ui.keyFocus").evaluate().toBool(); };
+    for (const char *on : {"workDetailTitle", "workDetailOutcome"}) {
+        piece->forceActiveFocus();
+        QTest::keyClick(w, Qt::Key_Tab);
+        QVERIFY(ringShows());
+        tap(w, named(piece, on));
+        QVERIFY2(!ringShows(), on); // (a click hides the ring)
+    }
+    // ---- its picture shows over it, and closes back to it
+    auto *viewer = w->findChild<QObject *>("workViewer");
+    QMetaObject::invokeMethod(named(piece, "workDetail"), "openMedia", Q_ARG(int, 0));
+    QTRY_VERIFY(viewer->property("opened").toBool());
+    QTest::keyClick(w, Qt::Key_Escape);
+    QTRY_VERIFY(!viewer->property("visible").toBool());
+    QVERIFY(piece->isVisible());
+    // ---- Back: the button, Esc, and the Dashboard's own key; what came meanwhile was seen
+    tap(w, named(piece, "workBack"));
+    QVERIFY(!piece->isVisible());
+    QTRY_COMPARE(work.marks.size(), 2);
+    QCOMPARE(work.marks[1]["cards"].toArray()[0].toObject()["through"].toInt(), 91);
+    QCOMPARE(scroll->property("contentY").toReal(), at);
+    for (const bool esc : {true, false}) {
+        tap(w, row("h5"));
+        QVERIFY(piece->isVisible());
+        QTest::keyClick(w, esc ? Qt::Key_Escape : Qt::Key_D, esc ? Qt::NoModifier : Qt::ControlModifier);
+        QVERIFY(!piece->isVisible() && scroll->isVisible());
+        QCOMPARE(scroll->property("contentY").toReal(), at);
+    }
+    // ---- an approval of it opens in Needs you, and Esc goes back to it
+    tap(w, row("h5"));
+    QTRY_VERIFY(named(piece, "workDetail"));
+    QMetaObject::invokeMethod(named(piece, "workDetail"), "openInboxAt", Q_ARG(QString, "ib_push"));
+    QCOMPARE(page->property("mode").toString(), QString("needs"));
+    QVERIFY(!piece->isVisible());
+    QTest::keyClick(w, Qt::Key_Escape);
+    QVERIFY(piece->isVisible());
+    QVERIFY(piece->isAncestorOf(w->activeFocusItem())); // (the keyboard is back in it)
+    QTest::keyClick(w, Qt::Key_Tab);
+    QVERIFY(ringShows());
+    QTest::keyClick(w, Qt::Key_Escape);
+    QVERIFY(!piece->isVisible());
+    // ---- another opened while the first is still being read: the late answer isn't taken for it
+    QTRY_VERIFY(!piece->property("reading").toBool());
+    QCOMPARE(work.marks.size(), 2); // (each change marked once)
+    const QVariantMap project{{"project_id", mw.pid}, {"chat", "main"}};
+    auto open = [&](const char *id) { QMetaObject::invokeMethod(page, "openPiece", Q_ARG(QVariant, project), Q_ARG(QVariant, QString(id))); };
+    open("h5"); // (no event between the three, so its answer is still to come)
+    QMetaObject::invokeMethod(page, "closePiece");
+    open("h1");
+    QVERIFY(piece->property("reading").toBool() && !named(piece, "workDetail"));
+    QTRY_VERIFY(named(piece, "workDetail"));
+    QCOMPARE(named(piece, "workDetail")->property("cardId").toString(), QString("h1"));
+    QTest::keyClick(w, Qt::Key_Escape);
+    // ---- one that can't be read says so, and tries again
+    broken = true;
+    tap(w, row("h5"));
+    auto *failed = named(piece, "dashPieceError");
+    QTRY_VERIFY(failed->isVisible());
+    QVERIFY(textsIn(failed).contains("disk full"));
+    broken = false;
+    QMetaObject::invokeMethod(failed, "action");
+    QTRY_VERIFY(named(piece, "workDetail"));
+    QTest::keyClick(w, Qt::Key_Escape);
+    QCOMPARE(view(), QString("dashboard"));
+    QCOMPARE(views.size(), 0);
+    QCOMPARE(switched, QStringList());
+    QCOMPARE(b.projectId(), QString("pj_two"));
+    // ---- and from the Dashboard, back to where the project was left
+    QTest::keyClick(w, Qt::Key_Escape);
+    QCOMPARE(view(), tab);
+
+    // ---- its request and its artifact open in its own project, and close back to it
+    winDo(w, "win.view = 'dashboard'");
+    for (const char *what : {"openPull", "openArtifact"}) {
+        const bool pull = what == QByteArray("openPull");
+        b.selectProjectBehind("pj_two");
+        scroll->setProperty("contentY", at);
+        tap(w, row("h5"));
+        QTRY_VERIFY(named(piece, "workDetail"));
+        auto *over = w->findChild<QObject *>(pull ? "pullsDialog" : "artifactViewer");
+        if (pull) QMetaObject::invokeMethod(named(piece, "workDetail"), what, Q_ARG(QVariant, (QVariantMap{{"repo", "website"}, {"number", 7}})));
+        else QMetaObject::invokeMethod(named(piece, "workDetail"), what, Q_ARG(QString, "ar_0123456789"));
+        QTRY_VERIFY(over->property("visible").toBool());
+        QCOMPARE(b.projectId(), mw.pid);
+        QMetaObject::invokeMethod(over, "close");
+        QTRY_VERIFY(!over->property("visible").toBool());
+        QVERIFY(view() == "dashboard" && piece->isVisible());
+        QTest::keyClick(w, Qt::Key_Escape);
+        QVERIFY(!piece->isVisible() && scroll->isVisible());
+    }
+
+    // ---- a server without the one read of every project: the same page
+    b.m_server.remove("work_all");
+    b.m_projectsLoaded = true;
+    b.m_threads.insert("h1", QVariantMap{{"id", "h1"}, {"project_id", mw.pid}, {"parent_id", "main"}, {"kind", "sub"}, {"title", "One to answer"}, {"status", "running"}});
+    emit b.serverChanged();
+    emit b.threadsChanged();
+    QTRY_VERIFY(row("h1") && !row("h5"));
+    scroll->setProperty("contentY", 0);
+    QVERIFY(still(w, page));
+    tap(w, row("h1"));
+    QTRY_VERIFY(named(piece, "workDetail"));
+    QCOMPARE(view(), QString("dashboard"));
+    QTest::keyClick(w, Qt::Key_Escape);
+    b.m_server.insert("work_all", true);
+    emit b.serverChanged();
+    QTRY_VERIFY(row("h9") && row("h5"));
+    QVERIFY(still(w, page));
+
+    // ---- no card for it: its chat; the coordinator's own: the project's
+    scroll->setProperty("contentY", at);
+    tap(w, row("h9"));
     QTRY_COMPARE(b.threadId(), QString("h9"));
-    QCOMPARE(w->property("view").toString(), QString("chat"));
+    QCOMPARE(view(), QString("chat"));
+    winDo(w, "win.view = 'dashboard'");
+    QVERIFY(!piece->isVisible());
+    scroll->setProperty("contentY", at);
+    tap(w, row("main"));
+    QCOMPARE(b.threadId(), QString("main"));
+    QCOMPARE(view(), QString("chat"));
     QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
 }
 

@@ -64,7 +64,11 @@ ApplicationWindow {
     }
     property string shownProject: "" // the project last shown, to tell a switch from a refresh
     function showProject() { view = projectView || projectTab() }
-    function toggleView(page) { if (view === page) showProject(); else view = page }
+    function toggleView(page) {
+        if (view === page && page === "dashboard" && dashboardPage.pieceShown) dashboardPage.closePiece()
+        else if (view === page) showProject()
+        else view = page
+    }
     function openDashboard() {
         if (!automations.opened) return toggleView("dashboard")
         automations.pressEscape()
@@ -83,8 +87,9 @@ ApplicationWindow {
     function leavePage() {
         if (view === "dashboard" && dashboardPage.mode === "needs" && needsFrom === "") {
             dashboardPage.mode = "all"
-            return dashboardPage.forceActiveFocus()
+            return dashboardPage.takeFocus()
         }
+        if (view === "dashboard" && dashboardPage.pieceShown) return dashboardPage.closePiece()
         if (view === "dashboard" && needsFrom === "operator") view = "operator"; else showProject()
     }
     function openProject(id) {
@@ -93,14 +98,6 @@ ApplicationWindow {
         backend.openMain()
     }
     function openChat(id) { view = "chat"; backend.selectThread(id) }
-    // a piece of work, by its chat ("": the coordinator's own)
-    function openWork(id, card) {
-        workPage.kept = ""
-        openProject(id)
-        if (card === "") view = "chat"
-        else if (!backend.workSupported) openChat(card)
-        else { tabPicked = true; view = "work"; workPage.openCard(card) }
-    }
     // (a page takes the focus while it shows; hand it back when it closes, or the keyboard
     //  lands on a hidden item and typing goes nowhere until the chat is clicked)
     onViewChanged: {
@@ -277,7 +274,8 @@ ApplicationWindow {
             pullsPanel.openDetail(pr.repo, pr.number)
         }
         if (pr.project_id && pr.project_id !== backend.projectId) {
-            backend.selectProject(pr.project_id)
+            if (dashboardPage.pieceShown) backend.selectProjectBehind(pr.project_id) // (Back finds the piece)
+            else backend.selectProject(pr.project_id)
             Qt.callLater(show) // (after its chat took the keyboard: onViewChanged)
         } else show()
     }
@@ -544,7 +542,7 @@ ApplicationWindow {
                 onSaveImage: (item, from) => imageSaver.save(item, from)
                 // (agents at work change their cards several times a second: beside the chat they can wait a little)
                 Binding { target: backend; property: "workReadAfter"; value: workPage.visible ? 150 : slimWork.visible ? 1500 : -1 }
-                Binding { target: Ui; property: "pageTabs"; value: workPage.visible }
+                Binding { target: Ui; property: "pageTabs"; value: workPage.visible || dashboardPage.pieceShown }
             }
             DashboardPage {
                 id: dashboardPage
@@ -554,7 +552,7 @@ ApplicationWindow {
                 onModeChanged: if (mode === "all") win.needsFrom = ""
                 onOpenChat: (threadId) => win.openChat(threadId)
                 onOpenProject: (id) => win.openProject(id)
-                onOpenWork: (id, card) => win.openWork(id, card)
+                onOpenMedia: (card, index) => workPage.openMedia(card, index)
                 onOpenUsage: settings.openTab(2)
                 onOpenPull: (pr) => win.openPull(pr)
             }

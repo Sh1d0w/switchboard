@@ -10,6 +10,7 @@ Item {
     objectName: "workDetail"
     required property var card
     property bool alone: false // (in the list's place: a way back to it)
+    property string backTip: qsTr("Back to the list")
     property double since: 0  // news after this event is new (the mark, as it was when the card was opened)
     property double sinceAt: 0
     property var now: Date.now()
@@ -25,6 +26,7 @@ Item {
     signal back()
     signal openChat()
     signal openPull(var pr)
+    signal openArtifact(string id)
     signal openMedia(int index)
     signal openInboxAt(string id)
     signal linkActivated(string link)
@@ -80,7 +82,7 @@ Item {
         x: body.edge; y: 14
         width: body.width
         spacing: 8
-        IconButton { objectName: "workBack"; Layout.leftMargin: -8; Layout.alignment: Qt.AlignTop; Layout.topMargin: 2; visible: wd.alone; icon: "arrow-left"; tip: qsTr("Back to the list"); onClicked: wd.back() }
+        IconButton { objectName: "workBack"; Layout.leftMargin: -8; Layout.alignment: Qt.AlignTop; Layout.topMargin: 2; visible: wd.alone; icon: "arrow-left"; tip: wd.backTip; onClicked: wd.back() }
         Text {
             objectName: "workDetailTitle"
             Layout.fillWidth: true
@@ -350,7 +352,7 @@ Item {
                             text: modelData.title
                             end: ((modelData.version || 1) > 1 ? qsTr("v%1 · ").arg(modelData.version) : "") + schedule.ago(modelData.updated || 0, wd.now)
                             clickable: true
-                            onTapped: backend.openArtifact(modelData.id, 0, false, true)
+                            onTapped: wd.openArtifact(modelData.id)
                         }
                     }
                 }
