@@ -237,6 +237,7 @@
         <file>VideoViewer.qml</file>
         <file>VideoStage.qml</file>
         <file>VideoShape.qml</file>
+        <file>VideoProgress.qml</file>
         <file>VideoScrubber.qml</file>
         <file>VideoTransport.qml</file>
         <file>VideoNoteCard.qml</file>

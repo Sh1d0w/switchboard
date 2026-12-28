@@ -8,6 +8,7 @@ void SwitchboardTests::initTestCase() {
     qmlRegisterType<Mentions>("Switchboard", 1, 0, "Mentions");
     qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel");
     qmlRegisterType<DeviceScreen>("Switchboard", 1, 0, "DeviceScreen");
+    qmlRegisterType<BlobPlayer>("Switchboard", 1, 0, "BlobPlayer");
     HexColorTools::registerType();
     Tip::registerType();
     // Nothing reaches GitHub, a browser or the user's data: a stand-in swbctl (the shared

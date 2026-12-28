@@ -25,7 +25,7 @@ Rectangle {
     readonly property int count: items ? items.length : 0
     readonly property var current: count > 0 ? items[Math.max(0, Math.min(index, count - 1))] : ({})
     readonly property bool isVideo: Ui.isVideo(current.mime || "")
-    readonly property string url: isVideo ? "" : current.url ? current.url : current.sha ? backend.blobUrl(current.sha) : ""
+    readonly property string url: isVideo ? "" : current.url ? current.url : current.sha ? backend.pictureUrl(current.sha) : ""
     readonly property string caption: current.caption || ""
     // zoom (1 = fit) and pan (px, from the middle)
     property real zoom: 1
@@ -149,7 +149,7 @@ Rectangle {
             anchors.fill: parent
             anchors.leftMargin: 64
             anchors.rightMargin: 64
-            Image { // the chat tile's decode, already in memory, until the picture is drawn
+            Image { // the chat tile's decode, until the picture is drawn
                 id: small
                 objectName: "lightboxSmall"
                 anchors.fill: pic

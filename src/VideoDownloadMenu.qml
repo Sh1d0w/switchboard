@@ -43,7 +43,7 @@ Popup {
             if (c && c.sha)
                 out.push({ key: "captions", icon: "file-text", label: (man.captions.length > 1 && c.lang ? qsTr("Captions, %1 (.srt)").arg(c.lang) : qsTr("Captions (.srt)")),
                            sha: c.sha, name: c.name || named("srt") })
-        out.push({ key: "frame", icon: "image", label: qsTr("This frame (.png)"), disabled: viewer.previewUrl === "" })
+        out.push({ key: "frame", icon: "image", label: qsTr("This frame (.png)"), disabled: !viewer.playable })
         return out
     }
 
