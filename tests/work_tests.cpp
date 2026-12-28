@@ -753,6 +753,61 @@ void SwitchboardTests::askOperatorNamesTheChat() {
     QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
 }
 
+// A check that runs turns, one that waits fades, one that's done holds still; all on one line.
+void SwitchboardTests::workChecksMoveWhileUnderWay() {
+    MainWindowHarness mw;
+    QVERIFY(mw.ready);
+    seedWindow(mw.backend, mw.pid);
+    WorkSeed work;
+    auto stand = [&](const char *tester, const char *reviewer) {
+        QJsonObject c = work.cards[0].toObject();
+        c["checked_by"] = QJsonArray{QJsonObject{{"stage", "tester"}, {"thread_id", "t1"}, {"state", tester}}, QJsonObject{{"stage", "reviewer"}, {"state", reviewer}}};
+        work.cards[0] = c;
+    };
+    stand("running", "waiting");
+    work.serve(mw);
+    std::unique_ptr<QQmlApplicationEngine> engine;
+    QQuickWindow *w = mw.open(engine);
+    QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+    w->resize(1440, 900);
+    auto says = [&](const char *words) { // (looked up afresh: the piece is made again as its tab or its card changes)
+        QQuickItem *detail = named(w->findChild<QQuickItem *>("workPage"), "workDetail");
+        return detail && textsIn(detail).contains(words) && itemsNamed(detail, "workCheckIcon").size() == 2;
+    };
+    workTab(w);
+    QTRY_VERIFY(says("Reviewer waiting"));
+    auto icon = [&](int i) { return itemsNamed(w->findChild<QQuickItem *>("workPage"), "workCheckIcon").value(i); };
+    auto moving = [&](int i) {
+        int n = 0;
+        if (!icon(i)) return n;
+        for (QObject *o : icon(i)->children())
+            n += o->inherits("QQuickAbstractAnimation") && o->property("running").toBool();
+        return n;
+    };
+    auto middle = [&](int i) { return icon(i)->mapToScene(QPointF(icon(i)->width() / 2, icon(i)->height() / 2)).y(); }; // (a corner turns with it)
+    auto level = [&] { return qAbs(middle(0) - middle(1)) < 0.01; };
+    QCOMPARE(icon(0)->property("name").toString(), QString("loader"));
+    QCOMPARE(icon(1)->property("name").toString(), QString("clock"));
+    QTRY_VERIFY(icon(0)->rotation() > 0 && icon(1)->opacity() < 1);
+    QCOMPARE(icon(0)->opacity(), 1.0);
+    QCOMPARE(icon(1)->rotation(), 0.0);
+    QVERIFY(level());
+    mw.shot(w, "work-checks");
+
+    winDo(w, "win.pickTab('chat')"); // (out of sight they ask for no frames)
+    QTRY_VERIFY(moving(0) == 0 && moving(1) == 0);
+    workTab(w);
+    QTRY_VERIFY(moving(0) == 1 && moving(1) == 1);
+
+    stand("passed", "failed");
+    mw.backend.handleEvent(streamEvent(61, "work", "", {{"project", mw.pid}}));
+    QTRY_VERIFY(says("Reviewer failed"));
+    QVERIFY(moving(0) == 0 && moving(1) == 0);
+    QVERIFY(icon(0)->rotation() == 0 && icon(1)->opacity() == 1);
+    QVERIFY(level());
+    QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+}
+
 // A server without Work cards is asked for none: no tabs, and the Overview beside the chat.
 void SwitchboardTests::workNeedsTheServersFlag() {
     MainWindowHarness mw;

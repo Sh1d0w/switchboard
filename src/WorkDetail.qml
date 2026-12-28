@@ -275,7 +275,13 @@ Item {
                             id: chkRow
                             anchors.verticalCenter: parent.verticalCenter
                             spacing: 7
-                            Icon { anchors.verticalCenter: parent.verticalCenter; name: chk.look.icon; size: 15; color: chk.look.tint }
+                            Icon {
+                                objectName: "workCheckIcon"
+                                anchors.verticalCenter: parent.verticalCenter
+                                name: chk.look.icon; size: 15; color: chk.look.tint
+                                RotationAnimation on rotation { running: chk.modelData.state === "running" && chk.visible; from: 0; to: 360; duration: 1100; loops: Animation.Infinite }
+                                SequentialAnimation on opacity { running: chk.modelData.state === "waiting" && chk.visible; loops: Animation.Infinite; NumberAnimation { to: 0.45; duration: 1600; easing.type: Easing.InOutQuad } NumberAnimation { to: 1; duration: 1600; easing.type: Easing.InOutQuad } }
+                            }
                             Text {
                                 textFormat: Text.PlainText
                                 text: (Ui.stageName(chk.modelData.stage) || chk.modelData.stage) + " " + Ui.workStage(chk.modelData.state)
