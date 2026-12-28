@@ -370,18 +370,38 @@ void SwitchboardTests::textReadsInEveryTheme() {
         h.view.rootContext()->setContextProperty("theme", &theme);
         QVERIFY2(h.load("import QtQuick\nItem {}"), qPrintable(h.warnings.join("\n")));
         const auto color = [&](const char *name) { return h.eval(h.view.rootObject(), (QByteArray(name).startsWith("Qt.") ? QString() : QString("Ui.")) + name).value<QColor>(); };
-        for (const char *ink : {"text", "strong", "muted", "accentInk", "ok", "warn", "bad", "link", "agent"})
-            for (const char *ground : {"bg", "surface", "raised", "selection", "glassWorst", "Qt.tint(Ui.bg, Ui.fill)", "Qt.tint(Ui.surface, Ui.fill)", "Qt.tint(Ui.raised, Ui.fill)", "Qt.tint(Ui.bg, Ui.fillHot)", "Qt.tint(Ui.surface, Ui.fillHot)", "Qt.tint(Ui.raised, Ui.fillHot)", "Qt.tint(Ui.glassWorst, Ui.fillHot)", "Qt.tint(Qt.tint(Ui.surface, Ui.fillHot), Ui.fill)", "Qt.tint(Ui.selection, Ui.fill)"}) {
-                const bool picked = QByteArray(ground).contains("fillHot") || QByteArray(ground).contains("Ui.selection,");
-                const double a = lum(color(picked && !strcmp(ink, "muted") ? "mutedPicked" : ink)), b = lum(color(ground)), ratio = (qMax(a, b) + .05) / (qMin(a, b) + .05);
-                QVERIFY2(ratio >= 4.45, qPrintable(QString("%1: %2 on %3 is %4:1").arg(it.key(), ink, ground).arg(ratio)));
+        const auto over = [](const QColor &under, const QColor &fill) { // (Qt.tint)
+            const double a = fill.alphaF();
+            return QColor::fromRgbF(fill.redF() * a + under.redF() * (1 - a), fill.greenF() * a + under.greenF() * (1 - a), fill.blueF() * a + under.blueF() * (1 - a));
+        };
+        const QColor fill = color("fill"), hot = color("fillHot");
+        const QStringList coloured = {"accentInk", "ok", "warn", "bad", "link", "agent"};
+        for (const QString &ink : QStringList{"text", "strong", "muted", "mutedPicked", "mutedChip"} + coloured) {
+            const QColor c = color(qPrintable(ink));
+            const auto reads = [&](const QColor &ground, const QString &where) {
+                const double a = lum(c), b = lum(ground), ratio = (qMax(a, b) + .05) / (qMin(a, b) + .05);
+                if (ratio < 4.45)
+                    qWarning().noquote() << QString("%1: %2 on %3 is %4:1").arg(it.key(), ink, where).arg(ratio);
+                return ratio >= 4.45;
+            };
+            bool all = true;
+            for (const QString &name : {"bg", "surface", "raised", "selection", "glassWorst"}) {
+                const QColor g = color(qPrintable(name));
+                const bool plain = name != "selection" && name != "glassWorst";
+                all &= reads(g, name);
+                if (plain) all &= reads(over(g, fill), name + " + fill");
+                if (plain && coloured.contains(ink)) { // its own chip
+                    all &= reads(over(g, color(qPrintable(QString("chipFill(Ui.%1)").arg(ink)))), name + " + chip");
+                    all &= reads(over(over(g, fill), color(qPrintable(QString("chipFill(Ui.%1)").arg(ink)))), name + " + fill + chip");
+                }
+                if (ink == "muted") continue; // (a picked row's is mutedPicked)
+                if (name != "selection") all &= reads(over(g, hot), name + " picked");
+                if (ink == "text" || ink == "mutedPicked") continue; // (a chip's are strong and mutedChip)
+                if (name == "selection" || plain) all &= reads(over(name == "selection" ? g : over(g, hot), fill), name + " picked + fill");
+                if (plain) all &= reads(over(over(g, fill), hot), name + " + fill picked");
             }
-        // a coloured chip, on a plain row and a picked one
-        for (const char *ink : {"accentInk", "ok", "warn", "bad", "link", "agent"})
-            for (const char *under : {"Ui.surface", "Ui.raised"}) {
-                const double a = lum(color(ink)), b = lum(color(qPrintable(QString("Qt.tint(%1, Ui.chipFill(Ui.%2))").arg(under, ink)))), ratio = (qMax(a, b) + .05) / (qMin(a, b) + .05);
-                QVERIFY2(ratio >= 4.45, qPrintable(QString("%1: a chip of %2 on %3 is %4:1").arg(it.key(), ink, under).arg(ratio)));
-            }
+            QVERIFY(all);
+        }
         if (it.key().startsWith("midtone selection")) QVERIFY(color("muted") != color("text"));
         // a button's words, at rest, under the pointer and pressed
         for (const auto &[ink, fill] : {std::pair("accentText", "accent"), std::pair("bg", "bad")})

@@ -27,14 +27,15 @@ QtObject {
     readonly property var grounds: [bg, surface, raised, selection].concat(theme.translucent ? [glassWorst] : [])
     readonly property var picked: grounds.filter(g => g !== selection).map(g => Qt.tint(g, fillHot))
     // a chip or a key on a picked row, the picked one of a segmented control
-    readonly property var stacked: [selection, Qt.tint(surface, fillHot)].map(g => Qt.tint(g, fill)).concat([Qt.tint(Qt.tint(surface, fill), fillHot)])
-    readonly property color text: readable(theme.foreground, grounds.concat(picked, stacked))
-    readonly property color strong: readable(theme.strong, grounds.concat(picked, stacked))
+    readonly property var stacked: [Qt.tint(selection, fill)].concat(...[bg, surface, raised].map(g => [Qt.tint(Qt.tint(g, fillHot), fill), Qt.tint(Qt.tint(g, fill), fillHot)]))
+    readonly property color text: readable(theme.foreground, grounds.concat(picked))
+    readonly property color strong: readable(theme.strong, grounds.concat(picked))
     readonly property color muted: readable(theme.muted, grounds.concat([bg, surface, raised].map(g => Qt.tint(g, fill))), text)
-    readonly property color mutedPicked: readable(muted, picked.concat(stacked), text)
+    readonly property color mutedPicked: readable(muted, picked, text)
+    readonly property color mutedChip: readable(muted, picked.concat(stacked))
     function mutedOn(isPicked) { return isPicked ? mutedPicked : muted }
     function chipFill(c) { return Qt.alpha(c, 0.14) }
-    function chipInk(c) { return Qt.colorEqual(c, muted) ? mutedPicked : c }
+    function chipInk(c) { return Qt.colorEqual(c, muted) ? mutedChip : Qt.colorEqual(c, text) ? strong : c }
     // the tooltip's ground (a step above a modal; white in a light theme) and its text
     readonly property color tipGround: light ? "#ffffff" : Qt.lighter(theme.surface, 1.35)
     readonly property color tipInk: readable(theme.foreground, [tipGround])
@@ -298,7 +299,7 @@ QtObject {
     // a fill under the pointer or pressed: a step away from the words on it, so they still read
     function stepped(fill, ink, by) { return ink.hslLightness > fill.hslLightness ? Qt.darker(fill, by) : Qt.lighter(fill, by) }
     // a colour of the theme as words and icons, on the plain grounds and in a chip filled with it
-    function tinted(c) { return readable(c, grounds.concat(picked, stacked), undefined, [surface, raised]) }
+    function tinted(c) { return readable(c, grounds.concat(picked, stacked), undefined, [bg, surface, raised].concat([bg, surface, raised].map(g => Qt.tint(g, fill)))) }
     // A request's status as one glyph, first match wins (also the severity order: rank), with
     // its word; null for none. The dock's pill and the coordinator's Overview panel say the same.
     function prGlyph(pr) {

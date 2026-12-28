@@ -113,7 +113,7 @@ ColumnLayout {
                            : qsTr("Tidy now has nothing to free.")) + more
     }
     function parts(list) { return list.filter(p => p[1] > 0).map(p => p[0] + " " + bytes(p[1])).join("  ·  ") }
-    function stateTint(s) { return s === "running" ? Ui.accent : s === "idle" ? Ui.ok : s === "unknown" || s === "deleted" ? Ui.warn : Ui.muted }
+    function stateTint(s) { return s === "running" ? Ui.accentInk : s === "idle" ? Ui.ok : s === "unknown" || s === "deleted" ? Ui.warn : Ui.muted }
     function stateText(s) {
         return s === "running" ? qsTr("running") : s === "idle" ? qsTr("idle") : s === "done" ? qsTr("done")
              : s === "archived" ? qsTr("archived") : s === "deleted" ? qsTr("deleted") : qsTr("unknown")
@@ -162,7 +162,7 @@ ColumnLayout {
              : s === "stopped" ? qsTr("stopped") : s === "failed" ? qsTr("failed") : stateText(s)
     }
     function resTint(s) {
-        return s === "ready" ? Ui.ok : s === "preparing" || s === "starting" ? Ui.accent : s === "stopped" ? Ui.muted : s === "failed" ? Ui.bad : stateTint(s)
+        return s === "ready" ? Ui.ok : s === "preparing" || s === "starting" ? Ui.accentInk : s === "stopped" ? Ui.muted : s === "failed" ? Ui.bad : stateTint(s)
     }
     readonly property real taken: { let t = 0; for (const s of segments) t += segBytes(s.key); return t }
 
