@@ -77,7 +77,7 @@ void SwitchboardTests::readmeCaptures() {
                                {"ask", QJsonObject{{"kind", "choice"}, {"allow_other", true},
                                                    {"options", QJsonArray{QJsonObject{{"label", "Once per order"}, {"recommended", true}}, QJsonObject{{"label", "For each parcel"}}}}}}};
     const QJsonObject push{{"id", "ib_push"}, {"kind", "approval"}, {"project_id", pid}, {"thread_id", "h5"}, {"created", now - 2 * min},
-                           {"body", R"({"action":"push_branch","repo":"storefront","chat_branch":"sb/order-email","commit":"38909ca83d2e"})"}};
+                           {"body", R"({"action":"push_branch","repo":"storefront","chat_branch":"sb/tsf6mail01","commit":"38909ca83d2e"})"}};
     QJsonObject rounding = work.card("h4", "Rounding on split shipments", "needs", "", "", 40, 9);
     rounding["asks"] = QJsonArray{question};
     QJsonObject mail = work.card("h5", "Order confirmation in dark mode", "needs", "", "", 41, 2);
@@ -87,7 +87,9 @@ void SwitchboardTests::readmeCaptures() {
     QJsonObject search = work.card("h3", "Search remembers your filters", "working", "", "", 43, 1);
     search["steps"] = QJsonObject{{"done", 2}, {"total", 5}, {"now", "Restore them on the way back"}};
     work.cards = {mail, rounding, pay, work.card("h6", "Zoom on product pictures", "new", "report", "Product pictures zoom in on a click or a pinch", 44, 70), search,
-                  work.card("h7", "Show delivery dates in the cart", "earlier", "", "Merged: the cart shows a delivery date", 9, 300)};
+                  work.card("h7", "Show delivery dates in the cart", "earlier", "", "Merged: the cart shows a delivery date", 9, 300),
+                  work.card("h8", "Gift wrap at checkout", "earlier", "", "Merged: shoppers can add gift wrap and a note", 8, 1500),
+                  work.card("h9", "Faster product search", "earlier", "", "Merged: results come back in 90 ms", 7, 2900)};
     work.counts = {{"needs", 2}, {"ready", 1}, {"new", 1}, {"working", 1}};
     // a design canvas the server built (tests/fixtures/readme-canvas-v2.html, kept up to date by the Go
     // test TestDesktopCanvasFixture), listed in the Artifacts view with the project's others
