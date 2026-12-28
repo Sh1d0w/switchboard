@@ -21,8 +21,8 @@ Rectangle {
     property bool editing: false
     property bool showSource: false
     property string pendingLink: "" // a link the preview asked to open, waiting for the user
-    // a plan shows as the page the server builds for it (sections, tables, flows): an older
-    // server sends none, and the plan renders natively as before
+    // a plan shows as the page the server builds for it; one that isn't in the plan
+    // format has none and renders natively
     readonly property bool planPage: a.kind === "plan" && !!a.page
     readonly property bool previewable: a.kind === "html" || a.kind === "mermaid" || planPage
     property bool saving: false
