@@ -5261,10 +5261,7 @@ void Backend::pruneCache(qint64 most) {
     }
 }
 
-// Downloads a blob once into the cache, as it comes (never the whole of it in memory): the file
-// gets its name once all of it is there. Everyone asking for it meanwhile waits on the same
-// transfer; one cut off goes on from what came the next time (Range). streaming: hears of the
-// file on its way (not when it's here already), to read it as it comes.
+// Downloads a blob once into the cache, for everyone who asks meanwhile; streaming: hears of it on its way.
 void Backend::cacheBlob(const QString &sha, const QString &name, std::function<void(const QString &path)> done,
                         std::function<void(const QString &error)> failed, std::function<void(qint64, qint64)> progress, int handle,
                         std::function<void(const std::shared_ptr<BlobParts> &)> streaming) {
@@ -5319,6 +5316,8 @@ void Backend::cacheBlob(const QString &sha, const QString &name, std::function<v
     }
     auto *job = new BlobJob;
     job->waiters.append(waiter);
+    if (const auto last = m_lostBlobs.take(path).lock())
+        last->giveWay();
     job->parts = std::make_shared<BlobParts>(path);
     m_blobJobs.insert(path, job);
     if (!job->parts->open())
@@ -5329,8 +5328,7 @@ void Backend::cacheBlob(const QString &sha, const QString &name, std::function<v
     fetchBlobPart(sha, path);
 }
 
-// Asks for the first part that isn't here: where a player waits, else after what it read last
-// (it plays on from there), else from the start.
+// Asks for what isn't here: where a player waits, else after what it read last, else from the start.
 void Backend::fetchBlobPart(const QString &sha, const QString &path) {
     BlobJob *job = m_blobJobs.value(path);
     if (!job)
@@ -5354,6 +5352,7 @@ void Backend::fetchBlobPart(const QString &sha, const QString &path) {
     job->at = from;
     job->until = until;
     job->got = 0;
+    job->had = std::max(job->had, parts->received());
     auto checked = std::make_shared<bool>(false); // (the answer's head was read)
     auto restart = std::make_shared<bool>(false);
     auto take = [this, reply, sha, path, parts, from, checked, restart] {
@@ -5423,7 +5422,7 @@ void Backend::fetchBlobPart(const QString &sha, const QString &path) {
         }
         if (reply->property("sbWriteFailed").toBool())
             return endBlobJob(path, tr("couldn't save it to %1").arg(path));
-        if (job->got > 0)
+        if (parts->received() > job->had) // (not each time it starts over)
             job->tries = 0;
         if (status >= 300 || reply->error() != QNetworkReply::NoError) {
             QString why = stalled(reply) ? timedOut() : reply->errorString();
@@ -5443,9 +5442,7 @@ void Backend::fetchBlobPart(const QString &sha, const QString &path) {
     });
 }
 
-// A player waits for a part far from what is arriving: ask for that one instead. Not for one the
-// transfer reaches soon, nor each time when it goes back and forth (a file whose sound and
-// picture lie far apart): then every answer brings a good piece first.
+// Asks for the part a player waits for, unless it comes soon or the player goes back and forth.
 void Backend::steerBlobJob(const QString &sha, const QString &path) {
     constexpr qint64 near = 256 * 1024, piece = 1024 * 1024;
     BlobJob *job = m_blobJobs.value(path);
@@ -5466,17 +5463,16 @@ void Backend::steerBlobJob(const QString &sha, const QString &path) {
     fetchBlobPart(sha, path);
 }
 
-// A dropped connection: a video that plays goes on by itself after a while (four tries in a row
-// that bring nothing are the end of it); any other download says so, and resumes when asked again.
+// Only a video that plays goes on by itself after a drop: other downloads resume when asked again.
 void Backend::retryBlobJob(const QString &sha, const QString &path, const QString &why, bool dropped) {
     static constexpr int waits[] = {1000, 2000, 5000, 10000};
     BlobJob *job = m_blobJobs.value(path);
     const bool plays = std::any_of(job->waiters.cbegin(), job->waiters.cend(), [](const BlobWaiter &w) { return w.streams; });
     if (!dropped || !plays || job->tries >= int(std::size(waits)))
         return endBlobJob(path, why);
-    QTimer::singleShot(waits[job->tries++], job->parts.get(), [this, sha, path, why] {
+    QTimer::singleShot(waits[job->tries++], job->parts.get(), [this, sha, path, why, parts = job->parts.get()] {
         BlobJob *job = m_blobJobs.value(path);
-        if (!job || job->reply)
+        if (!job || job->parts.get() != parts || job->reply)
             return;
         QString err;
         if (!serverOk(&err) || gate("/blobs/" + sha) != Gate::Go) // (the server's state again, as at the start)
@@ -5490,8 +5486,10 @@ void Backend::endBlobJob(const QString &path, const QString &error) {
     if (!job)
         return;
     const QList<BlobWaiter> waiters = job->waiters;
-    if (!error.isEmpty())
+    if (!error.isEmpty()) {
         job->parts->putAside();
+        m_lostBlobs.insert(path, job->parts);
+    }
     delete job;
     for (const BlobWaiter &w : waiters) {
         if (!error.isEmpty())
@@ -5502,6 +5500,8 @@ void Backend::endBlobJob(const QString &path, const QString &error) {
 }
 
 bool Backend::cancelBlobFetch(int handle) {
+    if (handle == 0) // (those who can't cancel)
+        return false;
     if (m_blobsHeld.remove(handle))
         return true;
     for (auto it = m_blobJobs.begin(); it != m_blobJobs.end(); ++it) {
@@ -5509,9 +5509,11 @@ bool Backend::cancelBlobFetch(int handle) {
         if (job->waiters.removeIf([handle](const BlobWaiter &w) { return w.handle == handle; }) == 0)
             continue;
         if (job->waiters.isEmpty()) { // nobody waits: it stops, its part kept
+            const QString path = it.key();
             m_blobJobs.erase(it);
             const QPointer<QNetworkReply> reply = job->reply;
             job->parts->putAside();
+            m_lostBlobs.insert(path, job->parts);
             delete job;
             if (reply)
                 reply->abort();

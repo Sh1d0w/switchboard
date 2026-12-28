@@ -71,24 +71,31 @@ bool BlobParts::finish() {
 
 void BlobParts::putAside() {
     QMutexLocker l(&m_lock);
+    if (m_open && !(m_sparse && !m_readers.isEmpty()))
+        trim();
+}
+
+void BlobParts::giveWay() {
+    QMutexLocker l(&m_lock);
     if (!m_open)
         return;
+    if (!m_sparse || m_readers.isEmpty())
+        return trim();
+    m_open = false;
+    QFile part(m_path + ".part");
+    if (const qint64 first = missing(0); first > 0 && m_file.seek(0) && part.open(QIODevice::WriteOnly))
+        for (qint64 left = first; left > 0;) {
+            const QByteArray piece = m_file.read(std::min<qint64>(left, 1024 * 1024));
+            if (piece.isEmpty() || part.write(piece) != piece.size())
+                break;
+            left -= piece.size();
+        }
+    QFile::remove(m_path + ".sparse"); // (the player has it open still)
+}
+
+void BlobParts::trim() {
     m_open = false;
     const qint64 first = missing(0);
-    if (m_sparse && !m_readers.isEmpty()) {
-        // a player reads on past the gap: its first part goes on in a file of its own, and the
-        // one it has open is gone with it
-        QFile part(m_path + ".part");
-        if (first > 0 && m_file.seek(0) && part.open(QIODevice::WriteOnly))
-            for (qint64 left = first; left > 0;) {
-                const QByteArray piece = m_file.read(std::min<qint64>(left, 1024 * 1024));
-                if (piece.isEmpty() || part.write(piece) != piece.size())
-                    break;
-                left -= piece.size();
-            }
-        QFile::remove(m_path + ".sparse");
-        return;
-    }
     m_here.clear();
     if (first > 0)
         m_here.insert(0, first);
@@ -187,8 +194,10 @@ qint64 BlobParts::read(Reader *r, qint64 at, char *data, qint64 max) {
     QMutexLocker l(&m_lock);
     r->at = at;
     while (!r->refused && missing(at) == at) {
-        if (m_total >= 0 && at >= m_total)
+        if (m_total >= 0 && at >= m_total) {
+            r->waiting = -1;
             return 0;
+        }
         if (r->waiting < 0) {
             r->waiting = at;
             r->turn = ++m_turns;

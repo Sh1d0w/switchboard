@@ -1411,6 +1411,7 @@ private slots:
     void blobStreamSurvivesADrop();
     void blobPutAsideKeepsItsStart();
     void blobLostKeepsWhatAPlayerReads();
+    void blobTriesRunOutWithoutProgress();
     void blobServerWithoutRanges();
     void blobPlayerPlaysWhileItComes();
     void blobPlayerPlaysWhatCameOfALostOne();

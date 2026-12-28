@@ -1230,6 +1230,7 @@ private:
         QList<BlobWaiter> waiters;
         qint64 at = 0, until = -1; // where the reply's next byte goes, and where it stops (-1: the end)
         qint64 got = 0;            // what this reply brought
+        qint64 had = 0;            // the most that was here before it
         qint64 shownAt = 0;        // (progress a few times a second)
         bool fresh = false;        // started again from 0 once (a Range the server didn't honour)
         bool ranges = true;        // the server sends the part asked for
@@ -1238,6 +1239,7 @@ private:
         qint64 turnedAt = 0;
     };
     QHash<QString, BlobJob *> m_blobJobs; // by the cached file's path
+    QHash<QString, std::weak_ptr<BlobParts>> m_lostBlobs; // ended early, perhaps still open in a player
     QSet<int> m_blobsHeld;                // waiting for the first /whoami
     void fetchBlobPart(const QString &sha, const QString &path);
     void steerBlobJob(const QString &sha, const QString &path);

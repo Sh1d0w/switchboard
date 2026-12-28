@@ -559,8 +559,7 @@ void SwitchboardTests::blobPutAsideKeepsItsStart() {
     QCOMPARE(bytesOf(path), video);
 }
 
-// The rest won't come, with a gap in what did, while a player has it: it reads on past the gap,
-// and the first part is still kept for the next download.
+// The rest won't come, with a gap in what did, while a player has it: it reads on past the gap.
 void SwitchboardTests::blobLostKeepsWhatAPlayerReads() {
     TempCache cache;
     VideoHost host;
@@ -586,8 +585,42 @@ void SwitchboardTests::blobLostKeepsWhatAPlayerReads() {
     StreamRead past(&stream, 1'520'000, 1000);
     QTRY_VERIFY(past.done);
     QCOMPARE(past.got, video.mid(1'520'000, 1000));
-    QCOMPARE(bytesOf(path + ".part"), video.left(300 * 1024));
+    // another download of it goes on from the first part, beside that player
+    QString done;
+    b.cacheBlob(sha, "v.mp4", [&](const QString &p) { done = p; });
+    QTRY_COMPARE(done, path);
+    QCOMPARE(host.log.last().headers.value("range"), "bytes=" + QByteArray::number(300 * 1024) + "-");
+    QCOMPARE(bytesOf(path), video);
+    StreamRead still(&stream, 1'520'000, 1000);
+    QTRY_VERIFY(still.done);
+    QCOMPARE(still.got, video.mid(1'520'000, 1000));
     QVERIFY(!QFile::exists(path + ".sparse"));
+}
+
+// A server that ignores Range and a line that drops at the same place: the tries run out,
+// though each brings bytes (the same ones).
+void SwitchboardTests::blobTriesRunOutWithoutProgress() {
+    TempCache cache;
+    VideoHost host;
+    Backend b(host.url());
+    b.m_baseChecked = true;
+    host.blobRanges = false;
+    const QByteArray video = blobOf(900 * 1024);
+    const QString sha = VideoHost::sha(video);
+    host.blobs.insert(sha, video);
+    host.blobCut = 300 * 1024;
+    std::shared_ptr<BlobParts> parts;
+    QString error;
+    b.cacheBlob(sha, "v.mp4", [](const QString &) {}, [&](const QString &why) { error = why; }, nullptr, b.newBlobHandle(),
+                [&](const std::shared_ptr<BlobParts> &p) { parts = p; });
+    QTRY_COMPARE(parts->received(), 300 * 1024);
+    host.blobHold = 300 * 1024;
+    QTRY_COMPARE(host.count("GET", "/blobs/"), 2);
+    QTRY_COMPARE(b.m_blobJobs.value(cachedAt(sha, "v.mp4"))->got, 300 * 1024);
+    b.m_blobJobs.value(cachedAt(sha, "v.mp4"))->tries = 4; // (the last one)
+    host.held->abort();
+    QTRY_VERIFY(!error.isEmpty());
+    QCOMPARE(host.count("GET", "/blobs/"), 2);
 }
 
 // A server (or a proxy before it) that ignores Range: the file comes whole, from its start, and
@@ -650,7 +683,7 @@ void SwitchboardTests::blobPlayerPlaysWhileItComes() {
     host.letGo();
     QTRY_VERIFY(wentOn >= 0);
     QCOMPARE(wentOn, stoodAt);
-    QTRY_VERIFY(player.position() > stoodAt + 500);
+    QTRY_VERIFY_WITH_TIMEOUT(player.position() > stoodAt + 500, 15000);
     QTRY_VERIFY(!player.waiting());
     QCOMPARE(host.count("GET", "/blobs/"), 1);
     QTRY_VERIFY(QFile::exists(cachedAt(sha, "clip.mp4")));

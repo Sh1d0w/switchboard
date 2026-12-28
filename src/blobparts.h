@@ -10,11 +10,7 @@
 #include <QWaitCondition>
 #include <memory>
 
-// A blob on its way into the attachment cache, readable while it arrives: which bytes are here,
-// and who waits for which (Backend's download writes it on the main thread, a player's own
-// threads read it). The file is <path>.part, as long as what came of it, so the next download
-// goes on from its length. Bytes past a gap (a jump ahead in a video) can't be in such a file: it
-// is <path>.sparse while there are any, and goes back to its first part when it is put aside.
+// A blob on its way into the cache, readable meanwhile: <path>.part, or <path>.sparse while it has gaps.
 class BlobParts : public QObject {
     Q_OBJECT
 public:
@@ -27,9 +23,9 @@ public:
     bool write(qint64 at, const QByteArray &bytes);
     void setTotal(qint64 total);
     bool finish(); // all of it is here: the file gets its name
-    // the rest won't come. A read of it waits on (the media backend drops the frames it still has
-    // when one fails): the player gives up when it has shown what is here, and refuses it
+    // the rest won't come (reads of it wait on): cut to its first part, once no player reads past a gap
     void putAside();
+    void giveWay(); // the same at once: another download of it begins
 
     qint64 total() const;    // -1 until the server said
     qint64 received() const; // bytes here, wherever they are
@@ -62,6 +58,7 @@ signals:
 private:
     qint64 missing(qint64 at) const;
     bool renamed(const QString &suffix);
+    void trim();
 
     const QString m_path;
     mutable QMutex m_lock;
@@ -74,8 +71,7 @@ private:
     bool m_sparse = false, m_open = false;
 };
 
-// A blob as a device to play from while it downloads. Its reads wait for bytes that aren't here:
-// abort() before anything that joins the player's threads.
+// A blob as a device to play from; abort() before anything that joins the player's threads.
 class BlobStream : public QIODevice {
     Q_OBJECT
 public:

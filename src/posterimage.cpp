@@ -65,8 +65,7 @@ public:
     void succeed(const QImage &image) { m_image = image; emit finished(); }
     void fail(const QString &why) { m_error = why.isEmpty() ? QStringLiteral("not a picture") : why; emit finished(); }
 
-    // (on the image loader's thread; "finished" is said once: here only when the download was
-    // still waited for, else by whoever has it, so `this` may be gone unless the wait was ours)
+    // (on the image loader's thread; whoever has the download says finished, so not twice)
     void cancel() override {
         QMetaObject::invokeMethod(qApp, [this, backend = m_backend, handle = handle] {
             if (backend && backend->cancelBlobFetch(*handle))

@@ -9,6 +9,7 @@ BlobPlayer::BlobPlayer(QObject *parent) : QMediaPlayer(parent) {
     m_tick.setInterval(100);
     connect(&m_tick, &QTimer::timeout, this, &BlobPlayer::tick);
     connect(this, &QMediaPlayer::playbackStateChanged, this, [this] {
+        watch();
         if (!m_held)
             emit runningChanged();
     });
@@ -140,7 +141,7 @@ void BlobPlayer::doAsked() {
         QMediaPlayer::pause();
 }
 
-// Nothing of the stream is used any more: its reads end first, or the thread they hold never does.
+// (the reads end first, or the thread they hold never does)
 void BlobPlayer::release() {
     m_tick.stop();
     if (m_stream)
@@ -174,8 +175,10 @@ void BlobPlayer::giveUp(const QString &why, bool download) {
 }
 
 void BlobPlayer::play() {
-    if (m_failed)
+    if (m_failed) {
+        release();
         open();
+    }
     if (m_handle && !m_stream) {
         m_asked = Play;
     } else if (!m_held) {
@@ -198,10 +201,14 @@ void BlobPlayer::pause() {
 }
 
 void BlobPlayer::stop() {
+    m_asked = Nothing;
+    if (std::exchange(m_held, false)) {
+        setWaiting(false);
+        emit runningChanged();
+    }
     if (!m_stream || m_parts->complete())
         return QMediaPlayer::stop();
     release();
-    m_asked = Nothing;
     open();
 }
 
@@ -225,6 +232,7 @@ void BlobPlayer::moved(qint64 position) {
         m_framed = false;
         m_jumped = true;
         m_lastFrame.start();
+        watch();
     }
     m_position = position;
 }
@@ -234,8 +242,12 @@ void BlobPlayer::rebase() {
     m_from = position();
 }
 
-// While the video comes: the media backend shows it slower when the bytes trickle in, and faster
-// afterwards to catch up, so playing is held until about two seconds of video are here.
+void BlobPlayer::watch() {
+    if (m_stream && !m_tick.isActive())
+        m_tick.start();
+}
+
+// The media backend plays slower when bytes trickle in, and faster to catch up: hold it instead.
 void BlobPlayer::tick() {
     const BlobParts::Reader r = m_stream->state();
     const bool complete = m_parts->complete();
@@ -275,5 +287,7 @@ void BlobPlayer::tick() {
         }
     } else if (ahead == 0 && m_lastFrame.elapsed() >= 400 && (playbackState() == PlayingState || m_jumped)) {
         setWaiting(true);
+    } else if (playbackState() != PlayingState && !m_jumped && !m_waiting && m_pictured) {
+        m_tick.stop(); // (until it plays or jumps)
     }
 }

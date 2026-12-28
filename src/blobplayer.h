@@ -9,14 +9,7 @@
 #include "backend.h"
 #include "blobparts.h"
 
-// QML's MediaPlayer for the server's videos: it plays one from the attachment cache, or while it
-// downloads into it (BlobParts: a jump ahead fetches that part first). The media backend never
-// gets the server's address: it would fetch outside the app's network guard. `video` is
-// Backend::videoUrl()'s, or a local file's (`source` is the media backend's own: leave it).
-//
-// A read that waits for bytes holds the media backend's thread, and stop(), another source and
-// the destructor join that thread on this one, where the bytes come in: each lets go of the
-// stream first.
+// QML's MediaPlayer for Backend::videoUrl()'s videos (`video`; never `source`), playing while they download.
 class BlobPlayer : public QMediaPlayer {
     Q_OBJECT
     Q_PROPERTY(QUrl video READ video WRITE setVideo NOTIFY videoChanged)
@@ -68,6 +61,7 @@ private:
     void tick();
     void moved(qint64 position);
     void rebase();
+    void watch();
 
     QUrl m_video;
     QPointer<Backend> m_backend;
