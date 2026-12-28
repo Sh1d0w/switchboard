@@ -76,8 +76,9 @@ Rectangle {
     function mark() {
         if (!card || card.through <= Math.max(card.seen, marked)) return
         marked = card.through
+        const of = piece
         backend.request("POST", "/projects/" + encodeURIComponent(piece.project) + "/work/seen", { chat: piece.chat, cards: [{ id: card.id, through: card.through }] },
-                        (e) => { if (e) { backend.toast(e); dp.marked = 0 } dp.read() })
+                        (e) => { if (e) { backend.toast(e); if (dp.piece === of) dp.marked = 0 } dp.read() })
     }
     Timer { id: soon; interval: 150; onTriggered: dp.read() }
     Connections {

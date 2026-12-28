@@ -773,6 +773,7 @@ void SwitchboardTests::workOpensFromTheDashboard() {
     QVERIFY(!piece->isVisible());
     // ---- another opened while the first is still being read: the late answer isn't taken for it
     QTRY_VERIFY(!piece->property("reading").toBool());
+    QCOMPARE(work.marks.size(), 2); // (each change marked once)
     const QVariantMap project{{"project_id", mw.pid}, {"chat", "main"}};
     auto open = [&](const char *id) { QMetaObject::invokeMethod(page, "openPiece", Q_ARG(QVariant, project), Q_ARG(QVariant, QString(id))); };
     open("h5"); // (no event between the three, so its answer is still to come)

@@ -290,8 +290,9 @@ void SwitchboardTests::planRibbonSitsAboveTheComposer() {
     QTRY_VERIFY(!plan->property("expanded").toBool());
     // an agent's chat (no Overview panel; Changes in its dock)
     b.selectThread("h1");
-    QTRY_COMPARE(b.threadId(), QString("h1"));
-    QTest::qWait(400); // (the chat's own read comes first: its list is empty)
+    QCOMPARE(b.threadId(), QString("h1"));
+    QSignalSpy ownRead(&b, &Backend::statsChanged);
+    QTRY_VERIFY(!ownRead.isEmpty()); // (the chat's own read comes first: its list is empty)
     b.handleEvent(streamEvent(60, "todo_update", "h1", {{"items", QVariantList{QVariantMap{{"content", "Reproduce the redirect loop on the login form"}, {"status", "in_progress"}},
                                                                                  QVariantMap{{"content", "Fix it"}, {"status", "pending"}}}}}));
     QTRY_COMPARE(b.m_todos.size(), 2);
