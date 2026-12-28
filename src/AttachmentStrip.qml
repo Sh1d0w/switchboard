@@ -163,7 +163,7 @@ Item {
         for (let i = 0; i < refs.length; i++) {
             const r = refs[i]
             const image = Ui.isImage(r.mime)
-            into.append({ uid: ++seq, url: image ? backend.blobUrl(r.sha) : "", name: r.name, size: r.size, mime: r.mime,
+            into.append({ uid: ++seq, url: image ? backend.pictureUrl(r.sha) : "", name: r.name, size: r.size, mime: r.mime,
                            image: image, progress: 1, sha: r.sha, error: "", handle: 0, phase: "", sent: 0, eta: -1 })
         }
         recount()

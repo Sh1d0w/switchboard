@@ -507,6 +507,8 @@ bool Backend::plainMeshBase() const {
     return MeshRoute::needsMesh(QUrl(m_base)) || ServerAddress::check(QUrl(m_base)) == ServerAddress::Plain::Resolve;
 }
 
+Backend::~Backend() { qDeleteAll(std::exchange(m_blobJobs, {})); } // (what came of each is kept: ~BlobParts)
+
 void Backend::dropServerConnections() {
     closeStream();
     closeOperatorStream();
@@ -5221,6 +5223,13 @@ void Backend::saveArtifact(const QString &content, int baseVersion) {
 // QML's network access goes through GuardedNetworkAccessManager, which only fetches blobs.
 QString Backend::blobUrl(const QString &sha) const { return dialBase() + "/api/v1/blobs/" + sha; }
 
+QUrl Backend::videoUrl(const QString &sha, const QString &name) {
+    QUrl url;
+    url.setScheme(videoScheme);
+    url.setPath("/" + sha + "/" + QString(name).replace('/', '_'));
+    return url;
+}
+
 QString Backend::posterUrl(const QString &sha) const {
     static const QRegularExpression hex("^[0-9a-f]{64}$");
     return hex.match(sha).hasMatch() ? "image://poster/" + sha : QString();
@@ -5228,24 +5237,34 @@ QString Backend::posterUrl(const QString &sha) const {
 
 void Backend::setEngine(QJSEngine *engine) {
     m_engine = engine;
-    if (auto *qml = qobject_cast<QQmlEngine *>(engine); qml && !qml->imageProvider("poster"))
-        qml->addImageProvider("poster", new PosterProvider(this));
+    if (auto *qml = qobject_cast<QQmlEngine *>(engine); qml && !qml->imageProvider("poster")) {
+        qml->addImageProvider("poster", new BlobImageProvider(this, BlobImageProvider::Poster));
+        qml->addImageProvider("picture", new BlobImageProvider(this, BlobImageProvider::Picture));
+    }
 }
 
-// The attachment cache keeps what was opened in the last two weeks (the server has it all).
-void Backend::pruneCache() {
+// The attachment cache keeps what was opened in the last two weeks, at most `most` bytes of it,
+// the longest unused going first (the server has it all).
+void Backend::pruneCache(qint64 most) {
     const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/attachments";
     const QDateTime cutoff = QDateTime::currentDateTime().addDays(-14);
-    for (const QFileInfo &f : QDir(dir).entryInfoList(QDir::Files | QDir::Hidden | QDir::NoSymLinks))
-        if (f.lastModified() < cutoff && f.lastRead() < cutoff)
+    qint64 size = 0;
+    for (const QFileInfo &f : QDir(dir).entryInfoList(QDir::Files | QDir::Hidden | QDir::NoSymLinks, QDir::Time)) {
+        size += f.size();
+        if (size > most || (f.lastModified() < cutoff && f.lastRead() < cutoff)) {
+            size -= f.size();
             QFile::remove(f.absoluteFilePath());
+        }
+    }
 }
 
-// Downloads a blob once into the cache, as it comes (never the whole of it in memory), into
-// <path>.part, renamed once all of it is there. Everyone asking for it meanwhile waits on the
-// same transfer; a transfer cut off resumes from the part the next time (Range).
+// Downloads a blob once into the cache, as it comes (never the whole of it in memory): the file
+// gets its name once all of it is there. Everyone asking for it meanwhile waits on the same
+// transfer; one cut off goes on from what came the next time (Range). streaming: hears of the
+// file on its way (not when it's here already), to read it as it comes.
 void Backend::cacheBlob(const QString &sha, const QString &name, std::function<void(const QString &path)> done,
-                        std::function<void(const QString &error)> failed, std::function<void(qint64, qint64)> progress, int handle) {
+                        std::function<void(const QString &error)> failed, std::function<void(qint64, qint64)> progress, int handle,
+                        std::function<void(const std::shared_ptr<BlobParts> &)> streaming) {
     static const QRegularExpression unsafe("[^A-Za-z0-9._-]");
     static const QRegularExpression hex("^[0-9a-f]{64}$");
     auto fail = [this, failed](const QString &why) {
@@ -5270,48 +5289,71 @@ void Backend::cacheBlob(const QString &sha, const QString &name, std::function<v
         done(path);
         return;
     }
+    const BlobWaiter waiter{handle, done, failed ? failed : std::function<void(const QString &)>(fail), progress, bool(streaming)};
     if (BlobJob *job = m_blobJobs.value(path)) { // (on its way already: wait for it too)
-        job->waiters.append({handle, done, failed ? failed : std::function<void(const QString &)>(fail), progress});
-        if (progress && job->received > 0)
-            progress(job->received, job->total);
+        job->waiters.append(waiter);
+        const std::shared_ptr<BlobParts> parts = job->parts;
+        if (progress && parts->received() > 0)
+            progress(parts->received(), parts->total());
+        if (streaming)
+            streaming(parts);
         return;
     }
     if (QString err; !serverOk(&err))
         return fail(err);
     switch (gate("/blobs/" + sha)) {
     case Gate::Wait:
-        return void(QTimer::singleShot(100, this, [this, sha, name, done, failed, progress, handle] { cacheBlob(sha, name, done, failed, progress, handle); }));
+        if (handle)
+            m_blobsHeld.insert(handle);
+        return void(QTimer::singleShot(100, this, [this, sha, name, done, failed, progress, handle, streaming] {
+            if (!handle || m_blobsHeld.remove(handle)) // (else cancelled meanwhile)
+                cacheBlob(sha, name, done, failed, progress, handle, streaming);
+        }));
     case Gate::Refused:
         return void(QTimer::singleShot(0, this, [fail] { fail(refusedText()); }));
     case Gate::Go:
         break;
     }
     auto *job = new BlobJob;
-    job->waiters.append({handle, done, failed ? failed : std::function<void(const QString &)>(fail), progress});
+    job->waiters.append(waiter);
+    job->parts = std::make_shared<BlobParts>(path);
     m_blobJobs.insert(path, job);
-    startBlobJob(sha, path);
+    if (!job->parts->open())
+        return endBlobJob(path, tr("couldn't save it to %1").arg(path));
+    connect(job->parts.get(), &BlobParts::wanted, this, [this, sha, path] { steerBlobJob(sha, path); });
+    if (streaming)
+        streaming(job->parts);
+    fetchBlobPart(sha, path);
 }
 
-void Backend::startBlobJob(const QString &sha, const QString &path) {
+// Asks for the first part that isn't here: where a player waits, else after what it read last
+// (it plays on from there), else from the start.
+void Backend::fetchBlobPart(const QString &sha, const QString &path) {
     BlobJob *job = m_blobJobs.value(path);
     if (!job)
         return;
-    const QString part = path + ".part";
-    auto out = std::make_shared<QFile>(part);
-    const qint64 have = job->fresh ? 0 : QFileInfo(part).size();
-    if (!out->open(have > 0 ? QIODevice::Append : QIODevice::WriteOnly | QIODevice::Truncate))
-        return endBlobJob(path, tr("couldn't save it to %1").arg(path));
+    const std::shared_ptr<BlobParts> parts = job->parts;
+    const qint64 total = parts->total();
+    qint64 from = parts->missingFrom(0);
+    if (job->ranges && total >= 0) {
+        const qint64 wanted = parts->wantedAt();
+        const qint64 next = wanted >= 0 ? wanted : parts->missingFrom(parts->readTo());
+        if (next < total)
+            from = next;
+    }
+    const qint64 until = parts->hereFrom(from); // (-1: to the end)
     QNetworkRequest req = serverRequest(QUrl(blobUrl(sha)));
-    if (have > 0)
-        req.setRawHeader("Range", "bytes=" + QByteArray::number(have) + "-");
+    if (from > 0 || until >= 0)
+        req.setRawHeader("Range", "bytes=" + QByteArray::number(from) + "-" + (until >= 0 ? QByteArray::number(until - 1) : QByteArray()));
     req.setTransferTimeout(60000); // (between bytes: a large file takes as long as it takes)
     QNetworkReply *reply = m_net.get(req);
     job->reply = reply;
-    job->received = have;
-    job->total = -1;
+    job->at = from;
+    job->until = until;
+    job->got = 0;
     auto checked = std::make_shared<bool>(false); // (the answer's head was read)
     auto restart = std::make_shared<bool>(false);
-    auto take = [this, reply, path, out, have, checked, restart] {
+    auto take = [this, reply, sha, path, parts, from, checked, restart] {
         BlobJob *job = m_blobJobs.value(path);
         if (!job || job->reply != reply)
             return;
@@ -5325,75 +5367,118 @@ void Backend::startBlobJob(const QString &sha, const QString &path) {
             if (status == 206) {
                 static const QRegularExpression re("^bytes (\\d+)-(\\d+)/(\\d+)$");
                 const auto m = re.match(QString::fromLatin1(range));
-                if (!m.hasMatch() || m.captured(1).toLongLong() != have) { // not where the part ends: from the start
+                if (!m.hasMatch() || m.captured(1).toLongLong() != from) { // not what was asked: from the start
                     *restart = true;
                     reply->abort();
                     return;
                 }
-                job->total = m.captured(3).toLongLong();
+                parts->setTotal(m.captured(3).toLongLong());
             } else { // 200: the whole file, whatever was asked
-                if (have > 0) {
-                    out->resize(0);
-                    out->seek(0);
-                    job->received = 0;
+                if (from > 0) {
+                    job->ranges = false;
+                    parts->restart();
+                    job->at = 0;
+                    job->until = -1;
                 }
-                job->total = length > 0 ? length : -1;
+                parts->setTotal(length > 0 ? length : -1);
             }
         }
         const QByteArray chunk = reply->readAll();
-        if (out->write(chunk) != chunk.size()) {
+        if (!parts->write(job->at, chunk)) {
             reply->setProperty("sbWriteFailed", true);
             reply->abort();
             return;
         }
-        job->received += chunk.size();
+        job->at += chunk.size();
+        job->got += chunk.size();
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
-        if (now - job->shownAt >= 100 || job->received == job->total) {
+        const qint64 received = parts->received(), total = parts->total();
+        if (now - job->shownAt >= 100 || received == total) {
             job->shownAt = now;
-            for (const BlobWaiter &w : std::as_const(job->waiters))
+            const QList<BlobWaiter> waiters = job->waiters;
+            for (const BlobWaiter &w : waiters)
                 if (w.progress)
-                    w.progress(job->received, job->total);
+                    w.progress(received, total);
         }
+        steerBlobJob(sha, path);
     };
     connect(reply, &QNetworkReply::readyRead, this, take);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, sha, path, part, out, restart, take] {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, sha, path, parts, restart, take] {
         reply->deleteLater();
         if (reply->bytesAvailable() > 0 && !*restart)
             take(); // (what came with the end)
         BlobJob *job = m_blobJobs.value(path);
-        if (!job || job->reply != reply) {
-            out->close();
+        if (!job || job->reply != reply) // (dropped, or asking elsewhere already)
             return;
-        }
-        if (job->dropped) { // (nobody waits: the part stays for the next time)
-            out->close();
-            m_blobJobs.remove(path);
-            delete job;
-            return;
-        }
+        job->reply = nullptr;
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        out->close();
         if ((*restart || status == 416) && !job->fresh) { // the part doesn't fit the file: once more from 0
             job->fresh = true;
-            QFile::remove(part);
-            return startBlobJob(sha, path);
+            job->ranges = false;
+            parts->restart();
+            return fetchBlobPart(sha, path);
         }
         if (reply->property("sbWriteFailed").toBool())
             return endBlobJob(path, tr("couldn't save it to %1").arg(path));
+        if (job->got > 0)
+            job->tries = 0;
         if (status >= 300 || reply->error() != QNetworkReply::NoError) {
             QString why = stalled(reply) ? timedOut() : reply->errorString();
-            if (status == 404)
+            if (status == 404) {
                 why = tr("the server no longer has it");
-            if (status == 404)
-                QFile::remove(part); // (the file is gone: so is the use of its part; a 5xx keeps it for the next try)
-            return endBlobJob(path, why);
+                parts->restart(); // (the file is gone: so is the use of its part; a 5xx keeps it for the next try)
+            }
+            return retryBlobJob(sha, path, why, status < 300);
         }
-        if (job->total >= 0 && QFileInfo(part).size() != job->total) // (cut short: resumed next time)
-            return endBlobJob(path, tr("the download stopped before the end"));
-        QFile::remove(path);
-        if (!QFile::rename(part, path))
-            return endBlobJob(path, tr("couldn't save it to %1").arg(path));
-        endBlobJob(path, {});
+        if (parts->total() < 0) // (a server that didn't say: this is all of it)
+            parts->setTotal(job->at);
+        if (parts->complete())
+            return endBlobJob(path, parts->finish() ? QString() : tr("couldn't save it to %1").arg(path));
+        if (job->at < (job->until >= 0 ? job->until : parts->total())) // (cut short)
+            return retryBlobJob(sha, path, tr("the download stopped before the end"), true);
+        fetchBlobPart(sha, path);
+    });
+}
+
+// A player waits for a part far from what is arriving: ask for that one instead. Not for one the
+// transfer reaches soon, nor each time when it goes back and forth (a file whose sound and
+// picture lie far apart): then every answer brings a good piece first.
+void Backend::steerBlobJob(const QString &sha, const QString &path) {
+    constexpr qint64 near = 256 * 1024, piece = 1024 * 1024;
+    BlobJob *job = m_blobJobs.value(path);
+    if (!job || !job->reply || !job->ranges || job->parts->total() < 0)
+        return;
+    const qint64 wanted = job->parts->wantedAt();
+    if (wanted < 0 || (wanted >= job->at && wanted - job->at < near))
+        return;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (now - job->turnedAt > 2000)
+        job->turns = 0;
+    if (job->turns >= 6 && job->got < piece)
+        return;
+    ++job->turns;
+    job->turnedAt = now;
+    QNetworkReply *reply = std::exchange(job->reply, nullptr);
+    reply->abort();
+    fetchBlobPart(sha, path);
+}
+
+// A dropped connection: a video that plays goes on by itself after a while (four tries in a row
+// that bring nothing are the end of it); any other download says so, and resumes when asked again.
+void Backend::retryBlobJob(const QString &sha, const QString &path, const QString &why, bool dropped) {
+    static constexpr int waits[] = {1000, 2000, 5000, 10000};
+    BlobJob *job = m_blobJobs.value(path);
+    const bool plays = std::any_of(job->waiters.cbegin(), job->waiters.cend(), [](const BlobWaiter &w) { return w.streams; });
+    if (!dropped || !plays || job->tries >= int(std::size(waits)))
+        return endBlobJob(path, why);
+    QTimer::singleShot(waits[job->tries++], job->parts.get(), [this, sha, path, why] {
+        BlobJob *job = m_blobJobs.value(path);
+        if (!job || job->reply)
+            return;
+        QString err;
+        if (!serverOk(&err) || gate("/blobs/" + sha) != Gate::Go) // (the server's state again, as at the start)
+            return retryBlobJob(sha, path, err.isEmpty() ? why : err, true);
+        fetchBlobPart(sha, path);
     });
 }
 
@@ -5402,6 +5487,8 @@ void Backend::endBlobJob(const QString &path, const QString &error) {
     if (!job)
         return;
     const QList<BlobWaiter> waiters = job->waiters;
+    if (!error.isEmpty())
+        job->parts->fail();
     delete job;
     for (const BlobWaiter &w : waiters) {
         if (!error.isEmpty())
@@ -5411,41 +5498,24 @@ void Backend::endBlobJob(const QString &path, const QString &error) {
     }
 }
 
-int Backend::fetchBlobProgress(const QString &sha, const QString &name, const QJSValue &progress, const QJSValue &done) {
-    const int handle = ++m_blobSeq;
-    auto onDone = std::make_shared<QJSValue>(done);
-    QJSValue onProgress = progress;
-    cacheBlob(
-        sha, name,
-        [onDone](const QString &path) {
-            if (onDone->isCallable())
-                onDone->call({QUrl::fromLocalFile(path).toString(), QString()});
-        },
-        [onDone](const QString &error) {
-            if (onDone->isCallable())
-                onDone->call({QString(), error.isEmpty() ? QStringLiteral("unknown error") : error});
-        },
-        [onProgress](qint64 received, qint64 total) mutable {
-            if (onProgress.isCallable())
-                onProgress.call({double(received), double(total)});
-        },
-        handle);
-    return handle;
-}
-
-void Backend::cancelBlobFetch(int handle) {
+bool Backend::cancelBlobFetch(int handle) {
+    if (m_blobsHeld.remove(handle))
+        return true;
     for (auto it = m_blobJobs.begin(); it != m_blobJobs.end(); ++it) {
         BlobJob *job = it.value();
-        const auto before = job->waiters.size();
-        job->waiters.erase(std::remove_if(job->waiters.begin(), job->waiters.end(), [handle](const BlobWaiter &w) { return w.handle == handle; }),
-                           job->waiters.end());
-        if (job->waiters.size() != before && job->waiters.isEmpty()) { // nobody waits: it stops, its part kept
-            job->dropped = true;
-            if (job->reply)
-                job->reply->abort();
-            return;
+        if (job->waiters.removeIf([handle](const BlobWaiter &w) { return w.handle == handle; }) == 0)
+            continue;
+        if (job->waiters.isEmpty()) { // nobody waits: it stops, its part kept
+            m_blobJobs.erase(it);
+            const QPointer<QNetworkReply> reply = job->reply;
+            job->parts->fail();
+            delete job;
+            if (reply)
+                reply->abort();
         }
+        return true;
     }
+    return false;
 }
 
 // Opens an attachment from the local cache. Its name may come from an agent, and the
@@ -5463,21 +5533,6 @@ void Backend::openBlob(const QString &sha, const QString &name) {
         emit toast(tr("Saved as %1").arg(QFileInfo(path).fileName()));
         QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).absolutePath()));
     });
-}
-
-void Backend::fetchBlob(const QString &sha, const QString &name, const QJSValue &callback) {
-    auto fn = std::make_shared<QJSValue>(callback);
-    cacheBlob(
-        sha, name,
-        [fn](const QString &path) {
-            if (fn->isCallable())
-                fn->call({QUrl::fromLocalFile(path).toString()});
-        },
-        [this, fn](const QString &why) { // (said as before, and the caller hears of it: "" for the URL)
-            emit toast(tr("Couldn't download the file: %1").arg(why.isEmpty() ? tr("unknown error") : why));
-            if (fn->isCallable())
-                fn->call({QString()});
-        });
 }
 
 void Backend::fetchDocument(const QString &sha, const QString &name, const QJSValue &callback) {

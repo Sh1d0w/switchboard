@@ -45,6 +45,7 @@
 #include <QElapsedTimer>
 #include <QPointer>
 #include "backend.h"
+#include "blobplayer.h"
 #include "netguard.h"
 #include "uploads.h"
 #include "videoreview.h"
@@ -1014,9 +1015,9 @@ inline QByteArray scrambledJpeg(QByteArray jpeg) {
     return jpeg;
 }
 inline void serveBlobs(MockGitHost &host, const QHash<QString, QByteArray> &blobs) {
-    // (posters load through the disk cache: a copy left by an earlier test would skip the fetch)
+    // (posters and pictures load through the disk cache: a copy left by an earlier test would skip the fetch)
     const QDir cache(QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/attachments");
-    for (const QString &f : cache.entryList({"*-poster"}, QDir::Files))
+    for (const QString &f : cache.entryList({"*-poster", "*-picture"}, QDir::Files))
         QFile::remove(cache.filePath(f));
     host.custom = [blobs](const MockGitHost::Req &r, int &status, QByteArray &out) {
         if (!r.path.startsWith("/blobs/"))
@@ -1098,6 +1099,10 @@ struct VideoHost {
     QHash<QString, QJsonObject> artifacts; // GET /artifacts/{id}: these, else 404
     QHash<QString, QByteArray> blobs;
     int blobCut = -1;              // the next blob answer stops after this many bytes (once)
+    qint64 blobHold = -1;          // the next one waits after this many, until letGo() (once)
+    bool blobRanges = true;        // a Range is honoured (else the whole file comes)
+    QPointer<QTcpSocket> held;
+    QByteArray heldRest;
     QByteArray attachment;         // the small route's last body
     QString attachmentName;
     QJsonObject message;           // the last message posted
@@ -1129,6 +1134,14 @@ struct VideoHost {
                     + "Content-Length: " + QByteArray::number(body.size()) + "\r\n\r\n" + (cut >= 0 ? body.left(cut) : body));
         sock->flush();
         sock->disconnectFromHost();
+    }
+    void letGo() {
+        if (held) {
+            held->write(heldRest);
+            held->flush();
+            held->disconnectFromHost();
+        }
+        held = nullptr;
     }
     static QByteArray json(const QJsonObject &o) { return QJsonDocument(o).toJson(QJsonDocument::Compact); }
     void read(QTcpSocket *sock) {
@@ -1241,16 +1254,23 @@ struct VideoHost {
             if (b.isNull())
                 return reply(sock, 404, json({{"error", "no such file"}}));
             const QByteArray range = req.headers.value("range");
-            const qint64 cut = blobCut;
-            blobCut = -1;
-            if (range.startsWith("bytes=")) {
-                const qint64 from = range.mid(6).split('-').value(0).toLongLong();
-                if (from >= b.size())
-                    return reply(sock, 416, json({{"error", "range"}}));
-                return reply(sock, 206, b.mid(from),
-                             "Content-Range: bytes " + QByteArray::number(from) + "-" + QByteArray::number(b.size() - 1) + "/" + QByteArray::number(b.size()) + "\r\n", cut);
-            }
-            return reply(sock, 200, b, {}, cut);
+            const qint64 cut = std::exchange(blobCut, -1), hold = std::exchange(blobHold, -1);
+            const bool part = blobRanges && range.startsWith("bytes=");
+            const qint64 from = part ? range.mid(6).split('-').value(0).toLongLong() : 0;
+            const QByteArray last = part ? range.mid(6).split('-').value(1) : QByteArray();
+            const qint64 to = last.isEmpty() ? b.size() : last.toLongLong() + 1;
+            if (from >= b.size())
+                return reply(sock, 416, json({{"error", "range"}}));
+            const QByteArray body = b.mid(from, to - from);
+            const QByteArray more = !part ? QByteArray()
+                : "Content-Range: bytes " + QByteArray::number(from) + "-" + QByteArray::number(to - 1) + "/" + QByteArray::number(b.size()) + "\r\n";
+            if (hold < 0)
+                return reply(sock, part ? 206 : 200, body, more, cut);
+            sock->write("HTTP/1.1 " + QByteArray(part ? "206" : "200") + " X\r\nConnection: close\r\n" + more + "Content-Length: " + QByteArray::number(body.size()) + "\r\n\r\n" + body.left(hold));
+            sock->flush();
+            held = sock;
+            heldRest = body.mid(hold);
+            return;
         }
         reply(sock, 200, "{}");
     }

@@ -1,11 +1,12 @@
 import QtQuick
 import QtMultimedia
+import Switchboard
 
 // The video viewer's stage (VideoViewer.qml): the picture fitted on black, the marks of the notes
 // at this moment over it, and the mark being placed. With the Area tool a drag on the picture
 // marks an area; with Point a drag places the point where it ends; a click without a drag places
-// a point with either (it pauses first). Marks show where; the note says what to do. Only the local copy of the preview
-// plays here (VideoPlayer.qml says why).
+// a point with either (it pauses first). Marks show where; the note says what to do. The preview plays
+// from the cache, or while it downloads into it (BlobPlayer).
 //
 // Frames: the picture shows the last frame whose start is at or before the position, and a
 // position in whole milliseconds lands just before an exact start, so a frame k is sought at its
@@ -28,7 +29,7 @@ Item {
     property real startAt: -1 // the moment to show once the source has loaded (-1: its start)
     property alias audio: audioOut
     readonly property alias sink: vo.videoSink
-    readonly property bool playing: player.playbackState === MediaPlayer.PlayingState
+    readonly property bool playing: player.running
     readonly property bool ready: player.mediaStatus === MediaPlayer.LoadedMedia || player.mediaStatus === MediaPlayer.BufferedMedia
                                   || player.mediaStatus === MediaPlayer.BufferingMedia || player.mediaStatus === MediaPlayer.EndOfMedia
     readonly property int frames: Math.max(1, Math.floor(duration * fps + 1e-6))
@@ -37,12 +38,15 @@ Item {
     readonly property int frame: Math.max(0, Math.min(frames - 1, Math.round((shownTime >= 0 ? shownTime : player.position / 1000) * fps)))
     // the time shown: while playing the position (smooth), paused the frame's own start
     readonly property real time: playing ? player.position / 1000 : frame / fps
+    // the time asked for while its frame comes (its bytes may have to come first), else the one shown
+    readonly property real aimedTime: aiming && !playing ? target / fps : time
+    property bool aiming: false
     // where the picture is, in this item (the video's own shape, fitted, 12 px in)
     readonly property rect area: vo.contentRect.width > 0 ? Qt.rect(vo.x + vo.contentRect.x, vo.y + vo.contentRect.y, vo.contentRect.width, vo.contentRect.height)
                                                           : Qt.rect(vo.x, vo.y, vo.width, vo.height)
     signal drawStarted()               // a drag or click on the picture began (the viewer pauses and focuses its field)
     signal drafted(var mark)           // the draft placed or changed
-    signal decodeFailed(string why)
+    signal failed(string why, bool download)
     activeFocusOnTab: true
     Accessible.role: Accessible.Graphic
     Accessible.focusable: true
@@ -75,16 +79,17 @@ Item {
 
     Rectangle { anchors.fill: parent; color: "black" } // (always: it's a picture's room)
 
-    MediaPlayer {
+    BlobPlayer {
         id: player
-        source: st.source
+        blobs: backend
+        video: st.source
         videoOutput: vo
         audioOutput: AudioOutput { id: audioOut }
         // the speed changes, the voice's pitch doesn't (the FFmpeg backend's own stretcher)
         pitchCompensation: true
-        onErrorOccurred: (error, why) => st.decodeFailed(why)
+        onFailed: (why, download) => st.failed(why, download)
         onMediaStatusChanged: {
-            if (mediaStatus !== MediaPlayer.LoadedMedia || String(source) === "" || st.primed)
+            if (mediaStatus !== MediaPlayer.LoadedMedia || String(video) === "" || st.primed)
                 return
             st.primed = true // (once a file: the backend says "loaded" again after a seek)
             if (playbackState === MediaPlayer.StoppedState)
@@ -95,11 +100,12 @@ Item {
             st.startAt = -1
             Qt.callLater(() => st.seekTime(t))
         }
-        onSourceChanged: { // (a new file: nothing of the last one's seeking carries over)
+        onVideoChanged: { // (a new file: nothing of the last one's seeking carries over)
             st.primed = false
             st.seeking = false
             st.queued = -1
             st.target = -1
+            st.aiming = false
             st.shownTime = -1
         }
     }
@@ -109,10 +115,12 @@ Item {
         anchors.margins: 12
         fillMode: VideoOutput.PreserveAspectFit
     }
+    Spinner { objectName: "videoWaiting"; anchors.centerIn: parent; size: 28; running: player.waiting && player.pictured; tint: "white" }
     Connections {
         target: vo.videoSink
         function onVideoFrameChanged() {
             st.shownTime = backend.videoFrameTime(vo.videoSink)
+            st.aiming = st.queued >= 0
             if (st.seeking) {
                 st.seeking = false
                 if (st.queued >= 0) {
@@ -143,6 +151,7 @@ Item {
     function seekFrame(k) {
         k = Math.max(0, Math.min(frames - 1, Math.round(k)))
         target = k
+        aiming = true
         seekMs((k + 0.5) * 1000 / fps)
     }
     // a time: the frame it falls in

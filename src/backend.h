@@ -17,7 +17,9 @@
 #include <QVariantList>
 #include <QVariantMap>
 #include <functional>
+#include <memory>
 
+#include "blobparts.h"
 #include "chatmodel.h"
 #include "devicetoken.h"
 #include "modelnames.h"
@@ -202,6 +204,7 @@ class Backend : public QObject {
 
 public:
     explicit Backend(const QString &baseUrl, QObject *parent = nullptr);
+    ~Backend() override;
 
     bool connected() const { return m_connected; }
     QString error() const { return m_error; }
@@ -773,25 +776,25 @@ public:
     // the Artifacts view hides: an artifact clicked before its answer came doesn't open it again
     Q_INVOKABLE void dropArtifactOpens() { ++m_artifactClicks; }
     Q_INVOKABLE void saveArtifact(const QString &content, int baseVersion);
-    Q_INVOKABLE QString blobUrl(const QString &sha) const;
+    QString blobUrl(const QString &sha) const;
+    // a chat's picture, from the attachment cache (downloaded into it once: posterimage.h)
+    Q_INVOKABLE QString pictureUrl(const QString &sha) const { return "image://picture/" + sha; }
     // a video's poster: decoded strictly, a damaged one fails ("" for an invalid sha)
     Q_INVOKABLE QString posterUrl(const QString &sha) const;
     Q_INVOKABLE void openBlob(const QString &sha, const QString &name);
-    // Downloads a blob to the local cache and calls back with its
-    // file:// URL. Used for video, which Qt Multimedia fetches outside QML's network guard.
-    // A download that fails is said in a toast, and the callback gets "".
-    Q_INVOKABLE void fetchBlob(const QString &sha, const QString &name, const QJSValue &callback);
+    // a video, for BlobPlayer: it plays from the attachment cache, downloading into it meanwhile
+    // (nothing is fetched before a player is given it)
+    static constexpr QLatin1String videoScheme{"switchboard-video"};
+    // One caller of cacheBlob, and its cancelling: it hears nothing more, and the transfer stops
+    // when nobody else waits for it (what came is kept for the next time). False: it wasn't waiting.
+    int newBlobHandle() { return ++m_blobSeq; }
+    bool cancelBlobFetch(int handle);
+    Q_INVOKABLE static QUrl videoUrl(const QString &sha, const QString &name);
     // A document's preview PDF into the same cache, for QtPdf (it reads local files only):
     // callback(url, error), url the file:// URL and error "" once it's there; otherwise url ""
     // and why. Quiet: the card that asked shows the failure, no toast. (switchboard-core:
     // docs/site/reference/client-contract.md, "Document previews")
     Q_INVOKABLE void fetchDocument(const QString &sha, const QString &name, const QJSValue &callback);
-    // A blob into the cache with its progress (a video's preview): progress(received, total)
-    // a few times a second, done(url, error) as fetchDocument's. A cut transfer resumes where it
-    // stopped (Range) the next time it is asked for; the copy is kept two weeks. The handle
-    // cancels this caller's interest (the transfer stops when nobody waits for it).
-    Q_INVOKABLE int fetchBlobProgress(const QString &sha, const QString &name, const QJSValue &progress, const QJSValue &done);
-    Q_INVOKABLE void cancelBlobFetch(int handle);
     // A version of an artifact (0: the newest) for a card in the transcript: callback(error,
     // artifact). One the server no longer has (404) is marked gone everywhere first (its card
     // reads "deleted": a user's delete is in no transcript, so a reloaded chat can't know).
@@ -1111,7 +1114,8 @@ signals:
 
 private:
     friend class SwitchboardTests; // (builds the sidebar from threads it sets)
-    friend class PosterProvider;   // (posters come through the blob cache)
+    friend class BlobImageProvider; // (pictures and videos come through the blob cache)
+    friend class BlobPlayer;
     using Callback = std::function<void(const QString &error, const QVariant &data)>;
     void call(const QString &method, const QString &path, const QVariant &body, Callback cb = {});
     // the same, with the HTTP status (0 when the server wasn't reached)
@@ -1204,33 +1208,42 @@ private:
     QVariantMap historyEvent(const QVariantMap &ev) const { return m_showDetails ? ev : leanEvent(ev); }
     void loadModels(bool fresh = false);
     void waitForLocal(int tries, std::function<void(const QString &)> done);
-    void pruneCache();
+    static void pruneCache(qint64 most = 2LL * 1024 * 1024 * 1024);
     void loadInbox();
     void loadArtifacts();
     void loadProject();
     // failed: given, it hears why instead of a toast (a document card says it itself)
     // (progress: received, total (-1 unknown) as it comes; handle: the waiter's, for
-    // cancelBlobFetch)
+    // cancelBlobFetch; streaming: the blob on its way, for a player)
     void cacheBlob(const QString &sha, const QString &name, std::function<void(const QString &path)> done,
                    std::function<void(const QString &error)> failed = nullptr,
-                   std::function<void(qint64, qint64)> progress = nullptr, int handle = 0);
-    // One blob on its way into the cache, shared by everyone who asks for it meanwhile: written
-    // to <path>.part as it comes, renamed to <path> when all of it is there.
+                   std::function<void(qint64, qint64)> progress = nullptr, int handle = 0,
+                   std::function<void(const std::shared_ptr<BlobParts> &)> streaming = nullptr);
+    // One blob on its way into the cache, shared by everyone who asks for it meanwhile
     struct BlobWaiter {
         int handle = 0;
         std::function<void(const QString &)> done, failed;
         std::function<void(qint64, qint64)> progress;
+        bool streams = false;
     };
     struct BlobJob {
-        QPointer<QNetworkReply> reply;
+        std::shared_ptr<BlobParts> parts;
+        QPointer<QNetworkReply> reply; // null between two tries
         QList<BlobWaiter> waiters;
-        qint64 received = 0, total = -1;
-        qint64 shownAt = 0;    // (progress a few times a second)
-        bool fresh = false;    // started again from 0 once (a Range the server didn't honour)
-        bool dropped = false;  // nobody waits any more: stopped, the part kept for later
+        qint64 at = 0, until = -1; // where the reply's next byte goes, and where it stops (-1: the end)
+        qint64 got = 0;            // what this reply brought
+        qint64 shownAt = 0;        // (progress a few times a second)
+        bool fresh = false;        // started again from 0 once (a Range the server didn't honour)
+        bool ranges = true;        // the server sends the part asked for
+        int tries = 0;             // dropped connections in a row that brought nothing
+        int turns = 0;             // times it was sent elsewhere, lately
+        qint64 turnedAt = 0;
     };
     QHash<QString, BlobJob *> m_blobJobs; // by the cached file's path
-    void startBlobJob(const QString &sha, const QString &path);
+    QSet<int> m_blobsHeld;                // waiting for the first /whoami
+    void fetchBlobPart(const QString &sha, const QString &path);
+    void steerBlobJob(const QString &sha, const QString &path);
+    void retryBlobJob(const QString &sha, const QString &path, const QString &why, bool dropped);
     void endBlobJob(const QString &path, const QString &error);
     int m_blobSeq = 0;
     void loadUploadLimits();

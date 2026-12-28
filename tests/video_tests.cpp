@@ -1,5 +1,8 @@
 #include "switchboard_tests.h"
 
+#include <QVideoSink>
+#include <atomic>
+
 // ---------- video review: notes, uploads, blobs, the viewer ----------
 
 // The notes file (format 2: marks) and the message, byte for byte as the shared fixture (both
@@ -365,31 +368,316 @@ void SwitchboardTests::blobFetchResumes() {
     const QString sha = VideoHost::sha(video);
     host.blobs.insert(sha, video);
     host.blobCut = 300 * 1024;
-    QJSEngine js;
-    b.setEngine(&js);
-    js.evaluate("var got = {}; var seen = 0; function cb(k) { return function (url, err) { got[k] = { url: url, err: err } } }"
-                "function progress(r, t) { seen = r }");
-    b.fetchBlobProgress(sha, "v.mp4", js.evaluate("progress"), js.evaluate("cb('one')"));
-    QTRY_VERIFY(js.evaluate("!!got.one").toBool());
-    QVERIFY(!js.evaluate("got.one.err").toString().isEmpty()); // (cut off)
+    struct Got { bool done = false; QString path, error; };
+    qint64 seen = 0;
+    auto fetch = [&](Got *got) {
+        b.cacheBlob(sha, "v.mp4", [got](const QString &path) { *got = {true, path, {}}; }, [got](const QString &why) { *got = {true, {}, why}; },
+                    [&seen](qint64 received, qint64) { seen = received; });
+    };
+    Got one, two, three;
+    fetch(&one);
+    QTRY_VERIFY(one.done);
+    QVERIFY(!one.error.isEmpty()); // (cut off)
     const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/attachments";
     const QFileInfo part(dir + "/" + sha + "-v.mp4.part");
     QVERIFY(part.exists());
     QVERIFY(part.size() > 0 && part.size() <= 300 * 1024);
     const qint64 had = part.size();
-    b.fetchBlobProgress(sha, "v.mp4", js.evaluate("progress"), js.evaluate("cb('two')"));
-    b.fetchBlobProgress(sha, "v.mp4", QJSValue(), js.evaluate("cb('three')"));
-    QTRY_VERIFY(js.evaluate("!!got.two && !!got.three").toBool());
-    QCOMPARE(js.evaluate("got.two.err").toString(), QString());
-    QCOMPARE(js.evaluate("got.two.url").toString(), js.evaluate("got.three.url").toString());
+    fetch(&two);
+    fetch(&three);
+    QTRY_VERIFY(two.done && three.done);
+    QCOMPARE(two.error, QString());
+    QCOMPARE(two.path, three.path);
     QCOMPARE(host.count("GET", "/blobs/"), 2); // (one more, for both)
     QCOMPARE(host.log.last().headers.value("range"), "bytes=" + QByteArray::number(had) + "-");
-    QFile out(QUrl(js.evaluate("got.two.url").toString()).toLocalFile());
+    QFile out(two.path);
     QVERIFY(out.open(QIODevice::ReadOnly));
     QCOMPARE(out.readAll(), video);
     QVERIFY(!QFile::exists(part.filePath()));
-    QVERIFY(js.evaluate("seen").toNumber() > 0);
-    b.setEngine(nullptr);
+    QCOMPARE(seen, video.size());
+}
+
+static QByteArray blobOf(int size) {
+    QByteArray b(size, Qt::Uninitialized);
+    for (int i = 0; i < size; ++i)
+        b[i] = char((i * 7 + i / 300) & 0xff);
+    return b;
+}
+static QString cachedAt(const QString &sha, const QString &name) {
+    return QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/attachments/" + sha + "-" + name;
+}
+static QByteArray bytesOf(const QString &path) {
+    QFile f(path);
+    return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+}
+// Reads as a player does: on a thread of its own, waiting for what isn't here.
+struct StreamRead {
+    QByteArray got;
+    std::atomic<bool> done{false};
+    std::unique_ptr<QThread> thread;
+    StreamRead(BlobStream *s, qint64 at, int size) {
+        thread.reset(QThread::create([this, s, at, size] {
+            s->seek(at);
+            while (got.size() < size) {
+                const QByteArray b = s->read(size - got.size());
+                if (b.isEmpty())
+                    break;
+                got += b;
+            }
+            done = true;
+        }));
+        thread->start();
+    }
+    ~StreamRead() { thread->wait(); }
+};
+
+// A blob read while it downloads: what is here at once, a jump ahead of the transfer fetched
+// first (another request), then the gap; the file on disk is the whole of it.
+void SwitchboardTests::blobStreamJumpsAhead() {
+    TempCache cache;
+    VideoHost host;
+    Backend b(host.url());
+    b.m_baseChecked = true;
+    const QByteArray video = blobOf(3 * 1024 * 1024);
+    const QString sha = VideoHost::sha(video);
+    host.blobs.insert(sha, video);
+    host.blobHold = 300 * 1024;
+    QDir().mkpath(QFileInfo(cachedAt(sha, "v.mp4")).path());
+    QFile stale(cachedAt(sha, "v.mp4") + ".sparse"); // (the app was killed in the middle of one)
+    QVERIFY(stale.open(QIODevice::WriteOnly) && stale.write("junk") == 4);
+    stale.close();
+    std::shared_ptr<BlobParts> parts;
+    QString path;
+    b.cacheBlob(sha, "v.mp4", [&](const QString &p) { path = p; }, [](const QString &) {}, nullptr, b.newBlobHandle(),
+                [&](const std::shared_ptr<BlobParts> &p) { parts = p; });
+    QVERIFY(parts);
+    QTRY_COMPARE(parts->total(), video.size());
+    QVERIFY(!QFile::exists(stale.fileName()));
+    BlobStream stream(parts), other(parts);
+    {
+        StreamRead start(&stream, 0, 200 * 1024);
+        QTRY_VERIFY(start.done);
+        QCOMPARE(start.got, video.left(200 * 1024));
+        QCOMPARE(host.count("GET", "/blobs/"), 1);
+        host.blobHold = 100 * 1024;
+        StreamRead jump(&stream, 2'500'000, 1000);
+        QTRY_VERIFY(jump.done);
+        QCOMPARE(jump.got, video.mid(2'500'000, 1000));
+    }
+    QCOMPARE(host.count("GET", "/blobs/"), 2);
+    QCOMPARE(host.log.last().headers.value("range"), QByteArray("bytes=2500000-"));
+    QVERIFY(QFile::exists(stale.fileName())); // (it has a gap: no file the next download could go on from)
+    QVERIFY(path.isEmpty());
+    // a read aborted while it waits ends (the player's threads are joined next)
+    {
+        host.blobHold = 0;
+        StreamRead stuck(&other, video.size() - 10, 10);
+        QTRY_VERIFY(other.state().waiting >= 0);
+        other.abort();
+        QTRY_VERIFY(stuck.done);
+        QVERIFY(stuck.got.isEmpty());
+    }
+    host.letGo();
+    QTRY_VERIFY(!path.isEmpty());
+    QCOMPARE(bytesOf(path), video);
+    QVERIFY(!QFile::exists(stale.fileName()) && !QFile::exists(path + ".part"));
+    StreamRead end(&stream, video.size() - 100, 1000); // (it reads on from the same file)
+    QTRY_VERIFY(end.done);
+    QCOMPARE(end.got, video.right(100));
+}
+
+// A dropped connection while a video plays: the download goes on by itself, and the read that
+// waits gets its bytes. One the server refuses is final.
+void SwitchboardTests::blobStreamSurvivesADrop() {
+    TempCache cache;
+    VideoHost host;
+    Backend b(host.url());
+    b.m_baseChecked = true;
+    const QByteArray video = blobOf(900 * 1024);
+    const QString sha = VideoHost::sha(video);
+    host.blobs.insert(sha, video);
+    host.blobCut = 300 * 1024;
+    std::shared_ptr<BlobParts> parts;
+    QString path, error;
+    b.cacheBlob(sha, "v.mp4", [&](const QString &p) { path = p; }, [&](const QString &why) { error = why; }, nullptr, b.newBlobHandle(),
+                [&](const std::shared_ptr<BlobParts> &p) { parts = p; });
+    QTRY_COMPARE(parts->total(), video.size());
+    BlobStream stream(parts);
+    StreamRead read(&stream, 400 * 1024, 1000);
+    QTRY_VERIFY(read.done);
+    QCOMPARE(read.got, video.mid(400 * 1024, 1000));
+    QTRY_VERIFY(!path.isEmpty());
+    QCOMPARE(error, QString());
+    QCOMPARE(bytesOf(path), video);
+
+    std::shared_ptr<BlobParts> gone;
+    b.cacheBlob(QString(64, 'f'), "v.mp4", [](const QString &) {}, [&](const QString &why) { error = why; }, nullptr, b.newBlobHandle(),
+                [&](const std::shared_ptr<BlobParts> &p) { gone = p; });
+    BlobStream none(gone);
+    StreamRead waits(&none, 0, 10);
+    QTRY_VERIFY(waits.done);
+    QVERIFY(waits.got.isEmpty());
+    QCOMPARE(error, QString("the server no longer has it"));
+    QCOMPARE(host.count("GET", "/blobs/" + QString(64, 'f')), 1);
+}
+
+// Nobody waits any more, with a gap in what came: its first part is kept, and the next download
+// goes on from there.
+void SwitchboardTests::blobPutAsideKeepsItsStart() {
+    TempCache cache;
+    VideoHost host;
+    Backend b(host.url());
+    b.m_baseChecked = true;
+    const QByteArray video = blobOf(2 * 1024 * 1024);
+    const QString sha = VideoHost::sha(video);
+    host.blobs.insert(sha, video);
+    host.blobHold = 300 * 1024;
+    std::shared_ptr<BlobParts> parts;
+    const int handle = b.newBlobHandle();
+    b.cacheBlob(sha, "v.mp4", [](const QString &) {}, [](const QString &) {}, nullptr, handle,
+                [&](const std::shared_ptr<BlobParts> &p) { parts = p; });
+    QTRY_COMPARE(parts->received(), 300 * 1024);
+    host.blobHold = 50 * 1024;
+    {
+        BlobStream stream(parts);
+        StreamRead jump(&stream, 1'500'000, 1000);
+        QTRY_VERIFY(jump.done);
+    }
+    QVERIFY(b.cancelBlobFetch(handle));
+    QVERIFY(!b.cancelBlobFetch(handle));
+    const QString path = cachedAt(sha, "v.mp4");
+    QCOMPARE(bytesOf(path + ".part"), video.left(300 * 1024));
+    QVERIFY(!QFile::exists(path + ".sparse"));
+    QString done;
+    b.cacheBlob(sha, "v.mp4", [&](const QString &p) { done = p; });
+    QTRY_COMPARE(done, path);
+    QCOMPARE(host.log.last().headers.value("range"), "bytes=" + QByteArray::number(300 * 1024) + "-");
+    QCOMPARE(bytesOf(path), video);
+}
+
+// A server (or a proxy before it) that ignores Range: the file comes whole, from its start, and
+// a read far ahead waits for it instead of asking again and again.
+void SwitchboardTests::blobServerWithoutRanges() {
+    TempCache cache;
+    VideoHost host;
+    Backend b(host.url());
+    b.m_baseChecked = true;
+    host.blobRanges = false;
+    const QByteArray video = blobOf(2 * 1024 * 1024);
+    const QString sha = VideoHost::sha(video);
+    host.blobs.insert(sha, video);
+    host.blobHold = 300 * 1024;
+    std::shared_ptr<BlobParts> parts;
+    QString path;
+    b.cacheBlob(sha, "v.mp4", [&](const QString &p) { path = p; }, [](const QString &) {}, nullptr, b.newBlobHandle(),
+                [&](const std::shared_ptr<BlobParts> &p) { parts = p; });
+    QTRY_COMPARE(parts->received(), 300 * 1024);
+    BlobStream stream(parts);
+    StreamRead jump(&stream, 1'500'000, 1000);
+    QTRY_VERIFY(jump.done);
+    QCOMPARE(jump.got, video.mid(1'500'000, 1000));
+    QTRY_VERIFY(!path.isEmpty());
+    QCOMPARE(bytesOf(path), video);
+    QCOMPARE(host.count("GET", "/blobs/"), 2);
+}
+
+// A real clip shows its first frame with a third of the file here, waits (still "running") when
+// it has played that, goes on once more comes, and lets go of the stream at once, whatever the
+// media backend waits for.
+void SwitchboardTests::blobPlayerPlaysWhileItComes() {
+    TempCache cache;
+    VideoHost host;
+    Backend b(host.url());
+    b.m_baseChecked = true;
+    const QByteArray clip = bytesOf(FIXTURES "/clip.mp4");
+    QVERIFY(clip.size() > 200'000);
+    const QString sha = VideoHost::sha(clip);
+    host.blobs.insert(sha, clip);
+    host.blobHold = clip.size() / 3;
+    QVideoSink sink;
+    BlobPlayer player;
+    QSignalSpy failed(&player, &BlobPlayer::failed);
+    player.setBlobs(&b);
+    player.setVideoOutput(&sink);
+    player.setVideo(Backend::videoUrl(sha, "clip.mp4"));
+    player.play();
+    QTRY_VERIFY(player.pictured());
+    QVERIFY(player.running());
+    QCOMPARE(player.total(), double(clip.size()));
+    QVERIFY(player.received() < clip.size());
+    QTRY_VERIFY_WITH_TIMEOUT(player.waiting(), 15000);
+    QVERIFY(player.running());
+    QCOMPARE(player.playbackState(), QMediaPlayer::PausedState);
+    // paused by the user while it waits: it doesn't start by itself
+    player.pause();
+    QVERIFY(!player.running() && !player.waiting());
+    player.play();
+    QVERIFY(player.running());
+    const qint64 stoodAt = player.position();
+    host.letGo();
+    QTRY_VERIFY(player.position() > stoodAt + 500);
+    QTRY_VERIFY(!player.waiting());
+    QCOMPARE(host.count("GET", "/blobs/"), 1);
+    QTRY_VERIFY(QFile::exists(cachedAt(sha, "clip.mp4")));
+    QCOMPARE(failed.count(), 0);
+
+    // another one, taken away while a read waits
+    QFile::remove(cachedAt(sha, "clip.mp4"));
+    host.blobHold = clip.size() / 3;
+    player.setVideo(QUrl());
+    player.setVideo(Backend::videoUrl(sha, "clip.mp4"));
+    player.play();
+    QTRY_VERIFY_WITH_TIMEOUT(player.waiting() && player.pictured(), 15000);
+    QElapsedTimer t;
+    t.start();
+    player.setVideo(QUrl());
+    QVERIFY2(t.elapsed() < 2000, qPrintable(QString::number(t.elapsed())));
+    QVERIFY(!player.running() && !player.waiting() && !player.pictured());
+    QVERIFY(b.m_blobJobs.isEmpty()); // (nobody waits for it any more)
+    QCOMPARE(failed.count(), 0);
+}
+
+void SwitchboardTests::blobPlayerSaysWhyItFailed() {
+    TempCache cache;
+    VideoHost host;
+    Backend b(host.url());
+    b.m_baseChecked = true;
+    BlobPlayer player;
+    QSignalSpy failed(&player, &BlobPlayer::failed);
+    player.setBlobs(&b);
+    const QString sha(64, 'e');
+    player.setVideo(Backend::videoUrl(sha, "gone.mp4"));
+    player.play();
+    QTRY_COMPARE(failed.count(), 1);
+    QCOMPARE(failed.at(0).at(0).toString(), QString("the server no longer has it"));
+    QCOMPARE(failed.at(0).at(1).toBool(), true);
+    QVERIFY(!player.running());
+    // there now, but no video: tried again, and it says that
+    host.blobs.insert(sha, QByteArray(5000, 'x'));
+    player.play();
+    QTRY_COMPARE(failed.count(), 2);
+    QCOMPARE(failed.at(1).at(1).toBool(), false);
+}
+
+// The cache keeps the files used last, within its limit, and none unused for two weeks.
+void SwitchboardTests::attachmentCacheHasALimit() {
+    TempCache cache;
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/attachments";
+    QDir().mkpath(dir);
+    const auto put = [&dir](const QString &name, int days) {
+        QFile f(dir + "/" + name);
+        QVERIFY(f.open(QIODevice::WriteOnly) && f.write(QByteArray(1000, 'x')) == 1000 && f.flush());
+        f.setFileTime(QDateTime::currentDateTime().addDays(-days), QFileDevice::FileModificationTime);
+        f.setFileTime(QDateTime::currentDateTime().addDays(-days), QFileDevice::FileAccessTime);
+    };
+    put("old", 20);
+    put("third", 3);
+    put("first", 1);
+    put("second", 2);
+    Backend::pruneCache();
+    QCOMPARE(QDir(dir).entryList(QDir::Files, QDir::Name), (QStringList{"first", "second", "third"}));
+    Backend::pruneCache(2500);
+    QCOMPARE(QDir(dir).entryList(QDir::Files, QDir::Name), (QStringList{"first", "second"}));
 }
 
 // Notes are kept per artifact on this computer: a new app reads them back; the drafts count
@@ -646,7 +934,7 @@ void SwitchboardTests::videoViewerMarks() {
         const QVariantMap art{{"id", "ar_0123456789"}, {"version", 1}, {"latest", 1}, {"title", "Demo clip"}, {"kind", "video"}, {"content", man}};
         QMetaObject::invokeMethod(vv, "show", Q_ARG(QVariant, art));
         QTRY_VERIFY(vv->property("opened").toBool());
-        h.eval(vv, "stopFetch(); loadError = ''; previewUrl = 'file:///nothing.mp4'");
+        h.eval(vv, "loadError = ''; previewUrl = 'file:///nothing.mp4'");
         // the kept notes, as marks
         QCOMPARE(h.eval(vv, "JSON.stringify(drafts.map(n => [n.mark, n.area, n.point, n.shape, n.tip]))").toString(),
                  QString(R"([["point",null,[0.59,0.31],null,null],["area",[0.3,0.6,0.4,0.2],null,null,null]])"));
@@ -763,7 +1051,7 @@ void SwitchboardTests::videoViewerSendAndVersions() {
     const QString note = "({ uid: 'n' + i, at: i, to: null, mark: i === 1 ? 'area' : null, area: i === 1 ? [0.1, 0.1, 0.2, 0.2] : null, point: null, text: 'note ' + i, thumb: '', mentions: [] })";
     QMetaObject::invokeMethod(vv, "show", Q_ARG(QVariant, art(1, 1)));
     QTRY_VERIFY(vv->property("opened").toBool());
-    h.eval(vv, "stopFetch(); previewUrl = 'file:///nothing.mp4'; drafts = [1, 2].map(i => " + note + "); save()");
+    h.eval(vv, "previewUrl = 'file:///nothing.mp4'; drafts = [1, 2].map(i => " + note + "); save()");
     QCOMPARE(h.backend.videoDraftCount("ar_0123456789"), 2);
     // the marks at the playhead: note 1's area at 1 s; a tick later it is the same list
     h.eval(vv, "stage.shownTime = 1.0");
@@ -776,12 +1064,12 @@ void SwitchboardTests::videoViewerSendAndVersions() {
     QCOMPARE(h.eval(vv, "drafts.length").toInt(), 1);
     h.eval(vv, "latest = 2");
     QMetaObject::invokeMethod(vv, "take", Q_ARG(QVariant, art(2, 2)), Q_ARG(QVariant, -1));
-    h.eval(vv, "stopFetch(); undoRemove()");
+    h.eval(vv, "undoRemove()");
     QCOMPARE(h.eval(vv, "ver").toInt(), 2);
     QCOMPARE(h.eval(vv, "drafts.length").toInt(), 0);
     // back on version 1, now an older one: its note can still be sent, and the viewer says so
     QMetaObject::invokeMethod(vv, "take", Q_ARG(QVariant, art(1, 2)), Q_ARG(QVariant, -1));
-    h.eval(vv, "stopFetch(); previewUrl = 'file:///nothing.mp4'");
+    h.eval(vv, "previewUrl = 'file:///nothing.mp4'");
     QVERIFY(!h.eval(vv, "newest").toBool());
     QCOMPARE(h.eval(vv, "drafts.length").toInt(), 1);
     QTRY_VERIFY(h.texts().contains("These notes are on version 1; the agent will match them to the newest."));
@@ -813,7 +1101,6 @@ void SwitchboardTests::videoViewerSendAndVersions() {
     h.eval(vv, "sentTo = 'Video chat'; sentVer = 1");
     QTRY_VERIFY(saysSent());
     QMetaObject::invokeMethod(vv, "take", Q_ARG(QVariant, art(2, 2)), Q_ARG(QVariant, -1));
-    h.eval(vv, "stopFetch()");
     QCOMPARE(h.eval(vv, "ver").toInt(), 2);
     QTRY_VERIFY(!saysSent());
     QMetaObject::invokeMethod(vv, "close");
@@ -851,7 +1138,7 @@ void SwitchboardTests::videoViewerAskedAndMentions() {
     QCOMPARE(h.eval(vv, "to.id").toString(), QString("th_v"));
     QVERIFY(h.texts().contains("Send changes to Video chat"));
     // the states the stage goes through before it plays (pictures with SB_SHOTS)
-    h.eval(vv, "stopFetch(); loadError = ''; previewUrl = ''; total = 21004211; received = 6300000");
+    h.eval(vv, "loadError = ''; previewUrl = ''; total = 21004211; received = 6300000");
     QTRY_VERIFY(h.texts().contains("Loading the preview"));
     h.shot("video-viewer-loading");
     h.eval(vv, "loadError = 'Connection refused'");

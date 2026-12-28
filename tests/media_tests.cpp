@@ -367,11 +367,11 @@ void SwitchboardTests::videoPlayerPosterDownloadEnlarge() {
     plain->setProperty("name", QUuid::createUuid().toString(QUuid::WithoutBraces) + ".mp4"); // (never in the cache)
     QSignalSpy enlarged(plain, SIGNAL(enlargeRequested(QVariant)));
     QMetaObject::invokeMethod(plain, "toggle");
-    QVERIFY(plain->property("wanted").toBool() && plain->property("url").toString().isEmpty());
+    QVERIFY(plain->property("wanted").toBool() && plain->property("loading").toBool());
     QMetaObject::invokeMethod(plain, "enlarge");
     QCOMPARE(enlarged.count(), 1);
-    QCOMPARE(mapOf(enlarged.at(0).at(0)).value("playing").toBool(), false);
-    QTRY_VERIFY_WITH_TIMEOUT(!plain->property("url").toString().isEmpty(), 3000);
+    QVERIFY(mapOf(enlarged.at(0).at(0)).value("playing").toBool()); // (the viewer's goes on with the start)
+    QTRY_VERIFY(host.count("GET", "/blobs/" + QString(64, 'd')) > 0);
     QVERIFY(!plain->property("wanted").toBool());
     QVERIFY(!plain->property("playing").toBool());
     // a video that can't be fetched (gone from the server): the app says so and the play
@@ -382,7 +382,7 @@ void SwitchboardTests::videoPlayerPosterDownloadEnlarge() {
     QMetaObject::invokeMethod(gone, "toggle");
     QVERIFY(gone->property("wanted").toBool());
     QTRY_VERIFY_WITH_TIMEOUT(!gone->property("wanted").toBool(), 5000);
-    QVERIFY(!gone->property("fetching").toBool());
+    QVERIFY(!gone->property("loading").toBool());
     QVERIFY(gone->property("url").toString().isEmpty());
     QCOMPARE(toasts.count(), 1);
     QVERIFY2(toasts.at(0).at(0).toString().startsWith("Couldn't download the file"), qPrintable(toasts.at(0).at(0).toString()));
@@ -393,6 +393,49 @@ void SwitchboardTests::videoPlayerPosterDownloadEnlarge() {
     QVERIFY2(own.isEmpty(), qPrintable(own.join("\n")));
 }
 
+// A chat's picture crosses the wire once: its tile and the viewer on it share the download, and
+// the next look (a chat opened again, the app started again) takes it from the cache. One that
+// nobody looks at any more stops coming.
+void SwitchboardTests::picturesComeOnce() {
+    TempCache cache;
+    VideoHost host;
+    const QByteArray png = pngOf(900, 600, QColor("#2f6fdf"), "a");
+    const QString sha = VideoHost::sha(png);
+    host.blobs.insert(sha, png);
+    const QByteArray qml = "Item {\n Image { objectName: 'tile'; asynchronous: true; sourceSize.width: 300; source: root.src }\n"
+                           " Image { objectName: 'viewer'; asynchronous: true; source: root.src }\n"
+                           " id: root; property string src: '' }";
+    const auto ready = [](AppHarness &h, const char *name) { return h.find(name)->property("status").toInt() == 1; };
+    for (int start = 0; start < 2; ++start) {
+        AppHarness h(host.url());
+        h.backend.m_baseChecked = true;
+        QVERIFY2(h.load(qml), qPrintable(h.warnings.join("\n")));
+        QObject *root = h.view.rootObject();
+        if (start == 0)
+            host.blobHold = 100;
+        root->setProperty("src", h.backend.pictureUrl(sha));
+        if (start == 0) {
+            QTRY_VERIFY(host.held);
+            root->setProperty("src", ""); // (scrolled away)
+            QTRY_VERIFY(h.backend.m_blobJobs.isEmpty());
+            root->setProperty("src", h.backend.pictureUrl(sha));
+        }
+        QTRY_VERIFY(ready(h, "tile") && ready(h, "viewer"));
+        QCOMPARE(h.find("tile")->property("implicitWidth").toInt(), 300);
+        QCOMPARE(h.find("viewer")->property("implicitWidth").toInt(), 900);
+        QCOMPARE(host.count("GET", "/blobs/" + sha), 2); // (the one that stopped, and its rest)
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+    // cut short on the server's own disk: what can be read of it shows, and it stays cached
+    const QByteArray half = truncatedJpeg(posterJpeg("Half", QColor("#2f6fdf"), QColor("#d0634b")));
+    host.blobs.insert(VideoHost::sha(half), half);
+    AppHarness h(host.url());
+    h.backend.m_baseChecked = true;
+    QVERIFY(h.load(qml));
+    h.view.rootObject()->setProperty("src", h.backend.pictureUrl(VideoHost::sha(half)));
+    QTRY_VERIFY(ready(h, "tile") && ready(h, "viewer"));
+}
+
 // Enlarge once the inline player has the file: the viewer goes on with it handed over (the
 // item's localUrl), not fetched again — the sha crosses the wire once.
 void SwitchboardTests::videoPlayerEnlargeHandsOverTheFetchedFile() {
@@ -400,7 +443,9 @@ void SwitchboardTests::videoPlayerEnlargeHandsOverTheFetchedFile() {
     MockGitHost host;
     QHash<QString, QByteArray> blobs;
     const QString vid(64, 'a');
-    blobs.insert(vid, QByteArray("the file, already here"));
+    QFile clip(FIXTURES "/clip.mp4");
+    QVERIFY(clip.open(QIODevice::ReadOnly));
+    blobs.insert(vid, clip.readAll());
     serveBlobs(host, blobs);
     AppHarness h(host.url(), "dark", 1000, 760);
     QVERIFY2(h.load(R"(Rectangle {
@@ -419,9 +464,9 @@ void SwitchboardTests::videoPlayerEnlargeHandsOverTheFetchedFile() {
     // the inline player fetches the file on a tap, and has it
     QMetaObject::invokeMethod(player, "toggle");
     QVERIFY(player->property("wanted").toBool());
-    QTRY_VERIFY_WITH_TIMEOUT(!player->property("url").toString().isEmpty(), 3000);
+    QTRY_VERIFY(player->property("showsFrame").toBool());
     const int fetched = host.count("GET", "/blobs/" + vid);
-    QVERIFY(fetched > 0);
+    QCOMPARE(fetched, 1);
     // Enlarge: the item carries the file's url, and the viewer's player takes it over as its
     // localUrl — the same file, no second fetch of it
     QMetaObject::invokeMethod(player, "enlarge");
@@ -490,7 +535,7 @@ void SwitchboardTests::lightboxStepsBetweenVideos() {
     // play the next: it is its own file that arrives
     QTest::mouseClick(&h.view, Qt::LeftButton, {}, mid);
     QTRY_VERIFY_WITH_TIMEOUT(player->property("url").toString().contains(vidB), 3000);
-    QVERIFY(host.count("GET", "/blobs/" + vidB) > 0);
+    QTRY_VERIFY(host.count("GET", "/blobs/" + vidB) > 0);
     // and back: the first video again, fresh (a tap fetches it, from the cache this time)
     QMetaObject::invokeMethod(box, "prev");
     QCOMPARE(player->property("sha").toString(), vidA);
@@ -844,7 +889,7 @@ void SwitchboardTests::attachmentStripTapAndRemove() {
     { // the viewer gets the waiting pictures (not the text file), from the one clicked
         const QVariantList pics = opened.at(0).at(0).value<QJSValue>().toVariant().toList();
         QCOMPARE(pics.size(), 1);
-        QVERIFY(pics[0].toMap().value("url").toString().endsWith("/api/v1/blobs/" + QString(64, 'a')));
+        QVERIFY(pics[0].toMap().value("url").toString().endsWith("/picture/" + QString(64, 'a')));
         QCOMPARE(opened.at(0).at(1).toInt(), 0);
     }
 
@@ -1363,7 +1408,7 @@ void SwitchboardTests::lightboxReadsALongPicture() {
     QTest::mouseClick(&h.view, Qt::LeftButton, {}, QPoint(450, 300));
     QVERIFY(box->property("shown").toBool());
     QMetaObject::invokeMethod(box, "hide");
-    const QStringList bad = h.bad().filter(QRegularExpression("^(?!.*Error decoding: .*/blobs/c)")); // (the broken one's own)
+    const QStringList bad = h.bad().filter(QRegularExpression("^(?!.*Unsupported image format)")); // (the broken one's own)
     QVERIFY2(bad.isEmpty(), qPrintable(bad.join("\n")));
 }
 

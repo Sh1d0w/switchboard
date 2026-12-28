@@ -8,6 +8,7 @@
 #include <QThreadPool>
 #include <atomic>
 #include <cstdio>
+#include <memory>
 #include <mutex>
 
 #include "backend.h"
@@ -55,63 +56,91 @@ void hookOnce() {
 
 namespace {
 
-class PosterResponse : public QQuickImageResponse {
+class BlobImageResponse : public QQuickImageResponse {
 public:
+    explicit BlobImageResponse(QPointer<Backend> backend) : m_backend(std::move(backend)) {}
     QQuickTextureFactory *textureFactory() const override { return QQuickTextureFactory::textureFactoryForImage(m_image); }
     QString errorString() const override { return m_error; }
 
     void succeed(const QImage &image) { m_image = image; emit finished(); }
     void fail(const QString &why) { m_error = why.isEmpty() ? QStringLiteral("not a picture") : why; emit finished(); }
 
+    // (on the image loader's thread; "finished" is said once: here only when the download was
+    // still waited for, else by whoever has it, so `this` may be gone unless the wait was ours)
+    void cancel() override {
+        QMetaObject::invokeMethod(qApp, [this, backend = m_backend, handle = handle] {
+            if (backend && backend->cancelBlobFetch(*handle))
+                fail(QStringLiteral("cancelled"));
+        }, Qt::QueuedConnection);
+    }
+    const std::shared_ptr<int> handle = std::make_shared<int>(0); // (main thread)
+
 private:
+    QPointer<Backend> m_backend;
     QImage m_image;
     QString m_error;
 };
 
 } // namespace
 
+// (never larger than the picture: it is scaled down to the width asked for, at most)
+static bool decode(QImageReader &reader, const QSize &requested, QImage *image) {
+    const QSize full = reader.size();
+    if (full.isValid() && requested.width() > 0 && full.width() > requested.width())
+        reader.setScaledSize(QSize(requested.width(), qMax(1, int(qint64(full.height()) * requested.width() / full.width()))));
+    return reader.read(image) && !image->isNull();
+}
+
 QImage decodeStrict(QIODevice *in, const QSize &requested, QString *why) {
     hookOnce();
     QImageReader reader(in);
     reader.setAutoTransform(true);
-    const QSize full = reader.size();
-    if (full.isValid() && requested.width() > 0 && full.width() > requested.width())
-        reader.setScaledSize(QSize(requested.width(), qMax(1, int(qint64(full.height()) * requested.width() / full.width()))));
     t_strict = true;
     t_damage = 0;
     QImage image;
-    const bool ok = reader.read(&image);
+    const bool ok = decode(reader, requested, &image);
     t_strict = false;
-    if (ok && t_damage == 0 && !image.isNull())
+    if (ok && t_damage == 0)
         return image;
     if (why)
         *why = ok ? QStringLiteral("the picture is damaged") : reader.errorString();
     return {};
 }
 
-QQuickImageResponse *PosterProvider::requestImageResponse(const QString &id, const QSize &requestedSize) {
-    auto *response = new PosterResponse;
+static QImage decodePicture(QIODevice *in, const QSize &requested, QString *why) {
+    QImageReader reader(in);
+    QImage image;
+    if (decode(reader, requested, &image))
+        return image;
+    *why = reader.errorString();
+    return {};
+}
+
+QQuickImageResponse *BlobImageProvider::requestImageResponse(const QString &id, const QSize &requestedSize) {
+    auto *response = new BlobImageResponse(m_backend);
     // (a response lives until it says finished, cancelled or not: each path below says it once,
     // never before this returns)
-    QMetaObject::invokeMethod(qApp, [backend = m_backend, id, requestedSize, response] {
+    QMetaObject::invokeMethod(qApp, [backend = m_backend, kind = m_kind, id, requestedSize, response] {
         if (!backend)
             return response->fail(QStringLiteral("no server"));
-        backend->cacheBlob(id, QStringLiteral("poster"), [id, requestedSize, response](const QString &path) {
-            QThreadPool::globalInstance()->start([id, path, requestedSize, response] {
+        *response->handle = backend->newBlobHandle();
+        backend->cacheBlob(id, kind == Poster ? QStringLiteral("poster") : QStringLiteral("picture"), [kind, id, requestedSize, response](const QString &path) {
+            QThreadPool::globalInstance()->start([kind, id, path, requestedSize, response] {
                 QFile f(path);
                 QString why;
-                const QImage image = f.open(QIODevice::ReadOnly) ? decodeStrict(&f, requestedSize, &why) : QImage();
+                const QImage image = !f.open(QIODevice::ReadOnly) ? QImage()
+                                     : kind == Poster ? decodeStrict(&f, requestedSize, &why) : decodePicture(&f, requestedSize, &why);
                 f.close();
                 if (image.isNull()) {
                     // (a copy damaged on its way is fetched again next time; the server's own
-                    // damaged poster is kept, so it isn't downloaded at every look)
+                    // damaged file is kept, so it isn't downloaded at every look)
                     if (!sameBytes(path, id))
                         QFile::remove(path);
                     return response->fail(why);
                 }
                 response->succeed(image);
             });
-        }, [response](const QString &why) { response->fail(why); });
+        }, [response](const QString &why) { response->fail(why); }, nullptr, *response->handle);
     }, Qt::QueuedConnection);
     return response;
 }

@@ -11,12 +11,13 @@ import Switchboard
 // (switchboard-core: docs/site/reference/client-contract.md, "Video in a media event"), else
 // black. Nothing of the video itself is fetched or decoded until the user asks (the contract's
 // "Video waits for a tap": the media backend parses the file, and an agent chose its bytes); the
-// poster is a picture, decoded strictly (backend.posterUrl: a damaged one stays black). Qt
-// Multimedia fetches outside QML's network guard, so it plays a local copy (backend.fetchBlob).
+// poster is a picture, decoded strictly (backend.posterUrl: a damaged one stays black). Then it
+// plays while it downloads into the cache (BlobPlayer: Qt Multimedia would fetch outside QML's
+// network guard), a spinner over it while it waits for more.
 //
 // large: the Lightbox's player, filling its place: the same controls, no Enlarge, and the
 // window's fullscreen (F) instead. It starts where the inline one was (startAt, ms; localUrl
-// handed over: no second fetch) and plays at once when autoplay is set.
+// handed over: the same download) and plays at once when autoplay is set.
 Rectangle {
     id: box
     property string sha: ""
@@ -24,9 +25,9 @@ Rectangle {
     property string mime: "video/mp4"
     property var poster: null // {sha, w, h} (the media event's), or null
     property real maxWidth: 560
-    property string localUrl: "" // (handed over: the inline player's copy, or "")
-    property string fetchedUrl: "" // (this player's own fetch. Kept apart from localUrl, whose
-                                   // binding from the viewer must survive a tap — see onShaChanged)
+    property string localUrl: "" // (handed over: the inline player's, or "")
+    property string fetchedUrl: "" // (this player's own. Kept apart from localUrl, whose binding
+                                   // from the viewer must survive a tap — see onShaChanged)
     readonly property string url: fetchedUrl !== "" ? fetchedUrl : localUrl
     property bool wanted: false
     property bool large: false
@@ -43,11 +44,9 @@ Rectangle {
     // the last. localUrl is the new item's by its binding (never assigned here, so it survives);
     // fetchedUrl and the play state are this player's own, and go.
     onShaChanged: {
-        fetchToken++ // (a fetch of the last video in flight is stale when it lands)
+        fetchedUrl = "" // (first: a stop would load the last one again)
         player.stop()
         wanted = false
-        fetching = false
-        fetchedUrl = ""
         seekPending = false
         pauseAfterSeek = false
     }
@@ -56,10 +55,11 @@ Rectangle {
     // the video's own shape once it's known (a phone recording is tall), else its poster's, else 16:10
     readonly property real aspect: vo.sourceRect.width > 0 ? vo.sourceRect.height / vo.sourceRect.width
                                  : hasPoster && poster.w > 0 && poster.h > 0 ? poster.h / poster.w : 0.625
-    readonly property bool playing: player.playbackState === MediaPlayer.PlayingState
+    readonly property bool playing: player.running
     readonly property bool ended: player.mediaStatus === MediaPlayer.EndOfMedia
     // a frame of the video is on screen (from then on the poster gives way)
-    readonly property bool showsFrame: url !== "" && (player.position > 0 || playing || ended)
+    readonly property bool showsFrame: url !== "" && (player.pictured || ended)
+    readonly property bool loading: wanted && !showsFrame
 
     width: large ? (parent ? parent.width : 0) : Math.min(maxWidth, aspect > 1 ? 300 : 560)
     height: large ? (parent ? parent.height : 0) : Math.min(width * aspect, 520)
@@ -87,38 +87,18 @@ Rectangle {
     function toggle() {
         if (!wanted) {
             wanted = true
-            if (url !== "") {
-                begin()
-                return
-            }
-            if (fetching)
-                return
-            fetching = true
-            const token = ++fetchToken
-            // (not wanted any more when it arrives, Enlarge having taken it to the viewer: it
-            // doesn't start here, under the viewer, to be heard twice)
-            backend.fetchBlob(sha, name, (u) => {
-                if (token !== fetchToken) // (the sha changed while it was fetched — onShaChanged's)
-                    return
-                fetching = false
-                if (u === "") { // (it couldn't be fetched, and the app said so: the play button is back, for another try)
-                    wanted = false
-                    return
-                }
-                fetchedUrl = u
-                if (wanted)
-                    begin()
-            })
-        } else if (url !== "") {
-            if (playing) player.pause()
-            else {
-                if (ended) player.position = 0
-                player.play()
-            }
+            if (url === "")
+                fetchedUrl = backend.videoUrl(sha, name)
+            begin()
+        } else if (loading) {
+            return
+        } else if (playing) {
+            player.pause()
+        } else {
+            if (ended) player.position = 0
+            player.play()
         }
     }
-    property bool fetching: false
-    property int fetchToken: 0 // (which fetch is current: one stepped past is dropped when it lands)
     // play from startAt (a position set before the file has loaded is lost: it waits for it)
     property bool seekPending: false
     property bool pauseAfterSeek: false
@@ -135,12 +115,12 @@ Rectangle {
             player.position = Math.max(0, Math.min(player.duration, player.position + ms))
     }
     function enlarge() {
-        const was = playing
+        const was = playing || loading
         player.pause()
-        if (wanted && url === "") // (still being fetched: the viewer's player starts it, not this one)
+        if (loading) // (nothing of it shows yet: the viewer's player starts it, not this one)
             wanted = false
         enlargeRequested({ sha: sha, name: name, mime: mime, poster: poster, localUrl: url,
-                           position: url !== "" ? player.position : 0, playing: was })
+                           position: player.position, playing: was })
     }
     Component.onCompleted: {
         if (autoplay)
@@ -152,9 +132,10 @@ Rectangle {
         }
     }
 
-    MediaPlayer {
+    BlobPlayer {
         id: player
-        source: box.url
+        blobs: backend
+        video: box.url
         videoOutput: vo
         audioOutput: AudioOutput {}
         onMediaStatusChanged: {
@@ -167,6 +148,13 @@ Rectangle {
                 pause()
             }
         }
+        onFailed: (why, download) => { // (the play button is back, for another try)
+            const asked = box.wanted
+            box.wanted = false
+            box.fetchedUrl = ""
+            if (asked) // (else the viewer's player, enlarged meanwhile, says it)
+                backend.toast(download ? qsTr("Couldn't download the file: %1").arg(why) : qsTr("Couldn't play %1: %2").arg(box.name).arg(why))
+        }
     }
     VideoOutput { id: vo; anchors.fill: parent }
     Image { // the poster, until a frame of the video shows
@@ -178,7 +166,7 @@ Rectangle {
         fillMode: Image.PreserveAspectFit
         asynchronous: true
     }
-    Spinner { anchors.centerIn: parent; running: box.wanted && box.url === ""; size: 18 }
+    Spinner { objectName: "videoSpinner"; anchors.centerIn: parent; running: box.loading || player.waiting; size: 18 }
 
     TapHandler { onTapped: box.toggle() }
     HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
@@ -187,7 +175,7 @@ Rectangle {
         anchors.centerIn: parent
         width: box.large ? 64 : 52; height: width; radius: width / 2
         color: Qt.rgba(0, 0, 0, 0.55)
-        visible: !box.playing && !(box.wanted && box.url === "")
+        visible: !box.playing && !box.loading && !player.waiting
         Icon { anchors.centerIn: parent; anchors.horizontalCenterOffset: box.ended ? 0 : 2; name: box.ended ? "rotate-ccw" : "play"; size: box.large ? 30 : 24; color: "white" }
     }
 
@@ -201,7 +189,7 @@ Rectangle {
         Text {
             id: time
             anchors.left: parent.left; anchors.leftMargin: 10; anchors.verticalCenter: parent.verticalCenter
-            visible: box.url !== ""
+            visible: box.url !== "" && player.duration > 0
             textFormat: Text.PlainText
             text: box.clock(player.position) + " / " + box.clock(player.duration)
             color: "white"
@@ -209,7 +197,7 @@ Rectangle {
         }
         Item {
             id: track
-            visible: box.url !== ""
+            visible: box.url !== "" && player.duration > 0
             anchors.left: time.right; anchors.leftMargin: 10
             anchors.right: buttons.left; anchors.rightMargin: 10
             anchors.verticalCenter: parent.verticalCenter

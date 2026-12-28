@@ -15,13 +15,17 @@ QImage decodeStrict(QIODevice *in, const QSize &requested, QString *why = nullpt
 // it): call it after any qInstallMessageHandler of the app's own, which would replace it.
 void hookOnce();
 
-// "image://poster/<sha>": a video's poster blob, fetched into the attachment cache and decoded
-// strictly, so a damaged one fails (the card shows its fallback) instead of showing garbage.
-class PosterProvider : public QQuickAsyncImageProvider {
+// "image://picture/<sha>" and "image://poster/<sha>": a blob's picture, fetched into the
+// attachment cache once and decoded from there. A video's poster is decoded strictly, so a damaged
+// one fails (the card shows its fallback) instead of showing garbage; a chat's picture shows what
+// can be read of it.
+class BlobImageProvider : public QQuickAsyncImageProvider {
 public:
-    explicit PosterProvider(Backend *backend) : m_backend(backend) { hookOnce(); }
+    enum Kind { Picture, Poster };
+    BlobImageProvider(Backend *backend, Kind kind) : m_backend(backend), m_kind(kind) { hookOnce(); }
     QQuickImageResponse *requestImageResponse(const QString &id, const QSize &requestedSize) override;
 
 private:
     QPointer<Backend> m_backend;
+    Kind m_kind;
 };
