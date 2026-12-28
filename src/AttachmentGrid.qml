@@ -73,7 +73,7 @@ Column {
                 Rectangle {
                     id: cell
                     objectName: "attachmentTile"
-                    readonly property string url: backend.blobUrl(cellBox.modelData.sha)
+                    readonly property string url: backend.pictureUrl(cellBox.modelData.sha)
                     // a lone picture keeps its shape (within reason, the rest cropped) inside a
                     // thumb x thumb box; several are squares. The shape is known before it loads
                     // (its size comes with the attachment, or from an earlier showing), so the

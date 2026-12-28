@@ -54,14 +54,13 @@ Popup {
     // retention): an older one offers its preview
     readonly property bool fileKept: !!(man && man.file && man.file.sha && !man.file_removed)
 
-    // ---- the preview, downloaded into the cache (it plays from there) ----
+    // ---- the preview, playing while it downloads into the cache ----
     property string previewUrl: ""
     property string loadError: ""
     property bool decodeError: false
     property real received: 0
     property real total: 0
     property double loadStart: 0
-    property int fetchHandle: 0
 
     // ---- notes ----
     property var store: ({})        // Backend::videoNotes: {drafts: {"N": [...]}, sent: {"N": [...]}}
@@ -125,7 +124,6 @@ Popup {
     }
     // a version's data in: its manifest, its notes, its preview (at: the moment to show, -1 the start)
     function take(a, at) {
-        stopFetch()
         removed = null // (an Undo is for the version it was offered on)
         undoTimer.stop()
         art = a
@@ -191,7 +189,6 @@ Popup {
         backend.setVideoNotes(aid, s)
     }
     onClosed: {
-        stopFetch()
         previewUrl = "" // (the file goes first: a stop on it would load it again)
         stage.player.stop()
         if (fullscreen)
@@ -213,30 +210,15 @@ Popup {
             return
         }
         loadStart = Date.now()
-        const id = aid, v = ver
-        fetchHandle = backend.fetchBlobProgress(man.review.sha, (art.title || "video") + "-v" + v + "-preview.mp4",
-            (got, all) => {
-                if (id !== vv.aid || v !== vv.ver) return
-                vv.received = got
-                if (all > 0) vv.total = all
-            },
-            (url, err) => {
-                if (id !== vv.aid || v !== vv.ver) return
-                vv.fetchHandle = 0
-                if (err) { vv.loadError = err; return }
-                vv.previewUrl = url
-            })
+        previewUrl = backend.videoUrl(man.review.sha, (art.title || "video") + "-v" + ver + "-preview.mp4")
     }
-    function stopFetch() {
-        if (fetchHandle)
-            backend.cancelBlobFetch(fetchHandle)
-        fetchHandle = 0
-    }
-    readonly property bool loading: !!man && previewUrl === "" && loadError === ""
+    // until its first frame shows (a local file: at once)
+    readonly property bool loading: !!man && loadError === "" && (previewUrl === "" || (previewUrl.startsWith("switchboard-video:") && !stage.player.pictured))
+    readonly property bool playable: previewUrl !== "" && !loading
     readonly property string loadLine: {
         const parts = [qsTr("Loading the preview")]
         if (total > 0)
-            parts.push(qsTr("%1 of %2").arg(Ui.fileSize(received).replace(/ .*$/, "")).arg(Ui.fileSize(total)))
+            parts.push(Ui.sizeOf(received, total))
         const secs = (Date.now() - loadStart) / 1000
         if (duration > 20 * 60 && secs > 5 && received > 0 && total > received) // (a long one: how long still)
             parts.push(Ui.timeLeft((total - received) / (received / secs)))
@@ -244,6 +226,13 @@ Popup {
     }
 
     // ---- the app's own word on this artifact: a new version, deleted, the chat's question ----
+    Connections {
+        target: stage.player
+        function onProgressed() {
+            vv.received = stage.player.received
+            if (stage.player.total > 0) vv.total = stage.player.total
+        }
+    }
     Connections {
         target: backend
         function onEventReceived(ev) {
@@ -304,14 +293,14 @@ Popup {
     property var shownShapes: []
     function shownList() {
         const out = []
-        if (!previewUrl)
+        if (!playable)
             return out
         for (let i = 0; i < drafts.length; i++)
             if (drafts[i].mark && drafts[i].uid !== editingUid && isCurrent(drafts[i]))
                 out.push(Object.assign({ n: i + 1 }, drafts[i]))
         return out
     }
-    readonly property string shownKey: (stage.time, drafts, editingUid, previewUrl,
+    readonly property string shownKey: (stage.time, drafts, editingUid, playable,
                                         JSON.stringify(shownList().map(s => [s.n, s.uid, s.mark, s.area, s.point])))
     onShownKeyChanged: shownShapes = shownList()
     readonly property string position: {
@@ -351,7 +340,7 @@ Popup {
     }
     function addNote() {
         const text = field.text.trim()
-        if (text === "" || !newest || !previewUrl)
+        if (text === "" || !newest || !playable)
             return false
         if (editingUid !== "")
             return false
@@ -654,7 +643,7 @@ Popup {
             return false
         if (alt && e.key === Qt.Key_Left) { goTo(ver - 1); return true }
         if (alt && e.key === Qt.Key_Right) { goTo(ver + 1); return true }
-        if (alt || !previewUrl && e.key !== Qt.Key_N)
+        if (alt || !playable && e.key !== Qt.Key_N)
             return false
         switch (e.key) {
         case Qt.Key_Space: case Qt.Key_K: stage.toggle(); return true
@@ -867,7 +856,7 @@ Popup {
                                 implicitHeight: 26
                                 icon: "move-horizontal"
                                 text: qsTr("Mark a range")
-                                enabled: vv.newest && vv.previewUrl !== ""
+                                enabled: vv.newest && vv.playable
                                 color: vv.rangeMode || vv.hasRange ? Ui.fillHot : "transparent"
                                 onClicked: {
                                     vv.blurField()
@@ -907,13 +896,13 @@ Popup {
                             shapes: vv.shownShapes
                             draft: vv.draft
                             tool: vv.tool
-                            drawEnabled: vv.newest && vv.previewUrl !== "" && !vv.fullscreen
+                            drawEnabled: vv.newest && vv.playable && !vv.fullscreen
                             onDrawStarted: if (stage.playing) stage.player.pause()
                             onDrafted: (s) => {
                                 vv.draft = s
                                 if (vv.editingUid === "") Qt.callLater(() => field.forceActiveFocus())
                             }
-                            onDecodeFailed: (why) => { vv.decodeError = true; vv.loadError = why || qsTr("The player can't decode this file.") }
+                            onFailed: (why, download) => { vv.decodeError = !download; vv.loadError = why || qsTr("The player can't decode this file.") }
                         }
                         Image { // while the preview comes: the poster
                             anchors.fill: parent
@@ -924,24 +913,13 @@ Popup {
                             asynchronous: true
                             opacity: vv.loadError !== "" ? 0.25 : 0.6
                         }
-                        Column { // loading
+                        VideoProgress { // loading
                             objectName: "videoLoading"
                             anchors.centerIn: parent
                             visible: vv.loading
-                            spacing: 12
-                            Item {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                width: 56; height: 56
-                                Rectangle { anchors.fill: parent; radius: height / 2; color: Qt.rgba(0, 0, 0, 0.45) }
-                                ProgressRing { anchors.fill: parent; value: vv.total > 0 ? vv.received / vv.total : -1 }
-                            }
-                            Rectangle {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                width: loadText.implicitWidth + 20; height: loadText.implicitHeight + 10
-                                radius: Ui.thumbCorner
-                                color: Qt.rgba(0, 0, 0, 0.55)
-                                Text { id: loadText; anchors.centerIn: parent; textFormat: Text.PlainText; text: vv.loadLine; color: "white"; font.pixelSize: Ui.fontBody }
-                            }
+                            received: vv.received
+                            total: vv.total
+                            text: vv.loadLine
                         }
                         Rectangle { // failed
                             objectName: "videoError"
@@ -1231,7 +1209,7 @@ Popup {
                                         quiet: true
                                         implicitHeight: 28
                                         text: qsTr("Add note")
-                                        enabled: field.text.trim() !== "" && vv.newest && vv.previewUrl !== ""
+                                        enabled: field.text.trim() !== "" && vv.newest && vv.playable
                                         onClicked: vv.addNote()
                                     }
                                 }
@@ -1305,29 +1283,6 @@ Popup {
             Icon { name: bn.warn ? "circle-help" : "info"; size: 14; color: bn.warn ? Ui.warn : Ui.accentInk }
             Text { Layout.fillWidth: true; textFormat: Text.PlainText; text: bn.text; elide: Text.ElideRight; color: Ui.strong; font.pixelSize: Ui.fontBody }
             PrimaryButton { implicitHeight: 24; quiet: true; text: bn.action; onClicked: bn.acted() }
-        }
-    }
-    // a ring that fills (value 0…1; -1 turns)
-    component ProgressRing: Item {
-        id: pr
-        property real value: -1
-        Spinner { anchors.centerIn: parent; size: parent.width - 8; running: pr.value < 0; tint: "white" }
-        Canvas {
-            anchors.fill: parent
-            visible: pr.value >= 0
-            property real v: pr.value
-            onVChanged: requestPaint()
-            onPaint: {
-                const c = getContext("2d")
-                c.reset()
-                const r = width / 2 - 4
-                c.lineWidth = 3
-                c.strokeStyle = "rgba(255,255,255,0.25)"
-                c.beginPath(); c.arc(width / 2, height / 2, r, 0, Math.PI * 2); c.stroke()
-                c.strokeStyle = "white"
-                c.lineCap = "round"
-                c.beginPath(); c.arc(width / 2, height / 2, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.max(0.02, v)); c.stroke()
-            }
         }
     }
 }

@@ -973,6 +973,7 @@ private slots:
     void pictureFileNames();
     void pictureDownloads();
     void videoPlayerPosterDownloadEnlarge();
+    void picturesComeOnce();
     void videoPlayerEnlargeHandsOverTheFetchedFile();
     void lightboxStepsBetweenVideos();
     void mediaGroupTiles();
@@ -1407,6 +1408,16 @@ private slots:
     void chunkedUploadResumes();
     void uploadLimitsAndRoute();
     void blobFetchResumes();
+    void blobStreamJumpsAhead();
+    void blobStreamSurvivesADrop();
+    void blobPutAsideKeepsItsStart();
+    void blobLostKeepsWhatAPlayerReads();
+    void blobTriesRunOutWithoutProgress();
+    void blobServerWithoutRanges();
+    void blobPlayerPlaysWhileItComes();
+    void blobPlayerPlaysWhatCameOfALostOne();
+    void blobPlayerSaysWhyItFailed();
+    void attachmentCacheHasALimit();
     void videoNotesStore();
     void sendVideoNotesPosts();
     void videoScrubberMaths();

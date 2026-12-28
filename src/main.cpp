@@ -17,6 +17,7 @@
 #include <QWindow>
 
 #include "backend.h"
+#include "blobplayer.h"
 #include "clipboard.h"
 #include "hostsetup.h"
 #include "hexcolors.h"
@@ -92,6 +93,7 @@ int main(int argc, char *argv[]) {
     qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel"); // lists that keep their rows while their data is rebuilt
     qmlRegisterType<Mentions>("Switchboard", 1, 0, "Mentions");   // @model tokens in the composer and the transcript
     qmlRegisterType<DeviceScreen>("Switchboard", 1, 0, "DeviceScreen"); // an Android device's live screen (view only)
+    qmlRegisterType<BlobPlayer>("Switchboard", 1, 0, "BlobPlayer"); // a video that plays while it downloads
     Tip::registerType(); // the tooltips (tip.h)
     HexColorTools::registerType(); // the colour picker's and the swatches' rules (hexcolors.h)
 

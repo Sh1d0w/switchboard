@@ -12,7 +12,7 @@ Rectangle {
     id: tb
     required property var viewer
     required property var stage
-    readonly property bool ready: viewer.previewUrl !== "" && stage.ready
+    readonly property bool ready: viewer.playable && stage.ready
     implicitHeight: 48
     color: viewer.fullscreen ? Qt.rgba(0, 0, 0, 0.7) : Ui.sidebar
     Rectangle { visible: !tb.viewer.fullscreen; width: parent.width; height: 1; color: Ui.line }
@@ -100,7 +100,8 @@ Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: 24
             duration: tb.viewer.duration
-            position: tb.stage.time
+            position: tb.stage.aimedTime
+            downloaded: tb.stage.player.downloaded
             rangeFrom: tb.viewer.rangeFrom
             rangeTo: tb.viewer.rangeTo
             rangeMode: tb.viewer.rangeMode

@@ -896,6 +896,7 @@ void SwitchboardTests::sidebarAndChatPaneLoad() {
                 if (!w.toString().contains("Connection refused")) // the pictures' fetch, from the test's dead backend
                     warnings << w.toString();
         });
+        backend.setEngine(view.engine());
         view.engine()->addImageProvider("icon", new IconProvider);
         view.rootContext()->setContextProperty("theme", &theme);
         view.rootContext()->setContextProperty("backend", &backend);
