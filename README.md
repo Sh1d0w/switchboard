@@ -45,9 +45,9 @@ the labels you set.
 <img src="docs/images/dashboard.webp" width="100%" alt="The Dashboard: a card for each project. Storefront has an approval to review, a question with its answers as buttons and a pull request ready to merge; Billing API has an urgent alert and a failed automation; Mobile app has a request to merge and an agent at work; two projects are quiet. Today's cost is at the top, the feed beside the cards.">
 
 The **Dashboard** (Ctrl+D) has a card for each project, with the work that needs you first: a
-question you answer right there, an approval, a pull request ready to merge, then new results
-and what is being worked on. A project with nothing going on is one line. **Needs you**, at the
-top of the page, holds everything that waits, in full, on your phone too.
+question you answer right there, an approval, then what is being worked on, then pull requests
+ready to merge and new results, the latest first. A project with nothing going on is one line.
+**Needs you**, at the top of the page, holds everything that waits, in full, on your phone too.
 
 <img src="docs/images/needs-you.webp" width="100%" alt="Needs you: an approval to push a branch, with its exact commit, Deny and Approve; and an agent's question about tax rounding with two answers, one recommended.">
 

@@ -333,6 +333,7 @@ windowShortcutsAndPalettes 8.3
 windowSidebarHides 3.5
 wordlessStreamRefusalKeepsTheToken 2.2
 workAllFollowsTheEvents 0.7
+workAllKeepsItsOrder 0.3
 workAllOnAnOlderServer 0.2
 workBesideTheChat 2.2
 workByKeyboard 2.5
