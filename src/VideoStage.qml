@@ -115,7 +115,13 @@ Item {
         anchors.margins: 12
         fillMode: VideoOutput.PreserveAspectFit
     }
-    Spinner { objectName: "videoWaiting"; anchors.centerIn: parent; size: 28; running: player.waiting && player.pictured; tint: "white" }
+    Rectangle {
+        anchors.centerIn: parent
+        width: 48; height: width; radius: width / 2
+        color: Qt.rgba(0, 0, 0, 0.55)
+        visible: spinner.running
+        Spinner { id: spinner; objectName: "videoWaiting"; anchors.centerIn: parent; size: 28; running: player.waiting && player.pictured; tint: "white" }
+    }
     Connections {
         target: vo.videoSink
         function onVideoFrameChanged() {

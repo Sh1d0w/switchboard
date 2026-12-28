@@ -25,7 +25,8 @@ public:
     bool write(qint64 at, const QByteArray &bytes);
     void setTotal(qint64 total);
     bool finish(); // all of it is here: the file gets its name
-    void fail();   // it won't come: every read of a missing byte fails
+    // the rest won't come. A read of it waits on (the media backend drops the frames it still has
+    // when one fails): the player gives up when it has shown what is here, and refuses it
     void putAside();
 
     qint64 total() const;    // -1 until the server said
@@ -46,7 +47,7 @@ public:
     };
     void addReader(Reader *r);
     void removeReader(Reader *r);
-    qint64 read(Reader *r, qint64 at, char *data, qint64 max); // 0 at the end, -1 when it won't come
+    qint64 read(Reader *r, qint64 at, char *data, qint64 max); // 0 at the end, -1 when refused
     void refuse(Reader *r); // its waiting read and all later ones fail at once
     Reader state(const Reader *r) const;
 
@@ -66,7 +67,7 @@ private:
     QList<Reader *> m_readers;
     qint64 m_total = -1, m_readTo = 0;
     quint64 m_turns = 0;
-    bool m_sparse = false, m_open = false, m_failed = false;
+    bool m_sparse = false, m_open = false;
 };
 
 // A blob as a device to play from while it downloads. Its reads wait for bytes that aren't here:

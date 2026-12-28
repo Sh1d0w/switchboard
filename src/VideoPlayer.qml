@@ -166,7 +166,13 @@ Rectangle {
         fillMode: Image.PreserveAspectFit
         asynchronous: true
     }
-    Spinner { objectName: "videoSpinner"; anchors.centerIn: parent; running: box.loading || player.waiting; size: 18 }
+    Rectangle {
+        anchors.centerIn: parent
+        width: 44; height: width; radius: width / 2
+        color: Qt.rgba(0, 0, 0, 0.55)
+        visible: spinner.running
+        Spinner { id: spinner; objectName: "videoSpinner"; anchors.centerIn: parent; running: box.loading || player.waiting; size: 24; tint: "white" }
+    }
 
     TapHandler { onTapped: box.toggle() }
     HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }

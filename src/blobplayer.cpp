@@ -81,8 +81,12 @@ void BlobPlayer::open() {
             doAsked();
         },
         [this, self = QPointer(this), handle](const QString &why) {
-            if (self && handle == m_handle)
-                giveUp(why, true);
+            if (!self || handle != m_handle)
+                return;
+            if (!m_stream)
+                return giveUp(why, true);
+            m_handle = 0;
+            m_lost = why.isEmpty() ? tr("unknown error") : why;
         },
         [this, self = QPointer(this), handle](qint64 received, qint64 total) {
             if (!self || handle != m_handle)
@@ -137,6 +141,7 @@ void BlobPlayer::release() {
     m_parts.reset();
     if (const int handle = std::exchange(m_handle, 0); handle && m_backend)
         m_backend->cancelBlobFetch(handle);
+    m_lost.clear();
     m_jumped = false;
     setWaiting(false);
     setPictured(false);
@@ -223,6 +228,10 @@ void BlobPlayer::tick() {
     const BlobParts::Reader r = m_stream->state();
     const bool complete = m_parts->complete();
     const qint64 ahead = m_parts->missingFrom(r.at) - r.at; // here, not read yet
+    if (!m_lost.isEmpty() && ahead == 0 && (m_held || m_waiting || !m_pictured)) {
+        m_tick.stop();
+        return giveUp(m_lost, true);
+    }
     if (m_held) {
         const double perSecond = duration() > 0 ? m_parts->total() * 1000.0 / duration() : 0;
         const qint64 enough = std::max<qint64>(64 * 1024, qint64(2 * perSecond * std::max(1.0, playbackRate())));
@@ -230,7 +239,7 @@ void BlobPlayer::tick() {
             m_heldAt = r.at;
         // (bytes it leaves unread: the media backend's own buffer is full)
         m_unread = ahead > 0 && r.waiting < 0 ? m_unread + 1 : 0;
-        if (complete || m_unread >= 3 || r.at + ahead - m_heldAt >= enough) {
+        if (complete || !m_lost.isEmpty() || m_unread >= 3 || r.at + ahead - m_heldAt >= enough) {
             if (!m_jumped && m_shown >= 0) // (its clock ran on while it had no frame to show)
                 setPosition(m_shown);
             m_framed = false;

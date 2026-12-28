@@ -69,13 +69,6 @@ bool BlobParts::finish() {
     return true;
 }
 
-void BlobParts::fail() {
-    putAside();
-    QMutexLocker l(&m_lock);
-    m_failed = true;
-    m_arrived.wakeAll();
-}
-
 void BlobParts::putAside() {
     QMutexLocker l(&m_lock);
     if (!m_open)
@@ -173,8 +166,6 @@ qint64 BlobParts::read(Reader *r, qint64 at, char *data, qint64 max) {
     while (!r->refused && missing(at) == at) {
         if (m_total >= 0 && at >= m_total)
             return 0;
-        if (m_failed)
-            break;
         if (r->waiting < 0) {
             r->waiting = at;
             r->turn = ++m_turns;
@@ -186,7 +177,7 @@ qint64 BlobParts::read(Reader *r, qint64 at, char *data, qint64 max) {
         m_arrived.wait(&m_lock);
     }
     r->waiting = -1;
-    if (r->refused || missing(at) == at)
+    if (r->refused)
         return -1;
     if (!m_file.seek(at))
         return -1;

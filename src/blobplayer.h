@@ -74,6 +74,7 @@ private:
     std::unique_ptr<BlobStream> m_stream;
     enum { Nothing, Play, Pause } m_asked = Nothing; // before the media backend had the file
     bool m_failed = false;
+    QString m_lost; // why the rest won't come: said once playing gets there
     bool m_held = false; // paused by itself: the bytes ran out
     bool m_waiting = false;
     bool m_pictured = false;

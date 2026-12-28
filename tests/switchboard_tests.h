@@ -1412,6 +1412,7 @@ private slots:
     void blobPutAsideKeepsItsStart();
     void blobServerWithoutRanges();
     void blobPlayerPlaysWhileItComes();
+    void blobPlayerPlaysWhatCameOfALostOne();
     void blobPlayerSaysWhyItFailed();
     void attachmentCacheHasALimit();
     void videoNotesStore();

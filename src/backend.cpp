@@ -5488,7 +5488,7 @@ void Backend::endBlobJob(const QString &path, const QString &error) {
         return;
     const QList<BlobWaiter> waiters = job->waiters;
     if (!error.isEmpty())
-        job->parts->fail();
+        job->parts->putAside();
     delete job;
     for (const BlobWaiter &w : waiters) {
         if (!error.isEmpty())
@@ -5508,7 +5508,7 @@ bool Backend::cancelBlobFetch(int handle) {
         if (job->waiters.isEmpty()) { // nobody waits: it stops, its part kept
             m_blobJobs.erase(it);
             const QPointer<QNetworkReply> reply = job->reply;
-            job->parts->fail();
+            job->parts->putAside();
             delete job;
             if (reply)
                 reply->abort();

@@ -516,9 +516,10 @@ void SwitchboardTests::blobStreamSurvivesADrop() {
                 [&](const std::shared_ptr<BlobParts> &p) { gone = p; });
     BlobStream none(gone);
     StreamRead waits(&none, 0, 10);
+    QTRY_COMPARE(error, QString("the server no longer has it"));
+    none.abort(); // (it waits until then)
     QTRY_VERIFY(waits.done);
     QVERIFY(waits.got.isEmpty());
-    QCOMPARE(error, QString("the server no longer has it"));
     QCOMPARE(host.count("GET", "/blobs/" + QString(64, 'f')), 1);
 }
 
@@ -637,6 +638,42 @@ void SwitchboardTests::blobPlayerPlaysWhileItComes() {
     QVERIFY(!player.running() && !player.waiting() && !player.pictured());
     QVERIFY(b.m_blobJobs.isEmpty()); // (nobody waits for it any more)
     QCOMPARE(failed.count(), 0);
+}
+
+// The rest won't come any more: what is here plays first, then it says why. One that waits
+// already says it at once.
+void SwitchboardTests::blobPlayerPlaysWhatCameOfALostOne() {
+    TempCache cache;
+    VideoHost host;
+    Backend b(host.url());
+    b.m_baseChecked = true;
+    const QByteArray clip = bytesOf(FIXTURES "/clip.mp4");
+    const QString sha = VideoHost::sha(clip);
+    host.blobs.insert(sha, clip);
+    host.blobHold = clip.size() / 3;
+    QVideoSink sink;
+    BlobPlayer player;
+    QSignalSpy failed(&player, &BlobPlayer::failed);
+    player.setBlobs(&b);
+    player.setVideoOutput(&sink);
+    player.setVideo(Backend::videoUrl(sha, "clip.mp4"));
+    player.play();
+    QTRY_VERIFY(player.pictured());
+    qint64 shown = 0;
+    connect(&sink, &QVideoSink::videoFrameChanged, &player, [&](const QVideoFrame &f) { shown = std::max(shown, f.startTime() / 1000); });
+    b.endBlobJob(cachedAt(sha, "clip.mp4"), "lost");
+    QTRY_COMPARE_WITH_TIMEOUT(failed.count(), 1, 15000);
+    QCOMPARE(failed.at(0).at(0).toString(), QString("lost"));
+    QCOMPARE(failed.at(0).at(1).toBool(), true);
+    QVERIFY2(shown > 500, qPrintable(QString::number(shown)));
+    QVERIFY(!player.running() && !player.waiting() && !player.pictured());
+
+    host.blobHold = 1000; // (of the rest: what came is kept)
+    player.play();
+    QTRY_VERIFY_WITH_TIMEOUT(player.waiting() && player.pictured(), 15000);
+    b.endBlobJob(cachedAt(sha, "clip.mp4"), "lost again");
+    QTRY_COMPARE(failed.count(), 2);
+    QCOMPARE(failed.at(1).at(0).toString(), QString("lost again"));
 }
 
 void SwitchboardTests::blobPlayerSaysWhyItFailed() {
