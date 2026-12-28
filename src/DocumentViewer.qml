@@ -408,7 +408,7 @@ Rectangle {
         else if (e.key === Qt.Key_Plus || e.key === Qt.Key_Equal) viewer.zoomIn()
         else if (e.key === Qt.Key_Minus) viewer.zoomOut()
         else if (ctrl) return
-        else if (e.key === Qt.Key_C) viewer.tool = viewer.tool === "comment" ? "select" : "comment"
+        else if (e.key === Qt.Key_C && !viewer.doc.viewOnly) viewer.tool = viewer.tool === "comment" ? "select" : "comment"
         else if (e.key === Qt.Key_V) viewer.tool = "select"
         else if (e.key === Qt.Key_PageDown || e.key === Qt.Key_Right) viewer.goTo(viewer.current + 1)
         else if (e.key === Qt.Key_PageUp || e.key === Qt.Key_Left) viewer.goTo(viewer.current - 1)
@@ -491,6 +491,7 @@ Rectangle {
             }
             IconButton {
                 objectName: "documentCommentTool"
+                visible: !viewer.doc.viewOnly
                 icon: "message-square-plus"
                 active: viewer.tool === "comment"
                 tip: qsTr("Comment on a page or a part of it"); keys: "C"

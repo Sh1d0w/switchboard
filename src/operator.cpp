@@ -571,13 +571,14 @@ void Backend::sendOperatorMessage(const QString &id, const QString &text, const 
             files.append(QVariantMap{{"sha", a.toMap().value("sha")}, {"name", a.toMap().value("name")}});
         body.insert("attachments", files);
     }
-    call("POST", "/operator/conversations/" + pathId(id) + "/messages", body,
-         [this, id, text, attachments, draft](const QString &err, const QVariant &) {
+    callStatus("POST", "/operator/conversations/" + pathId(id) + "/messages", body,
+         [this, id, text, attachments, draft](int status, const QString &err, const QVariant &) {
              --m_opSending;
              emit operatorSendingChanged();
              if (err.isEmpty())
                  return;
-             if (draft && id == m_opConvId && m_opDraft.isEmpty() && m_opConvs.value(id).toMap().value("title").toString().isEmpty()) {
+             // (refused: still nothing sent to it; no answer: it may have arrived)
+             if (draft && status > 0 && id == m_opConvId && m_opDraft.isEmpty() && m_opConvs.value(id).toMap().value("title").toString().isEmpty()) {
                  setOperatorDraft(id);
                  operatorListChanged();
              }

@@ -155,6 +155,7 @@ void SwitchboardTests::projectOpensOnItsTab() {
     auto view = [&] { return w->property("view").toString(); };
     auto pick = [&](const char *owner, int at) {
         QQuickItem *tabs = named(w->findChild<QQuickItem *>(owner), "projectTabs");
+        QVERIFY(settledOn(*w, tabs)); // (the page's header moves them as its work arrives)
         QTest::mouseClick(w, Qt::LeftButton, {}, tabs->mapToScene(QPointF(tabs->width() * (at ? 0.75 : 0.25), tabs->height() / 2)).toPoint());
     };
 

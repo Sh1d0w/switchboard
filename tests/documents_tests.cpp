@@ -445,6 +445,16 @@ void SwitchboardTests::documentViewerOpensFromTheChat() {
     QTest::keyClick(w, Qt::Key_Escape);
     QTRY_VERIFY(!viewer->property("shown").toBool());
     QCOMPARE(mw.host.count("POST", "/threads/main/messages"), 0); // (nothing was sent)
+    // Operator's documents (viewOnly): the pages, without the Comment tool or its key
+    QVariantMap only = doc.metaType() == QMetaType::fromType<QJSValue>() ? doc.value<QJSValue>().toVariant().toMap() : doc.toMap();
+    only["viewOnly"] = true;
+    QMetaObject::invokeMethod(viewer, "show", Q_ARG(QVariant, only));
+    QTRY_VERIFY(viewer->property("shown").toBool());
+    QTest::keyClick(w, Qt::Key_C);
+    QCOMPARE(viewer->property("tool").toString(), QString("select"));
+    QVERIFY(!w->findChild<QQuickItem *>("documentCommentTool")->isVisible());
+    QTest::keyClick(w, Qt::Key_Escape);
+    QTRY_VERIFY(!viewer->property("shown").toBool());
     QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     const QStringList docWarnings = mw.warnings.filter(QRegularExpression("Document(Card|Viewer)\\.qml"));
     QVERIFY2(docWarnings.isEmpty(), qPrintable(docWarnings.join("\n")));

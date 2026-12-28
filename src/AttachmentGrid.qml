@@ -24,6 +24,7 @@ Column {
     signal openImage(var items, int index) // (the media — pictures and videos — and the one clicked)
     signal openDocument(var doc)           // (DocumentCard.documentInfo())
     property bool agentFiles: labelled     // an agent's files (an agent's path for comments), not the user's uploads
+    property bool viewOnly: false          // (Operator's: no chat takes comments on a document's pages)
     signal saveImage(var item) // (a picture's download: Main's ImageSaver)
     // the message's text: a video review's notes file (review-<id>-vN.sbnotes.json, sent from
     // a video viewer) is a chip "3 changes · version 3" that opens the viewer at that version,
@@ -226,7 +227,7 @@ Column {
             model: grid.docs
             delegate: DocumentCard {
                 required property var modelData
-                file: Object.assign({}, modelData, { agentFile: grid.agentFiles })
+                file: Object.assign({}, modelData, { agentFile: grid.agentFiles, viewOnly: grid.viewOnly })
                 maxWidth: Math.min(260, grid.maxWidth)
                 onOpenDocument: (doc) => grid.openDocument(doc)
             }
