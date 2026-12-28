@@ -38,10 +38,9 @@ void keepJpegWarnings(QLoggingCategory *category) {
         category->setEnabled(QtWarningMsg, true);
 }
 
-bool sameBytes(const QString &path, const QString &sha) {
-    QFile f(path);
+bool sameBytes(QFile *f, const QString &sha) {
     QCryptographicHash h(QCryptographicHash::Sha256);
-    return f.open(QIODevice::ReadOnly) && h.addData(&f) && QString::fromLatin1(h.result().toHex()) == sha;
+    return f->seek(0) && h.addData(f) && QString::fromLatin1(h.result().toHex()) == sha;
 }
 
 } // namespace
@@ -124,17 +123,18 @@ QQuickImageResponse *BlobImageProvider::requestImageResponse(const QString &id, 
             return response->fail(QStringLiteral("no server"));
         *response->handle = backend->newBlobHandle();
         backend->cacheBlob(id, kind == Poster ? QStringLiteral("poster") : QStringLiteral("picture"), [kind, id, requestedSize, response](const QString &path) {
-            QThreadPool::globalInstance()->start([kind, id, path, requestedSize, response] {
-                QFile f(path);
+            // (opened and removed on this thread: another look at a damaged copy may be reading it)
+            auto f = std::make_shared<QFile>(path);
+            if (!f->open(QIODevice::ReadOnly))
+                return response->fail(f->errorString());
+            QThreadPool::globalInstance()->start([kind, id, path, f, requestedSize, response] {
                 QString why;
-                const QImage image = !f.open(QIODevice::ReadOnly) ? QImage()
-                                     : kind == Poster ? decodeStrict(&f, requestedSize, &why) : decodePicture(&f, requestedSize, &why);
-                f.close();
+                const QImage image = kind == Poster ? decodeStrict(f.get(), requestedSize, &why) : decodePicture(f.get(), requestedSize, &why);
                 if (image.isNull()) {
                     // (a copy damaged on its way is fetched again next time; the server's own
                     // damaged file is kept, so it isn't downloaded at every look)
-                    if (!sameBytes(path, id))
-                        QFile::remove(path);
+                    if (!sameBytes(f.get(), id))
+                        QMetaObject::invokeMethod(qApp, [path] { QFile::remove(path); }, Qt::QueuedConnection);
                     return response->fail(why);
                 }
                 response->succeed(image);

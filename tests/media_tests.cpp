@@ -434,6 +434,20 @@ void SwitchboardTests::picturesComeOnce() {
     QVERIFY(h.load(qml));
     h.view.rootObject()->setProperty("src", h.backend.pictureUrl(VideoHost::sha(half)));
     QTRY_VERIFY(ready(h, "tile") && ready(h, "viewer"));
+    // not a picture, and not the bytes its name says: both looks at it say so (one after the other
+    // here), though the first drops the copy
+    const QString broken(64, 'b');
+    host.blobs.insert(broken, "not a picture at all");
+    host.blobHold = 5;
+    QThreadPool *pool = QThreadPool::globalInstance();
+    const auto threads = qScopeGuard([pool, n = pool->maxThreadCount()] { pool->setMaxThreadCount(n); });
+    pool->setMaxThreadCount(1);
+    h.warnings.clear();
+    h.view.rootObject()->setProperty("src", h.backend.pictureUrl(broken));
+    QTRY_VERIFY(host.held && !h.backend.m_blobJobs.isEmpty() && h.backend.m_blobJobs.cbegin().value()->waiters.size() == 2);
+    host.letGo();
+    QTRY_COMPARE(h.warnings.size(), 2);
+    QCOMPARE(h.warnings.filter("Unsupported image format").size(), 2);
 }
 
 // Enlarge once the inline player has the file: the viewer goes on with it handed over (the
