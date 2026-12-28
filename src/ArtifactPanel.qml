@@ -1065,6 +1065,7 @@ Rectangle {
             return
         }
         answering = true
+        pageLoader.item.keepPlace()
         backend.request("POST", "/artifacts/" + id + "/answer", { version: a.version || 1, q: Number(m[1]), a: Number(m[2]), thread_id: to.id }, (err) => {
             panel.answering = false
             if (err)

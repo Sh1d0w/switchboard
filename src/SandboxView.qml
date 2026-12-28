@@ -98,6 +98,8 @@ WebEngineView {
     }
 
     property url pageUrl
+    property int keepY: 0 // where the next page opens (keepPlace)
+    function keepPlace() { view.runJavaScript("scrollY", y => keepY = Math.round(Number(y)) || 0) }
     property string pushedTheme: "" // the theme the page has (baked in, or pushed last)
     function reload() {
         stopped = false
@@ -325,6 +327,9 @@ WebEngineView {
             return
         if (info.status === WebEngineLoadingInfo.LoadSucceededStatus) {
             pushTheme()
+            if (keepY > 0)
+                view.runJavaScript("scrollTo({top:" + keepY + ",behavior:'instant'})")
+            keepY = 0
             whenDrawn()
         } else if (info.status === WebEngineLoadingInfo.LoadFailedStatus || info.status === WebEngineLoadingInfo.LoadStoppedStatus) {
             uncover()

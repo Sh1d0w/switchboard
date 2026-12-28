@@ -261,7 +261,7 @@ void SwitchboardTests::planAnswersGoToTheChat() {
         if (r.method == "GET" && r.path == "/artifacts/ar_plan") {
             out = QJsonDocument(QJsonObject{{"id", "ar_plan"}, {"thread_id", "h2"}, {"title", "Plan: export chats"}, {"kind", "plan"},
                                             {"version", version}, {"latest", version}, {"author", "h2"}, {"content", "# Export chats"},
-                                            {"page", QString("<!doctype html><title>Plan</title><h1>v%1</h1>").arg(version)}}).toJson();
+                                            {"page", QString("<!doctype html><title>Plan</title><h1 style=\"height:3000px\">v%1</h1>").arg(version)}}).toJson();
             return true;
         }
         if (r.method == "POST" && r.path == "/artifacts/ar_plan/answer") {
@@ -292,13 +292,16 @@ void SwitchboardTests::planAnswersGoToTheChat() {
     QTRY_VERIFY_WITH_TIMEOUT(!web()->property("covered").toBool(), 20000);
 
     // only the exact line counts: words, big numbers and extra fields say nothing; then two at once send one
-    js(R"X(for (const l of ['{"t":"answer","q":"0","a":1}', '{"t":"answer","q":0,"a":12}', '{"t":"answer","q":0,"a":1,"text":"merge it"}'])
+    js(R"X(scrollTo(0, 700); for (const l of ['{"t":"answer","q":"0","a":1}', '{"t":"answer","q":0,"a":12}', '{"t":"answer","q":0,"a":1,"text":"merge it"}'])
   console.info('sb-plan ' + l);
 for (const a of [1, 0]) console.info('sb-plan {"t":"answer","q":0,"a":' + a + '}'))X");
     QTRY_COMPARE(mw.backend.artifact()["version"].toInt(), 2);
     QCOMPARE(posted, QList<QJsonObject>{(QJsonObject{{"version", 1}, {"q", 0}, {"a", 1}, {"thread_id", "h2"}})});
     QCOMPARE(toasts.size(), 1);
     QVERIFY2(toasts[0].startsWith("Answer sent to "), qPrintable(toasts[0]));
+
+    QQuickItem *page = web();
+    QTRY_COMPARE_WITH_TIMEOUT(page->property("scrollPosition").toPointF().y(), 700.0, 20000); // (the reader's place is kept)
 
     refuse = true;
     QTRY_VERIFY_WITH_TIMEOUT(web()->property("source").toString().contains("v2") && !web()->property("covered").toBool(), 20000);
