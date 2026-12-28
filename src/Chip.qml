@@ -49,7 +49,7 @@ Rectangle {
             size: 12
             color: label.color
             RotationAnimation on rotation { running: chip.turning && chip.visible; from: 0; to: 360; duration: 1100; loops: Animation.Infinite }
-            SequentialAnimation on opacity { running: chip.fading && chip.visible; loops: Animation.Infinite; NumberAnimation { to: 0.45; duration: 1600; easing.type: Easing.InOutQuad } NumberAnimation { to: 1; duration: 1600; easing.type: Easing.InOutQuad } }
+            SlowFade on opacity { running: chip.fading && chip.visible }
         }
         Icon {
             anchors.verticalCenter: parent.verticalCenter
