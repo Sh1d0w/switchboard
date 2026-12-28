@@ -533,7 +533,7 @@ void SwitchboardTests::androidProjectSection() {
     QCOMPARE(acts[0]->property("text").toString(), QString("Check again"));
     h.click(acts[0]);
     QTRY_COMPARE(host.count("POST", "/machines/m2/resources/setup"), 1);
-    QCOMPARE(host.log.last().body.value("kind").toString(), QString("android"));
+    QCOMPARE(host.changes().last().body.value("kind").toString(), QString("android"));
 
     // the version and the shape: PATCH at once (the default version is 0: the server's own)
     QMetaObject::invokeMethod(item("projectAndroidVersion"), "activated", Q_ARG(int, 2));
@@ -580,7 +580,7 @@ void SwitchboardTests::androidProjectSection() {
     QVERIFY(!acts[0]->isEnabled());
     QVERIFY(QMetaObject::invokeMethod(h.find("sec"), "retryAndroid", Q_ARG(QVariant, (QVariantMap{{"machine_id", "m1"}})))); // (a second one before its answer asks nothing)
     QTRY_COMPARE(host.count("POST", "/projects/pj/resources/android/prepare"), 2);
-    QCOMPARE(host.log.last().body.value("machines").toArray(), QJsonArray{"m1"});
+    QCOMPARE(host.changes().last().body.value("machines").toArray(), QJsonArray{"m1"});
     QTest::qWait(150);
     QCOMPARE(host.count("POST", "/projects/pj/resources/android/prepare"), 2);
     QCOMPARE(host.count("POST", "/machines/m1/resources/setup"), setups);
