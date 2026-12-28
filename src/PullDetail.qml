@@ -504,6 +504,7 @@ Item {
                                                              : pd.pv && pd.checksPending(pd.pv, modelData) ? Ui.stageLook("running") : null
                                 icon: stage ? stage.icon : modelData.ok ? "circle-check" : "circle-x"
                                 turning: icon === "loader"
+                                fading: modelData.state === "waiting"
                                 text: pd.gateText(modelData)
                                 tint: stage ? stage.tint : modelData.ok ? Ui.ok : modelData.key === "advisor" || modelData.key === "draft" ? Ui.warn : Ui.bad
                                 tip: modelData.detail || ""

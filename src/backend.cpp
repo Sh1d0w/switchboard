@@ -3127,7 +3127,7 @@ void Backend::loadInbox() {
 }
 
 // (what shows the cards reads them as it opens)
-void Backend::workMoved() {
+void Backend::readWorkSoon() {
     if (m_workReadAfter >= 0 && !m_workTimer.isActive())
         m_workTimer.start(m_workReadAfter);
 }
@@ -3155,14 +3155,12 @@ void Backend::loadWork() {
     }
     m_workLoading = true;
     const QString chat = m_workChat;
-    call("GET", "/projects/" + m_projectId + "/work?chat=" + chat, {}, [this, chat, asked = ++m_workAsked](const QString &err, const QVariant &data) {
+    call("GET", "/projects/" + m_projectId + "/work?chat=" + chat, {}, [this, chat](const QString &err, const QVariant &data) {
         m_workLoading = false;
         if (chat == m_workChat) {
             m_workError = err; // (what was read before stays on screen)
-            if (err.isEmpty()) {
+            if (err.isEmpty())
                 m_workView = data.toMap();
-                m_workRead = asked;
-            }
             emit workChanged();
         }
         if (m_workAgain || chat != m_workChat) {
@@ -3904,6 +3902,11 @@ void Backend::selectProject(const QString &id) {
     emit todosChanged();
     if (!id.isEmpty())
         findMain(false);
+}
+
+void Backend::selectProjectBehind(const QString &id) {
+    const QScopedValueRollback behind(m_autoSelecting, true);
+    selectProject(id);
 }
 
 void Backend::watchChatUsage(bool on) {
@@ -6288,7 +6291,7 @@ void Backend::handleEvent(const QVariantMap &ev) {
     if (type == "work") {
         workAllMoved(p.value("project").toString());
         if (p.value("project").toString() == m_projectId)
-            workMoved();
+            readWorkSoon();
         return;
     }
     if (type == "project_mcp") {
@@ -6305,7 +6308,7 @@ void Backend::handleEvent(const QVariantMap &ev) {
     }
     if (type == "mcp_auth" || type == "inbox_resolved") {
         loadInbox();
-        workMoved();
+        readWorkSoon();
         workAllMoved();
         loadMcpServers();
         return;

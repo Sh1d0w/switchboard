@@ -79,6 +79,7 @@
         <file>GlanceSection.qml</file>
         <file>GlanceRow.qml</file>
         <file>WorkPage.qml</file>
+        <file>DashPiece.qml</file>
         <file>WorkList.qml</file>
         <file>ProjectTabs.qml</file>
         <file>WorkDetail.qml</file>
@@ -213,6 +214,7 @@
         <file>IconButton.qml</file>
         <file>CloseButton.qml</file>
         <file>PrimaryButton.qml</file>
+        <file>SlowFade.qml</file>
         <file>Spinner.qml</file>
         <file>Toast.qml</file>
         <file>Lightbox.qml</file>

@@ -1486,6 +1486,7 @@ private slots:
     void workBesideTheChat();
     void workNarrowTakesTurns();
     void workByKeyboard();
+    void workChecksMoveWhileUnderWay();
     void workReviewOpensTheRequest();
     void workOpensFromTheDashboard();
     void askOperatorNamesTheChat();

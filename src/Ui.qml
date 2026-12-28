@@ -73,7 +73,7 @@ QtObject {
     function modalWidth(size) { return ({ small: 440, medium: 640, large: 960, viewer: 1600 })[size] || 640 }
     property var openModals: []     // the last one is on top
     readonly property int modals: openModals.length // (buttons and rows are Tab stops while there is one)
-    property bool pageTabs: false   // so they are on the Work tab
+    property bool pageTabs: false   // so they are on the Work tab and on a piece over the Dashboard
     readonly property bool tabStops: modals > 0 || pageTabs
     property bool keyFocus: false   // the focus was moved with the keyboard (its ring shows)
     readonly property bool showsFocus: keyFocus || !tabStops // (a click hides it there)
@@ -409,7 +409,7 @@ QtObject {
     // How a stage stands on a request.
     function stageLook(state) {
         return ({ passed: { icon: "circle-check", tint: ok }, not_needed: { icon: "minus", tint: muted }, skipped: { icon: "minus", tint: muted },
-                  running: { icon: "loader", tint: warn }, unread: { icon: "circle-dashed", tint: warn }, waiting: { icon: "circle-dashed", tint: warn },
+                  running: { icon: "loader", tint: warn }, unread: { icon: "circle-dashed", tint: warn }, waiting: { icon: "clock", tint: muted },
                   stale: { icon: "circle-alert", tint: warn }, blocked: { icon: "ban", tint: bad } })[state]
             || { icon: "circle-x", tint: bad }
     }
