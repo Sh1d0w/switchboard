@@ -16,12 +16,10 @@ void SwitchboardTests::threadModelUpdatesRowsInPlace() {
     m.update({row("p"), row("a", "working"), row("c"), row("b")}); // a helper appears
     QCOMPARE(inserted.count(), 1);
     QCOMPARE(m.data(m.index(2), ThreadModel::IdRole).toString(), QString("c"));
-    // a helper moves to the archive (new key) while the archive opens: removes and inserts
-    m.update({row("p"), row("a", "working"), row("b"), row("archive"), row("search"), row("x:c")});
+    m.update({row("p"), row("a", "working"), row("b")}); // it's archived
     QCOMPARE(removed.count(), 1);
-    QCOMPARE(inserted.count(), 4);
     m.update({row("p")}); // the project collapses
-    QCOMPARE(removed.count(), 6);
+    QCOMPARE(removed.count(), 3);
     QCOMPARE(reset.count(), 0);
     QCOMPARE(m.rowCount(), 1);
     QCOMPARE(m.data(m.index(0), ThreadModel::DepthRole).toInt(), 0); // typed default
@@ -165,7 +163,7 @@ void SwitchboardTests::heldAgentMessageNotQueued() {
     chat("m0", "", "idle");
     chat("h1", "m0", "running");
     b.m_projects = {QVariantMap{{"id", "pj"}, {"name", "Demo"}}};
-    b.m_collapsed.remove("pj");
+    b.m_expanded.insert("pj");
     auto state = [&](const char *id) { return b.stateOf(b.m_threads.value(id).toMap(), 0); };
     auto message = [&](const char *to, const char *kind, const QVariantMap &extra) {
         QVariantMap p{{"from", "h1"}, {"to", to}, {"kind", kind}, {"text", "PR #2 is ready for review"}};
@@ -207,7 +205,7 @@ void SwitchboardTests::queuedChatListed() {
     chat("h4", "m0", "Old work", "done", 0, true);
     b.m_projects = {QVariantMap{{"id", "pj"}, {"name", "Demo"}}};
     b.m_projectId = "pj";
-    b.m_collapsed.remove("pj");
+    b.m_expanded.insert("pj");
     b.rebuildTree();
     QHash<QString, QString> state;
     for (const auto &v : b.m_threadModel.rows()) {
@@ -267,7 +265,7 @@ void SwitchboardTests::sidebarRowsEndFullyShownAfterQuickRebuilds() {
         b.m_projects.prepend(QVariantMap{{"id", pid}, {"name", names[i]}}); // (above the others: they move)
         b.m_threads.insert(mid, QVariantMap{{"id", mid}, {"project_id", pid}, {"parent_id", ""}, {"kind", "orchestrator"}, {"title", names[i]},
                                             {"status", "idle"}, {"created", 10 - i}, {"branch", ""}});
-        b.m_collapsed.insert(pid);
+        b.m_expanded.remove(pid);
     };
     // the way a start goes: rows arrive a few frames apart, each moving the others while they
     // still fade in
@@ -341,7 +339,7 @@ void SwitchboardTests::pendingSpawnsInSidebar() {
     b.m_projects = {QVariantMap{{"id", "ps"}, {"name", "Switchboard"}}};
     b.m_projectId = "ps";
     b.m_threadId = "ms";
-    b.m_collapsed.remove("ps");
+    b.m_expanded.insert("ps");
     b.loadPendingSpawns();
     QTRY_COMPARE(b.m_pendingSpawns.size(), 2);
     b.rebuildTree();
@@ -430,16 +428,18 @@ void SwitchboardTests::deleteArchivedSaysWhatItKept() {
         return true;
     };
     Backend b(host.url());
+    const auto from = [](const char *project) { return QVariantList{QVariantMap{{"project", project}, {"ids", QVariantList{"a", "b"}}}}; };
     QSignalSpy toast(&b, &Backend::toast);
     for (const auto &[body, words] : std::initializer_list<std::pair<const char *, const char *>>{
              {R"({"deleted":["a","b"],"skipped":[]})", "Deleting 2 archived chats"},
+             {R"({"deleted":["a","b","a1"],"skipped":[]})", "Deleting 2 archived chats, with 1 agent"},
              {R"({"deleted":["a"],"skipped":[{"id":"b","reason":"it holds unsaved work","code":"unsaved"}]})", "Deleting 1 archived chat · 1 kept: it holds unsaved work"},
              {R"({"deleted":[],"skipped":[{"id":"a","code":"unsaved"},{"id":"b","code":"unsaved"},{"id":"c","code":"unknown"},{"id":"d","code":"working"}]})",
               "No archived chats to delete · 4 kept: 2 with unsaved work, 1 whose work couldn't be checked, 1 in use"},
              {R"({"deleted":[],"skipped":[{"id":"a"},{"id":"b"}]})", "No archived chats to delete · 2 kept: 2 in use"}}) {
         answer = body;
         toast.clear();
-        b.deleteArchived("pj", 30);
+        b.deleteArchived(from("pj"));
         QTRY_COMPARE(toast.size(), 1);
         QCOMPARE(toast.at(0).at(0).toString(), QString::fromUtf8(words));
         if (!answer.contains("\"deleted\":[]"))
@@ -463,7 +463,7 @@ void SwitchboardTests::deleteArchivedSaysWhatItKept() {
     answer = R"({"deleted":["a"],"skipped":[{"id":"c","code":"unsaved"}]})";
     for (const bool first : {true, false}) { // (the event before the answer, and after it)
         toast.clear();
-        b.deleteArchived("pj", 30);
+        b.deleteArchived(from("pj"));
         if (first) b.handleEvent(ended);
         QTRY_COMPARE(toast.size(), 1);
         if (!first) b.handleEvent(ended);
@@ -472,8 +472,8 @@ void SwitchboardTests::deleteArchivedSaysWhatItKept() {
     }
     // two projects at once: each its own
     toast.clear();
-    b.deleteArchived("pj", 30);
-    b.deleteArchived("pj2", 30);
+    b.deleteArchived(from("pj"));
+    b.deleteArchived(from("pj2"));
     b.handleEvent(after);
     QTRY_COMPARE(toast.size(), 2);
     QStringList said{toast.at(0).at(0).toString(), toast.at(1).at(0).toString()};
@@ -484,8 +484,8 @@ void SwitchboardTests::deleteArchivedSaysWhatItKept() {
     // one project twice before the first ended: each event counts what both kept, a chat once
     answer = R"({"deleted":["a","b","d"],"skipped":[{"id":"c","code":"unsaved"}]})";
     toast.clear();
-    b.deleteArchived("pj", 30);
-    b.deleteArchived("pj", 30);
+    b.deleteArchived(from("pj"));
+    b.deleteArchived(from("pj"));
     QTRY_COMPARE(toast.size(), 2);
     for (int i = 0; i < 2; ++i) {
         b.handleEvent(after);
@@ -494,15 +494,15 @@ void SwitchboardTests::deleteArchivedSaysWhatItKept() {
     alone();
     // ... both events before either answer
     toast.clear();
-    b.deleteArchived("pj", 30);
-    b.deleteArchived("pj", 30);
+    b.deleteArchived(from("pj"));
+    b.deleteArchived(from("pj"));
     b.handleEvent(after);
     b.handleEvent(after);
     QTRY_COMPARE(toast.size(), 2);
     alone();
     // ... and not one the first kept and the second deleted
     toast.clear();
-    b.deleteArchived("pj", 30);
+    b.deleteArchived(from("pj"));
     QTRY_COMPARE(toast.size(), 1);
     b.handleEvent({{"type", "thread_deleted"}, {"project_id", "pj"}, {"payload", QVariantMap{{"id", "c"}}}});
     b.handleEvent(after);
@@ -510,12 +510,12 @@ void SwitchboardTests::deleteArchivedSaysWhatItKept() {
     // the event can come just before the answer or just after it: the last toast tells both
     answer = R"({"deleted":["a","b","d"],"skipped":[{"id":"c","code":"unsaved"}]})";
     toast.clear();
-    b.deleteArchived("pj", 30);
+    b.deleteArchived(from("pj"));
     b.handleEvent(after);
     QTRY_COMPARE(toast.size(), 1);
     QCOMPARE(toast.at(0).at(0).toString(), QString::fromUtf8("Deleting 1 archived chat · 3 kept: 1 with unsaved work, 1 with work that isn't merged, 1 that changed meanwhile, or failed"));
     toast.clear();
-    b.deleteArchived("pj", 30);
+    b.deleteArchived(from("pj"));
     QTRY_COMPARE(toast.size(), 1);
     b.handleEvent(after);
     QCOMPARE(toast.last().at(0).toString(), QString("3 archived chats weren't deleted: 1 with unsaved work, 1 with work that isn't merged, 1 that changed meanwhile, or failed"));
@@ -541,7 +541,7 @@ void SwitchboardTests::pendingSpawnsFollowTheirChat() {
     };
     b.m_pendingSpawns = {ps("ps_a", "pj", "co2", 10), ps("ps_b", "pj", "main", 11), ps("ps_c", "pj", "old", 12), ps("ps_d", "other", "z", 13)};
     b.m_projects = {QVariantMap{{"id", "pj"}, {"name", "P"}}};
-    b.m_collapsed.remove("pj");
+    b.m_expanded.insert("pj");
     b.rebuildTree();
     QStringList order;
     QHash<QString, int> depth;
@@ -549,7 +549,7 @@ void SwitchboardTests::pendingSpawnsFollowTheirChat() {
         order << v.toMap().value("key").toString();
         depth.insert(order.last(), v.toMap().value("depth").toInt());
     }
-    QCOMPARE(order, (QStringList{"p:pj", "t:h1", "w:ps_b", "w:ps_c", "t:co2", "t:k1", "w:ps_a", "t:solo", "a:pj"}));
+    QCOMPARE(order, (QStringList{"p:pj", "t:h1", "w:ps_b", "w:ps_c", "t:co2", "t:k1", "w:ps_a", "t:solo"}));
     QCOMPARE(depth.value("w:ps_b"), 1);
     QCOMPARE(depth.value("w:ps_c"), 1);
     QCOMPARE(depth.value("w:ps_a"), 2);
@@ -579,8 +579,8 @@ void SwitchboardTests::sidebarProjectNames() {
     b.m_projectId = "ps";
     b.m_threadId = "hs";
     for (const char *p : {"pq", "pp", "ph", "pl"})
-        b.m_collapsed.insert(p);
-    b.m_collapsed.remove("ps");
+        b.m_expanded.remove(p);
+    b.m_expanded.insert("ps");
     b.rebuildTree();
     QVERIFY(h.load("Rectangle { color: Ui.sidebar; Sidebar { anchors.fill: parent } }"));
     QTRY_VERIFY(h.texts().contains("Horeca"));
@@ -615,6 +615,114 @@ void SwitchboardTests::sidebarProjectNames() {
     QVERIFY(names.value("A project with a rather long name")->property("truncated").toBool());
     QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
     h.shot("sidebar-project-names");
+}
+
+// Projects start closed: the arrow opens one's agents and stays open; a click on the row only
+// goes to the project. The + beside the title makes one.
+void SwitchboardTests::sidebarStartsWithProjectsOnly() {
+    MainWindowHarness mw;
+    QVERIFY(mw.ready);
+    seedWindow(mw.backend, mw.pid);
+    Backend &b = mw.backend;
+    b.m_expanded.clear(); // (as a first start)
+    b.rebuildTree();
+    std::unique_ptr<QQmlApplicationEngine> engine;
+    QQuickWindow *w = mw.open(engine);
+    QVERIFY(w);
+    QQuickItem *side = w->findChild<QQuickItem *>("sidebar");
+    QVERIFY(side);
+    QTRY_VERIFY(textsIn(side).contains("Demo"));
+    QVERIFY(!textsIn(side).contains("Fix the login form"));
+    b.selectProject("pj_two");
+    b.selectProject(mw.pid);
+    QCoreApplication::processEvents();
+    QVERIFY2(!textsIn(side).contains("Fix the login form"), "opening a project doesn't open its agents");
+    b.toggleProject(mw.pid);
+    QTRY_VERIFY(textsIn(side).contains("Fix the login form"));
+    QCOMPARE(QSettings().value("sidebar/open").toStringList(), QStringList{mw.pid});
+    b.toggleProject(mw.pid);
+    QTRY_VERIFY(!textsIn(side).contains("Fix the login form"));
+    QVERIFY(QSettings().value("sidebar/open").toStringList().isEmpty());
+    QQuickItem *plus = w->findChild<QQuickItem *>("newProject");
+    QTest::mouseClick(w, Qt::LeftButton, {}, middleOf(plus));
+    QTRY_VERIFY(w->findChild<QObject *>("projectDlg")->property("opened").toBool());
+    QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+}
+
+// What's wrong or due is a line above Settings only while it lasts, and opens where it's
+// settled; Operator turns a ring while it works, unless it waits for the user.
+void SwitchboardTests::sidebarSaysWhatsWrongWhileItLasts() {
+    MainWindowHarness mw;
+    QVERIFY(mw.ready);
+    seedWindow(mw.backend, mw.pid);
+    Backend &b = mw.backend;
+    std::unique_ptr<QQmlApplicationEngine> engine;
+    QQuickWindow *w = mw.open(engine);
+    QVERIFY(w);
+    QQuickItem *side = w->findChild<QQuickItem *>("sidebar");
+    const auto lines = [&] {
+        QStringList out;
+        for (const char *n : {"lineConnection", "lineMachine", "lineBackup", "lineUpdate"})
+            for (QQuickItem *l : itemsNamed(side, n))
+                if (l->isVisible()) out << l->property("text").toString();
+        return out;
+    };
+    QTRY_COMPARE(lines(), QStringList());
+    QVERIFY(!textsIn(side).contains("connected"));
+    const QVariantMap disk{{"low", true}, {"free", 2000000000.0}};
+    const QVariantList machines{QVariantMap{{"id", "local"}, {"name", ""}, {"online", true}, {"running", 4}, {"capacity", 4}}, QVariantMap{{"id", "m1"}, {"name", "nas"}, {"online", false}},
+                                QVariantMap{{"id", "m2"}, {"name", "studio"}, {"online", true}, {"disk", disk}}, QVariantMap{{"id", "m3"}, {"name", "lab"}, {"online", true}, {"capacity", 0}, {"running", 9}}};
+    const QVariantMap backup{{"warning", "The last backup failed: access denied"}, {"settings", QVariantMap{{"enabled", true}}}};
+    double cpu = 97;
+    mw.custom = [&](const MockGitHost::Req &r, int &, QByteArray &body) {
+        if (r.path == "/machines") body = QJsonDocument(QJsonArray::fromVariantList(machines)).toJson();
+        else if (r.path == "/backup") body = QJsonDocument(QJsonObject::fromVariantMap(backup)).toJson();
+        else if (r.path == "/machines/m3/usage") body = QString(R"({"cpu":{"percent":%1,"cores":8},"memory":{"used":1,"total":16}})").arg(cpu).toUtf8();
+        else if (r.path.endsWith("/usage") && r.path.startsWith("/machines/")) body = R"({"cpu":{"percent":3,"cores":8},"memory":{"used":1,"total":16}})";
+        else return false;
+        return true;
+    };
+    for (const char *path : {"/machines", "/backup"})
+        QTRY_VERIFY(!b.m_loads.value(path).busy); // (a read from the start, answered without them)
+    b.loadMachines();
+    b.loadBackup();
+    QTRY_COMPARE(lines(), QStringList({"The server is full", "nas is offline", "studio is low on disk", "Backups need attention"}));
+    // overloaded: two readings in a row, and gone with a calm one
+    const auto loadOf = [&] { return side->property("loads").value<QJSValue>().property("m3").toInt(); };
+    QMetaObject::invokeMethod(side, "readLoads");
+    QTRY_COMPARE(loadOf(), 1);
+    QVERIFY(!lines().contains("lab is overloaded"));
+    QMetaObject::invokeMethod(side, "readLoads");
+    QTRY_VERIFY(lines().contains("lab is overloaded"));
+    mw.shot(w, "sidebar-lines");
+    cpu = 20;
+    QMetaObject::invokeMethod(side, "readLoads");
+    QTRY_VERIFY(!lines().contains("lab is overloaded"));
+    QObject *settings = w->findChild<QObject *>("settings");
+    for (const auto &[line, tab] : std::initializer_list<std::pair<const char *, int>>{{"lineMachine", 4}, {"lineBackup", 6}}) {
+        QMetaObject::invokeMethod(itemsNamed(side, line).first(), "clicked");
+        QTRY_VERIFY(settings->property("opened").toBool());
+        QCOMPARE(settings->property("tab").toInt(), tab);
+        QMetaObject::invokeMethod(settings, "close");
+        QTRY_VERIFY(!settings->property("visible").toBool());
+    }
+    // not connected: that alone (the rest is from before)
+    b.m_connected = false;
+    emit b.connectedChanged();
+    QTRY_VERIFY(lines().contains("Not connected, trying again"));
+    QTRY_VERIFY(!lines().contains("nas is offline"));
+    QVERIFY(!w->findChild<QObject *>("firstRun")->property("visible").toBool()); // (what was open stays readable)
+    b.m_connected = true;
+    emit b.connectedChanged();
+    QTRY_VERIFY(!lines().contains("Not connected, trying again"));
+
+    b.m_server.insert("operator", true);
+    b.m_opConvs = {{"op1", QVariantMap{{"id", "op1"}, {"title", "Operator"}, {"running", true}}}};
+    emit b.serverChanged();
+    emit b.operatorConversationsChanged();
+    QQuickItem *ring = nullptr;
+    QTRY_VERIFY((ring = itemsNamed(side, "operatorAtWork").value(0)) && ring->isVisible());
+    QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
 }
 
 // The sidebar lists projects A to Z by name, case-insensitively, however the server listed
@@ -663,7 +771,7 @@ void SwitchboardTests::sidebarProjectsSortedAlphabeticallyQML() {
     // seeded out of order, oldest first; each one collapsed so the list reads as names
     for (int i = 0; i < names.size(); ++i)
         b.m_projects << QVariantMap{{"id", "p" + QString::number(i)}, {"name", names[i]}, {"created", i + 1}};
-    b.m_collapsed = QSet<QString>{"p0", "p1", "p2", "p3", "p4", "p5"};
+    b.m_expanded.clear();
     b.rebuildTree();
     QVERIFY(h.load("Rectangle { color: Ui.sidebar; Sidebar { anchors.fill: parent } }"));
     auto shown = [&]() -> QStringList {
@@ -763,7 +871,7 @@ void SwitchboardTests::sidebarAndChatPaneLoad() {
     chat("solo", "", "chat", 3);
     backend.m_projects = {QVariantMap{{"id", pid}, {"name", "Demo"}}};
     backend.m_projectId = pid;
-    backend.m_collapsed.remove(pid);
+    backend.m_expanded.insert(pid);
     backend.rebuildTree();
     backend.m_chat.apply(ev(1, "user_message", {{"text", "also this"}})); // a bubble with the mid-task mark
     backend.m_chat.apply(ev(0, "interjected", {{"mail_ids", QVariantList{1}}, {"kinds", QVariantList{"user"}}}));
@@ -889,13 +997,13 @@ void SwitchboardTests::sidebarListsOtherTopLevelChats() {
     chat("soloh", "solo", "sub", 4);
     chat("old", "", "chat", 5, true);
     backend.m_projects = {QVariantMap{{"id", pid}, {"name", "Demo"}}};
-    backend.m_collapsed.remove(pid);
+    backend.m_expanded.insert(pid);
     backend.rebuildTree();
     const ThreadModel *m = backend.threadModel();
     QStringList ids;
     for (int i = 0; i < m->rowCount(); ++i)
         ids << m->data(m->index(i), ThreadModel::RowTypeRole).toString() + ":" + m->data(m->index(i), ThreadModel::IdRole).toString();
-    QCOMPARE(ids, QStringList({"project:main", "agent:h1", "agent:solo", "agent:soloh", "archive:"}));
+    QCOMPARE(ids, QStringList({"project:main", "agent:h1", "agent:solo", "agent:soloh"}));
     QCOMPARE(m->data(m->index(2), ThreadModel::KindRole).toString(), QString("chat")); // shown muted
     QCOMPARE(m->data(m->index(3), ThreadModel::DepthRole).toInt(), 2);
     QCOMPARE(m->data(m->index(0), ThreadModel::CountRole).toInt(), 3);

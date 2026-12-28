@@ -153,7 +153,7 @@ ColumnLayout {
                                     TapHandler { enabled: parent.links; onTapped: pc.openLine(slot.modelData.path, slot.modelData.line) }
                                     KeyPress { inset: false; enabled: parent.links; onPressed: pc.openLine(slot.modelData.path, slot.modelData.line) }
                                 }
-                                Chip { text: slot.modelData.resolved ? qsTr("resolved") : qsTr("open"); tint: slot.modelData.resolved ? Ui.ok : Ui.warn }
+                                Chip { plain: true; text: slot.modelData.resolved ? qsTr("resolved") : qsTr("open"); tint: slot.modelData.resolved ? Ui.ok : Ui.warn }
                             }
                             Repeater {
                                 model: slot.modelData.comments

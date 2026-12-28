@@ -144,7 +144,7 @@ ColumnLayout {
         readonly property bool lit: ml.at === index + offset
         height: 32
         radius: Ui.rowCorner
-        color: lit ? Ui.accentSoft : "transparent"
+        color: lit ? Ui.fillHot : "transparent"
         Accessible.role: Accessible.ListItem
         Accessible.name: older ? olderText.text : [modelData.name, modelData.account || "", modelData.untested ? qsTr("untested") : "", modelData.chatOnly ? qsTr("chat only") : "", modelData.note || modelData.context || ""].filter(s => s).join(", ")
         Accessible.selected: chosen
@@ -158,7 +158,7 @@ ColumnLayout {
                 Layout.preferredWidth: 16
                 Layout.preferredHeight: 16
                 Icon { anchors.centerIn: parent; visible: mr.chosen; name: "check"; size: 15; color: Ui.accentInk }
-                Icon { anchors.centerIn: parent; visible: mr.older; name: "chevron-right"; size: 14; color: Ui.muted; rotation: mr.modelData.open ? 90 : 0 }
+                Icon { anchors.centerIn: parent; visible: mr.older; name: "chevron-right"; size: 14; color: Ui.mutedOn(mr.lit); rotation: mr.modelData.open ? 90 : 0 }
             }
             Text {
                 id: olderText
@@ -166,7 +166,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 textFormat: Text.PlainText
                 text: mr.modelData.open ? qsTr("Hide older models") : mr.modelData.count === 1 ? qsTr("1 older model") : qsTr("%1 older models").arg(mr.modelData.count || 0)
-                color: Ui.muted
+                color: Ui.mutedOn(mr.lit)
                 font.pixelSize: Ui.fontBody
             }
             Text {
@@ -187,7 +187,7 @@ ColumnLayout {
                 Layout.minimumWidth: 40
                 textFormat: Text.StyledText
                 text: visible ? ml.mark(mr.modelData.account) : ""
-                color: Ui.muted
+                color: Ui.mutedOn(mr.lit)
                 font.pixelSize: Ui.fontSmall
                 elide: Text.ElideRight
             }
@@ -204,7 +204,7 @@ ColumnLayout {
                 Layout.maximumWidth: mr.width / 2
                 textFormat: Text.PlainText
                 text: mr.modelData.note || mr.modelData.context || ""
-                color: Ui.muted
+                color: Ui.mutedOn(mr.lit)
                 font.pixelSize: Ui.fontSmall
                 elide: Text.ElideRight
             }

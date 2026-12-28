@@ -1194,6 +1194,69 @@ void SwitchboardTests::revokedDeviceStreamRefusalRaisesTheGate() {
     QCOMPARE(streamOpens, opens);
 }
 
+// Not connected is said for a server that went away without refusing: every connection cut, or
+// taken and never answered. One stream that closes and comes back says nothing.
+void SwitchboardTests::lostStreamSaysNotConnected() {
+    enum { Live, Cut, Hang } mode = Live;
+    int streamAsks = 0;
+    QTcpServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost));
+    QList<QPointer<QTcpSocket>> streams;
+    connect(&server, &QTcpServer::newConnection, &server, [&] {
+        while (QTcpSocket *sock = server.nextPendingConnection()) {
+            if (mode == Cut) {
+                sock->abort();
+                sock->deleteLater();
+                continue;
+            }
+            connect(sock, &QTcpSocket::readyRead, sock, [&, sock] {
+                const QByteArray req = sock->readAll();
+                streamAsks += req.startsWith("GET /api/v1/stream");
+                if (mode != Live)
+                    return;
+                if (req.startsWith("GET /api/v1/stream")) {
+                    streams << sock;
+                    sock->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\nevent: ready\ndata: {}\n\n");
+                    return;
+                }
+                const QByteArray body = req.startsWith("GET /api/v1/whoami") ? R"({"version":"1.0.0","api":2,"api_min":1})" : req.startsWith("GET /api/v1/last_event") ? R"({"id":1})" : "[]";
+                sock->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: " + QByteArray::number(body.size()) + "\r\n\r\n" + body);
+                sock->disconnectFromHost();
+            });
+        }
+    });
+    const auto closeStreams = [&] {
+        for (const auto &s : std::as_const(streams))
+            if (s) s->abort();
+        streams.clear();
+    };
+    Backend b("http://127.0.0.1:" + QString::number(server.serverPort()));
+    b.m_streamStallMs = 1000000;
+    b.refresh();
+    QTRY_VERIFY(b.connected() && b.m_streamLive);
+    QSignalSpy changed(&b, &Backend::connectedChanged);
+    closeStreams();
+    QTRY_VERIFY(!b.m_streamLive);
+    QTRY_VERIFY(b.m_streamLive);
+    QCOMPARE(changed.size(), 0);
+
+    mode = Cut;
+    closeStreams();
+    QTRY_VERIFY(!b.connected());
+    mode = Live;
+    QTRY_VERIFY(b.connected() && b.m_streamLive);
+
+    b.m_streamStallMs = 1000; // (the next stream's)
+    closeStreams();
+    QTRY_VERIFY(!b.m_streamLive);
+    QTRY_VERIFY(b.m_streamLive);
+    QVERIFY(b.connected());
+    const int opened = streamAsks;
+    mode = Hang;
+    QTRY_VERIFY(!b.connected());
+    QCOMPARE(streamAsks, opened); // (the silence itself says it, not the next attempt)
+}
+
 // A 401 without the device check's words is not the server's refusal of this token (a
 // proxy's page): the token stays, no gate rises, and the stream is not asked for every
 // 1.5 s. The device check's own word on any other request — an attachment's chunk here —

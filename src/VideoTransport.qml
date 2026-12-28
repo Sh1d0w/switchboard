@@ -257,7 +257,7 @@ Rectangle {
         Accessible.role: Accessible.Button
         Accessible.name: tip
         Accessible.onPressAction: tb.stage.step(by)
-        Rectangle { anchors.fill: parent; radius: height / 2; color: stepArea.pressed ? Ui.accentSoft : stepArea.containsMouse ? Ui.selection : "transparent" }
+        Rectangle { anchors.fill: parent; radius: height / 2; color: stepArea.pressed ? Ui.fillHot : stepArea.containsMouse ? Ui.selection : "transparent" }
         Icon { anchors.centerIn: parent; name: step.icon; size: 16; color: tb.viewer.fullscreen ? "white" : stepArea.containsMouse ? Ui.strong : Ui.text }
         MouseArea {
             id: stepArea

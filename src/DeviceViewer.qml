@@ -124,7 +124,7 @@ Window {
         RowLayout {
             Layout.fillWidth: true
             spacing: 10
-            IconTile { Layout.alignment: Qt.AlignTop; icon: Res.kindIcon(viewer.kind); size: 32; tint: Ui.accentInk }
+            IconTile { Layout.alignment: Qt.AlignTop; icon: Res.kindIcon(viewer.kind); size: 32 }
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 2
@@ -180,7 +180,6 @@ Window {
             implicitHeight: 40
             radius: Ui.rowCorner
             color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.12)
-            border.color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.55)
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: 12

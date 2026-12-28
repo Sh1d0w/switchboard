@@ -12,6 +12,7 @@ import Switchboard
 Item {
     id: btn
     objectName: "chatOverflow"
+    readonly property bool open: menu.visible || timersList.visible || resourcesList.visible
     implicitWidth: 28
     implicitHeight: 28
     // what the chat is (ChatPane's)
@@ -37,7 +38,11 @@ Item {
     signal stopChat()
     signal markChatDone()
     signal endChatConsult()
-    signal askOperator() // a conversation with Operator about this chat (its project's scope)
+    signal askOperator() // Operator, with this chat named in the message
+    property bool newWork: false      // the project has work the user hasn't seen
+    signal markAllSeen()
+
+    property string contextUse: ""    // the header has no room for the readout
 
     readonly property var t: backend.thread
     // each THIS CHAT row's visibility, named once: the rows, the group's label and its
@@ -47,6 +52,11 @@ Item {
     readonly property bool stopShown: working && !consultEnded
     readonly property bool markDoneShown: canMarkDone
     readonly property bool endShown: consult && !consultEnded
+    // an archived chat, opened to read
+    readonly property bool archivedHere: helper && !!t.archived && !working
+    readonly property bool restoreShown: archivedHere && !consultEnded
+    property bool deleteArmed: false
+    property double deleteArmedAt: 0 // (a double click doesn't delete)
     readonly property bool operatorShown: backend.operatorSupported && (t.id || "") !== ""
     // what runs beside the chat (switchboard-core: client-contract.md, "Chat resources"): the row
     // stays, dimmed, with nothing (a project with Docker off: only while something is kept)
@@ -55,7 +65,7 @@ Item {
     readonly property bool browserOn: backend.project.browser === "on" && (backend.machines, backend.machines.some(m => !!(m.capability && m.capability.browser)))
     readonly property bool resourcesShown: backend.resourcesSupported && (backend.project.docker !== "off" || backend.project.android === "on" || browserOn || resources.length > 0)
     readonly property bool resourcesDetail: resources.length > 0
-    readonly property bool chatShown: projectShown || timersShown || resourcesShown || stopShown || markDoneShown || endShown || operatorShown
+    readonly property bool chatShown: projectShown || timersShown || resourcesShown || stopShown || markDoneShown || endShown || operatorShown || newWork || archivedHere || contextUse !== ""
     // where it runs (as the header's old context line)
     readonly property string machine: (backend.machines, backend.machineName(t.machine_id || ""))
     readonly property var placement: t.placement || ({})
@@ -68,7 +78,7 @@ Item {
     // The keyboard's row (and the pointer's: one row lit at a time), by its objectName.
     property string currentName: ""
     function navRows() { // the rows that do something, in the menu's order
-        return [pullsRow, artifactsRow, memoryRow, skillsRow, toolsRow, projectRow, operatorRow, timersRow, resourcesRow, stopRow, markDoneRow, endRow].filter(r => r.shown && !r.dimmed)
+        return [pullsRow, artifactsRow, memoryRow, skillsRow, toolsRow, seenRow, projectRow, archivedRow, operatorRow, timersRow, resourcesRow, stopRow, markDoneRow, endRow, restoreRow, deleteRow].filter(r => r.shown && !r.dimmed)
     }
     function step(by) {
         const rows = navRows()
@@ -100,7 +110,7 @@ Item {
         margins: 8 // (kept inside the window)
         focus: true // (Esc and the arrows reach it at once)
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
-        onAboutToShow: btn.currentName = "" // (no row lit until the keys or the pointer pick one)
+        onAboutToShow: { btn.deleteArmed = false; btn.currentName = "" } // (no row lit until the keys or the pointer pick one)
         enter: Transition {
             NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast }
             NumberAnimation { property: "scale"; from: 0.95; to: 1; duration: Ui.normal; easing.type: Easing.OutCubic }
@@ -192,7 +202,6 @@ Item {
             bottomPadding: 2
             textFormat: Text.PlainText
             text: title
-            font.capitalization: Font.AllUppercase
             font.pixelSize: Ui.fontSmall
             font.bold: true
             color: Ui.muted
@@ -267,6 +276,14 @@ Item {
             // ---- THIS CHAT: the routes, the timers, and what applies now ----
             Group { visible: btn.chatShown; title: qsTr("This chat") }
             Row32 {
+                id: seenRow
+                objectName: "ovSeen"
+                icon: "check-check"
+                label: qsTr("Mark all work seen")
+                shown: btn.newWork
+                onActivated: { menu.close(); btn.markAllSeen() }
+            }
+            Row32 {
                 id: projectRow
                 objectName: "ovProject"
                 icon: "settings"
@@ -275,13 +292,29 @@ Item {
                 onActivated: { menu.close(); btn.editProject() }
             }
             Row32 {
+                id: archivedRow
+                objectName: "ovArchived"
+                icon: "archive"
+                label: qsTr("Archived chats")
+                shown: btn.projectShown
+                onActivated: { menu.close(); backend.openArchived(backend.projectId) }
+            }
+            Row32 {
                 id: operatorRow
                 objectName: "ovOperator"
                 icon: "headset"
                 label: qsTr("Ask Operator about this chat")
-                tip: qsTr("Starts a new conversation about this chat")
+                tip: backend.operatorGlobal ? qsTr("Names this chat in your message to Operator") : qsTr("Starts a new conversation about this chat")
                 shown: btn.operatorShown
                 onActivated: { menu.close(); btn.askOperator() }
+            }
+            Row32 {
+                objectName: "ovContext"
+                icon: "gauge"
+                label: qsTr("Context")
+                detail: btn.contextUse
+                passive: true
+                shown: btn.contextUse !== ""
             }
             Row32 {
                 id: timersRow
@@ -342,6 +375,29 @@ Item {
                 tip: qsTr("Frees its container; the chat stays, read-only")
                 shown: btn.endShown
                 onActivated: { menu.close(); btn.endChatConsult() }
+            }
+            Row32 {
+                id: restoreRow
+                objectName: "ovRestore"
+                icon: "archive-restore"
+                label: qsTr("Restore from the archive")
+                shown: btn.restoreShown
+                onActivated: { menu.close(); backend.archiveThread(btn.t.id, false) }
+            }
+            Row32 { // the first click asks, the second deletes
+                id: deleteRow
+                objectName: "ovDelete"
+                icon: "trash-2"
+                label: !btn.deleteArmed ? qsTr("Delete chat…") : btn.t.disk === "freed" ? qsTr("Delete it for good?") : qsTr("Delete it, unsaved work too?")
+                tip: qsTr("Deletes its transcript, branch, files and agents")
+                danger: true
+                shown: btn.archivedHere
+                onActivated: {
+                    if (!btn.deleteArmed) { btn.deleteArmed = true; btn.deleteArmedAt = Date.now(); return }
+                    if (Date.now() - btn.deleteArmedAt < 500) return
+                    menu.close()
+                    backend.deleteThread(btn.t.id)
+                }
             }
 
             Sep { visible: btn.runsShown }

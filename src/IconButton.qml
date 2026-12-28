@@ -22,18 +22,18 @@ Item {
     Rectangle {
         anchors.fill: parent
         radius: height / 2
-        color: btn.active ? Ui.accentSoft : hover.hovered ? Ui.lit : "transparent"
+        color: btn.active ? Ui.fillHot : hover.hovered ? Ui.lit : "transparent"
         Behavior on color { ColorAnimation { duration: Ui.fast } }
     }
     Icon {
         anchors.centerIn: parent
         name: btn.icon
         size: btn.iconSize
-        color: btn.active ? Ui.accentInk : hover.hovered ? btn.hoverTint : btn.tint
+        color: btn.active ? Ui.strong : hover.hovered ? btn.hoverTint : btn.tint
     }
     HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
     function press(e) { if (!e.isAutoRepeat) btn.clicked() }
-    activeFocusOnTab: Ui.modals > 0 || activeFocus
+    activeFocusOnTab: Ui.tabStops || activeFocus
     Keys.onReturnPressed: (e) => press(e)
     Keys.onEnterPressed: (e) => press(e)
     Keys.onSpacePressed: (e) => press(e)

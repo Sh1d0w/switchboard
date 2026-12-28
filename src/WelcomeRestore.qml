@@ -124,8 +124,8 @@ Flickable {
         Rectangle {
             width: 44; height: 44
             radius: Ui.cardCorner
-            color: Ui.accentSoft
-            Icon { anchors.centerIn: parent; name: "archive-restore"; size: 22; color: Ui.accentInk }
+            color: "transparent"
+            Icon { anchors.centerIn: parent; name: "archive-restore"; size: 25; color: Ui.text }
         }
         Text { textFormat: Text.PlainText; text: qsTr("Restore from a backup"); color: Ui.strong; font.pixelSize: Ui.fontHead; font.weight: Font.DemiBold }
         Text {
@@ -154,8 +154,8 @@ Flickable {
                     Layout.fillWidth: true
                     implicitHeight: oc.implicitHeight + 24
                     radius: Ui.cardCorner
-                    color: chosen ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.08) : oh.hovered ? Ui.surface : "transparent"
-                    border.color: chosen ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.6) : Ui.line
+                    color: chosen ? Ui.fill : oh.hovered ? Ui.surface : "transparent"
+                    border.color: chosen ? "transparent" : Ui.line
                     Behavior on color { ColorAnimation { duration: Ui.fast } }
                     Behavior on border.color { ColorAnimation { duration: Ui.fast } }
                     Behavior on implicitHeight { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }

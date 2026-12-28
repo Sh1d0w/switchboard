@@ -127,7 +127,7 @@ ColumnLayout {
             width: seg.cell
             height: seg.height - 6
             radius: height / 2
-            color: Ui.accent
+            color: Ui.selection
             Behavior on x { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
         }
         Row {
@@ -148,7 +148,7 @@ ColumnLayout {
                         minimumPixelSize: Ui.fontSmall
                         textFormat: Text.PlainText
                         text: modelData.label
-                        color: index === seg.current ? Ui.accentText : segHover.hovered ? Ui.strong : Ui.text
+                        color: index === seg.current || segHover.hovered ? Ui.strong : Ui.text
                         font.pixelSize: Ui.fontBody
                         font.weight: index === seg.current ? Font.DemiBold : Font.Normal
                         Behavior on color { ColorAnimation { duration: Ui.fast } }
@@ -328,8 +328,7 @@ ColumnLayout {
         Layout.fillWidth: true
         implicitHeight: pcol.implicitHeight + 20
         radius: Ui.rowCorner
-        color: sp.error !== "" ? Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.08) : Ui.accentSoft
-        border.color: sp.error !== "" ? Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.35) : Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.25)
+        color: sp.error !== "" ? Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.08) : Ui.fill
         Behavior on color { ColorAnimation { duration: Ui.normal } }
         Behavior on implicitHeight { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
         ColumnLayout {
@@ -339,7 +338,7 @@ ColumnLayout {
             spacing: 4
             RowLayout {
                 spacing: 7
-                Icon { name: sp.error !== "" ? "circle-alert" : "calendar-clock"; size: 15; color: sp.error !== "" ? Ui.bad : Ui.accentInk }
+                Icon { name: sp.error !== "" ? "circle-alert" : "calendar-clock"; size: 15; color: sp.error !== "" ? Ui.bad : Ui.muted }
                 Text {
                     Layout.fillWidth: true
                     textFormat: Text.PlainText

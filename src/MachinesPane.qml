@@ -68,6 +68,7 @@ ColumnLayout {
     // a price per hour as typed: "0.12", "1.5", "3" (0: nothing extra, shown empty)
     function priceText(p) { return p > 0 ? String(Math.round(p * 10000) / 10000) : "" }
     Component.onCompleted: backend.loadMachines()
+    onVisibleChanged: if (!visible) usageSheet.close() // (Settings closed under it: a notification's click)
     function showMachine(id, which) {
         const m = backend.machines.find(x => x.id === id)
         if (m) usageSheet.show(m, which)
@@ -187,7 +188,7 @@ ColumnLayout {
                             }
                         }
                     }
-                    leading: IconTile { icon: row.m.id === "local" ? "server" : "monitor"; tint: Ui.accentInk; status: pane.stateTint(row.m) }
+                    leading: IconTile { icon: row.m.id === "local" ? "server" : "monitor"; status: pane.stateTint(row.m) }
                     badges: [
                         Chip {
                             visible: !!row.m.outdated || !row.m.online || row.m.state === "draining"
@@ -250,7 +251,6 @@ ColumnLayout {
                         implicitHeight: remRow.implicitHeight + 16
                         radius: Ui.rowCorner
                         color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.08)
-                        border.color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.35)
                         RowLayout {
                             id: remRow
                             x: 12; y: 8

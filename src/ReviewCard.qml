@@ -72,7 +72,6 @@ Item {
         height: col.implicitHeight + 24
         radius: Ui.windowCorner
         color: Ui.accentSoft
-        border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.25)
         ColumnLayout {
             id: col
             x: 16

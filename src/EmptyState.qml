@@ -21,8 +21,8 @@ ColumnLayout {
         Layout.bottomMargin: 6
         implicitWidth: 44; implicitHeight: 44
         radius: height / 2
-        color: Ui.accentSoft
-        Icon { anchors.centerIn: parent; name: es.icon; size: 20; color: Ui.accentInk }
+        color: "transparent"
+        Icon { anchors.centerIn: parent; name: es.icon; size: 23; color: Ui.text }
     }
     Text {
         textFormat: Text.PlainText

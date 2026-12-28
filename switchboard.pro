@@ -56,6 +56,7 @@ SOURCES += \
     src/backend.cpp \
     src/operator.cpp \
     src/resourcestore.cpp \
+    src/workall.cpp \
     src/highlighter.cpp \
     src/hostsetup.cpp \
     src/iconprovider.cpp \

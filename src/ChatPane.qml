@@ -20,6 +20,11 @@ Rectangle {
     signal editProject()
     signal inspect(string tab) // a dock pill: its view large over the window (or closed, when it shows)
     signal showSidebar()
+    signal showWork() // the project's other tab
+    // (a tap in a header menu would also reach what is under it, beside the chat)
+    readonly property bool menuOpen: overflow.open || speed.panelOpen || resChip.open || timersChip.open
+    property real sideInset: 0 // what stands beside the chat, under its header
+    readonly property real headerHeight: header.height
     property bool sidebarOpen: true // (hidden: a button at the top corner brings it back)
     property string openTab: "" // the dock view showing ("" none)
     // the message box (Composer.qml): its text field, its lists and its state
@@ -174,7 +179,7 @@ Rectangle {
                 take(hasTimers, timersChip.implicitWidth) // (counted while they exist: at the tight form the chip leaves for •••)
                 take(stopBtn.visible, stopBtn.implicitWidth)
                 take(gearBtn.visible, gearBtn.implicitWidth)
-                take(true, 0) // (the spacer takes the slack, and its gaps too)
+                take(true, tabs.visible ? tabs.width : 0) // (the spacer takes the slack, and its gaps too)
                 return room - w - 12 * (n - 1)
             }
             // the title's room in this form: at level 1 the timers chip and the icon-only chips
@@ -196,6 +201,8 @@ Rectangle {
             // tight and still short: the speed leaves too (40: the state's widest word over its narrowest)
             readonly property bool hasGauge: backend.stats.limit !== undefined || (pane.t.created || 0) > 0
             readonly property bool cramped: level === 1 && levelRoom + tightFrees(20) < 48 + 40
+            // the tabs beside so little: the views and the settings are in the ••• menu alone
+            readonly property bool squeezed: tabs.visible && width < 600
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: pane.sidebarOpen ? 24 : 52 // (room for the sidebar's button)
@@ -268,6 +275,7 @@ Rectangle {
                 StatusPill {
                     id: statusPill
                     objectName: "statusPill"
+                    visible: !(header.squeezed && stopBtn.visible) // (Stop says it)
                     Layout.alignment: Qt.AlignVCenter
                     compact: true
                     status: pane.t.status || "idle"
@@ -302,7 +310,19 @@ Rectangle {
                     tip: auto.id ? qsTr("Open the automation that started this") : qsTr("Its automation was deleted")
                     onClicked: backend.openAutomation(auto.id)
                 }
-                Item { Layout.fillWidth: true } // (the slack: the right cluster stays at the pane's end)
+                Item { // the slack: the right cluster stays at the header's end, the tabs in its middle while there is room
+                    id: slack
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: tabs.visible ? tabs.width : 0
+                    implicitHeight: tabs.height
+                    ProjectTabs {
+                        id: tabs
+                        visible: pane.isLean && backend.workSupported
+                        x: Math.max(0, Math.min(slack.width - width, (header.width - width) / 2 - slack.x - slack.parent.x))
+                        current: "chat"
+                        onPicked: pane.showWork()
+                    }
+                }
                 Chip { // the chat's model isn't tested yet: no images until it is
                     id: untestedChip
                     objectName: "chatUntestedChip"
@@ -354,6 +374,7 @@ Rectangle {
                 ChatDock { // the views, each with its state; one opens large over the window
                     id: dock
                     Layout.alignment: Qt.AlignVCenter
+                    visible: !header.squeezed
                     lean: pane.isLean
                     openTab: pane.openTab
                     onInspect: (tab) => pane.inspect(tab)
@@ -372,7 +393,7 @@ Rectangle {
                     objectName: "chatProjectSettings"
                     icon: "settings"
                     tip: qsTr("Project settings")
-                    visible: !pane.isHelper
+                    visible: !pane.isHelper && !header.squeezed
                     Layout.alignment: Qt.AlignVCenter
                     onClicked: pane.editProject()
                 }
@@ -402,22 +423,24 @@ Rectangle {
                     onMarkChatDone: pane.markDone(pane.t.id, pane.t.title || pane.t.role, false)
                     onEndChatConsult: pane.endConsult(pane.t.id)
                     onAskOperator: backend.askOperatorAbout(pane.t.id)
+                    contextUse: header.cramped && speed.hasContext ? speed.readout : ""
+                    newWork: tabs.visible && (backend.work.cards || []).some(c => c.new)
+                    onMarkAllSeen: backend.markWorkSeen(backend.work.cards.filter(c => c.new).map(c => ({ id: c.id, through: c.through })))
                 }
             }
-            Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Ui.line; opacity: list.contentY > -list.topMargin + 4 ? 1 : 0; Behavior on opacity { NumberAnimation { duration: Ui.normal } } }
+            Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Ui.line; opacity: pane.sideInset > 0 ? 1 : list.contentY > -list.topMargin + 4 ? 1 : 0; Behavior on opacity { NumberAnimation { duration: Ui.normal } } }
         }
 
         // ---- uncommitted work stops "done" ----
         Rectangle {
             Layout.fillWidth: true
             Layout.leftMargin: 20
-            Layout.rightMargin: 20
+            Layout.rightMargin: 20 + pane.sideInset
             Layout.topMargin: 10
             visible: pane.doneBlock !== null || pane.doneErr !== ""
             implicitHeight: visible ? dcol.implicitHeight + 24 : 0
             radius: Ui.cardCorner
             color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.08)
-            border.color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.5)
             ColumnLayout {
                 id: dcol
                 x: 14; y: 12
@@ -475,6 +498,7 @@ Rectangle {
         ListView {
             id: list
             Layout.fillWidth: true
+            Layout.rightMargin: pane.sideInset
             Layout.fillHeight: true
             clip: true
             model: backend.chat
@@ -763,15 +787,10 @@ Rectangle {
                     anchors.horizontalCenter: parent.horizontalCenter
                     size: 52
                 }
-                Rectangle {
+                Icon {
                     visible: !pane.isLean
                     anchors.horizontalCenter: parent.horizontalCenter
-                    width: 52; height: 52; radius: Ui.cardCorner
-                    gradient: Gradient {
-                        GradientStop { position: 0; color: Qt.lighter(Ui.accent, 1.2) }
-                        GradientStop { position: 1; color: Ui.accent }
-                    }
-                    Icon { anchors.centerIn: parent; name: pane.isHelper ? "bot" : "message-square"; size: 26; color: Ui.accentText }
+                    name: pane.isHelper ? "bot" : "message-square"; size: 28; color: Ui.muted
                 }
                 Text {
                     textFormat: Text.PlainText
@@ -831,6 +850,7 @@ Rectangle {
         // ---- an ended consult agent's chat: read only ----
         Item {
             Layout.fillWidth: true
+            Layout.rightMargin: pane.sideInset
             visible: pane.consultEnded
             implicitHeight: endedRow.implicitHeight + 36
             Rectangle {
@@ -875,6 +895,7 @@ Rectangle {
             id: plan
             objectName: "chatPlan"
             Layout.fillWidth: true
+            Layout.rightMargin: pane.sideInset
             Layout.preferredHeight: implicitHeight
             z: 2
             maxHeight: Math.max(160, list.height - 40)
@@ -884,6 +905,7 @@ Rectangle {
         Composer {
             id: composerBox
             Layout.fillWidth: true
+            Layout.rightMargin: pane.sideInset
             visible: !pane.consultEnded
             overlay: pane
             working: pane.working
@@ -932,6 +954,7 @@ Rectangle {
     // Files dragged over the chat attach to the message being written.
     DropOverlay {
         anchors.fill: parent
+        anchors.rightMargin: pane.sideInset
         z: 50
         visible: backend.threadId !== "" && !pane.consultEnded
         onDropped: (urls) => composerBox.addFiles(urls)

@@ -228,21 +228,22 @@ ColumnLayout {
                 Layout.preferredWidth: 1
                 implicitHeight: 64
                 radius: Ui.cardCorner
-                color: sel ? Ui.accentSoft : pHover.hovered ? Qt.tint(Ui.surface, Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.6)) : Ui.surface
-                border.color: sel ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.6) : Ui.line
+                color: sel ? Ui.fillHot : pHover.hovered ? Qt.tint(Ui.surface, Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.6)) : Ui.surface
+                border.color: sel ? "transparent" : Ui.line
                 Behavior on color { ColorAnimation { duration: Ui.normal } }
                 Behavior on border.color { ColorAnimation { duration: Ui.normal } }
                 RowLayout {
                     anchors.fill: parent
                     anchors.margins: 14
                     spacing: 12
-                    IconTile { icon: modelData.icon; tint: sel ? Ui.accentInk : Ui.text; status: parent.parent.lamp }
+                    IconTile { icon: modelData.icon; tint: sel ? Ui.strong : Ui.text; status: parent.parent.lamp }
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 2
-                        Text { textFormat: Text.PlainText; text: modelData.name; color: sel ? Ui.accentInk : Ui.strong; font.pixelSize: Ui.fontLarge; font.weight: Font.DemiBold }
-                        Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: modelData.status; color: Ui.muted; font.pixelSize: Ui.fontBody; elide: Text.ElideRight }
+                        Text { textFormat: Text.PlainText; text: modelData.name; color: Ui.strong; font.pixelSize: Ui.fontLarge; font.weight: Font.DemiBold }
+                        Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: modelData.status; color: Ui.mutedOn(sel); font.pixelSize: Ui.fontBody; elide: Text.ElideRight }
                     }
+                    PickMark { on: sel }
                 }
                 HoverHandler { id: pHover; cursorShape: Qt.PointingHandCursor }
                 TapHandler { onTapped: { git.provider = modelData.key; git.err = "" } }
@@ -488,7 +489,7 @@ ColumnLayout {
                         required property var modelData
                         text: modelData.t
                         filled: git.ghAuth === modelData.k
-                        tint: git.ghAuth === modelData.k ? Ui.accentInk : Ui.muted
+                        tint: git.ghAuth === modelData.k ? Ui.strong : Ui.muted
                         clickable: true
                         implicitHeight: 28
                         onClicked: git.ghAuth = modelData.k
@@ -681,7 +682,7 @@ ColumnLayout {
                         required property var modelData
                         text: modelData.t
                         filled: git.glSelfHosted === modelData.k
-                        tint: git.glSelfHosted === modelData.k ? Ui.accentInk : Ui.muted
+                        tint: git.glSelfHosted === modelData.k ? Ui.strong : Ui.muted
                         clickable: true
                         implicitHeight: 28
                         onClicked: git.glSelfHosted = modelData.k

@@ -3,7 +3,7 @@ import QtQuick.Controls
 import Switchboard
 
 // The sidebar's way into Operator (the server's own assistant), between the Dashboard and
-// Automations: a lamp while a conversation runs, and how many of its proposals wait for an
+// Automations: a ring while a conversation runs, and how many of its proposals wait for an
 // answer (all conversations'). Shown only while the server has Operator. Selected while its
 // page shows.
 Rectangle {
@@ -20,13 +20,8 @@ Rectangle {
     color: on ? Ui.selection : hover.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
     Behavior on color { ColorAnimation { duration: Ui.fast } }
 
-    Rectangle { // the selected edge, as a project row's
-        visible: entry.on
-        x: 1; y: 8; width: 3; height: parent.height - 16; radius: width / 2
-        color: Ui.accent
-    }
     Icon { id: ic; anchors.left: parent.left; anchors.leftMargin: 10; anchors.verticalCenter: parent.verticalCenter; name: "headset"; size: 16;
-           color: entry.on ? Ui.accentInk : hover.hovered ? Ui.strong : Ui.text }
+           color: entry.on ? Ui.strong : hover.hovered ? Ui.strong : Ui.text }
     Text {
         anchors.verticalCenter: parent.verticalCenter
         anchors.left: ic.right
@@ -46,7 +41,7 @@ Rectangle {
         anchors.rightMargin: 10
         anchors.verticalCenter: parent.verticalCenter
         spacing: 7
-        StatusLamp { anchors.verticalCenter: parent.verticalCenter; visible: entry.running; status: "running" }
+        Spinner { objectName: "operatorAtWork"; anchors.verticalCenter: parent.verticalCenter; visible: running; running: entry.running && entry.waiting === 0; size: 14 }
         Rectangle { // proposals waiting for an answer
             objectName: "operatorBadge"
             readonly property int count: entry.waiting

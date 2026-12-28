@@ -455,6 +455,7 @@ ColumnLayout {
         description: pane.browserTotal > 0 ? (pane.browserHolding === 1 ? qsTr("%1 on 1 machine").arg(Res.bytes(pane.browserTotal)) : qsTr("%1 on %2 machines").arg(Res.bytes(pane.browserTotal)).arg(pane.browserHolding)) : ""
         actions: PrimaryButton {
             objectName: "browserSetupAll"
+            quiet: true
             text: qsTr("Set up")
             icon: "download"
             implicitHeight: 30
@@ -682,6 +683,7 @@ ColumnLayout {
         description: pane.androidTotal > 0 ? (pane.androidHolding === 1 ? qsTr("%1 on 1 machine").arg(Res.bytes(pane.androidTotal)) : qsTr("%1 on %2 machines").arg(Res.bytes(pane.androidTotal)).arg(pane.androidHolding)) : ""
         actions: PrimaryButton {
             objectName: "androidSetupAll"
+            quiet: true
             text: qsTr("Set up")
             icon: "download"
             implicitHeight: 30
@@ -1048,6 +1050,7 @@ ColumnLayout {
         description: pane.total > 0 ? (pane.holding === 1 ? qsTr("%1 on 1 machine").arg(Res.bytes(pane.total)) : qsTr("%1 on %2 machines").arg(Res.bytes(pane.total)).arg(pane.holding)) : ""
         actions: PrimaryButton {
             objectName: "setupAll"
+            quiet: true
             text: qsTr("Set up")
             icon: "download"
             implicitHeight: 30

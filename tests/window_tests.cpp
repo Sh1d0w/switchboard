@@ -92,7 +92,7 @@ void SwitchboardTests::windowShortcutsAndPalettes() {
     chat("w_main", "pj_two", "", "orchestrator", "Website chat", "idle");
     chat("w1", "pj_two", "w_main", "sub", "Hero image", "running");
     chat("w2", "pj_two", "w_main", "sub", "Old copy pass", "idle"); // (idle: not listed)
-    b.m_collapsed.insert("pj_two"); // (collapsed in the sidebar: still in the switcher)
+    b.m_expanded.remove("pj_two"); // (closed in the sidebar: still in the switcher)
     b.m_server.insert("operator", true);
     b.rebuildTree();
     mw.custom = [](const MockGitHost::Req &r, int &, QByteArray &out) { // (a project the switcher opens)
@@ -123,7 +123,7 @@ void SwitchboardTests::windowShortcutsAndPalettes() {
     QTest::keyClick(w, Qt::Key_E, Qt::ControlModifier);
     QTRY_VERIFY(shown(switcher) && switcher->property("opened").toBool());
     QTRY_COMPARE(rowTexts("switcherTitle"), (QStringList{"Coordinator", "Fix the login form", "Check the edge cases", "Coordinator", "Hero image"}));
-    QCOMPARE(rowTexts("switcherProject"), (QStringList{"DEMO", "WEBSITE"}));
+    QCOMPARE(rowTexts("switcherProject"), (QStringList{"Demo", "Website"}));
     QVERIFY(textsIn(w->contentItem()).contains("2 coordinators · 3 agents at work"));
     mw.shot(w, "switcher");
     // the row after the open chat (the coordinator) is selected; arrows move, Enter opens

@@ -41,8 +41,8 @@ Rectangle {
     FontMetrics { id: fmMono; font.family: Ui.mono; font.pixelSize: Ui.fontSmall }
 
     // ink by state: rest, hover, active (its tab shows), dimmed
-    readonly property color ink: active ? Ui.accentInk : hovered ? Ui.strong : dim ? Ui.muted : Ui.text
-    readonly property color numInk: active ? Ui.accentInk : dim && !hovered ? Ui.muted : Ui.strong
+    readonly property color ink: active ? Ui.strong : hovered ? Ui.strong : dim ? Ui.muted : Ui.text
+    readonly property color numInk: active ? Ui.strong : dim && !hovered ? Ui.muted : Ui.strong
 
     // Its width follows what it shows; when numbers arrive it grows smoothly, but not when
     // the chat or the dock's form changes (the dock jumps then).
@@ -62,10 +62,10 @@ Rectangle {
     NumberAnimation { id: grow; target: chip; property: "width"; duration: Ui.normal; easing.type: Easing.OutCubic }
 
     radius: height / 2
-    color: active ? Ui.accentSoft : hovered ? Ui.selection : dim || flat ? "transparent" : Ui.surface
+    color: active ? Ui.fillHot : hovered ? Ui.selection : dim || flat ? "transparent" : Ui.fill
     Behavior on color { enabled: chip.animate; ColorAnimation { duration: Ui.fast } }
     // the border; flash() takes it to the accent and back once (new numbers, the panel closed)
-    property color edge: active ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.55) : flat ? "transparent" : Ui.line
+    property color edge: "transparent"
     Behavior on edge { enabled: chip.animate; ColorAnimation { duration: Ui.fast } }
     property real lit: 0
     border.width: 1

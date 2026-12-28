@@ -153,7 +153,6 @@ Item {
             implicitHeight: advCol.implicitHeight + 24
             radius: Ui.cornerFor(height)
             color: Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.06)
-            border.color: Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.25)
             Column {
                 id: advCol
                 x: 14; y: 12
@@ -164,8 +163,8 @@ Item {
                     width: parent.width
                     Rectangle {
                         width: 24; height: 24; radius: height / 2
-                        color: Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.2)
-                        Icon { anchors.centerIn: parent; name: "sparkles"; size: 14; color: Ui.agent }
+                        color: "transparent"
+                        Icon { anchors.centerIn: parent; name: "sparkles"; size: 17; color: Ui.agent }
                     }
                     Text {
                         textFormat: Text.PlainText
@@ -294,7 +293,6 @@ Item {
                     height: userText.implicitHeight + 20 + (skillChip.visible ? skillChip.height + 6 : 0)
                     radius: Ui.windowCorner
                     color: Ui.accentSoft
-                    border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.25)
                     opacity: userRow.queued ? 0.6 : 1 // (waiting: not part of the conversation yet)
                     Behavior on opacity { NumberAnimation { duration: Ui.normal } }
                     SkillChip { id: skillChip; x: 14; y: 9; name: userRow.skill; visible: name !== "" }
@@ -455,8 +453,7 @@ Item {
                         width: sendNowRow.implicitWidth + 16
                         height: 22
                         radius: height / 2
-                        color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, sendNowHover.hovered ? 0.18 : 0.08)
-                        border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.35)
+                        color: sendNowHover.hovered ? Ui.fillHot : Ui.fill
                         Behavior on color { ColorAnimation { duration: Ui.fast } }
                         Row {
                             id: sendNowRow
@@ -1071,7 +1068,7 @@ Item {
             radius: Ui.cornerFor(height)
             color: hHover.hovered ? Ui.raised : Ui.surface
             border.color: needsYou ? Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.6)
-                        : busy ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.45) : Ui.line
+                        : Ui.line
             Behavior on color { ColorAnimation { duration: Ui.fast } }
             Behavior on border.color { ColorAnimation { duration: Ui.normal } }
 
@@ -1153,7 +1150,7 @@ Item {
             radius: Ui.cardCorner
             color: cHover.hovered ? Ui.raised : Ui.surface
             border.color: needsYou ? Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.6)
-                        : busy || phase === "handover" ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.45) : Ui.line
+                        : Ui.line
             Behavior on color { ColorAnimation { duration: Ui.fast } }
             Behavior on border.color { ColorAnimation { duration: Ui.normal } }
 
@@ -1167,8 +1164,8 @@ Item {
                     spacing: 9
                     Rectangle { // avatar
                         implicitWidth: 26; implicitHeight: 26; radius: Ui.rowCorner
-                        color: Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.16)
-                        Icon { anchors.centerIn: parent; name: "messages-square"; size: 16; color: Ui.agent }
+                        color: "transparent"
+                        Icon { anchors.centerIn: parent; name: "messages-square"; size: 19; color: Ui.agent }
                     }
                     Column {
                         Layout.fillWidth: true
@@ -1318,7 +1315,6 @@ Item {
                 height: acol.implicitHeight + 24
                 radius: Ui.cornerFor(height)
                 color: Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.07)
-                border.color: Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.35)
                 Column {
                     id: acol
                     x: 14; y: 12
@@ -1757,8 +1753,8 @@ Item {
                 Rectangle { // the helper's avatar, as on its card
                     width: 20; height: 20; radius: Ui.thumbCorner
                     anchors.verticalCenter: parent.verticalCenter
-                    color: Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.16)
-                    Icon { anchors.centerIn: parent; name: "bot"; size: 13; color: Ui.agent }
+                    color: "transparent"
+                    Icon { anchors.centerIn: parent; name: "bot"; size: 16; color: Ui.agent }
                 }
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
@@ -1826,7 +1822,7 @@ Item {
             radius: Ui.cornerFor(height)
             opacity: gone ? 0.55 : 1
             color: arHover.hovered && !gone ? Ui.raised : Ui.surface
-            border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, arHover.hovered && !gone ? 0.6 : 0.3)
+            border.color: Ui.line
             Behavior on color { ColorAnimation { duration: Ui.fast } }
             Behavior on border.color { ColorAnimation { duration: Ui.fast } }
             RowLayout {
@@ -1836,8 +1832,8 @@ Item {
                 Rectangle {
                     implicitWidth: 30; implicitHeight: 30
                     radius: Ui.rowCorner
-                    color: Ui.accentSoft
-                    Icon { anchors.centerIn: parent; name: Ui.artifactIcon(msg.meta.kind); size: 16; color: Ui.accentInk }
+                    color: "transparent"
+                    Icon { anchors.centerIn: parent; name: Ui.artifactIcon(msg.meta.kind); size: 19; color: Ui.text }
                 }
                 Column {
                     Layout.fillWidth: true
@@ -1877,15 +1873,15 @@ Item {
                 width: parent.width
                 height: qcol.implicitHeight + 26
                 radius: Ui.cardCorner
-                color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, pending ? 0.07 : 0.03)
-                border.color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, pending ? 0.45 : 0.18)
+                color: Ui.surface
+                border.color: Ui.line
                 Behavior on color { ColorAnimation { duration: Ui.normal } }
                 ColumnLayout {
                     id: qcol
                     x: 16; y: 13
                     width: parent.width - 32
                     spacing: 8
-                    Text { textFormat: Text.PlainText; text: qsTr("The agent asks"); color: Ui.warn; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
+                    Text { textFormat: Text.PlainText; text: qsTr("The agent asks"); color: Ui.muted; font.pixelSize: Ui.fontBody }
                     AskCard {
                         Layout.fillWidth: true
                         itemId: msg.meta.id || ""
@@ -2164,8 +2160,8 @@ Item {
             readonly property bool isTool: msg.meta.action === "tool" // ask mode: a command or edit
             implicitHeight: acol2.implicitHeight + 26
             radius: Ui.cardCorner
-            color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, pending ? 0.09 : 0.04)
-            border.color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, pending ? 0.5 : 0.2)
+            color: Ui.surface
+            border.color: Ui.line
             Behavior on color { ColorAnimation { duration: Ui.normal } }
             ColumnLayout {
                 id: acol2
@@ -2174,7 +2170,7 @@ Item {
                 spacing: 8
                 RowLayout {
                     spacing: 8
-                    Icon { name: isTool ? Ui.toolIcon(msg.meta.kind === "edit" ? "edit" : "execute") : isPR ? "git-pull-request" : "cloud-upload"; size: 16; color: Ui.warn }
+                    Icon { name: isTool ? Ui.toolIcon(msg.meta.kind === "edit" ? "edit" : "execute") : isPR ? "git-pull-request" : "cloud-upload"; size: 16; color: Ui.muted }
                     Text {
                         textFormat: Text.PlainText
                         text: isTool ? (msg.meta.kind === "edit" ? qsTr("The agent wants to edit a file") : msg.meta.kind === "execute" ? qsTr("The agent wants to run a command") : qsTr("The agent wants to use a tool"))
@@ -2213,17 +2209,17 @@ Item {
                 }
                 RowLayout {
                     visible: pending
+                    Layout.fillWidth: true
                     spacing: 8
-                    PrimaryButton { text: isTool ? qsTr("Allow") : qsTr("Approve"); onClicked: backend.answer(msg.meta.id, "approve") }
-                    PrimaryButton { text: qsTr("Deny"); quiet: true; onClicked: backend.answer(msg.meta.id, "deny") }
                     Text {
                         textFormat: Text.PlainText
-                        visible: !isTool
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap
-                        text: qsTr("Tip: tick “Allow push / open PR/MR” in the composer when you ask, to skip this.")
-                        color: Ui.muted; font.pixelSize: Ui.fontSmall; Layout.leftMargin: 6
+                        text: isTool ? "" : qsTr("Tip: tick “Allow push / open PR/MR” in the composer when you ask, to skip this.")
+                        color: Ui.muted; font.pixelSize: Ui.fontSmall
                     }
+                    PrimaryButton { text: qsTr("Deny"); quiet: true; onClicked: backend.answer(msg.meta.id, "deny") }
+                    PrimaryButton { text: isTool ? qsTr("Allow") : qsTr("Approve"); onClicked: backend.answer(msg.meta.id, "approve") }
                 }
                 RowLayout {
                     visible: !pending
@@ -2347,7 +2343,6 @@ Item {
             implicitHeight: et.implicitHeight + 16
             radius: Ui.cornerFor(height)
             color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.08)
-            border.color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.35)
             Text {
                 textFormat: Text.PlainText
                 id: et

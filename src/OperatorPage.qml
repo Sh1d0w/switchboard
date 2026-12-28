@@ -10,7 +10,7 @@ Item {
     id: page
     objectName: "operatorPage"
     property alias composer: box.input
-    readonly property bool menuOpen: scopeMenu.visible || convMenu.visible || following.open || modelPicker.visible // (Esc closes them first)
+    readonly property bool menuOpen: scopeMenu.visible || moreMenu.menuOpen || convMenu.visible || following.open || modelPicker.visible // (Esc closes them first)
     signal openSettings() // Settings → Operator
     signal openThread(string id)
 
@@ -38,19 +38,27 @@ Item {
         if (!page.global || (c.scope || "") !== "")
             return scopeName(c.scope || "", c.scope_name) + (c.read_only ? " · " + qsTr("only to read") : "")
         const n = (c.following || []).length
-        return n > 0 ? qsTr("Following %n chats", "", n) : c.origin_name ? qsTr("From %1").arg(c.origin_name) : ""
+        return n === 1 ? qsTr("Following 1 chat") : n > 0 ? qsTr("Following %1 chats").arg(n) : c.origin_name ? qsTr("From %1").arg(c.origin_name) : ""
     }
     readonly property string scopeLabel: scopeName(backend.operatorScope, conv.scope === backend.operatorScope ? conv.scope_name : "")
 
     function startNew() { backend.newOperatorConversation(backend.operatorScope); box.input.forceActiveFocus() }
 
-    // The first time it shows: a new conversation (an older server: about the open project)
+    // the newest other conversation with changes to answer
+    readonly property var waitsElsewhere: backend.operatorConversations.find(c => c.waiting > 0 && c.id !== backend.operatorConversationId) || null
+
+    // The first time it shows: what waits for an answer, else a new conversation (an older
+    // server: about the open project)
     property bool started: false
     onVisibleChanged: {
         if (!visible || started)
             return
         started = true
-        if (backend.operatorConversationId === "")
+        if (backend.operatorConversationId !== "")
+            return
+        if (waitsElsewhere && !waitsElsewhere.read_only)
+            backend.openOperatorConversation(waitsElsewhere.id)
+        else
             backend.newOperatorConversation(backend.projectId)
     }
 
@@ -58,6 +66,12 @@ Item {
         target: backend
         // Operator gone (the server's /whoami): when it is back, the page starts again as new
         function onServerChanged() { if (!backend.operatorSupported) page.started = false }
+        function onOperatorDraft(text) { // (after what is being written)
+            const was = box.input.text.replace(/\s+$/, "")
+            if (!was.endsWith(text.trim())) box.input.text = was === "" ? text : was + "\n\n" + text
+            box.input.cursorPosition = box.input.length
+            box.input.forceActiveFocus()
+        }
         // not sent: the text comes back (unless something new was written meanwhile)
         function onOperatorSendFailed(text, error) {
             backend.toast(qsTr("Not sent: %1").arg(error))
@@ -75,60 +89,63 @@ Item {
         anchors.fill: parent
         spacing: 0
 
-        // ---- header: Operator, its scope, the conversations ----
-        Item {
+        // ---- the page's title, its scope on an older server, Stop and the menu ----
+        RowLayout {
             Layout.fillWidth: true
-            implicitHeight: 56
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: 22
-                anchors.rightMargin: 18
-                spacing: 10
-                Icon { name: "headset"; size: 18; color: Ui.accentInk }
-                Text {
-                    textFormat: Text.PlainText
-                    text: qsTr("Operator")
-                    color: Ui.strong
-                    font.pixelSize: Ui.fontTitle
-                    font.weight: Font.DemiBold
-                }
-                Chip { // the scope: picking another starts a new conversation there
-                    id: scopeChip
-                    objectName: "operatorScope"
-                    visible: !page.global
-                    icon: backend.operatorScope === "" ? "server" : "folder-git-2"
-                    text: page.scopeLabel
-                    tint: Ui.text
-                    clickable: true
-                    implicitHeight: 26
-                    maximumWidth: 220
-                    tip: qsTr("What this conversation is about: the server, or one project")
-                    onClicked: scopeMenu.open()
-                }
-                Item { Layout.fillWidth: true }
-                Chip { // the conversations, newest first
-                    id: convChip
-                    objectName: "operatorConversations"
-                    visible: backend.operatorConversations.length > 0
-                    icon: "history"
-                    text: page.conv.title || qsTr("Conversations")
-                    tint: Ui.text
-                    clickable: true
-                    implicitHeight: 26
-                    maximumWidth: 260
-                    tip: qsTr("Earlier conversations")
-                    onClicked: convMenu.open()
-                }
-                PrimaryButton {
-                    objectName: "operatorNew"
-                    icon: "plus"
-                    text: qsTr("New conversation")
-                    quiet: true
-                    implicitHeight: 30
-                    onClicked: page.startNew()
-                }
+            Layout.leftMargin: 24
+            Layout.rightMargin: 18
+            Layout.preferredHeight: 64
+            Layout.fillHeight: false
+            spacing: 8
+            Text {
+                textFormat: Text.PlainText
+                text: qsTr("Operator")
+                color: Ui.strong
+                font.pixelSize: Ui.fontHead
+                font.weight: Font.DemiBold
             }
-            Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Ui.line; opacity: 0.6 }
+            Chip { // the scope: picking another starts a new conversation there
+                id: scopeChip
+                objectName: "operatorScope"
+                visible: !page.global
+                icon: backend.operatorScope === "" ? "server" : "folder-git-2"
+                text: page.scopeLabel
+                tint: Ui.text
+                clickable: true
+                implicitHeight: 26
+                maximumWidth: 220
+                tip: qsTr("What this conversation is about: the server, or one project")
+                onClicked: scopeMenu.open()
+            }
+            Text { // (which one is open: an earlier one's title)
+                objectName: "operatorConversationTitle"
+                Layout.fillWidth: true
+                Layout.leftMargin: 8
+                Layout.rightMargin: 8
+                textFormat: Text.PlainText
+                text: page.conv.title || ""
+                color: Ui.muted
+                font.pixelSize: Ui.fontBody
+                elide: Text.ElideRight
+            }
+            IconButton {
+                objectName: "operatorStop"
+                visible: page.running
+                icon: "square"
+                iconSize: 14
+                tint: Ui.bad
+                hoverTint: Ui.bad
+                tip: qsTr("Stop Operator")
+                onClicked: backend.operatorStop()
+            }
+            RowMenu {
+                id: moreMenu
+                objectName: "operatorMenu"
+                items: [{ key: "new", icon: "plus", label: qsTr("New conversation") }]
+                       .concat(backend.operatorConversations.length > 0 ? [{ key: "earlier", icon: "history", label: qsTr("Earlier conversations") }] : [])
+                       .concat([{ key: "settings", icon: "settings", label: qsTr("Operator settings") }])
+                onPicked: (k) => k === "new" ? page.startNew() : k === "earlier" ? convMenu.open() : page.openSettings()
+            }
         }
 
         // ---- off, or no model it can use: Settings says why ----
@@ -140,7 +157,6 @@ Item {
             implicitHeight: brow.implicitHeight + 20
             radius: Ui.cardCorner
             color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.08)
-            border.color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.4)
             RowLayout {
                 id: brow
                 x: 14; y: 10
@@ -156,6 +172,39 @@ Item {
                     font.pixelSize: Ui.fontBody
                 }
                 PrimaryButton { objectName: "operatorBlockedOpen"; text: qsTr("Open Settings"); quiet: true; implicitHeight: 30; onClicked: page.openSettings() }
+            }
+        }
+
+        // ---- changes that wait in another conversation ----
+        Rectangle {
+            objectName: "operatorElsewhere"
+            visible: page.waitsElsewhere !== null
+            Layout.fillWidth: true
+            Layout.leftMargin: 24
+            Layout.rightMargin: 24
+            Layout.bottomMargin: 8
+            implicitHeight: 44
+            radius: Ui.cardCorner
+            color: Ui.fill
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 14
+                anchors.rightMargin: 7
+                spacing: 10
+                Text {
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    text: {
+                        const c = page.waitsElsewhere
+                        if (!c) return ""
+                        const title = c.title || qsTr("New conversation")
+                        return c.waiting === 1 ? qsTr("1 change waits for your answer in “%1”").arg(title) : qsTr("%1 changes wait for your answer in “%2”").arg(c.waiting).arg(title)
+                    }
+                    color: Ui.text
+                    font.pixelSize: Ui.fontBody
+                }
+                PrimaryButton { objectName: "operatorElsewhereOpen"; text: qsTr("Open"); quiet: true; implicitHeight: 30; onClicked: backend.openOperatorConversation(page.waitsElsewhere.id) }
             }
         }
 
@@ -207,12 +256,6 @@ Item {
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: Math.min(640, parent.width - 48)
                 spacing: 12
-                Icon {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    name: "headset"
-                    size: 28
-                    color: Ui.accentInk
-                }
                 Text {
                     objectName: "operatorGreeting"
                     width: parent.width
@@ -236,11 +279,11 @@ Item {
                     color: Ui.muted
                     font.pixelSize: Ui.fontBody
                 }
-                Flow {
-                    width: parent.width
+                Grid {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    columns: parent.width >= 480 ? 2 : 1
                     spacing: 8
-                    // (centred: each line's room shared out on both sides)
-                    leftPadding: Math.max(0, Math.floor((width - childrenRect.width) / 2)) // (whole pixels: a half-pixel x clips a chip's border)
+                    horizontalItemAlignment: Grid.AlignHCenter
                     Repeater {
                         model: [qsTr("Run a health check"), qsTr("What did agents cost this week?"),
                                 qsTr("Anything waiting on me?"), qsTr("Which models are slow?")]
@@ -248,7 +291,7 @@ Item {
                             required property string modelData
                             objectName: "operatorSuggestion"
                             text: modelData
-                            tint: Ui.accentInk
+                            tint: Ui.text
                             // (not while one is on its way: a second tap sends nothing twice)
                             clickable: page.blocker === "" && !backend.operatorSending
                             implicitHeight: 28
@@ -319,7 +362,7 @@ Item {
         }
     }
 
-    // The menus under the header's chips: a list of rows, Up/Down and Enter pick.
+    // The menus under the title's chip and its ••• button: a list of rows, Up/Down and Enter pick.
     component PickMenu: Popup {
         id: menu
         property Item anchor: null
@@ -457,7 +500,7 @@ Item {
     PickMenu {
         id: convMenu
         objectName: "operatorConversationMenu"
-        anchor: convChip
+        anchor: moreMenu
         alignRight: true
         heading: qsTr("Conversations")
         current: backend.operatorConversationId

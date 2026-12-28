@@ -46,7 +46,7 @@ Item {
             anchors.leftMargin: 10
             anchors.rightMargin: 10
             spacing: 7
-            Icon { name: fw.conv.following_paused ? "pause" : "eye"; size: 14; color: fw.conv.following_paused ? Ui.warn : Ui.accentInk }
+            Icon { name: fw.conv.following_paused ? "pause" : "eye"; size: 14; color: fw.conv.following_paused ? Ui.warn : Ui.muted }
             Text {
                 id: label
                 objectName: "operatorFollowingText"
@@ -55,7 +55,7 @@ Item {
                 elide: Text.ElideRight
                 text: {
                     const n = fw.chats.length
-                    const following = qsTr("Following %n chats", "", n)
+                    const following = n === 1 ? qsTr("Following 1 chat") : qsTr("Following %1 chats").arg(n)
                     return fw.conv.following_paused ? following + " · " + qsTr("paused: their news waits for your next message") : following
                 }
                 color: fw.conv.following_paused ? Ui.warn : Ui.muted

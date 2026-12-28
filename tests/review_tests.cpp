@@ -416,7 +416,7 @@ void SwitchboardTests::approvalsOfferTheStagedDiff() {
     view.rootContext()->setContextProperty("clipboard", &clipboard);
     view.setResizeMode(QQuickView::SizeRootObjectToView);
     QQmlComponent c(view.engine());
-    c.setData("import QtQuick\nItem { width: 900; height: 800; property alias sheet: s\n InboxPopup { id: s } }", QUrl("qrc:/inboxtest.qml"));
+    c.setData("import QtQuick\nItem { width: 900; height: 800; property alias sheet: s\n NeedsYouView { id: s; width: parent.width } }", QUrl("qrc:/inboxtest.qml"));
     QObject *root = c.create(view.rootContext());
     QVERIFY2(root, qPrintable(c.errorString()));
     view.setContent(QUrl(), &c, root);
@@ -425,13 +425,8 @@ void SwitchboardTests::approvalsOfferTheStagedDiff() {
     QVERIFY(QTest::qWaitForWindowExposed(&view));
     QObject *sheet = root->property("sheet").value<QObject *>();
     QVERIFY(sheet);
-    QMetaObject::invokeMethod(sheet, "open");
     QList<QQuickItem *> diffs;
     QTRY_COMPARE((diffs = itemsNamed(view.contentItem(), "inboxStagedDiff")).size(), 3);
-    for (QQuickItem *d : diffs) QVERIFY(!d->isVisible()); // folded under Details
-    for (QQuickItem *c : itemsNamed(view.contentItem(), "inboxCard"))
-        if (itemsNamed(c, "inboxDetails").value(0) && itemsNamed(c, "inboxDetails").value(0)->isVisible())
-            c->setProperty("details", true);
     int shown = 0;
     for (QQuickItem *d : diffs) {
         if (!d->isVisible())

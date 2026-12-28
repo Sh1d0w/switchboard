@@ -108,7 +108,7 @@ Item {
     }
 
     function press(e) { if (!e.isAutoRepeat) btn.copy() }
-    activeFocusOnTab: Ui.modals > 0 || activeFocus
+    activeFocusOnTab: Ui.tabStops || activeFocus
     Keys.onReturnPressed: (e) => press(e)
     Keys.onEnterPressed: (e) => press(e)
     Keys.onSpacePressed: (e) => press(e)

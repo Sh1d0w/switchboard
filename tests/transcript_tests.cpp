@@ -1456,7 +1456,7 @@ void SwitchboardTests::modelWaitIsWaitingNotFailed() {
     chat("h1", "m0", "running");
     chat("h2", "m0", "running");
     b.m_projects = {QVariantMap{{"id", "pj"}, {"name", "Demo"}}};
-    b.m_collapsed.remove("pj");
+    b.m_expanded.insert("pj");
     auto state = [&](const char *id) { return b.stateOf(b.m_threads.value(id).toMap(), 0); };
     auto status = [&](const char *id, const char *st, qint64 ts) {
         b.handleEvent({{"type", "status"}, {"thread_id", id}, {"ts", ts}, {"payload", QVariantMap{{"status", st}}}});
@@ -2142,10 +2142,10 @@ void SwitchboardTests::needsYouLinksOpenInTheirProject() {
     std::unique_ptr<QQmlApplicationEngine> engine;
     QQuickWindow *w = mw.open(engine);
     QVERIFY(w);
-    QObject *inbox = w->findChild<QObject *>("inbox");
+    QQuickItem *inbox = w->findChild<QQuickItem *>("needsYou");
     QVERIFY(inbox);
-    QMetaObject::invokeMethod(inbox, "open");
-    QTRY_VERIFY(inbox->property("opened").toBool());
+    openNeeds(w);
+    QTRY_VERIFY(inbox->isVisible());
     auto question = [&](const QString &words) -> QQuickItem * {
         for (QQuickItem *t : itemsNamed(w->contentItem(), "askQuestion"))
             if (t->isVisible() && t->property("text").toString().contains(words))
@@ -2167,18 +2167,18 @@ void SwitchboardTests::needsYouLinksOpenInTheirProject() {
     QObject *viewer = w->findChild<QObject *>("artifactViewer");
     QVERIFY(viewer);
     QTRY_VERIFY(viewer->property("opened").toBool());
-    QVERIFY(inbox->property("opened").toBool());
+    QVERIFY(inbox->isVisible());
     mw.shot(w, "needs-you-artifact-over");
     pressEscapeOnPopup(w, viewer);
     QTRY_VERIFY(!viewer->property("visible").toBool());
-    QVERIFY(inbox->property("opened").toBool());
+    QVERIFY(inbox->isVisible());
     QCOMPARE(b.m_projectId, mw.pid);
 
     QSignalSpy toasts(&b, &Backend::toast);
     clickLink(question(">the pricing plan</a>"));
     QTRY_COMPARE(b.m_artifact.value("id").toString(), QString("ar_0000000002"));
     QTRY_VERIFY(viewer->property("opened").toBool());
-    QTRY_VERIFY(!inbox->property("visible").toBool());
+    QTRY_VERIFY(!inbox->isVisible());
     QCOMPARE(b.m_projectId, QString("pj_two"));
     QCOMPARE(b.m_threadId, QString("x2"));
     for (const auto &t : toasts)
@@ -2190,11 +2190,11 @@ void SwitchboardTests::needsYouLinksOpenInTheirProject() {
     // a chat's id goes to that chat, from the open project's question and from another's
     for (const QString &from : {QString("pj_two"), mw.pid}) {
         QCOMPARE(b.m_projectId, from);
-        QMetaObject::invokeMethod(inbox, "open");
-        QTRY_VERIFY(inbox->property("opened").toBool());
+        openNeeds(w);
+        QTRY_VERIFY(inbox->isVisible());
         QTRY_VERIFY(question(">Check the coupons</a>"));
         clickLink(question(">Check the coupons</a>"));
-        QTRY_VERIFY(!inbox->property("visible").toBool());
+        QTRY_VERIFY(!inbox->isVisible());
         QTRY_COMPARE(b.m_threadId, QString("t0000000c01"));
         QCOMPARE(b.m_projectId, mw.pid);
     }

@@ -204,9 +204,9 @@ Item {
                                     readonly property bool open: (modelData.state || "open") === "open"
                                     readonly property bool watched: (modelData.checked || 0) > 0 || !!modelData.watched
                                     // one chip: what most needs a look, else the state
-                                    readonly property var status: open && modelData.conflict ? { text: qsTr("Conflicts"), icon: "triangle-alert", tint: Ui.bad, filled: false }
-                                                                : open && modelData.changes_requested ? { text: qsTr("Changes requested"), icon: "message-square-diff", tint: Ui.warn, filled: false }
-                                                                : { text: look.text, icon: "", tint: look.tint, filled: true }
+                                    readonly property var status: open && modelData.conflict ? { text: qsTr("Conflicts"), icon: "triangle-alert", tint: Ui.bad }
+                                                                : open && modelData.changes_requested ? { text: qsTr("Changes requested"), icon: "message-square-diff", tint: Ui.warn }
+                                                                : { text: look.text, icon: "", tint: look.tint }
                                     readonly property var facts: {
                                         const out = []
                                         if (open) out.push(watched ? Ui.checksLook(modelData.checks || "unknown").text : qsTr("not checked yet"))
@@ -240,11 +240,10 @@ Item {
                                         meta: Chip {
                                             id: chip
                                             objectName: "pullChip"
-                                            filled: rowItem.status.filled
+                                            plain: true
                                             icon: rowItem.status.icon
                                             text: rowItem.status.text
                                             tint: rowItem.status.tint
-                                            ink: Ui.light ? tint : filled ? Qt.lighter(tint, 1.15) : tint
                                         }
                                         actionsWidth: rowItem.lit ? 84 : 0 // (the chip keeps the row's edge until the actions show)
                                         actions: [

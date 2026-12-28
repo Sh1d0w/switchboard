@@ -205,12 +205,12 @@ Item {
                         Rectangle {
                             implicitWidth: 32; implicitHeight: 32
                             radius: Ui.rowCorner
-                            color: srow.modelData.source === "project" ? Qt.rgba(Ui.ok.r, Ui.ok.g, Ui.ok.b, 0.14) : Ui.accentSoft
+                            color: "transparent"
                             Icon {
                                 anchors.centerIn: parent
                                 name: srow.modelData.source === "project" ? "notebook-pen" : "wand-sparkles"
-                                size: 15
-                                color: srow.modelData.source === "project" ? Ui.ok : Ui.accentInk
+                                size: 18
+                                color: srow.modelData.source === "project" ? Ui.ok : Ui.text
                             }
                         }
                         ColumnLayout {
@@ -232,11 +232,12 @@ Item {
                                     implicitHeight: 18
                                     text: srow.modelData.source === "project" ? (srow.modelData.overrides ? qsTr("project · replaces built-in") : qsTr("project"))
                                                                                : srow.modelData.shadowed ? qsTr("built-in · replaced") : qsTr("built-in")
-                                    tint: srow.modelData.source === "project" ? Ui.ok : Ui.muted
+                                    plain: true
                                 }
                                 Chip {
                                     implicitHeight: 18
                                     visible: (srow.modelData.files || []).length > 0
+                                    plain: true
                                     icon: "folder"
                                     text: ((srow.modelData.files || []).length === 1 ? qsTr("1 file") : qsTr("%1 files").arg((srow.modelData.files || []).length))
                                     tint: Ui.muted
@@ -705,7 +706,6 @@ Item {
                                 implicitHeight: warnText.implicitHeight + 14
                                 radius: Ui.rowCorner
                                 color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.1)
-                                border.color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.45)
                                 RowLayout {
                                     anchors.fill: parent
                                     anchors.margins: 7

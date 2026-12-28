@@ -30,6 +30,7 @@ PaletteFrame {
             { group: p, key: "skills", icon: "wand-sparkles", label: qsTr("Skills"), on: hasChat },
             { group: p, key: "tools", icon: "plug", label: qsTr("Connected tools"), on: true },
             { group: p, key: "project", icon: "settings", label: qsTr("Project settings…"), on: true },
+            { group: p, key: "archived", icon: "archive", label: qsTr("Archived chats"), on: true },
             { group: p, key: "coordinator", icon: "workflow", label: qsTr("Ask coordinator"), detail: qsTr("write in its chat"), on: true },
             { group: c, key: "model", icon: "sparkles", label: qsTr("Switch model…"), on: hasChat && !(t.consult || "") },
             { group: c, key: "timers", icon: "alarm-clock", label: qsTr("Timers"), detail: String(backend.timers.length), on: hasChat && backend.timers.length > 0 },
@@ -51,8 +52,8 @@ PaletteFrame {
         Rectangle {
             implicitWidth: 18; implicitHeight: 18
             radius: Ui.thumbCorner
-            color: Ui.accentSoft
-            Text { anchors.centerIn: parent; textFormat: Text.PlainText; text: (backend.project.name || "?").charAt(0).toUpperCase(); color: Ui.accentInk; font.pixelSize: Ui.fontSmall; font.weight: Font.Bold }
+            color: Ui.fill
+            Text { anchors.centerIn: parent; textFormat: Text.PlainText; text: (backend.project.name || "?").charAt(0).toUpperCase(); color: Ui.text; font.pixelSize: Ui.fontSmall; font.weight: Font.Bold }
         }
         Text { objectName: "actionsScope"; textFormat: Text.PlainText; text: backend.project.name || ""; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
         Icon { visible: pa.chatName !== ""; name: "chevron-right"; size: 13; color: Ui.muted }
@@ -68,10 +69,8 @@ PaletteFrame {
         bottomPadding: 4
         textFormat: Text.PlainText
         text: section
-        font.capitalization: Font.AllUppercase
         font.pixelSize: Ui.fontSmall
         font.bold: true
-        font.letterSpacing: 1.1
         color: Ui.muted
     }
 
@@ -90,7 +89,7 @@ PaletteFrame {
             anchors.leftMargin: 12
             anchors.rightMargin: 12
             spacing: 10
-            Icon { name: row.modelData.icon; size: 15; color: row.modelData.danger ? Ui.bad : Ui.muted }
+            Icon { name: row.modelData.icon; size: 15; color: row.modelData.danger ? Ui.bad : Ui.mutedOn(row.ListView.isCurrentItem) }
             Text {
                 objectName: "actionLabel"
                 textFormat: Text.StyledText
@@ -104,7 +103,7 @@ PaletteFrame {
                 visible: (row.modelData.detail || "") !== ""
                 textFormat: Text.PlainText
                 text: row.modelData.detail || ""
-                color: Ui.muted
+                color: Ui.mutedOn(row.ListView.isCurrentItem)
                 font.pixelSize: Ui.fontSmall
                 elide: Text.ElideRight
             }

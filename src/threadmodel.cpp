@@ -27,7 +27,7 @@ QVariant ThreadModel::data(const QModelIndex &index, int role) const {
 static QString keyOf(const QVariant &v) { return v.toMap().value("key").toString(); }
 
 // Rows are matched by key. Rows that left are removed and new ones inserted, each with its
-// own signal, so delegates (and the archive search field's focus) survive; changed rows get
+// own signal, so delegates survive; changed rows get
 // dataChanged. Only a reorder of rows present in both lists resets the model.
 void ThreadModel::update(const QVariantList &rows) {
     QHash<QString, int> newIndex;

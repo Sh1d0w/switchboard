@@ -503,7 +503,7 @@ void SwitchboardTests::chatDockInTheWindow() {
                 w->grabWindow().save(dir + "/dock-" + name + "-" + look + ".png");
             }
         };
-        auto named = [&](const char *name) { return itemsNamed(w->contentItem(), name).value(0); };
+        auto named = [&](const char *name) { return itemsNamed(w->findChild<QQuickItem *>("chatPane"), name).value(0); };
         auto click = [&](QQuickItem *i) {
             QTest::qWait(30);
             QTest::mouseClick(w, Qt::LeftButton, {}, i->mapToScene(QPointF(i->width() / 2, i->height() / 2)).toPoint());
@@ -1104,15 +1104,15 @@ void SwitchboardTests::overflowMenuAndHeaderLevels() {
     QTRY_COMPARE(w->contentItem()->width(), 900.0); // (the content follows the window a frame later)
     QTRY_VERIFY(overviewTabsFit(w)); // (the counts give way)
     mw.shot(w, "overview-tabs-900");
-    QTRY_COMPARE(pane->width(), 636.0); // (the panel's yield has settled)
+    QTRY_COMPARE(columnOf(w), 636.0); // (the panel's yield has settled)
     QTRY_VERIFY(shown("timersChip"));
     QCOMPARE(w->findChild<QObject *>("chatHeader")->property("level").toInt(), 0);
     // ---- tight (a narrower chat): the timers chip leaves for ••• ----
     w->setMinimumWidth(600);
-    w->resize(760, 860);
-    QTRY_COMPARE(w->width(), 760);
-    QTRY_COMPARE(w->contentItem()->width(), 760.0); // (the content follows the window a frame later)
-    QTRY_COMPARE(pane->width(), 496.0);
+    w->resize(700, 860);
+    QTRY_COMPARE(w->width(), 700);
+    QTRY_COMPARE(w->contentItem()->width(), 700.0); // (the content follows the window a frame later)
+    QTRY_COMPARE(pane->width(), 436.0);
     QVERIFY(shown("modelEffortText")); // (the composer's chip keeps it at every width)
     QTRY_VERIFY(!shown("timersChip"));
     // the essentials stay reachable: settings and ••• inside the pane, nothing clipped
@@ -1126,7 +1126,7 @@ void SwitchboardTests::overflowMenuAndHeaderLevels() {
     QVERIFY(!shown("dockMemory"));
     QVERIFY(!shown("dockSkills"));
     QVERIFY(!w->findChild<QQuickItem *>("connectedToolsChip")->isVisible());
-    mw.shot(w, "header-760");
+    mw.shot(w, "header-700");
     {
         QObject *menu = openMenu();
         QVERIFY(menu);
@@ -1135,7 +1135,7 @@ void SwitchboardTests::overflowMenuAndHeaderLevels() {
         QCOMPARE(row("ovTimers")->property("detail").toString(), QString("2"));
         // the coordinator's Stop stops it with its agents (backend.stop(true)), as the bar's button
         QCOMPARE(row("ovStop")->property("label").toString(), QString("Stop chat and its agents"));
-        mw.shot(w, "header-760-menu");
+        mw.shot(w, "header-700-menu");
         closePopup(menu);
         menu = openMenu();
         QTRY_VERIFY(menu->property("visible").toBool());
@@ -1422,6 +1422,13 @@ void SwitchboardTests::headerFormHoldsAsTheStatusChanges() {
     stats(5);
     QTest::qWait(30);
     QCOMPARE(header->property("level").toInt(), 1);
+    // no room for the readout: its figures are in the menu
+    QObject *menu = h.find("chatOverflow");
+    QTRY_VERIFY(!speed->isVisible());
+    QTRY_COMPARE(menu->property("contextUse").toString(), QString("12k / 200k  ·  5 tok/s"));
+    h.view.resize(1100, 760);
+    QTRY_VERIFY(speed->isVisible());
+    QCOMPARE(menu->property("contextUse").toString(), QString());
     QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
 }
 

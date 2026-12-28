@@ -45,8 +45,8 @@ void SwitchboardTests::readmeCaptures() {
             row["pending"] = 0;
         b.m_threads.insert(t.id, row);
     }
-    b.m_collapsed.remove(pid);
-    b.m_collapsed.remove(mob);
+    b.m_expanded.insert(pid);
+    b.m_expanded.insert(mob);
     b.m_inbox = {QVariantMap{{"id", "ib1"}, {"kind", "question"}, {"project_id", pid}, {"thread_id", "h2"},
                              {"body", "Coupon codes · case\nShould coupon codes match case-insensitively? Marketing prints them in caps."},
                              {"created", now - 6 * min}}};

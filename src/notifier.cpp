@@ -319,6 +319,8 @@ Notifier::Notifier(Backend *backend, NotificationSink *sink, Chime *chime, QObje
             m_needs = {};
         if (key == m_done.key)
             m_done = {};
+        if (key == m_machines.key)
+            m_machines = {};
         if (key == m_testKey)
             m_testKey = 0;
         m_cards.removeIf([key](auto it) { return it.value() == key; });
@@ -332,6 +334,7 @@ void Notifier::setMode(const QString &mode) {
     QSettings().setValue("notifications/mode", mode);
     if (mode != "both") { // (what's on screen goes with it)
         closeShown(m_needs);
+        closeShown(m_machines);
         closeShown(m_done);
     }
     if (mode == "off") {
@@ -347,8 +350,10 @@ void Notifier::setNeedsYou(bool on) {
         return;
     m_needsYou = on;
     QSettings().setValue("notifications/needsYou", on);
-    if (!on)
+    if (!on) {
         closeShown(m_needs);
+        closeShown(m_machines);
+    }
     emit settingsChanged();
 }
 
@@ -584,6 +589,8 @@ void Notifier::inboxChanged() {
     }
     if (m_needs.ids.removeIf([&items](const QString &id) { return !items.contains(id); }) > 0)
         showNeeds(); // (closed when none is left)
+    if (m_machines.ids.removeIf([&items](const QString &id) { return !items.contains(id); }) > 0)
+        showMachines();
     for (const QString &id : std::as_const(order)) {
         if (m_known.contains(id))
             continue;
@@ -700,6 +707,12 @@ bool Notifier::stillDone(const QString &threadId) const {
     return true;
 }
 
+// (Ui.machineNotice: a machine's own, but a refused token rotation, which is the Owner's to settle)
+static bool machineNotice(const QVariantMap &item) {
+    return item.value("kind") == "resource"
+           && QJsonDocument::fromJson(item.value("body").toString().toUtf8()).object().value("cause").toString() != "token";
+}
+
 void Notifier::flush() {
     QStringList needs, done;
     for (const QString &id : std::as_const(m_newNeeds))
@@ -728,13 +741,23 @@ void Notifier::flush() {
         return;
     if (m_mode == "both" && m_sink->available()) {
         // a burst is one notification; one still on screen takes the new ones in
-        if (!needs.isEmpty()) {
-            for (const QString &id : std::as_const(needs))
-                if (!m_needs.ids.contains(id))
-                    m_needs.ids << id;
-            if (!m_needs.key)
-                m_needs.key = m_nextKey++;
+        QStringList asks, machines;
+        for (const QString &id : std::as_const(needs))
+            (machineNotice(m_items.value(id)) ? machines : asks) << id;
+        const auto take = [this](Shown &s, const QStringList &ids) {
+            for (const QString &id : ids)
+                if (!s.ids.contains(id))
+                    s.ids << id;
+            if (!s.key)
+                s.key = m_nextKey++;
+        };
+        if (!asks.isEmpty()) {
+            take(m_needs, asks);
             showNeeds();
+        }
+        if (!machines.isEmpty()) {
+            take(m_machines, machines);
+            showMachines();
         }
         if (!done.isEmpty()) {
             for (const QString &tid : std::as_const(done)) {
@@ -772,6 +795,24 @@ void Notifier::showNeeds() {
         n.body = lines.join('\n');
     }
     m_sink->show(m_needs.key, n);
+}
+
+void Notifier::showMachines() {
+    if (!m_machines.key)
+        return;
+    if (m_machines.ids.isEmpty())
+        return closeShown(m_machines);
+    Note n = needsNote(m_machines.ids.last());
+    if (m_machines.ids.size() > 1) {
+        QStringList lines;
+        for (const QString &id : std::as_const(m_machines.ids))
+            lines << needsNote(id).summary;
+        n.summary = tr("%1 notices from your machines").arg(lines.size());
+        n.body = lines.mid(0, 3).join('\n');
+        if (lines.size() > 3)
+            n.body += '\n' + tr("and %1 more").arg(lines.size() - 3);
+    }
+    m_sink->show(m_machines.key, n);
 }
 
 void Notifier::showDone() {
@@ -874,6 +915,12 @@ void Notifier::clicked(int key, const QString &token) {
             emit openItem(m_items.value(ids.first()));
         else
             emit openInbox();
+    } else if (key == m_machines.key) { // (several: the latest one's machine)
+        const QVariantMap item = m_items.value(m_machines.ids.isEmpty() ? QString() : m_machines.ids.last());
+        closeShown(m_machines);
+        raise(token);
+        if (!item.isEmpty())
+            emit openItem(item);
     } else if (key == m_done.key) {
         QString tid, project; // (several: the latest, that's still there)
         for (auto it = m_done.ids.crbegin(); it != m_done.ids.crend() && tid.isEmpty(); ++it) {

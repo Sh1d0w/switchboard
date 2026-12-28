@@ -150,8 +150,8 @@ ColumnLayout {
                     Layout.preferredWidth: 1 // equal widths
                     implicitHeight: cardCol.implicitHeight + 28
                     radius: Ui.cardCorner
-                    color: on ? Ui.accentSoft : cardHover.hovered ? Qt.tint(Ui.surface, Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.6)) : Ui.surface
-                    border.color: on ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.6) : Ui.line
+                    color: on ? Ui.fillHot : cardHover.hovered ? Qt.tint(Ui.surface, Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.6)) : Ui.surface
+                    border.color: on ? "transparent" : Ui.line
                     Behavior on color { ColorAnimation { duration: Ui.normal } }
                     Behavior on border.color { ColorAnimation { duration: Ui.normal } }
                     scale: cardTap.pressed ? 0.98 : 1
@@ -164,29 +164,15 @@ ColumnLayout {
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: 8
-                            IconTile { size: 30; icon: card.modelData.icon; tint: card.on ? Ui.accentInk : Ui.muted }
+                            IconTile { size: 30; icon: card.modelData.icon; tint: card.on ? Ui.strong : Ui.muted }
                             Item { Layout.fillWidth: true }
-                            Rectangle { // the pick
-                                implicitWidth: 18; implicitHeight: 18; radius: height / 2
-                                color: card.on ? Ui.accent : "transparent"
-                                border.width: card.on ? 0 : 1.5
-                                border.color: Ui.line
-                                Behavior on color { ColorAnimation { duration: Ui.normal } }
-                                Icon {
-                                    anchors.centerIn: parent
-                                    name: "check"; size: 12; color: Ui.accentText
-                                    opacity: card.on ? 1 : 0
-                                    scale: card.on ? 1 : 0.5
-                                    Behavior on opacity { NumberAnimation { duration: Ui.normal } }
-                                    Behavior on scale { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutBack } }
-                                }
-                            }
+                            PickMark { on: card.on }
                         }
                         Text {
                             textFormat: Text.PlainText
                             Layout.fillWidth: true
                             text: card.modelData.name
-                            color: card.on ? Ui.accentInk : Ui.strong
+                            color: Ui.strong
                             font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold
                             elide: Text.ElideRight
                         }
@@ -195,7 +181,7 @@ ColumnLayout {
                             Layout.fillWidth: true
                             Layout.topMargin: -6
                             text: card.modelData.hint
-                            color: Ui.muted; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap
+                            color: Ui.mutedOn(card.on); font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap
                         }
                     }
                     HoverHandler { id: cardHover; cursorShape: Qt.PointingHandCursor }
@@ -278,12 +264,6 @@ ColumnLayout {
                 leadingWidth: 34
                 leading: Item { // the light; it pulses while starting
                     width: 34; height: 34
-                    Rectangle {
-                        anchors.centerIn: parent
-                        width: 34; height: 34; radius: Ui.rowCorner
-                        color: Qt.rgba(pane.lampTint.r, pane.lampTint.g, pane.lampTint.b, 0.12)
-                        Behavior on color { ColorAnimation { duration: Ui.normal } }
-                    }
                     Rectangle {
                         anchors.centerIn: parent
                         width: 10; height: 10; radius: height / 2
@@ -491,7 +471,7 @@ ColumnLayout {
                             spacing: 4
                             Repeater {
                                 model: hit.modelData.engines || []
-                                Chip { required property string modelData; text: modelData; tint: Ui.accentInk }
+                                Chip { required property string modelData; text: modelData; tint: Ui.muted }
                             }
                             Chip { visible: !!hit.modelData.published; icon: "calendar-clock"; text: hit.modelData.published || "" }
                         }

@@ -24,7 +24,7 @@ Item {
         objectName: btn.partBase + "Wash"
         anchors.fill: parent
         radius: height / 2
-        color: hover.hovered ? Ui.accentSoft : "transparent"
+        color: hover.hovered ? Ui.fillHot : "transparent"
         Behavior on color { ColorAnimation { duration: Ui.fast } }
     }
     Icon {
@@ -36,7 +36,7 @@ Item {
     }
     HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
     function press(e) { if (!e.isAutoRepeat) btn.clicked() }
-    activeFocusOnTab: Ui.modals > 0 || activeFocus
+    activeFocusOnTab: Ui.tabStops || activeFocus
     Keys.onReturnPressed: (e) => press(e)
     Keys.onEnterPressed: (e) => press(e)
     Keys.onSpacePressed: (e) => press(e)

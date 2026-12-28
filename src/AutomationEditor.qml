@@ -301,7 +301,6 @@ Item {
                         implicitHeight: revRow.implicitHeight + 18
                         radius: Ui.rowCorner
                         color: Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.1)
-                        border.color: Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.35)
                         RowLayout {
                             id: revRow
                             x: 12; y: 9
@@ -501,8 +500,8 @@ Item {
                                 Layout.preferredWidth: 1
                                 implicitHeight: rc.implicitHeight + 22
                                 radius: Ui.rowCorner
-                                color: on ? Ui.accentSoft : rh.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
-                                border.color: on ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.6)  : Ui.line
+                                color: on ? Ui.fillHot : rh.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
+                                border.color: on ? "transparent" : Ui.line
                                 Behavior on color { ColorAnimation { duration: Ui.fast } }
                                 Behavior on border.color { ColorAnimation { duration: Ui.fast } }
                                 RowLayout {
@@ -533,7 +532,7 @@ Item {
                                             Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 1; name: modelData.icon; size: 14; color: Ui.text }
                                             Text { Layout.fillWidth: true; textFormat: Text.PlainText; wrapMode: Text.Wrap; text: modelData.title; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
                                         }
-                                        Text { Layout.fillWidth: true; textFormat: Text.PlainText; wrapMode: Text.Wrap; text: modelData.text; color: Ui.muted; font.pixelSize: Ui.fontSmall }
+                                        Text { Layout.fillWidth: true; textFormat: Text.PlainText; wrapMode: Text.Wrap; text: modelData.text; color: Ui.mutedOn(on); font.pixelSize: Ui.fontSmall }
                                     }
                                 }
                                 HoverHandler { id: rh; cursorShape: Qt.PointingHandCursor }
@@ -658,7 +657,6 @@ Item {
         implicitHeight: nr.implicitHeight + 16
         radius: Ui.rowCorner
         color: Qt.rgba(tone.r, tone.g, tone.b, 0.1)
-        border.color: Qt.rgba(tone.r, tone.g, tone.b, 0.35)
         RowLayout {
             id: nr
             x: 10; y: 8

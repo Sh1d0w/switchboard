@@ -345,10 +345,11 @@ void SwitchboardTests::previewThemedPageFollowsTheTheme() {
 
     // a theme change that comes as a new page starts loading (the old one still shown, with
     // no theme in it) reaches the new page once it has loaded: it isn't spent on the old one
+    const QUrl before = sv->property("pageUrl").toUrl();
     sv->setProperty("source", QString("<!doctype html><meta name=\"switchboard-theme\" content=\"app\">"
                                       "<p>next</p><script>window.__themeEvents=0;window.__ready3=true;"
                                       "addEventListener('sb-theme',function(){window.__themeEvents++})</script>"));
-    QCoreApplication::processEvents();                // (its reload runs: the new page starts loading)
+    QTRY_VERIFY(sv->property("pageUrl").toUrl() != before); // (its reload has run: the new page is loading)
     sv->setProperty("pushedTheme", QString("stale")); // as if the theme had changed since it was built
     QMetaObject::invokeMethod(sv, "pushTheme");       // the change arrives at once
     QTRY_VERIFY_WITH_TIMEOUT(js("window.__ready3 === true").toBool(), 20000);

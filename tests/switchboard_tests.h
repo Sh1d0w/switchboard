@@ -106,7 +106,7 @@ private:
                  {"main", "", "orchestrator", "Main chat"}, {"h1", "main", "sub", "Fix the login form"}, {"h2", "main", "sub", "Write the release notes"}})
             backend.m_threads.insert(id, QVariantMap{{"id", id}, {"project_id", pid}, {"parent_id", parent}, {"kind", kind}, {"role", "coder"},
                                                      {"title", title}, {"status", "idle"}, {"created", 1}, {"branch", "sb/x"}});
-        backend.m_collapsed.remove(pid);
+        backend.m_expanded.insert(pid);
         backend.rebuildTree();
         backend.m_threadId = "main";
         backend.m_chat.apply(ev(1, "user_message", {{"text", "Make the left sidebar collapsible and the right one resizable."}}));
@@ -631,6 +631,8 @@ private: // (helpers of one or two features, written beside their tests)
     static QString artifactDocBody();
     static QJsonObject bodyOf(const MockGitHost &host, const QString &method, const QString &path);
     static QQuickItem *shownItem(QQuickWindow *win, const QString &name);
+    static QQuickItem *dashCard(QQuickWindow *w, const QString &name);
+    static void openNeeds(QQuickWindow *w, const QString &id = {});
     static QQuickItem *buttonOnRow(QQuickWindow *win, const QString &title, const QString &btnName);
     static bool stillHeld(QQuickItem *it);
     static void seedModals(MainWindowHarness &mw);
@@ -651,7 +653,112 @@ private: // (helpers of one or two features, written beside their tests)
     static QList<QJsonObject> asked(const MockGitHost &host, const QString &method, const QString &path);
     static QString shownTextIn(QQuickItem *root);
     static void tapItem(QQuickWindow *w, QQuickItem *i);
+    static void pickFrom(QQuickWindow *w, const char *menu, const QString &key);
     static QString operatorWarnings(const MainWindowHarness &mw);
+
+    // Every project's work as GET /work answers it, for the Dashboard: one with a question and an
+    // approval, one with a request to merge and an urgent alert, one whose automation failed, one
+    // that can't be read and a quiet one.
+    struct DashSeed {
+        qint64 now = QDateTime::currentMSecsSinceEpoch();
+        QJsonArray projects, feed;
+        int reads = 0, usageReads = 0, status = 200;
+        QStringList asked; // (each read's ?project=)
+        double cost = 11.84;
+        qint64 tokens = 9200000;
+        static QJsonObject row(const char *kind, const char *id, const char *group, const char *title, const char *outcome, qint64 updated, QJsonObject more = {}) {
+            QJsonObject r{{"kind", kind}, {"id", id}, {"group", group}, {"title", title}, {"outcome", outcome}, {"updated", updated}, {"new", false},
+                          {"asks", QJsonArray()}, {"asks_total", 0}, {"pulls", QJsonArray()}};
+            for (auto it = more.begin(); it != more.end(); ++it) r[it.key()] = it.value();
+            return r;
+        }
+        static QJsonObject project(const QString &id, QJsonArray rows, qint64 updated, int more = 0) {
+            QJsonObject counts{{"needs", 0}, {"ready", 0}, {"new", 0}, {"working", 0}};
+            for (const auto &r : rows) counts[r.toObject()["group"].toString()] = counts[r.toObject()["group"].toString()].toInt() + 1;
+            return {{"project_id", id}, {"chat", ""}, {"counts", counts}, {"rows", rows}, {"more", more}, {"updated", updated}};
+        }
+        void apply(MainWindowHarness &mw) {
+            Backend &b = mw.backend;
+            const qint64 min = 60000;
+            b.m_projects = {QVariantMap{{"id", mw.pid}, {"name", "Storefront"}}, QVariantMap{{"id", "pj_two"}, {"name", "Website"}}, QVariantMap{{"id", "pj_api"}, {"name", "Payments API"}},
+                            QVariantMap{{"id", "pj_app"}, {"name", "Mobile app"}}, QVariantMap{{"id", "pj_docs"}, {"name", "Handbook"}}};
+            const QJsonObject question{{"id", "ib_q"}, {"kind", "question"}, {"project_id", mw.pid}, {"thread_id", "h1"}, {"created", now - 12 * min},
+                                       {"body", "Should coupon codes ignore upper and lower case?"},
+                                       {"ask", QJsonObject{{"kind", "choice"}, {"options", QJsonArray{QJsonObject{{"label", "Ignore case"}, {"recommended", true}}, QJsonObject{{"label", "Exact match"}}}}}}},
+                push{{"id", "ib_p"}, {"kind", "approval"}, {"project_id", mw.pid}, {"thread_id", "h2"}, {"created", now - 30 * min},
+                     {"body", R"({"action":"push_branch","repo":"storefront","chat_branch":"sb/release-notes","commit":"4c1e9a7b02d3"})"}};
+            b.m_inbox = {question.toVariantMap(), push.toVariantMap()};
+            projects = {
+                project(mw.pid, {row("agent", "h1", "needs", "Fix the login form", "", now - 12 * min, {{"asks", QJsonArray{question}}, {"asks_total", 1}}),
+                                 row("agent", "h2", "needs", "Write the release notes", "", now - 30 * min, {{"asks", QJsonArray{push}}, {"asks_total", 1}}),
+                                 row("agent", "h3", "working", "Move the cart to the new API", "", now - 2 * min, {{"steps", QJsonObject{{"done", 3}, {"total", 7}, {"now", "Replace the old client"}}}})}, now - 2 * min, 4),
+                project("pj_two", {row("alert", "fi_urgent", "needs", "Staging deploy failed", "", now - 40 * min),
+                                   row("agent", "w1", "ready", "Faster checkout", "Checkout answers in 240 ms instead of 1.8 s", now - 50 * min,
+                                       {{"new", true}, {"new_kind", "ready"}, {"pulls", QJsonArray{QJsonObject{{"repo", "website"}, {"number", 41}, {"title", "Faster checkout"}, {"state", "open"}, {"ready", true}, {"url", "https://example.invalid/41"}}}}})}, now - 40 * min),
+                project("pj_api", {row("automation", "au_1", "needs", "Nightly dependency audit", "", now - 300 * min, {{"error", "The registry didn't answer"}})}, now - 300 * min),
+                QJsonObject{{"project_id", "pj_app"}, {"chat", ""}, {"counts", QJsonObject()}, {"rows", QJsonArray()}, {"more", 0}, {"updated", now - 400 * min}, {"error", "its data is damaged"}},
+                project("pj_docs", {}, now - 3 * 24 * 60 * min)};
+            b.m_automations = {QVariantMap{{"id", "au_1"}, {"project_id", "pj_api"}, {"name", "Nightly dependency audit"}, {"enabled", true}, {"failing", true}}};
+            b.m_server = {{"version", "1.99.0"}, {"work_all", true}, {"feed", true}};
+            const auto post = [&](const char *id, const QString &pid, const char *kind, const char *severity, const char *title, const char *body, const char *source, qint64 at, bool read, bool pinned) {
+                return QJsonObject{{"id", id}, {"project_id", pid}, {"thread_id", ""}, {"source", source}, {"kind", kind}, {"severity", severity}, {"title", title}, {"body", body},
+                                   {"labels", QJsonArray()}, {"read", read}, {"pinned", pinned}, {"dismissed", false}, {"rev", 1}, {"created", at}, {"updated", at}};
+            };
+            feed = {post("fi_urgent", "pj_two", "alert", "urgent", "Staging deploy failed", "The image didn't build: **no space left** on the runner.", "Deploy watch", now - 40 * min, false, false),
+                    post("fi_1", mw.pid, "digest", "info", "This morning", "3 requests merged, 1 waits for review.", "Morning digest", now - 90 * min, false, false),
+                    post("fi_2", "pj_docs", "note", "info", "Release checklist", "Checklist body text.", "Release planner", now - 1500 * min, true, true),
+                    post("fi_3", "pj_two", "list", "info", "Slow pages this week", "The product list and search.", "Speed watch", now - 3000 * min, true, false)};
+            b.m_feedLoaded = false;
+            const auto before = mw.custom;
+            mw.custom = [this, &mw, before](const MockGitHost::Req &r, int &st, QByteArray &body) {
+                if (before && before(r, st, body)) return true;
+                if (r.method == "GET" && r.path == "/work") {
+                    ++reads;
+                    const QString only = QUrlQuery(r.query).queryItemValue("project");
+                    asked << only;
+                    if ((st = status) != 200) { body = R"({"error":"the database is locked"})"; return true; }
+                    QJsonArray list;
+                    for (const auto &p : std::as_const(projects))
+                        if (only.isEmpty() || p.toObject()["project_id"].toString() == only) list.append(p);
+                    body = QJsonDocument(QJsonObject{{"projects", list}, {"server", QJsonObject{{"items", QJsonArray()}, {"approvals", QJsonArray()}}}, {"now", now}}).toJson();
+                } else if (r.method == "GET" && r.path == "/inbox") {
+                    body = QJsonDocument(QJsonArray::fromVariantList(mw.backend.inbox())).toJson();
+                } else if (r.method == "GET" && r.path == "/usage") {
+                    ++usageReads;
+                    body = QJsonDocument(QJsonArray{QJsonObject{{"project_id", mw.pid}, {"model_id", "opus"}, {"tokens", tokens}, {"input", tokens}, {"cost", cost}, {"requests", 212}}}).toJson();
+                } else if (r.method == "GET" && r.path == "/feed") {
+                    const QUrlQuery q(r.query);
+                    QJsonArray items;
+                    int unread = 0;
+                    for (const auto &v : std::as_const(feed)) {
+                        const QJsonObject i = v.toObject();
+                        if (i["dismissed"].toBool() || (!q.queryItemValue("project").isEmpty() && i["project_id"].toString() != q.queryItemValue("project"))) continue;
+                        items.append(i);
+                        unread += !i["read"].toBool();
+                    }
+                    body = QJsonDocument(QJsonObject{{"items", items}, {"next", ""}, {"unread", unread}, {"open_alerts", 1}}).toJson();
+                } else if (r.method == "PATCH" && r.path.startsWith("/feed/")) {
+                    for (int n = 0; n < feed.size(); ++n) {
+                        QJsonObject i = feed[n].toObject();
+                        if (i["id"].toString() != r.path.mid(6)) continue;
+                        for (const char *k : {"read", "pinned", "dismissed"})
+                            if (r.body.contains(k)) i[k] = r.body.value(k);
+                        i["rev"] = i["rev"].toInt() + 1;
+                        feed[n] = i;
+                        mw.patchedFeed = i.toVariantMap();
+                        body = QJsonDocument(i).toJson();
+                    }
+                } else {
+                    return false;
+                }
+                return true;
+            };
+        }
+        void set(const QString &id, QJsonArray rows) {
+            for (int i = 0; i < projects.size(); ++i)
+                if (projects[i].toObject()["project_id"].toString() == id) projects[i] = project(id, rows, now);
+        }
+    };
 
     // ---- Work cards (switchboard-core: client-contract.md, "Work cards")
     // The Storefront coordinator's cards, with a server that takes marks and answers.
@@ -709,6 +816,7 @@ private: // (helpers of one or two features, written beside their tests)
         }
         void serve(MainWindowHarness &mw) {
             mw.backend.m_server.insert("work", true);
+            mw.backend.m_inbox = {};
             const auto before = mw.custom;
             mw.custom = [this, before, pid = mw.pid](const MockGitHost::Req &r, int &status, QByteArray &body) {
                 if (r.method == "GET" && r.path == "/projects/" + pid + "/work") {
@@ -745,7 +853,11 @@ private: // (helpers of one or two features, written beside their tests)
         }
     };
     static void tap(QQuickWindow *w, QQuickItem *i);
-    static QQuickItem *cardNamed(QQuickItem *root, const QString &title);
+    static QQuickItem *workNamed(QQuickItem *root, const QString &title);
+    static QQuickItem *workTab(QQuickWindow *w);
+    static QString groupsOf(QQuickItem *list);
+    static int dotsOn(QQuickWindow *w);
+    static QString keyRow(QQuickItem *item);
 
 private slots:
     // switchboard_tests.cpp
@@ -951,6 +1063,8 @@ private slots:
     // settings_tests.cpp
     void backupsPaneLoadsCleanBeforeTheServerAnswers();
     void settingsCloseButtonCloses();
+    void archivedChatsPage();
+    void archivedChatsOnAnOlderServer();
     void usagePaneOfAnOlderServer();
     void usagePaneFiltersAndPlans();
     void prefsLiveInTheAppsDirectory();
@@ -1124,6 +1238,8 @@ private slots:
     void deleteArchivedSaysWhatItKept();
     void pendingSpawnsFollowTheirChat();
     void sidebarProjectNames();
+    void sidebarStartsWithProjectsOnly();
+    void sidebarSaysWhatsWrongWhileItLasts();
     void sidebarProjectsSortedAlphabetically();
     void sidebarProjectsSortedAlphabeticallyQML();
     void sidebarInitialProjectSelection();
@@ -1136,12 +1252,13 @@ private slots:
     // dashboard_tests.cpp
     void appOpensOnTheDashboard();
     void dashboardServerCard();
-    void dashboardOverviewsTheWork();
+    void dashboardShowsEachProjectsWork();
+    void dashboardNeedsYou();
+    void dashboardFirstReadAndFailures();
+    void workAllFollowsTheEvents();
+    void workAllOnAnOlderServer();
     void dashboardUsageFollowsTheChats();
-    void dashboardPullsLoadOnColdStart();
-    void dashboardPullsSaysSoWhenReadsFail();
-    void dashboardPullsSaysSoWhenProjectsFail();
-    void dashboardFeedSharesTheSecondRow();
+    void dashboardFeedColumn();
     // modals_tests.cpp
     void windowModalsCloseOnEscape();
     void modalShots();
@@ -1338,6 +1455,7 @@ private slots:
     void unpairedAppIsGatedInEveryMode();
     void updateToPairedDevicesOnlyRaisesTheGate();
     void revokedDeviceStreamRefusalRaisesTheGate();
+    void lostStreamSaysNotConnected();
     void wordlessStreamRefusalKeepsTheToken();
     void blobLoadCarriesTheDeviceToken();
     void claimThenRestoreAtAnotherServer();
@@ -1352,9 +1470,13 @@ private slots:
     void vaultExportIsAcknowledgedOnceWritten();
     void claimAtAnotherServerWhileOwnIsDown();
     // work_tests.cpp
-    void workCardsAreReadAnsweredAndMarked();
+    void workTabListsAndOpens();
+    void projectOpensOnItsTab();
+    void workBesideTheChat();
+    void workNarrowTakesTurns();
     void workByKeyboard();
-    void workAnsweredByKeyboard();
     void workReviewOpensTheRequest();
+    void workOpensFromTheDashboard();
+    void askOperatorNamesTheChat();
     void workNeedsTheServersFlag();
 };

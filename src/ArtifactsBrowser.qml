@@ -267,7 +267,7 @@ ModalFrame {
                         x: 11
                         name: "search"
                         size: 15
-                        color: search.activeFocus ? Ui.accentInk : Ui.muted
+                        color: search.activeFocus ? Ui.text : Ui.muted
                     }
                     Spinner {
                         anchors.verticalCenter: parent.verticalCenter
@@ -324,7 +324,7 @@ ModalFrame {
                     text: qsTr("All  %1").arg(backend.artifacts.length)
                     clickable: true
                     filled: br.kind === ""
-                    tint: br.kind === "" ? Ui.accentInk : Ui.muted
+                    tint: br.kind === "" ? Ui.strong : Ui.muted
                     implicitHeight: 24
                     onClicked: br.kind = ""
                 }
@@ -336,7 +336,7 @@ ModalFrame {
                         text: modelData.label + "  " + (br.kindCounts[modelData.key] || 0)
                         clickable: true
                         filled: on
-                        tint: on ? Ui.accentInk : Ui.muted
+                        tint: on ? Ui.strong : Ui.muted
                         implicitHeight: 24
                         onClicked: br.kind = on ? "" : modelData.key
                     }
@@ -355,7 +355,7 @@ ModalFrame {
                     anchors.leftMargin: 20
                     anchors.rightMargin: 20
                     radius: Ui.rowCorner
-                    color: Ui.accentSoft
+                    color: Ui.fill
                     opacity: br.selectedCount > 0 ? 1 : 0
                     visible: opacity > 0
                     Behavior on opacity { NumberAnimation { duration: Ui.normal } }
@@ -484,7 +484,7 @@ ModalFrame {
                     Rectangle {
                         objectName: "artifactBrowserRowFill"
                         anchors.fill: parent
-                        color: row.checked ? Ui.accentSoft : rowHover.hovered && !br.keyed ? Ui.lit : "transparent"
+                        color: row.checked ? Ui.fillHot : rowHover.hovered && !br.keyed ? Ui.lit : "transparent"
                         Behavior on color { ColorAnimation { duration: Ui.fast } }
                     }
                     HoverHandler { id: rowHover; cursorShape: Qt.PointingHandCursor }
@@ -506,10 +506,10 @@ ModalFrame {
                             Rectangle {
                                 anchors.fill: parent
                                 radius: Ui.rowCorner
-                                color: Ui.accentSoft
+                                color: "transparent"
                                 opacity: tile.box ? 0 : 1
                                 Behavior on opacity { NumberAnimation { duration: Ui.fast } }
-                                Icon { anchors.centerIn: parent; name: br.kindIcon(row.kind); size: 17; color: Ui.accentInk }
+                                Icon { anchors.centerIn: parent; name: br.kindIcon(row.kind); size: 20; color: Ui.text }
                             }
                             Rectangle {
                                 anchors.centerIn: parent
@@ -553,39 +553,32 @@ ModalFrame {
                                 elide: Text.ElideRight
                             }
                             Text {
+                                textFormat: Text.PlainText
+                                width: parent.width
+                                visible: row.snippet === ""
+                                text: [br.chatName(row.thread), row.author !== "" && row.author !== row.thread ? qsTr("edited by %1").arg(br.editor(row.author)) : "",
+                                       row.versions === 1 ? qsTr("1 version") : qsTr("%1 versions").arg(row.versions), br.sizeText(row.bytes)].filter(x => x).join("  ·  ")
+                                color: Ui.mutedOn(row.checked)
+                                font.pixelSize: Ui.fontSmall
+                                elide: Text.ElideRight
+                            }
+                            Text {
                                 textFormat: Text.StyledText
                                 width: parent.width
                                 visible: row.snippet !== ""
                                 text: (Ui.accent, br.highlight(row.snippet))
-                                color: Ui.muted
+                                color: Ui.mutedOn(row.checked)
                                 font.pixelSize: Ui.fontBody
                                 elide: Text.ElideRight
                                 maximumLineCount: 1
                             }
                         }
 
-                        Column {
-                            Layout.preferredWidth: Math.min(320, row.width * 0.4)
-                            spacing: 3
-                            Text {
-                                textFormat: Text.PlainText
-                                width: parent.width
-                                horizontalAlignment: Text.AlignRight
-                                text: br.chatName(row.thread)
-                                      + (row.author !== "" && row.author !== row.thread ? "  ·  " + qsTr("edited by %1").arg(br.editor(row.author)) : "")
-                                color: Ui.text
-                                font.pixelSize: Ui.fontBody
-                                elide: Text.ElideLeft
-                            }
-                            Text {
-                                textFormat: Text.PlainText
-                                width: parent.width
-                                horizontalAlignment: Text.AlignRight
-                                text: (br.now, br.ago(row.updated)) + "  ·  " + (row.versions === 1 ? qsTr("1 version") : qsTr("%1 versions").arg(row.versions)) + "  ·  " + br.sizeText(row.bytes)
-                                color: Ui.muted
-                                font.pixelSize: Ui.fontSmall
-                                elide: Text.ElideLeft
-                            }
+                        Text {
+                            textFormat: Text.PlainText
+                            text: (br.now, br.ago(row.updated))
+                            color: Ui.mutedOn(row.checked)
+                            font.pixelSize: Ui.fontSmall
                         }
 
                         // delete one: the first click asks, the second deletes (for good)
@@ -605,7 +598,7 @@ ModalFrame {
                                 name: "trash-2"
                                 size: 15
                                 opacity: row.armed ? 0 : 1
-                                color: delHover.hovered ? Ui.bad : Ui.muted
+                                color: delHover.hovered ? Ui.bad : Ui.mutedOn(row.checked)
                                 Behavior on opacity { NumberAnimation { duration: Ui.fast } }
                             }
                             Text {
@@ -661,12 +654,12 @@ ModalFrame {
                     anchors.horizontalCenter: parent.horizontalCenter
                     width: 52; height: 52
                     radius: Ui.cardCorner
-                    color: parent.state === "error" ? Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.14) : Ui.accentSoft
+                    color: "transparent"
                     Icon {
                         anchors.centerIn: parent
                         name: parent.parent.state === "nomatch" ? "search" : parent.parent.state === "error" ? "circle-alert" : "file-text"
                         size: 24
-                        color: parent.parent.state === "error" ? Ui.bad : Ui.accentInk
+                        color: parent.parent.state === "error" ? Ui.bad : Ui.text
                     }
                 }
                 Text {

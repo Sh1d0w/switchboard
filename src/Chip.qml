@@ -10,6 +10,7 @@ Rectangle {
     property alias elide: label.elide
     property color tint: Ui.muted
     property bool filled: false
+    property bool plain: false // its glyph and words alone, in a row of facts
     property color ink: tint // the text's and icon's colour
     property bool clickable: false
     property string tip: ""
@@ -23,20 +24,19 @@ Rectangle {
     // the full name
     property int maximumWidth: -1
     onTurningChanged: if (!turning) firstIcon.rotation = 0
-    width: maximumWidth > 0 ? Math.min(content.implicitWidth + 14, maximumWidth) : implicitWidth
-    implicitWidth: content.implicitWidth + 14
+    width: maximumWidth > 0 ? Math.min(content.implicitWidth + 2 * pad, maximumWidth) : implicitWidth
+    implicitWidth: content.implicitWidth + 2 * pad
+    readonly property int pad: plain ? 0 : 7
     implicitHeight: 20
     clip: true
-    radius: Ui.thumbCorner
-    color: filled ? Qt.rgba(tint.r, tint.g, tint.b, hover.hovered && clickable ? 0.28 : 0.18) : "transparent"
-    border.color: Qt.rgba(tint.r, tint.g, tint.b, filled ? 0 : 0.55)
-    border.width: 1
+    radius: clickable ? height / 2 : Ui.thumbCorner
+    color: plain ? "transparent" : filled ? hover.hovered && clickable ? Qt.alpha(tint, 0.2) : Ui.chipFill(tint)  : hover.hovered && clickable ? Ui.fillHot : Ui.fill
     Behavior on color { ColorAnimation { duration: Ui.fast } }
     Row {
         id: content
         anchors.verticalCenter: parent.verticalCenter
         anchors.left: parent.left
-        anchors.leftMargin: 7 // the chip's padding, from the left: when capped the text elides
+        anchors.leftMargin: chip.pad // the chip's padding, from the left: when capped the text elides
                               // at the right edge instead of the row centre-splitting its overflow
         spacing: 4
         Icon {
@@ -59,13 +59,13 @@ Rectangle {
             textFormat: Text.PlainText
             id: label
             anchors.verticalCenter: parent.verticalCenter
-            color: chip.ink
+            color: chip.plain ? chip.ink : Ui.chipInk(chip.ink)
             font.pixelSize: Ui.fontSmall
             elide: Text.ElideRight
             // from maximumWidth, not from the chip's own width: that width is derived from this
             // text's, and reading it back here is a binding loop Qt breaks with a zero width
             width: chip.maximumWidth > 0
-                ? Math.max(0, Math.min(implicitWidth, chip.maximumWidth - 14 - (chip.icon !== "" ? 16 : 0) - (chip.icon2 !== "" ? 16 : 0)))
+                ? Math.max(0, Math.min(implicitWidth, chip.maximumWidth - 2 * chip.pad - (chip.icon !== "" ? 16 : 0) - (chip.icon2 !== "" ? 16 : 0)))
                 : implicitWidth
         }
     }
@@ -75,7 +75,7 @@ Rectangle {
     // colour and icon say nothing there). With tabStop, Tab reaches it too (a ring shows
     // where) and Enter or Space clicks.
     property bool tabStop: false
-    activeFocusOnTab: clickable && (tabStop || Ui.modals > 0 || activeFocus)
+    activeFocusOnTab: clickable && (tabStop || Ui.tabStops || activeFocus)
     Keys.onReturnPressed: (e) => { if (clickable) clicked(); else e.accepted = false }
     Keys.onEnterPressed: (e) => { if (clickable) clicked(); else e.accepted = false }
     Keys.onSpacePressed: (e) => { if (clickable) clicked(); else e.accepted = false }

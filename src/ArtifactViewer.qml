@@ -211,7 +211,7 @@ ModalFrame {
                         x: 6
                         height: 52
                         radius: Ui.rowCorner
-                        color: on ? Qt.rgba(Ui.text.r, Ui.text.g, Ui.text.b, 0.12) : rh.hovered ? Ui.lit : "transparent"
+                        color: on ? Ui.fillHot : rh.hovered ? Ui.lit : "transparent"
                         Behavior on color { ColorAnimation { duration: Ui.fast } }
                         RowLayout {
                             anchors.fill: parent
@@ -221,14 +221,14 @@ ModalFrame {
                             Rectangle {
                                 implicitWidth: 30; implicitHeight: 30
                                 radius: Ui.rowCorner
-                                color: Ui.accentSoft
+                                color: "transparent"
                                 Icon {
                                     id: rowIcon
                                     anchors.centerIn: parent
                                     readonly property bool coming: viewer.opening === row.modelData.id && !row.on
                                     name: coming ? "loader" : Ui.artifactIcon(row.modelData.kind)
-                                    size: 15
-                                    color: Ui.accentInk
+                                    size: 18
+                                    color: Ui.text
                                     RotationAnimator on rotation { running: rowIcon.coming; from: 0; to: 360; duration: 900; loops: Animation.Infinite; onStopped: if (target) target.rotation = 0 }
                                 }
                             }
@@ -239,7 +239,7 @@ ModalFrame {
                                 Text {
                                     textFormat: Text.PlainText
                                     text: qsTr("%1 · v%2").arg(row.modelData.kind).arg(row.modelData.version)
-                                    color: Ui.muted; font.pixelSize: Ui.fontSmall
+                                    color: Ui.mutedOn(row.on); font.pixelSize: Ui.fontSmall
                                 }
                             }
                         }

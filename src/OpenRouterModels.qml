@@ -202,7 +202,7 @@ ModalFrame {
                     readonly property bool usable: modelData.usable
                     width: ListView.view.width
                     height: col.implicitHeight + 16
-                    color: on ? Ui.accentSoft : rh.hovered && usable ? Ui.lit : "transparent"
+                    color: on ? Ui.fillHot : rh.hovered && usable ? Ui.lit : "transparent"
                     Behavior on color { ColorAnimation { duration: Ui.fast } }
                     opacity: usable || on ? 1 : 0.55
                     HoverHandler { id: rh; cursorShape: row.usable || row.on ? Qt.PointingHandCursor : Qt.ArrowCursor }
@@ -260,7 +260,7 @@ ModalFrame {
                                 textFormat: Text.PlainText
                                 Layout.fillWidth: true
                                 text: row.modelData.id
-                                color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono
+                                color: Ui.mutedOn(row.on); font.pixelSize: Ui.fontSmall; font.family: Ui.mono
                                 elide: Text.ElideMiddle
                             }
                             RowLayout { // why it can't drive an agent
@@ -286,7 +286,7 @@ ModalFrame {
                                 anchors.right: parent.right
                                 textFormat: Text.PlainText
                                 text: qsTr("%1 context").arg(om.ctx(row.modelData.context))
-                                color: Ui.muted; font.pixelSize: Ui.fontSmall
+                                color: Ui.mutedOn(row.on); font.pixelSize: Ui.fontSmall
                             }
                         }
                     }

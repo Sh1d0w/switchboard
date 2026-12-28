@@ -70,13 +70,6 @@ void SwitchboardTests::windowModalsCloseOnEscape() {
     QVERIFY(projectDlg->property("visible").toBool()); // (the one under it stays)
     closesOnEsc(projectDlg);
 
-    // a sheet (the ••• ones and "Needs you" are Sheets): the inbox
-    QObject *inbox = modal("inbox");
-    QVERIFY(inbox);
-    QMetaObject::invokeMethod(inbox, "open");
-    QTRY_VERIFY(inbox->property("opened").toBool());
-    closesOnEsc(inbox);
-
     // the browsers and the model picker
     QObject *artifactsBrowser = modal("artifactsBrowser");
     QVERIFY(artifactsBrowser);
@@ -126,9 +119,11 @@ void SwitchboardTests::windowModalsCloseOnEscape() {
     QTRY_VERIFY(!automations->property("visible").toBool());
 
     // the archive-delete confirmation: ESC cancels (the deletion needs its own button)
-    QObject *archiveDelete = modal("archiveDelete");
+    QObject *archiveDelete = modal("archiveConfirm");
     QVERIFY(archiveDelete);
-    QMetaObject::invokeMethod(archiveDelete, "ask", Q_ARG(QVariant, mw.pid), Q_ARG(QVariant, 3));
+    winDo(w, "settings.openArchived('')");
+    QTRY_VERIFY(modal("settings")->property("opened").toBool());
+    QMetaObject::invokeMethod(modal("archivedPane"), "ask", Q_ARG(QVariant, (QVariantList{QVariantMap{{"id", "h9"}, {"project_id", mw.pid}, {"title", "Old checkout spike"}, {"agents", 1}, {"artifacts", 2}, {"holds", QVariantMap{{"state", "clear"}}}}})));
     QTRY_VERIFY(archiveDelete->property("opened").toBool());
     closesOnEsc(archiveDelete);
     noProjectWrites();
@@ -284,8 +279,10 @@ QObject *SwitchboardTests::openModal(MainWindowHarness &mw, QQuickWindow *w, con
         emit b.approvalsChanged();
         name = "approvalRequest";
     } else if (key == "archive-delete") {
-        QMetaObject::invokeMethod(w->findChild<QObject *>("archiveDelete"), "ask", Q_ARG(QVariant, mw.pid), Q_ARG(QVariant, 14));
-        name = "archiveDelete";
+        winDo(w, "settings.openArchived('')");
+        up("settings");
+        QMetaObject::invokeMethod(w->findChild<QObject *>("archivedPane"), "ask", Q_ARG(QVariant, (QVariantList{QVariantMap{{"id", "h9"}, {"project_id", mw.pid}, {"title", "Old checkout spike"}, {"agents", 1}, {"artifacts", 2}, {"holds", QVariantMap{{"state", "clear"}}}}})));
+        name = "archiveConfirm";
     } else if (key == "machine-usage") {
         winDo(w, "settings.openTab(4)");
         up("settings");
@@ -314,8 +311,7 @@ QObject *SwitchboardTests::openModal(MainWindowHarness &mw, QQuickWindow *w, con
         name = "repoPicker";
     } else {
         static const QHash<QString, std::pair<const char *, const char *>> plain{
-            {"inbox", {"inbox.open()", "inbox"}}, {"pulls", {"pullsDialog.open()", "pullsDialog"}}, {"memory", {"memoryDialog.open()", "memoryDialog"}},
-            {"work", {"workDialog.open()", "workDialog"}},
+            {"pulls", {"pullsDialog.open()", "pullsDialog"}}, {"memory", {"memoryDialog.open()", "memoryDialog"}},
             {"skills", {"skillsDialog.open()", "skillsDialog"}}, {"artifacts", {"artifactsBrowser.open()", "artifactsBrowser"}},
             {"automations", {"automations.open()", "automations"}}, {"switcher", {"switcher.open()", "switcher"}}, {"actions", {"actions.open()", "actions"}}};
         const auto p = plain.value(key);
@@ -338,9 +334,9 @@ void SwitchboardTests::modalShots() {
         QSKIP("set SB_SHOTS and SB_MODAL_SHOTS");
     const QString only = qEnvironmentVariable("SB_MODAL_SHOTS");
     for (const QSize size : {QSize(1440, 900), QSize(900, 560)})
-        for (const char *k : {"confirm", "approve", "archive-delete", "inbox", "pulls", "memory", "skills", "mcp-connect", "mcp-tools", "or-models", "skill-file",
+        for (const char *k : {"confirm", "approve", "archive-delete", "pulls", "memory", "skills", "mcp-connect", "mcp-tools", "or-models", "skill-file",
                               "settings-0", "settings-1", "settings-5", "settings-3", "project-general", "project-models", "project-danger", "new-project", "automations",
-                              "artifacts", "machine-usage", "help", "work", "memory-note", "artifact", "repo-picker", "switcher", "actions"}) {
+                              "artifacts", "machine-usage", "help", "memory-note", "artifact", "repo-picker", "switcher", "actions"}) {
             const QString key(k);
             if (only != "1" && !only.split(",").contains(key))
                 continue;
@@ -509,9 +505,9 @@ void SwitchboardTests::modalsShareOneFrame_data() {
     QTest::addColumn<int>("width");  // (at 1440; a smaller window leaves 24 px a side)
     QTest::addColumn<int>("height"); // (0: by its content)
     const std::initializer_list<std::tuple<const char *, int, int>> all{
-        {"confirm", 440, 0}, {"approve", 440, 0}, {"archive-delete", 440, 0}, {"inbox", 640, 0}, {"pulls", 640, 0}, {"memory", 640, 0}, {"skills", 640, 240},
-        {"mcp-connect", 640, 0}, {"mcp-tools", 640, 0}, {"or-models", 640, 0}, {"skill-file", 640, 240}, {"settings-5", 960, 600}, {"project-danger", 960, 600},
-        {"new-project", 960, 600}, {"automations", 960, 600}, {"artifacts", 960, 0}, {"machine-usage", 960, 0}, {"help", 960, 0}, {"memory-note", 960, 0}, {"work", 960, 0}, {"artifact", 1392, 852}};
+        {"confirm", 440, 0}, {"approve", 440, 0}, {"archive-delete", 440, 0}, {"pulls", 640, 0}, {"memory", 640, 0}, {"skills", 640, 240},
+        {"mcp-connect", 640, 0}, {"mcp-tools", 640, 0}, {"or-models", 640, 0}, {"skill-file", 640, 240}, {"settings-5", 960, 720}, {"project-danger", 960, 600},
+        {"new-project", 960, 600}, {"automations", 960, 600}, {"artifacts", 960, 0}, {"machine-usage", 960, 0}, {"help", 960, 0}, {"memory-note", 960, 0}, {"artifact", 1392, 852}};
     for (auto [key, width, height] : all)
         QTest::newRow(key) << QString(key) << width << height;
 }

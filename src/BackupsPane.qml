@@ -220,7 +220,7 @@ ColumnLayout {
                 implicitHeight: keyText.implicitHeight + 28
                 radius: Ui.cardCorner
                 color: Qt.rgba(Ui.bg.r, Ui.bg.g, Ui.bg.b, 0.35)
-                border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.5)
+                border.color: Ui.line
                 Text {
                     id: keyText
                     textFormat: Text.PlainText

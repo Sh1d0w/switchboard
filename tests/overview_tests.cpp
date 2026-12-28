@@ -20,7 +20,7 @@ void SwitchboardTests::overviewPanelShowsTheCoordinatorsWork() {
     QVERIFY(panel);
     QTRY_VERIFY(panel->isVisible());
     QTRY_COMPARE(panel->width(), 320.0); // (1440 with the sidebar: the transcript's column stays whole)
-    QTRY_VERIFY(w->findChild<QQuickItem *>("chatPane")->width() >= 808);
+    QTRY_VERIFY(columnOf(w) >= 808);
     QVERIFY(panel->mapToScene({0, 0}).x() > w->findChild<QQuickItem *>("chatPane")->mapToScene({0, 0}).x()); // (at its right)
 
     // ---- sections, in order ----
@@ -187,17 +187,18 @@ void SwitchboardTests::overviewPanelShowsTheCoordinatorsWork() {
     click(rowsNamed(agents, "overviewPendingRow").value(0));
     QTest::qWait(100);
     QCOMPARE(b.threadId(), QString("main"));
-    // a Needs you row: the sheet, with that item in view and marked
-    QObject *inbox = w->findChild<QObject *>("inbox");
+    // a Needs you row: the Dashboard's Needs you, with that item in view and marked
+    QQuickItem *inbox = w->findChild<QQuickItem *>("needsYou");
     QVERIFY(inbox);
     click(rowsNamed(needs, "overviewNeedRow").value(1));
-    QTRY_VERIFY(inbox->property("opened").toBool());
+    QTRY_VERIFY(inbox->isVisible());
     QCOMPARE(inbox->property("markId").toString(), QString("ib_push"));
     mw.shot(w, "overview-needs-you-sheet");
-    QMetaObject::invokeMethod(inbox, "close");
-    QTRY_VERIFY(!inbox->property("visible").toBool());
+    QTest::keyClick(w, Qt::Key_Escape);
+    QTRY_VERIFY(!inbox->isVisible());
     // an artifact: the Artifacts view, with it picked; the panel takes no clicks under it
     const quint64 clicks = b.m_artifactClicks;
+    w->findChild<QObject *>("overviewScroll")->setProperty("contentY", 100); // (the section ends below the window)
     click(rowsNamed(arts, "overviewArtifactRow").value(0));
     QTRY_VERIFY(b.m_artifactClicks == clicks + 1);
     QObject *viewer = w->findChild<QObject *>("artifactViewer");
@@ -268,8 +269,8 @@ void SwitchboardTests::planRibbonSitsAboveTheComposer() {
         QTRY_VERIFY2(plan->isVisible() && plan->opacity() > 0.99, at.constData());
         QTest::qWait(250); // (the layout settles)
         const QRectF r = in(ribbon);
-        QVERIFY2(qAbs(r.width() - qMin(800.0, chat->width() - 40)) < 1, at.constData());
-        QVERIFY2(qAbs(r.center().x() - chat->width() / 2) < 1, at.constData());
+        QVERIFY2(qAbs(r.width() - qMin(800.0, columnOf(w) - 40)) < 1, at.constData());
+        QVERIFY2(qAbs(r.center().x() - columnOf(w) / 2) < 1, at.constData());
         QVERIFY2(r.bottom() <= in(input()).top(), at.constData());
         QVERIFY2(r.top() >= in(dock).bottom(), at.constData());
         QCOMPARE(textsIn(ribbon).contains(step), true);
@@ -374,7 +375,7 @@ void SwitchboardTests::overviewPanelNarrowAndKeys() {
     at(1100);
     QTRY_VERIFY(!slot->isVisible()); // (yielded)
     QVERIFY(panel->isVisible());
-    QTRY_VERIFY(chat->width() >= 636);
+    QTRY_VERIFY(columnOf(w) >= 636);
     QCOMPARE(pref(), before);
     mw.shot(w, "overview-1100");
     // shown over the chat while yielded, then Esc
@@ -398,7 +399,7 @@ void SwitchboardTests::overviewPanelNarrowAndKeys() {
     at(900);
     QTRY_VERIFY(!slot->isVisible());
     QTRY_COMPARE(panel->width(), 264.0);
-    QTRY_COMPARE(chat->width(), 636.0);
+    QTRY_COMPARE(columnOf(w), 636.0);
     { // the header fits: the model's name elides, the project's settings stay in the chat
         auto *gear = w->findChild<QQuickItem *>("chatProjectSettings");
         auto *model = w->findChild<QQuickItem *>("modelChipText");
@@ -414,7 +415,7 @@ void SwitchboardTests::overviewPanelNarrowAndKeys() {
     { // the pane is squeezed for real here: the composer's model chip still fits, nothing clips
         auto *model = w->findChild<QQuickItem *>("modelChip");
         QVERIFY(model && model->isVisible());
-        QTRY_VERIFY(model->mapRectToItem(chat, QRectF(0, 0, model->width(), model->height())).right() <= chat->width());
+        QTRY_VERIFY(model->mapRectToItem(chat, QRectF(0, 0, model->width(), model->height())).right() <= columnOf(w));
     }
     at(1440);
     QTRY_COMPARE(panel->width(), 320.0);

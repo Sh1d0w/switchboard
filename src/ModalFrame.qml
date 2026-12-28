@@ -102,7 +102,7 @@ Popup {
     padding: 0
     closePolicy: small || holdOpen || touched ? Popup.NoAutoClose : Popup.CloseOnPressOutside
     Overlay.modal: ModalBackdrop {}
-    background: Glass { radius: frame.full ? 0 : Ui.windowCorner; floats: !frame.full; over: 1 }
+    background: Glass { radius: frame.full ? 0 : Ui.windowCorner; floats: !frame.full; solid: frame.size === "viewer"; over: 1 }
     enter: Transition {
         NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.modalIn }
         NumberAnimation { property: "scale"; from: 0.98; to: 1; duration: Ui.modalIn; easing.type: Easing.OutCubic }

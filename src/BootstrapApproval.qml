@@ -38,10 +38,8 @@ Rectangle {
     readonly property int removed: diffLines.filter(l => l.charAt(0) === "-").length
     implicitHeight: col.implicitHeight + 28
     radius: Ui.cardCorner
-    color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, pending ? 0.08 : 0.035)
-    border.color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, pending ? 0.5 : 0.2)
-    Behavior on color { ColorAnimation { duration: Ui.normal } }
-    Behavior on border.color { ColorAnimation { duration: Ui.normal } }
+    color: Ui.surface
+    border.color: Ui.line
 
     ColumnLayout {
         id: col
@@ -51,7 +49,7 @@ Rectangle {
         RowLayout {
             Layout.fillWidth: true
             spacing: 8
-            Icon { name: "package"; size: 15; color: Ui.warn }
+            Icon { name: "package"; size: 16; color: Ui.muted }
             Text {
                 Layout.fillWidth: true
                 textFormat: Text.PlainText
@@ -182,20 +180,18 @@ Rectangle {
         RowLayout {
             visible: card.pending
             spacing: 8
-            PrimaryButton { // approving what was read: all of it
-                text: card.meta.op === "clear" ? qsTr("Remove script") : qsTr("Save and rebuild"); icon: "check"
-                enabled: card.read
-                onClicked: backend.answer(card.meta.id, "approve")
-            }
-            PrimaryButton { text: qsTr("Decline"); quiet: true; onClicked: backend.answer(card.meta.id, "deny") }
             Text {
-                visible: !card.read
                 Layout.fillWidth: true
-                Layout.leftMargin: 6
                 textFormat: Text.PlainText
-                text: qsTr("Read it all first (Read all).")
+                text: card.read ? "" : qsTr("Read it all first (Read all).")
                 color: Ui.muted; font.pixelSize: Ui.fontSmall
                 wrapMode: Text.Wrap
+            }
+            PrimaryButton { text: qsTr("Decline"); quiet: true; onClicked: backend.answer(card.meta.id, "deny") }
+            PrimaryButton { // approving what was read: all of it
+                text: card.meta.op === "clear" ? qsTr("Remove script") : qsTr("Save and rebuild")
+                enabled: card.read
+                onClicked: backend.answer(card.meta.id, "approve")
             }
         }
         RowLayout {

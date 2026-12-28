@@ -724,8 +724,8 @@ Popup {
                     Rectangle {
                         implicitWidth: 28; implicitHeight: 28
                         radius: Ui.rowCorner
-                        color: Ui.accentSoft
-                        Icon { anchors.centerIn: parent; name: "film"; size: 15; color: Ui.accentInk }
+                        color: "transparent"
+                        Icon { anchors.centerIn: parent; name: "film"; size: 18; color: Ui.text }
                     }
                     Column {
                         Layout.fillWidth: true
@@ -868,7 +868,7 @@ Popup {
                                 icon: "move-horizontal"
                                 text: qsTr("Mark a range")
                                 enabled: vv.newest && vv.previewUrl !== ""
-                                color: vv.rangeMode || vv.hasRange ? Ui.accentSoft : "transparent"
+                                color: vv.rangeMode || vv.hasRange ? Ui.fillHot : "transparent"
                                 onClicked: {
                                     vv.blurField()
                                     if (vv.rangeMode || vv.hasRange) vv.clearRange()

@@ -54,7 +54,7 @@ Item {
                     width: parent.width * (block.b.w || 0)
                     height: parent.height
                     radius: Ui.windowCorner
-                    color: Ui.accentSoft
+                    color: Ui.fill
                 }
                 Rectangle { // a run of the agent's steps: a pill
                     visible: block.b.kind === "work"

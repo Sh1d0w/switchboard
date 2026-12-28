@@ -14,6 +14,7 @@ Rectangle {
     readonly property bool glanceStop: true
     property bool actionable: true // false: no pointing hand, and a tap does nothing
     property bool keyed: false     // reached with Tab and the arrows, in a modal
+    property bool chosen: false    // what it opened shows beside it
     property string accessibleName: ""
     default property alias content: rowBox.data
     property alias padding: rowBox.anchors.leftMargin
@@ -21,7 +22,7 @@ Rectangle {
     Layout.fillWidth: true
     implicitHeight: 44
     radius: Ui.rowCorner
-    color: rowHover.hovered ? Ui.selection : "transparent"
+    color: rowHover.hovered || chosen ? Ui.selection : "transparent"
     Behavior on color { ColorAnimation { duration: Ui.fast } }
     activeFocusOnTab: false
     Accessible.role: Accessible.Button

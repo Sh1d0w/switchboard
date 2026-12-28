@@ -13,7 +13,6 @@ Rectangle {
     height: implicitHeight
     radius: height / 2
     color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.16)
-    border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.35)
     Row {
         id: row
         anchors.centerIn: parent

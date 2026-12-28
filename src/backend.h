@@ -72,6 +72,8 @@ class Backend : public QObject {
     // True while the app opens a project or chat by itself (the last project at start, a
     // project's main chat once it's found), so pages shown in the chat's place stay put.
     Q_PROPERTY(bool autoSelecting READ autoSelecting NOTIFY threadSelected)
+    // the chat was asked for by opening its project, not by itself (the project page shows its own tab)
+    Q_PROPERTY(bool projectOpening MEMBER m_projectOpening NOTIFY threadSelected)
     // a change of the open chat's model or effort is on its way (one at a time)
     Q_PROPERTY(bool settingModel READ settingModel NOTIFY settingModelChanged)
     Q_PROPERTY(QVariantMap thread READ thread NOTIFY threadChanged)
@@ -170,9 +172,19 @@ class Backend : public QObject {
     Q_PROPERTY(bool workSupported READ workSupported NOTIFY serverChanged)
     Q_PROPERTY(QVariantMap work READ work NOTIFY workChanged)
     Q_PROPERTY(bool workLoaded READ workLoaded NOTIFY workChanged)
+    Q_PROPERTY(int workAsked READ workAsked NOTIFY workChanged) // reads begun, counted; and the one work is from
+    Q_PROPERTY(int workRead READ workRead NOTIFY workChanged)
     // how long after a change they are read again (ms); below 0: nothing shows them, not at all
     Q_PROPERTY(int workReadAfter MEMBER m_workReadAfter NOTIFY workReadAfterChanged)
     Q_PROPERTY(QString workError READ workError NOTIFY workChanged)
+    // Every project's top rows and what waits on the server (workall.cpp): GET /work's shape, on an
+    // older server too. Read again workAllReadAfter ms after a change; below 0 nothing shows it.
+    Q_PROPERTY(bool workAllSupported READ workAllSupported NOTIFY serverChanged)
+    Q_PROPERTY(bool archivedSupported READ archivedSupported NOTIFY serverChanged)
+    Q_PROPERTY(QVariantMap workAll READ workAll NOTIFY workAllChanged)
+    Q_PROPERTY(bool workAllLoaded READ workAllLoaded NOTIFY workAllChanged)
+    Q_PROPERTY(QString workAllError READ workAllError NOTIFY workAllChanged)
+    Q_PROPERTY(int workAllReadAfter READ workAllReadAfter WRITE setWorkAllReadAfter NOTIFY workAllReadAfterChanged)
     // Whether projects have stage agents: client API level 3
     Q_PROPERTY(bool stagesSupported READ stagesSupported NOTIFY serverChanged)
     Q_PROPERTY(bool agentEffortSupported READ agentEffortSupported NOTIFY serverChanged) // (default_agent_effort: client API level 4)
@@ -239,9 +251,19 @@ public:
     bool feedSupported() const;
     bool workSupported() const;
     QVariantMap work() const { return m_workView; }
+    int workAsked() const { return m_workAsked; }
+    int workRead() const { return m_workRead; }
     bool workLoaded() const { return !m_workView.isEmpty(); }
     QString workError() const { return m_workError; }
     Q_INVOKABLE void loadWork();                            // the open coordinator's cards
+    bool workAllSupported() const;
+    bool archivedSupported() const { return m_server.value("archived").toBool(); }
+    QVariantMap workAll() const { return m_workAll; }
+    bool workAllLoaded() const { return !m_workAll.isEmpty(); }
+    QString workAllError() const { return m_workAllError; }
+    int workAllReadAfter() const { return m_workAllReadAfter; }
+    void setWorkAllReadAfter(int ms);
+    Q_INVOKABLE void loadWorkAll();
     Q_INVOKABLE void markWorkSeen(const QVariantList &cards); // [{id, through}]
     bool usageReportSupported() const;
     bool chatUsageSupported() const; // /whoami's "chat_usage" (additive)
@@ -645,6 +667,8 @@ public:
     // Approves a connected tool's call and sets that tool to Allow in its project.
     Q_INVOKABLE void approveAlways(const QString &inboxId);
     // Opens Settings on a tab (an inbox item's "Sign in" opens Connections).
+    // Settings → Archived chats, for one project ("": every one)
+    Q_INVOKABLE void openArchived(const QString &projectId) { emit archivedRequested(projectId); }
     Q_INVOKABLE void openSettings(int tab) { emit settingsRequested(tab); }
     // a project's settings, on one section (a project's own connected tools: "network")
     Q_INVOKABLE void openProjectSettings(const QString &projectId, const QString &section) { emit projectSettingsRequested(projectId, section); }
@@ -713,13 +737,12 @@ public:
     Q_INVOKABLE QVariantList pasteFiles();
     Q_INVOKABLE void openMain(); // the project's one chat (its orchestrator)
     Q_INVOKABLE void toggleProject(const QString &projectId);
-    Q_INVOKABLE void toggleArchive(const QString &projectId);
-    Q_INVOKABLE void setArchiveQuery(const QString &projectId, const QString &query);
     Q_INVOKABLE void archiveThread(const QString &threadId, bool archived);
     // for good, with everything they made (on the server and its machines)
     Q_INVOKABLE void deleteThread(const QString &threadId);
-    // a project's archived chats (with their helpers): all (0), or archived over N days ago
-    Q_INVOKABLE void deleteArchived(const QString &projectId, int olderThanDays);
+    // archived chats (with their helpers), a request each: {project, ids, discard}. Without
+    // discard, chats that hold unsaved or unmerged work stay
+    Q_INVOKABLE void deleteArchived(const QVariantList &requests);
     // a spawn the agent limit refused, still pending: dropped, the coordinator no longer sees it
     Q_INVOKABLE void dropPendingSpawn(const QString &id);
     void loadPendingSpawns();
@@ -959,7 +982,8 @@ public:
     Q_INVOKABLE void unfollowOperatorChat(const QString &chat);
     Q_INVOKABLE void deleteOperatorConversation(const QString &id);
     Q_INVOKABLE void clearOperatorConversations(const QJSValue &done = QJSValue());
-    // a new conversation about this chat, in its project (the chat's menu); operatorRequested
+    // Operator, with this chat named in its message box (an older server: a new conversation
+    // about the chat, in its project); operatorRequested
     // when it is there
     Q_INVOKABLE void askOperatorAbout(const QString &threadId);
     // Undo on Operator's feed post: the item is dismissed (PATCH /feed/{id})
@@ -969,6 +993,8 @@ public:
     static QVariantMap operatorTranscriptEvent(const QVariantMap &event);
 
 signals:
+    void archivedHolds(const QVariantList &items, int checking); // what archived chats were found to hold
+    void archiveMoved(); // a chat was archived, brought back or deleted
     void settingModelChanged();
     // device auth: /whoami's security object, this app's token and the gate changed
     void securityChanged();
@@ -990,6 +1016,7 @@ signals:
     void operatorSendFailed(const QString &text, const QString &error);
     // the Operator page should show (a conversation was made for a chat)
     void operatorRequested();
+    void operatorDraft(const QString &text); // for its message box, never sent from here
     // a deep link's draft: that chat, with this text put in its composer (not sent)
     void draftRequested(const QString &threadId, const QString &text);
     // plain http to the server lost its mesh route: every open connection to it is dropped
@@ -1000,6 +1027,7 @@ signals:
     void setupDoneChanged();
     void errorChanged();
     void projectsChanged();
+    void projectClosing(); // another is about to open: this one's work is still here
     void projectChanged();
     void threadsChanged();
     void pendingSpawnsChanged();
@@ -1044,6 +1072,7 @@ signals:
     void openRouterStepChanged();
     void mcpServersChanged();
     void settingsRequested(int tab);
+    void archivedRequested(const QString &projectId);
     void projectSettingsRequested(const QString &projectId, const QString &section);
     void machineRequested(const QString &machineId, const QString &tab);
     void deviceWatchRequested(const QString &threadId);
@@ -1070,6 +1099,8 @@ signals:
     void feedChanged();
     void workChanged();
     void workReadAfterChanged();
+    void workAllChanged();
+    void workAllReadAfterChanged();
     // an automation changed or one of its runs moved on (the popup reloads its runs)
     void automationEvent(const QString &id, const QString &action);
     void automationRequested(const QString &id, const QVariantMap &approval);
@@ -1401,10 +1432,25 @@ private:
     QString m_workError;
     QString m_workChat; // whose m_workView is (or is being read)
     bool m_workLoading = false;
+    int m_workAsked = 0, m_workRead = 0;
     bool m_workAgain = false;
     QTimer m_workTimer;
     int m_workReadAfter = -1;
     void workMoved();
+    QVariantMap m_workAll;
+    QString m_workAllError;
+    QSet<QString> m_workAllStale; // projects to read again
+    bool m_workAllWhole = false;  // or all of them
+    bool m_workAllLoading = false;
+    QTimer m_workAllTimer;
+    int m_workAllReadAfter = -1;
+    int m_workAllRetryMs = 5000; // after a failed read, doubling to a minute
+    QHash<QString, QVariantList> m_allPulls; // by project, on a server without GET /work
+    void workAllMoved(const QString &project = {});
+    void readWorkAll();
+    void readWorkAllSoon();
+    void loadPullsOf(const QSet<QString> &moved, bool all);
+    void composeWorkAll();
     QVariantList m_feed;
     QString m_feedNext;
     int m_feedUnread = 0;
@@ -1482,8 +1528,7 @@ private:
     // answering as that, the update didn't take)
     void waitForServer(const QString &version, const QString &was, int tries, std::function<void(const QString &)> done);
     QString m_mainError;
-    QSet<QString> m_collapsed, m_archiveOpen; // sidebar state per project
-    QHash<QString, QString> m_archiveQuery;
+    QSet<QString> m_expanded; // the projects open in the sidebar
     bool m_streamStarting = false;
     void setActivity(const QString &a) { if (a != m_activity) { m_activity = a; emit activityChanged(); } }
     // The open chat's running commands (CHAT-019; switchboard-core: docs/site/reference/client-contract.md,
@@ -1512,6 +1557,7 @@ private:
     qint64 m_clockOffset = 0;
     bool m_clockKnown = false;
     bool m_streamLive = false; // the stream is past its replay
+    int m_streamStallMs = 45000; // the server pings every 20 s: this long without a byte is a dead connection
     void serverClock(qint64 serverMs);
     static qint64 httpDate(const QByteArray &header);
     // Chats waiting for their model (CHAT-018): a status error is read again from the chat's record
@@ -1533,6 +1579,7 @@ private:
     int m_dashGen = 0;
     QHash<int, int> m_dashPendingOf; // loadDashboardTodos: gen -> replies still owed
     bool m_autoSelecting = false; // see autoSelecting
+    bool m_projectOpening = false; // see projectOpening
     QSet<QString> m_dashInFlight; // ids a loadDashboardTodos batch is fetching right now
     QTimer m_helperTimer; // coalesces progress updates into a few repaints a second
     void helpersTouched() { if (!m_helperTimer.isActive()) m_helperTimer.start(); }

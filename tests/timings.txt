@@ -10,6 +10,7 @@ androidSettingsCard 2.5
 appOpensOnTheDashboard 1.3
 approvalModalShowsHowARemoteEndEnded 3.2
 approvalRequestsFromOtherDevices 0.2
+archivedChatsPage 4.6
 artifactCacheShowsOnlyWhatIsStillNewest 0.6
 artifactDismissRaceStaysDismissed 3.9
 artifactDownloadsEachKind 4.5
@@ -24,6 +25,7 @@ artifactViewerFullWindowToggle 0.7
 artifactViewerOpensAndEscCloses 1.9
 artifactsBrowserCloseButtonCloses 0.3
 artifactsViewListAndPreview 3.5
+askOperatorNamesTheChat 1.0
 askOptionLabelsStayWhole 0.2
 attachmentGridGroupsVideosWithPictures 0.2
 attachmentGridThumbnailsAndCaptions 0.4
@@ -109,12 +111,11 @@ contextGaugePanelZeroRows 0.4
 contextGaugeWithoutFigures 0.8
 credentialCopyExpiresAfterThePaneClears 0.8
 damagedPostersShowTheFallback 0.2
-dashboardFeedSharesTheSecondRow 3.5
-dashboardOverviewsTheWork 5.7
-dashboardPullsLoadOnColdStart 2.9
-dashboardPullsSaysSoWhenProjectsFail 3.4
-dashboardPullsSaysSoWhenReadsFail 3.2
+dashboardFeedColumn 3.6
+dashboardFirstReadAndFailures 1.6
+dashboardNeedsYou 1.0
 dashboardServerCard 1.7
+dashboardShowsEachProjectsWork 2.7
 dashboardUsageFollowsTheChats 9.5
 deleteArchivedSaysWhatItKept 0.6
 deviceScreenFrames 0.4
@@ -158,6 +159,7 @@ loadsAreShared 0.7
 localServerClaimAsksBeforeSendingTheSecret 0.6
 loopbackAuth 0.2
 loopbackScratchServerIsNotAutoClaimed 0.5
+lostStreamSaysNotConnected 7.2
 machineStorage 5.4
 machinesTailscaleVersion 0.1
 markdownTables 4.8
@@ -223,6 +225,7 @@ projectKeepsModelsTheListLacks 0.9
 projectModelListNamesTheAccount 0.4
 projectModelsFitNarrowWindows 1.6
 projectOpensOnItsKnownMainChat 1.4
+projectOpensOnItsTab 1.9
 projectStageAgents 1.0
 promotedDeviceReadsTheOwnersListsOnOpening 0.5
 providerRenameAndTier 0.4
@@ -275,6 +278,8 @@ sharedLoadSeesAChange 1.0
 sidebarAndChatPaneLoad 0.9
 sidebarFollowsTheCompositorsBlur 0.4
 sidebarRowsEndFullyShownAfterQuickRebuilds 1.5
+sidebarSaysWhatsWrongWhileItLasts 2.0
+sidebarStartsWithProjectsOnly 1.4
 signOutRevokesThisDeviceFirst 0.2
 skillFoldersAndImport 0.7
 slashPickerActionsThenSkills 2.2
@@ -327,8 +332,12 @@ windowModalsCloseOnEscape 5.4
 windowShortcutsAndPalettes 8.3
 windowSidebarHides 3.5
 wordlessStreamRefusalKeepsTheToken 2.2
-workAnsweredByKeyboard 1.4
+workAllFollowsTheEvents 0.7
+workAllOnAnOlderServer 0.2
+workBesideTheChat 2.2
 workByKeyboard 2.5
-workCardsAreReadAnsweredAndMarked 3.5
+workNarrowTakesTurns 1.1
 workNeedsTheServersFlag 1.4
+workOpensFromTheDashboard 1.1
 workReviewOpensTheRequest 6.1
+workTabListsAndOpens 2.0

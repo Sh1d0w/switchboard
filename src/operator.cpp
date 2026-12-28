@@ -516,7 +516,31 @@ void Backend::clearOperatorConversations(const QJSValue &done) {
 void Backend::askOperatorAbout(const QString &threadId) {
     if (!operatorSupported() || !m_threads.contains(threadId))
         return;
-    const QString project = m_threads.value(threadId).toMap().value("project_id").toString();
+    const QVariantMap t = m_threads.value(threadId).toMap();
+    const QString project = t.value("project_id").toString();
+    if (operatorGlobal()) { // its one conversation, with the chat named in the message (never sent from here)
+        QString name;
+        for (const QVariant &p : std::as_const(m_projects))
+            if (p.toMap().value("id") == project)
+                name = p.toMap().value("name").toString();
+        const QString title = t.value("title").toString().simplified();
+        const bool readOnly = m_opConvs.value(m_opConvId).toMap().value("read_only").toBool();
+        if (m_opConvId.isEmpty() || readOnly) {
+            QString open;
+            for (const QVariant &c : operatorConversations()) // (the newest first)
+                if (!c.toMap().value("read_only").toBool()) {
+                    open = c.toMap().value("id").toString();
+                    break;
+                }
+            if (!open.isEmpty())
+                openOperatorConversation(open);
+            else if (readOnly)
+                newOperatorConversation({});
+        }
+        emit operatorRequested();
+        emit operatorDraft(threadId == mainOf(project) || title.isEmpty() ? tr("About %1's coordinator: ").arg(name) : tr("About “%1” in %2: ").arg(title, name));
+        return;
+    }
     call("POST", "/operator/conversations", QVariantMap{{"scope", project}, {"chat", threadId}},
          [this, threadId](const QString &err, const QVariant &data) {
              if (!err.isEmpty()) {

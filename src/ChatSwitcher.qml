@@ -12,7 +12,7 @@ PaletteFrame {
     keyHint: "Ctrl+E"
     enterLabel: qsTr("Open chat")
     emptyTitle: qsTr("No coordinator or agent matches “%1”").arg(query)
-    emptyText: qsTr("This list has each project's coordinator and the agents at work. Finished and idle agents are under their project in the sidebar, and archived ones in its archive.")
+    emptyText: qsTr("This list has each project's coordinator and the agents at work. Finished and idle agents are under their project in the sidebar, and archived ones in Settings.")
 
     // every row, the open project's first (the sidebar's order otherwise)
     readonly property var all: {
@@ -38,8 +38,9 @@ PaletteFrame {
         }).map(r => Object.assign({ group: r.projectId }, r))
     }
     readonly property int shownIn: rows.length
+    function count(n, one, many) { return n === 1 ? one : many.arg(n) }
     countText: query.trim() === ""
-               ? qsTr("%1 coordinators · %2 agents at work").arg(all.filter(r => r.type === "coordinator").length).arg(all.filter(r => r.type === "agent").length)
+               ? count(all.filter(r => r.type === "coordinator").length, qsTr("1 coordinator"), qsTr("%1 coordinators")) + " · " + count(all.filter(r => r.type === "agent").length, qsTr("1 agent at work"), qsTr("%1 agents at work"))
                : qsTr("%1 of %2 match").arg(rows.length).arg(all.length)
     // the row after the open chat (the chat you're in is a keypress away already)
     startIndex: {
@@ -61,19 +62,18 @@ PaletteFrame {
             implicitWidth: 20; implicitHeight: 20
             radius: Ui.thumbCorner
             readonly property bool current: section === backend.projectId
-            color: current ? Ui.accentSoft : Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.18)
-            Text { anchors.centerIn: parent; textFormat: Text.PlainText; text: (p.name || "?").charAt(0).toUpperCase(); color: parent.current ? Ui.accentInk : Ui.text; font.pixelSize: Ui.fontSmall; font.weight: Font.Bold }
+            color: current ? Ui.fillHot : Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.18)
+            Text { anchors.centerIn: parent; textFormat: Text.PlainText; text: (p.name || "?").charAt(0).toUpperCase(); color: parent.current ? Ui.strong : Ui.text; font.pixelSize: Ui.fontSmall; font.weight: Font.Bold }
         }
         Text {
             objectName: "switcherProject"
             Layout.topMargin: 8
             Layout.fillWidth: true
             textFormat: Text.StyledText
-            text: sw.mark(String(p.name || "").toUpperCase(), sw.query.trim())
+            text: sw.mark(String(p.name || ""), sw.query.trim())
             color: Ui.muted
             font.pixelSize: Ui.fontSmall
             font.weight: Font.DemiBold
-            font.letterSpacing: 1.1
             elide: Text.ElideRight
         }
         Text {
@@ -104,9 +104,9 @@ PaletteFrame {
             Layout.topMargin: 8
             Layout.rightMargin: 12
             implicitWidth: wk.implicitWidth + 22; implicitHeight: 18; radius: height / 2
-            color: Ui.accentSoft
+            color: Ui.fill
             StatusLamp { x: 6; anchors.verticalCenter: parent.verticalCenter; status: "running" }
-            Text { id: wk; x: 18; anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: p.working; color: Ui.accentInk; font.pixelSize: Ui.fontSmall; font.bold: true }
+            Text { id: wk; x: 18; anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: p.working; color: Ui.text; font.pixelSize: Ui.fontSmall; font.bold: true }
         }
     }
 
@@ -135,7 +135,7 @@ PaletteFrame {
             spacing: 8
             Item {
                 implicitWidth: 16; implicitHeight: 16
-                Icon { anchors.centerIn: parent; visible: row.coord; name: "workflow"; size: 14; color: Ui.accentInk }
+                Icon { anchors.centerIn: parent; visible: row.coord; name: "workflow"; size: 14; color: Ui.mutedOn(row.selected) }
                 AgentState { anchors.centerIn: parent; visible: !row.coord; agentState: row.modelData.agentState; compact: true }
             }
             Text {
@@ -151,17 +151,16 @@ PaletteFrame {
                 visible: row.here
                 implicitWidth: curT.implicitWidth + 12; implicitHeight: 18
                 radius: Ui.thumbCorner
-                color: "transparent"
-                border.color: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.55)
-                Text { id: curT; anchors.centerIn: parent; textFormat: Text.PlainText; text: qsTr("current"); color: Ui.muted; font.pixelSize: Ui.fontSmall }
+                color: row.selected ? "transparent" : Ui.fill
+                Text { id: curT; anchors.centerIn: parent; textFormat: Text.PlainText; text: qsTr("current"); color: Ui.mutedOn(row.selected); font.pixelSize: Ui.fontSmall }
             }
             Icon { // (a consult agent: @model in its parent's chat)
                 visible: !row.coord && (row.modelData.consult || "") !== ""
-                name: "messages-square"; size: 13; color: Ui.muted
+                name: "messages-square"; size: 13; color: Ui.mutedOn(row.selected)
             }
             Icon { // a chat an automation started
                 visible: !row.coord && (backend.threads, backend.threadAutomation(row.modelData.threadId)) !== ""
-                name: "calendar-clock"; size: 13; color: Ui.muted
+                name: "calendar-clock"; size: 13; color: Ui.mutedOn(row.selected)
             }
             Text {
                 Layout.fillWidth: true
@@ -172,7 +171,7 @@ PaletteFrame {
                     const role = sw.mark(m.role || "", sw.query.trim())
                     return m.under ? qsTr("%1 · under %2").arg(role).arg(sw.mark(m.under, "")) : role
                 }
-                color: Ui.muted
+                color: Ui.mutedOn(row.selected)
                 font.pixelSize: Ui.fontSmall
                 elide: Text.ElideRight
             }
@@ -180,7 +179,7 @@ PaletteFrame {
                 visible: row.coord
                 textFormat: Text.PlainText
                 text: (backend.models, backend.modelLabel(row.modelData.modelId || ""))
-                color: Ui.muted
+                color: Ui.mutedOn(row.selected)
                 font.pixelSize: Ui.fontSmall
                 elide: Text.ElideRight
                 Layout.maximumWidth: 200

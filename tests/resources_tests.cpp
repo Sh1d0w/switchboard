@@ -786,7 +786,7 @@ void SwitchboardTests::resourcesInTheWindow() {
     QJsonArray listed{mk("h1", "running", 1e9), mk("h2", "failed", 0), mk("h4", "preparing", 0), mk("h5", "stopped", 0), mk("h7", "running", 3e9)};
     const QJsonObject m1{{"id", "m1"}, {"name", "gmktec"}, {"online", true}, {"capability", QJsonObject{{"docker", QJsonObject{{"tier", "vm"}}}}}};
     const QJsonObject notice{{"id", "ib_res"}, {"kind", "resource"}, {"project_id", ""}, {"thread_id", ""}, {"created", now},
-                             {"body", R"({"action":"resource_notice","machine_id":"m1","kind":"docker","cause":"capability","title":"Docker for agents can't run on gmktec","text":"qemu isn't installed"})"}};
+                             {"body", R"({"action":"resource_notice","machine_id":"m1","kind":"browser","cause":"limit","title":"Agents wait for a browser on gmktec","text":"It runs 2 at once, and both are busy"})"}};
     s.inbox.append(notice);
     b.m_inbox = s.inbox.toVariantList();
     auto overview = mw.custom;
@@ -836,24 +836,24 @@ void SwitchboardTests::resourcesInTheWindow() {
     QTRY_VERIFY(!itemsNamed(w->contentItem(), "resourceStops").isEmpty());
     mw.shot(w, "resources-chat-list");
 
-    // Needs you: the machine's notice opens its Resources
-    QObject *inbox = w->findChild<QObject *>("inbox");
-    QVERIFY(inbox);
-    QMetaObject::invokeMethod(inbox, "openAt", Q_ARG(QVariant, "ib_res")); // (as the Overview's row: scrolled to it)
-    QQuickItem *open = nullptr;
-    QTRY_VERIFY([&] { for (QQuickItem *o : itemsNamed(w->contentItem(), "inboxResourceOpen")) if (o->isVisible()) { open = o; return true; } return false; }());
-    QTRY_VERIFY(open->mapToScene({0, 0}).y() > 0 && open->mapToScene({0, open->height()}).y() < 800);
-    QTRY_VERIFY2(textsIn(w->contentItem()).contains("Docker for agents can't run on gmktec"), qPrintable(textsIn(w->contentItem())));
-    // (Dismiss beside it: answered with anything, nothing goes to a chat)
-    QQuickItem *dismiss = nullptr;
-    for (QQuickItem *d : itemsNamed(w->contentItem(), "inboxResourceDismiss")) if (d->isVisible()) dismiss = d;
-    QVERIFY(dismiss);
-    QCOMPARE(dismiss->parentItem(), open->parentItem());
-    mw.shot(w, "resources-inbox-notice");
-    QTest::mouseClick(w, Qt::LeftButton, {}, open->mapToScene({open->width() / 2, open->height() / 2}).toPoint());
-    QQuickItem *tab = nullptr;
+    // a machine's notice shows with the machine, where it's dismissed; Needs you leaves it out
+    openNeeds(w);
+    QQuickItem *needs = w->findChild<QQuickItem *>("needsYou");
+    QTRY_VERIFY(needs->isVisible());
+    QVERIFY(!textsIn(needs).contains("Agents wait for a browser"));
+    emit mw.notifier->openItem(b.m_inbox.last().toMap());
+    QQuickItem *tab = nullptr, *dismiss = nullptr;
     QTRY_VERIFY((tab = itemsNamed(w->contentItem(), "machineResources").value(0)) && tab->isVisible());
+    QTRY_VERIFY((dismiss = itemsNamed(tab, "machineNoticeDismiss").value(0)) && dismiss->isVisible());
+    QVERIFY2(textsIn(tab).contains("Agents wait for a browser on gmktec"), qPrintable(textsIn(tab)));
     mw.shot(w, "resources-machine-from-notice");
+    // another notification clicked over it: Needs you, with nothing left in front
+    emit mw.notifier->openInbox();
+    QObject *sheet = w->findChild<QObject *>("machineSheet");
+    QTRY_VERIFY(needs->isVisible() && !sheet->property("visible").toBool());
+    emit mw.notifier->openItem(b.m_inbox.last().toMap());
+    QTRY_VERIFY(sheet->property("opened").toBool());
+    QTRY_VERIFY((dismiss = itemsNamed(w->contentItem(), "machineNoticeDismiss").value(0)) && dismiss->isVisible());
     QMetaObject::invokeMethod(dismiss, "clicked");
     QTRY_COMPARE(mw.host.count("POST", "/inbox/ib_res/answer"), 1);
     QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
@@ -951,17 +951,10 @@ void SwitchboardTests::resourcesReachAServer() {
     QTRY_VERIFY2(textsIn(w->contentItem()).contains("On (default)"), "the default again");
     QMetaObject::invokeMethod(w->findChild<QObject *>("projectDlg"), "close");
 
-    // the machine's notice: Open → its Resources; Check again
-    QTRY_VERIFY_WITH_TIMEOUT(std::any_of(b.inbox().cbegin(), b.inbox().cend(), [](const QVariant &v) { return v.toMap().value("kind") == "resource"; }), 10000);
-    QString nid;
-    for (const QVariant &v : b.inbox()) if (v.toMap().value("kind") == "resource") nid = v.toMap().value("id").toString();
-    QObject *inbox = w->findChild<QObject *>("inbox");
-    QMetaObject::invokeMethod(inbox, "openAt", Q_ARG(QVariant, nid));
-    QQuickItem *open = nullptr;
-    QTRY_VERIFY([&] { for (QQuickItem *o : itemsNamed(w->contentItem(), "inboxResourceOpen")) if (o->isVisible()) { open = o; return true; } return false; }());
-    QTRY_VERIFY(open->mapToScene({0, 0}).y() > 0 && open->mapToScene({0, open->height()}).y() < 860);
-    mw.shot(w, "e2e-notice");
-    QTest::mouseClick(w, Qt::LeftButton, {}, open->mapToScene({open->width() / 2, open->height() / 2}).toPoint());
+    // the machine's notice opens its Resources; Check again
+    QVariantMap notice;
+    QTRY_VERIFY_WITH_TIMEOUT([&] { for (const QVariant &v : b.inbox()) if (v.toMap().value("kind") == "resource") notice = v.toMap(); return !notice.isEmpty(); }(), 10000);
+    emit mw.notifier->openItem(notice);
     QTRY_VERIFY_WITH_TIMEOUT(!visibleTexts("machineCanRun").isEmpty(), 10000);
     QVERIFY2(visibleTexts("machineCanRun").value(0).startsWith("Docker can't run here: "), qPrintable(visibleTexts("machineCanRun").join("|")));
     QCOMPARE(visibleTexts("machineResourcesHead"), QStringList{"Nothing running"});
@@ -971,13 +964,6 @@ void SwitchboardTests::resourcesReachAServer() {
     QVERIFY(again);
     QTest::mouseClick(w, Qt::LeftButton, {}, again->mapToScene({again->width() / 2, again->height() / 2}).toPoint());
     QTRY_VERIFY_WITH_TIMEOUT(!again->property("busy").toBool(), 10000);
-
-    // Dismiss: the notice goes, and nothing is sent to a chat
-    QMetaObject::invokeMethod(inbox, "openAt", Q_ARG(QVariant, nid));
-    QQuickItem *dismiss = nullptr;
-    QTRY_VERIFY([&] { for (QQuickItem *o : itemsNamed(w->contentItem(), "inboxResourceDismiss")) if (o->isVisible()) { dismiss = o; return true; } return false; }());
-    QMetaObject::invokeMethod(dismiss, "clicked");
-    QTRY_VERIFY_WITH_TIMEOUT(std::none_of(b.inbox().cbegin(), b.inbox().cend(), [&](const QVariant &v) { return v.toMap().value("id") == nid; }), 10000);
     QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
 }
 

@@ -161,6 +161,18 @@ void SwitchboardTests::notifyClickOpensIt() {
     emit sink.activated(sink.shown[1].first, {});
     QCOMPARE(inbox.size(), 1);
     QCOMPARE(items.size(), 1);
+    // machines' notices are told apart from what needs the user, and lead to the machine
+    const auto notice = [](const char *id, const char *title) { return inboxItem(id, "", "resource", {{"machine_id", "m1"}, {"cause", "limit"}, {"title", title}}); };
+    const QVariantMap docker = notice("ib_d", "Docker for agents couldn't be prepared on nas"), android = notice("ib_e", "Agents wait for a device on nas");
+    setInbox(b, {push, docker, android, inboxItem("ib_4", "th_s", "question", {}, "C?")});
+    QTRY_COMPARE(sink.shown.size(), 4);
+    QCOMPARE(sink.shown[2].second.summary, QString("Search ideas asks"));
+    QCOMPARE(sink.shown[3].second.summary, QString("2 notices from your machines"));
+    QCOMPARE(sink.shown[3].second.body, QString("Docker for agents couldn't be prepared on nas\nAgents wait for a device on nas"));
+    emit sink.activated(sink.shown[3].first, {});
+    QCOMPARE(inbox.size(), 1);
+    QCOMPARE(items.size(), 2);
+    QCOMPARE(items[1][0].toMap().value("id").toString(), QString("ib_e"));
 }
 
 // Nothing is told about the chat shown in the window while the window is in front; opening a
@@ -897,15 +909,17 @@ void SwitchboardTests::notifyClickInTheWindow() {
     QQuickWindow *w = h.open(engine);
     QVERIFY(w);
     QCOMPARE(h.backend.threadId(), QString("main"));
-    QObject *inbox = w->findChild<QObject *>("inbox");
+    QQuickItem *inbox = w->findChild<QQuickItem *>("needsYou");
     QVERIFY(inbox);
-    emit h.notifier->openItem(QVariantMap{{"id", "ib1"}, {"kind", "approval"}, {"project_id", h.pid}, {"thread_id", "h1"},
-                                          {"body", "{\"action\":\"push_branch\",\"repo\":\"portal\"}"}});
-    QTRY_COMPARE(h.backend.threadId(), QString("h1"));
-    QVERIFY(!inbox->property("visible").toBool());
+    emit h.notifier->openItem(h.backend.m_inbox.first().toMap());
+    QTRY_VERIFY(inbox->isVisible());
+    QCOMPARE(inbox->property("markId").toString(), QString("ib1"));
+    QCOMPARE(h.backend.threadId(), QString("main"));
+    QTest::keyClick(w, Qt::Key_Escape);
+    QTRY_VERIFY(!inbox->isVisible());
     emit h.notifier->openInbox();
-    QTRY_VERIFY(inbox->property("opened").toBool());
+    QTRY_VERIFY(inbox->isVisible());
     emit h.notifier->openChat(h.pid, "h2");
     QTRY_COMPARE(h.backend.threadId(), QString("h2"));
-    QTRY_VERIFY(!inbox->property("visible").toBool());
+    QTRY_VERIFY(!inbox->isVisible());
 }

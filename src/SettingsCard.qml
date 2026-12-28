@@ -10,14 +10,15 @@ Rectangle {
     id: card
     property int padding: 16
     property color tone: "transparent"
+    property bool bare: false // its rows on the page itself, where a card would box a line or two
     readonly property bool tinted: tone.a > 0
     property alias spacing: body.spacing
     default property alias content: body.data
     Layout.fillWidth: true
     implicitHeight: body.implicitHeight + 2 * padding
     radius: Ui.cardCorner
-    color: tinted ? Qt.rgba(tone.r, tone.g, tone.b, 0.08) : Ui.surface
-    border.color: tinted ? Qt.rgba(tone.r, tone.g, tone.b, 0.38) : Ui.line
+    color: tinted ? Qt.rgba(tone.r, tone.g, tone.b, 0.08) : bare ? "transparent" : Ui.surface
+    border.color: tinted || bare ? "transparent" : Ui.line
     Behavior on color { ColorAnimation { duration: Ui.normal } }
     Behavior on border.color { ColorAnimation { duration: Ui.normal } }
     ColumnLayout {

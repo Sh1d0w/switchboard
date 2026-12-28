@@ -2,63 +2,57 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
+import Switchboard
 
-// Questions agents asked you, across all projects.
-ModalFrame {
-    id: dlg
-    title: qsTr("Needs you")
-    flush: true
-    gap: 0
-    above: 0
-    below: 0
-    readonly property int waiting: backend.inbox.length + laterApprovals.length
-    note: waiting > 0 ? qsTr("%1 waiting").arg(waiting) : ""
-    readonly property var laterApprovals: backend.approvalRequests.filter(c => c.later)
-    // One item in view and marked for a moment (the coordinator's Overview panel: a click on
-    // its row); everything is answered here, as always.
+// Everything that waits for the user, in full, across all projects and on the server: the
+// Dashboard's Needs you. Everything is answered here; notifications open it.
+ColumnLayout {
+    id: view
+    objectName: "needsYou"
+    spacing: 12
+    // one item in view and marked for a moment (a click on its row elsewhere)
+    signal revealed(Item card)
     property string markId: ""
     function openAt(id) {
         markId = id
-        if (opened) revealMarked()
-        else open() // (onOpened reveals it, once the sheet has its size)
+        unmark.restart()
+        Qt.callLater(revealMarked)
     }
     function revealMarked() {
+        if (markId === "" || !visible) return
         for (let i = 0; i < cards.count; ++i) {
             const c = cards.itemAt(i)
-            if (c && c.modelData.id === markId) { dlg.reveal(c); break }
+            if (c && c.modelData.id === markId) { c.details = true; Qt.callLater(() => view.revealed(c)); break }
         }
-        unmark.restart()
     }
-    onAboutToShow: linkAfter = ""
-    onOpened: if (markId !== "") revealMarked()
-    property string linkAfter: "" // (opens once the sheet is gone: closing, it would take the keyboard from the viewer)
-    onClosed: {
-        markId = ""
-        const link = linkAfter
-        linkAfter = ""
-        if (link !== "") backend.openLink(link)
-    }
-    Timer { id: unmark; interval: 1600; onTriggered: dlg.markId = "" }
-    // another Owner device's card, put off with Later: reviewed in the approval modal
+    onVisibleChanged: if (!visible) markId = ""
+    Timer { id: unmark; interval: 1600; onTriggered: view.markId = "" }
+    // (a tool that several projects use needs one sign-in)
+    readonly property var items: backend.inbox.filter(i => i.kind !== "mcp_auth" && i.kind !== "resource" || Ui.serverItems.some(s => s.id === i.id))
+    readonly property var approvals: backend.approvalRequests
     property real nowMs: Date.now() + backend.clockOffset
-    Timer { interval: 1000; repeat: true; running: dlg.visible && dlg.laterApprovals.length > 0; onTriggered: dlg.nowMs = Date.now() + backend.clockOffset }
+    Timer {
+        interval: 1000; repeat: true; triggeredOnStart: true
+        running: view.visible && view.approvals.length > 0
+        onTriggered: view.nowMs = Date.now() + backend.clockOffset
+    }
     EmptyState {
-        visible: dlg.waiting === 0
-        Layout.topMargin: 28
-        Layout.bottomMargin: 28
+        visible: view.items.length + view.approvals.length === 0
+        Layout.topMargin: 72
         icon: "inbox"
         title: qsTr("Nothing is waiting for you.")
         text: qsTr("Questions and approvals from your agents show here. They carry on with other work while they wait.")
     }
     Repeater {
-        model: dlg.laterApprovals
-        delegate: Item {
+        model: KeyedModel { key: "id"; rows: view.approvals }
+        delegate: Rectangle {
             required property var modelData
-            required property int index
             objectName: "inboxApproval"
+            radius: Ui.cardCorner
+            color: Ui.surface
+            border.color: Ui.line
             Layout.fillWidth: true
             implicitHeight: apCol.implicitHeight + 36
-            Rectangle { visible: parent.index > 0; width: parent.width; height: 1; color: Ui.line }
             ColumnLayout {
                 id: apCol
                 x: 20; y: 16
@@ -81,7 +75,7 @@ ModalFrame {
                     Text {
                         objectName: "inboxApprovalLeft"
                         textFormat: Text.PlainText
-                        text: qsTr("%1 left").arg(Ui.countdown(modelData.expires_at - dlg.nowMs))
+                        text: qsTr("%1 left").arg(Ui.countdown(modelData.expires_at - view.nowMs))
                         color: Ui.muted; font.pixelSize: Ui.fontBody
                     }
                 }
@@ -96,26 +90,26 @@ ModalFrame {
                     Layout.alignment: Qt.AlignRight
                     objectName: "inboxApprovalReview"
                     text: qsTr("Review")
-                    onClicked: { dlg.close(); backend.reviewApproval(modelData.id) }
+                    onClicked: backend.reviewApproval(modelData.id)
                 }
             }
         }
     }
     Repeater {
         id: cards
-        model: backend.inbox
+        model: KeyedModel { key: "id"; rows: view.items }
         delegate: Rectangle {
             id: card
             required property var modelData
-            required property int index
             objectName: "inboxCard"
-            property bool details: false // the commit and its diff, folded under Details
-            readonly property bool marked: dlg.markId !== "" && dlg.markId === modelData.id
+            property bool details: true // the commit and its diff: seen before Approve, unless folded
+            readonly property bool marked: view.markId !== "" && view.markId === modelData.id
             Layout.fillWidth: true
             implicitHeight: col.implicitHeight + 36
-            color: marked ? Ui.accentSoft : "transparent"
+            radius: Ui.cardCorner
+            color: marked ? Qt.tint(Ui.surface, Qt.alpha(Ui.accent, 0.07)) : Ui.surface
+            border.color: marked ? Ui.accent : Ui.line
             Behavior on color { ColorAnimation { duration: Ui.normal } }
-            Rectangle { visible: card.index > 0 || dlg.laterApprovals.length > 0; width: parent.width; height: 1; color: Ui.line }
             ColumnLayout {
                 id: col
                 x: 20; y: 16
@@ -137,9 +131,9 @@ ModalFrame {
                                : modelData.thread_id ? backend.chatLabel(modelData.thread_id) : (backend.projects.find(p => p.id === modelData.project_id) || {}).name || "")
                         elide: Text.ElideRight
                         color: Ui.link; font.pixelSize: Ui.fontBody
-                        TapHandler { onTapped: dlg.openItem(modelData, col.req) }
+                        TapHandler { onTapped: view.openItem(modelData, col.req) }
                         HoverHandler { cursorShape: Qt.PointingHandCursor }
-                        KeyPress { inset: false; visible: from.text !== ""; onPressed: dlg.openItem(modelData, col.req) }
+                        KeyPress { inset: false; visible: from.text !== ""; onPressed: view.openItem(modelData, col.req) }
                     }
                     Item { Layout.fillWidth: true }
                 }
@@ -179,6 +173,7 @@ ModalFrame {
                     text: col.mcp ? qsTr("Approve %1: %2").arg(col.req.server_name || "").arg(col.req.title || col.req.tool || "") : ""
                 }
                 McpApprovalCard {
+                    bare: true
                     Layout.fillWidth: true
                     visible: col.mcp
                     meta: visible ? Object.assign({ id: modelData.id }, col.req) : ({})
@@ -206,7 +201,7 @@ ModalFrame {
                     spacing: 8
                     Item { Layout.fillWidth: true }
                     PrimaryButton { text: qsTr("Dismiss"); quiet: true; onClicked: backend.answer(modelData.id, "dismiss") }
-                    PrimaryButton { text: qsTr("Sign in"); icon: "log-in"; onClicked: dlg.openItem(modelData, col.req) }
+                    PrimaryButton { text: qsTr("Sign in"); icon: "log-in"; onClicked: view.openItem(modelData, col.req) }
                 }
                 readonly property bool staged: modelData.kind === "approval" && !!col.req && (col.req.action === "push_branch" || col.req.action === "open_pull_request") && !!col.req.commit
                 Item {
@@ -248,6 +243,7 @@ ModalFrame {
                     commit: col.req && col.req.commit || ""
                 }
                 SkillApproval { // the whole skill, to read before saving it
+                    bare: true
                     Layout.fillWidth: true
                     visible: !!col.req && (col.req.action || "").startsWith("skill_")
                     meta: visible ? Object.assign({ id: modelData.id }, col.req) : ({})
@@ -288,12 +284,12 @@ ModalFrame {
                     PrimaryButton {
                         visible: !col.notice
                         text: qsTr("Open in chat")
-                        onClicked: { backend.selectProject(modelData.project_id); backend.selectThread(modelData.thread_id); dlg.close() }
+                        onClicked: { backend.selectProject(modelData.project_id); backend.selectThread(modelData.thread_id) }
                     }
                     PrimaryButton {
                         visible: col.notice
                         text: col.auto && col.req.action === "automations_paused" ? qsTr("Open Automations") : qsTr("Open automation")
-                        onClicked: dlg.openItem(modelData, col.req)
+                        onClicked: view.openItem(modelData, col.req)
                     }
                 }
                 RowLayout {
@@ -327,7 +323,7 @@ ModalFrame {
                     PrimaryButton { text: qsTr("Decline"); quiet: true; onClicked: backend.answer(modelData.id, "deny") }
                     PrimaryButton { // the diff is read in the chat's card before approving
                         text: qsTr("Open in chat")
-                        onClicked: { backend.selectProject(modelData.project_id); backend.selectThread(modelData.thread_id); dlg.close() }
+                        onClicked: { backend.selectProject(modelData.project_id); backend.selectThread(modelData.thread_id) }
                     }
                 }
                 RowLayout { // a machine's notice: its words, and Open (the machine's Resources)
@@ -362,7 +358,7 @@ ModalFrame {
                     Item { Layout.fillWidth: true }
                     // (answered with anything: nothing goes to a chat; the server also takes it back when the cause goes)
                     PrimaryButton { objectName: "inboxResourceDismiss"; text: qsTr("Dismiss"); quiet: true; onClicked: backend.answer(modelData.id, "dismiss") }
-                    PrimaryButton { objectName: "inboxResourceOpen"; text: qsTr("Open"); icon: "container"; onClicked: dlg.openItem(modelData, col.req) }
+                    PrimaryButton { objectName: "inboxResourceOpen"; text: qsTr("Open"); icon: "container"; onClicked: view.openItem(modelData, col.req) }
                 }
                 AskCard {
                     Layout.fillWidth: true
@@ -370,27 +366,20 @@ ModalFrame {
                     itemId: modelData.id
                     question: modelData.body
                     ask: modelData.ask || ({ kind: "text", options: [], allow_other: true })
-                    onLinkActivated: (link) => dlg.openLink(modelData, link)
+                    onLinkActivated: (link) => view.openLink(modelData, link)
                 }
             }
         }
     }
-    // A link in a question. An artifact opens over the sheet, so the question can be answered
-    // after; only the open project's do, so another project's question opens its chat first.
+    // A link in a question opens over the page, so the question can be answered after; only the
+    // open project's artifacts do, so another project's question opens its chat first.
     function openLink(item, link) {
-        const here = !item.project_id || item.project_id === backend.projectId
-        if (here && /^artifact:/i.test(link)) {
-            backend.openLink(link)
-            return
-        }
-        linkAfter = link
-        if (here) dlg.close()
-        else openItem(item, null)
+        if (item.project_id && item.project_id !== backend.projectId) openItem(item, null)
+        backend.openLink(link)
     }
     // an item's place: an automation notice opens Automations (on that automation, or on its
     // project's list); anything else, its chat
     function openItem(item, req) {
-        dlg.close()
         if (item.kind === "mcp_auth" || item.kind === "resource") {
             Ui.openServerItem(item)
             return

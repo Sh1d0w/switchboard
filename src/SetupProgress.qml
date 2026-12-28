@@ -29,7 +29,7 @@ ColumnLayout {
                 anchors.centerIn: parent
                 width: 36; height: 36; radius: height / 2
                 color: sp.state === "failed" ? Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.16)
-                     : sp.state === "done" ? Ui.accent : Ui.accentSoft
+                     : sp.state === "done" ? Ui.accent : Ui.fill
                 Behavior on color { ColorAnimation { duration: Ui.slow } }
                 Spinner { anchors.centerIn: parent; size: 18; running: sp.state === "running" }
                 CheckMark {
@@ -238,7 +238,6 @@ ColumnLayout {
         implicitHeight: sudoCol.implicitHeight + 28
         radius: Ui.cardCorner
         color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.08)
-        border.color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.45)
         onVisibleChanged: if (visible) { appear.start(); pw.text = ""; pw.forceActiveFocus() }
         opacity: 0
         transform: Translate { id: sudoSlide }
@@ -272,8 +271,7 @@ ColumnLayout {
         visible: hostSetup.authUrl !== ""
         implicitHeight: authRow.implicitHeight + 24
         radius: Ui.cardCorner
-        color: Ui.accentSoft
-        border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.5)
+        color: Ui.fill
         RowLayout {
             id: authRow
             x: 14; y: 12
@@ -301,8 +299,7 @@ ColumnLayout {
         visible: hostSetup.signCommand !== ""
         implicitHeight: signCol.implicitHeight + 24
         radius: Ui.cardCorner
-        color: Ui.accentSoft
-        border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.5)
+        color: Ui.fill
         ColumnLayout {
             id: signCol
             x: 14; y: 12
@@ -368,7 +365,6 @@ ColumnLayout {
         implicitHeight: errCol.implicitHeight + 24
         radius: Ui.cardCorner
         color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.08)
-        border.color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.45)
         ColumnLayout {
             id: errCol
             x: 14; y: 12

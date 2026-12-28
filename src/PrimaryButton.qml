@@ -1,7 +1,7 @@
 import QtQuick
 
-// The one emphasised action on a surface; quiet for secondary ones (outlined), flat for
-// actions repeated in rows (no outline until hovered). An icon can lead the label
+// The one emphasised action on a surface; quiet for secondary ones (a soft fill), flat for
+// actions repeated in rows (no fill until hovered). An icon can lead the label
 // (icon: "plus") or follow it (trailingIcon: "external-link" for links that leave the app).
 Rectangle {
     id: b
@@ -17,15 +17,14 @@ Rectangle {
     implicitWidth: content.implicitWidth + 30
     implicitHeight: 34
     radius: height / 2
-    opacity: enabled ? 1 : 0.45
-    color: quiet ? (hover.hovered ? Ui.lit : "transparent")
+    opacity: enabled || !quiet ? 1 : 0.45
+    readonly property bool off: !enabled && !quiet
+    color: off ? Ui.fill : quiet ? (hover.hovered ? Ui.fillHot : flat ? "transparent" : Ui.fill)
                  : (press.pressed ? Ui.stepped(tone, ink, 1.15) : hover.hovered ? Ui.stepped(tone, ink, 1.08) : tone)
-    border.color: !quiet || flat ? "transparent" : tone === Ui.accent ? Ui.line : Qt.rgba(tone.r, tone.g, tone.b, 0.6)
-    border.width: 1
     scale: press.pressed ? 0.97 : 1
     Behavior on color { ColorAnimation { duration: Ui.fast } }
     Behavior on scale { NumberAnimation { duration: Ui.fast; easing.type: Easing.OutCubic } }
-    readonly property color ink: b.quiet && b.tone !== Ui.accent ? b.tone : b.quiet ? (b.flat && !hover.hovered ? Ui.text : Ui.strong) : b.tone === Ui.accent ? Ui.accentText : Ui.bg
+    readonly property color ink: b.off ? Qt.alpha(Ui.text, 0.45) : b.quiet && b.tone !== Ui.accent ? b.tone : b.quiet ? (b.flat && !hover.hovered ? Ui.text : Ui.strong) : b.tone === Ui.accent ? Ui.accentText : Ui.bg
     Row {
         id: content
         anchors.centerIn: parent
@@ -50,7 +49,7 @@ Rectangle {
     TapHandler { id: press; gesturePolicy: TapHandler.ReleaseWithinBounds; enabled: b.enabled && !b.busy; onTapped: b.clicked() }
     // (a held key presses once: a dialog that opens under it isn't answered by it)
     function pressKey(e) { if (!e.isAutoRepeat && !b.busy) b.clicked() }
-    activeFocusOnTab: Ui.modals > 0 || activeFocus // (never taken from the item that has the focus)
+    activeFocusOnTab: Ui.tabStops || activeFocus // (never taken from the item that has the focus)
     Keys.onReturnPressed: (e) => pressKey(e)
     Keys.onEnterPressed: (e) => pressKey(e)
     Keys.onSpacePressed: (e) => pressKey(e)

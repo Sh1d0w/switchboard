@@ -369,12 +369,39 @@ void SwitchboardTests::textReadsInEveryTheme() {
         QmlHarness h(200, 200);
         h.view.rootContext()->setContextProperty("theme", &theme);
         QVERIFY2(h.load("import QtQuick\nItem {}"), qPrintable(h.warnings.join("\n")));
-        const auto color = [&](const char *name) { return h.eval(h.view.rootObject(), QString("Ui.") + name).value<QColor>(); };
-        for (const char *ink : {"text", "strong", "muted", "accentInk", "ok", "warn", "bad", "link", "agent"})
-            for (const char *ground : {"bg", "surface", "raised", "selection"}) {
-                const double a = lum(color(ink)), b = lum(color(ground)), ratio = (qMax(a, b) + .05) / (qMin(a, b) + .05);
-                QVERIFY2(ratio >= 4.45, qPrintable(QString("%1: %2 on %3 is %4:1").arg(it.key(), ink, ground).arg(ratio)));
+        const auto color = [&](const char *name) { return h.eval(h.view.rootObject(), (QByteArray(name).startsWith("Qt.") ? QString() : QString("Ui.")) + name).value<QColor>(); };
+        const auto over = [](const QColor &under, const QColor &fill) { // (Qt.tint)
+            const double a = fill.alphaF();
+            return QColor::fromRgbF(fill.redF() * a + under.redF() * (1 - a), fill.greenF() * a + under.greenF() * (1 - a), fill.blueF() * a + under.blueF() * (1 - a));
+        };
+        const QColor fill = color("fill"), hot = color("fillHot");
+        const QStringList coloured = {"accentInk", "ok", "warn", "bad", "link", "agent"};
+        for (const QString &ink : QStringList{"text", "strong", "muted", "mutedPicked", "mutedChip"} + coloured) {
+            const QColor c = color(qPrintable(ink));
+            const auto reads = [&](const QColor &ground, const QString &where) {
+                const double a = lum(c), b = lum(ground), ratio = (qMax(a, b) + .05) / (qMin(a, b) + .05);
+                if (ratio < 4.45)
+                    qWarning().noquote() << QString("%1: %2 on %3 is %4:1").arg(it.key(), ink, where).arg(ratio);
+                return ratio >= 4.45;
+            };
+            bool all = true;
+            for (const QString &name : {"bg", "surface", "raised", "selection", "glassWorst"}) {
+                const QColor g = color(qPrintable(name));
+                const bool plain = name != "selection" && name != "glassWorst";
+                all &= reads(g, name);
+                if (plain) all &= reads(over(g, fill), name + " + fill");
+                if (plain && coloured.contains(ink)) { // its own chip
+                    all &= reads(over(g, color(qPrintable(QString("chipFill(Ui.%1)").arg(ink)))), name + " + chip");
+                    all &= reads(over(over(g, fill), color(qPrintable(QString("chipFill(Ui.%1)").arg(ink)))), name + " + fill + chip");
+                }
+                if (ink == "muted") continue; // (a picked row's is mutedPicked)
+                if (name != "selection") all &= reads(over(g, hot), name + " picked");
+                if (ink == "text" || ink == "mutedPicked") continue; // (a chip's are strong and mutedChip)
+                if (name == "selection" || plain) all &= reads(over(name == "selection" ? g : over(g, hot), fill), name + " picked + fill");
+                if (plain) all &= reads(over(over(g, fill), hot), name + " + fill picked");
             }
+            QVERIFY(all);
+        }
         if (it.key().startsWith("midtone selection")) QVERIFY(color("muted") != color("text"));
         // a button's words, at rest, under the pointer and pressed
         for (const auto &[ink, fill] : {std::pair("accentText", "accent"), std::pair("bg", "bad")})
@@ -415,6 +442,13 @@ void SwitchboardTests::sidebarFollowsTheCompositorsBlur() {
     QTRY_VERIFY(!theme.blur() && alpha() == 1);
     answer("{\"bool\": true}"); // (a newer Hyprland's words)
     QTRY_VERIFY(theme.blur() && alpha() < 1);
+    // ---- the user's switch (Settings › Chat): both kinds at once, and kept
+    theme.setTranslucent(false);
+    QVERIFY(!theme.blur() && theme.blurs() && alpha() == 1);
+    QVERIFY(!h.eval(h.view.rootObject(), "Ui.glass").toBool());
+    QVERIFY(!Theme(dir.path()).translucent());
+    theme.setTranslucent(true);
+    QVERIFY(theme.blur() && alpha() < 1 && h.eval(h.view.rootObject(), "Ui.glass").toBool());
     answer("{\"bool\": false}");
     QTRY_VERIFY(!theme.blur() && alpha() == 1);
 }
@@ -580,9 +614,11 @@ void SwitchboardTests::transcriptCardCorners() {
             QVERIFY2(r == (card->height() < 44 ? 8 : 14),
                      qPrintable(QString("%1: radius %2 at %3 px high").arg(text).arg(r).arg(card->height())));
         }
-        QColor edge = cardOf("Consulted the advisor: stuck")->property("border").value<QObject *>()->property("color").value<QColor>();
+        // (its tinted ground has no edge of the same tint)
+        QVERIFY(cardOf("Consulted the advisor: stuck")->property("color").value<QColor>().alpha() > 0);
+        QObject *edge = cardOf("Consulted the advisor: stuck")->property("border").value<QObject *>();
         QQmlExpression agent(qmlContext(view.rootObject()), view.rootObject(), "Ui.agent");
-        QCOMPARE(edge.rgb(), agent.evaluate().value<QColor>().rgb());
+        QVERIFY(edge->property("width").toInt() == 0 || edge->property("color").value<QColor>().rgb() != agent.evaluate().value<QColor>().rgb());
         { // a one-line row outside the transcript (FixHelp's command)
             QQmlComponent c(view.engine());
             c.setData("import QtQuick\nFixHelp { x: 120; y: 800; width: 760; command: \"sudo usermod -aG docker $USER\" }", QUrl("qrc:/FixHelpProbe.qml"));

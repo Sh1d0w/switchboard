@@ -18,14 +18,24 @@ QtObject {
         return m
     }
     readonly property color lit: Qt.rgba(text.r, text.g, text.b, 0.08) // a row under the pointer, on raised (selection is nearly that colour)
+    readonly property color fill: Qt.alpha(theme.foreground, 0.08)     // quiet buttons, chips, a row of choices
+    readonly property color fillHot: Qt.alpha(theme.foreground, 0.14) // under the pointer, or picked
     readonly property color line: Qt.rgba(lineBase.r, lineBase.g, lineBase.b, 0.55)
     readonly property color lineBase: theme.line
     // What is read: the theme's own colours, taken towards black or white until they read (4.5:1)
     // on every ground the app puts them on. Themes differ widely; most are left as they are.
-    readonly property var grounds: [bg, surface, raised, selection]
-    readonly property color text: readable(theme.foreground, grounds)
-    readonly property color strong: readable(theme.strong, grounds)
-    readonly property color muted: readable(theme.muted, grounds, text)
+    readonly property var grounds: [bg, surface, raised, selection].concat(theme.translucent ? [glassWorst] : [])
+    readonly property var picked: grounds.filter(g => g !== selection).map(g => Qt.tint(g, fillHot))
+    // a chip or a key on a picked row, the picked one of a segmented control
+    readonly property var stacked: [Qt.tint(selection, fill)].concat(...[bg, surface, raised].map(g => [Qt.tint(Qt.tint(g, fillHot), fill), Qt.tint(Qt.tint(g, fill), fillHot)]))
+    readonly property color text: readable(theme.foreground, grounds.concat(picked))
+    readonly property color strong: readable(theme.strong, grounds.concat(picked))
+    readonly property color muted: readable(theme.muted, grounds.concat([bg, surface, raised].map(g => Qt.tint(g, fill))), text)
+    readonly property color mutedPicked: readable(muted, picked, text)
+    readonly property color mutedChip: readable(muted, picked.concat(stacked))
+    function mutedOn(isPicked) { return isPicked ? mutedPicked : muted }
+    function chipFill(c) { return Qt.alpha(c, 0.14) }
+    function chipInk(c) { return Qt.colorEqual(c, muted) ? mutedChip : Qt.colorEqual(c, text) ? strong : c }
     // the tooltip's ground (a step above a modal; white in a light theme) and its text
     readonly property color tipGround: light ? "#ffffff" : Qt.lighter(theme.surface, 1.35)
     readonly property color tipInk: readable(theme.foreground, [tipGround])
@@ -63,8 +73,10 @@ QtObject {
     function modalWidth(size) { return ({ small: 440, medium: 640, large: 960, viewer: 1600 })[size] || 640 }
     property var openModals: []     // the last one is on top
     readonly property int modals: openModals.length // (buttons and rows are Tab stops while there is one)
+    property bool pageTabs: false   // so they are on the Work tab
+    readonly property bool tabStops: modals > 0 || pageTabs
     property bool keyFocus: false   // the focus was moved with the keyboard (its ring shows)
-    readonly property bool showsFocus: keyFocus || modals === 0 // (a click hides it in a modal)
+    readonly property bool showsFocus: keyFocus || !tabStops // (a click hides it there)
     // Tab leaving a text box (which keeps the key to itself); outside a modal it types a tab
     function tabOn(from, forward, e) {
         if (modals === 0) { e.accepted = false; return }
@@ -81,9 +93,15 @@ QtObject {
     // ---- translucency ----
     // Menus and dialogs show the window's content blurred (Glass.qml), until two in a row opened
     // too slowly here. The sidebar shows the desktop, while the compositor blurs it (theme.blur).
+    // Settings › Chat turns both off.
     property int slowGlass: 0
-    readonly property bool glass: slowGlass < 2
+    readonly property bool glass: theme.translucent && slowGlass < 2
     readonly property real glassTint: 0.84
+    readonly property real glassFlat: 0.7
+    readonly property color glassWorst: { // raised over the least like it that can be behind
+        const v = light ? glassFlat : 1 - glassFlat, t = 1 - glassTint
+        return Qt.rgba(raised.r * glassTint + v * t, raised.g * glassTint + v * t, raised.b * glassTint + v * t, 1)
+    }
     function glassPace(ms) { slowGlass = ms > 40 ? slowGlass + 1 : 0 }
     readonly property color sidebarGlass: Qt.alpha(sidebar, theme.blur ? 0.8 : 1)
 
@@ -269,19 +287,19 @@ QtObject {
         return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05)
     }
     // c, mixed towards `end` (black or white, by the theme) until it reads on every ground
-    function readable(color, on, end) {
+    function readable(color, on, end, chipsOn) {
         const c = Qt.alpha(color, 1) // (a theme's are strings)
         const to = end || Qt.color(light ? "black" : "white")
         for (let t = 0; t < 1; t += 0.05) {
             const m = Qt.rgba(c.r + (to.r - c.r) * t, c.g + (to.g - c.g) * t, c.b + (to.b - c.b) * t, 1)
-            if (on.every(g => contrast(m, g) >= 4.5)) return m
+            if (on.every(g => contrast(m, g) >= 4.5) && (chipsOn || []).every(g => contrast(m, Qt.tint(g, chipFill(m))) >= 4.5)) return m
         }
         return to
     }
     // a fill under the pointer or pressed: a step away from the words on it, so they still read
     function stepped(fill, ink, by) { return ink.hslLightness > fill.hslLightness ? Qt.darker(fill, by) : Qt.lighter(fill, by) }
-    // a colour of the theme as words and icons, on the plain grounds and on its own soft fill
-    function tinted(c) { return readable(c, grounds.concat([Qt.tint(raised, Qt.alpha(c, 0.18))])) }
+    // a colour of the theme as words and icons, on the plain grounds and in a chip filled with it
+    function tinted(c) { return readable(c, grounds.concat(picked, stacked), undefined, [bg, surface, raised].concat([bg, surface, raised].map(g => Qt.tint(g, fill)))) }
     // A request's status as one glyph, first match wins (also the severity order: rank), with
     // its word; null for none. The dock's pill and the coordinator's Overview panel say the same.
     function prGlyph(pr) {
@@ -309,12 +327,15 @@ QtObject {
     // What needs you: in a project, on the server, and all of it (one count for the sidebar and the Dashboard)
     readonly property var workItems: backend.inbox.filter(i => i.kind !== "mcp_auth" && i.kind !== "resource")
     readonly property int needCount: workItems.length + serverItems.length + backend.approvalRequests.length
+    // A machine's Docker, Android or browser notice: it shows with the machine (its Resources), not
+    // on the Dashboard. A refused token rotation is the Owner's to settle, so it does.
+    function machineNotice(item) { return item.kind === "resource" && JSON.parse(item.body || "{}").cause !== "token" }
     // What waits on the server itself, not in a project: a tool's sign-in (one a tool, however many
-    // projects use it) and a machine's notice.
+    // projects use it) and a refused token rotation.
     readonly property var serverItems: {
         const seen = {}
         return backend.inbox.filter(i => {
-            if (i.kind !== "mcp_auth") return i.kind === "resource"
+            if (i.kind !== "mcp_auth") return i.kind === "resource" && !machineNotice(i)
             const id = JSON.parse(i.body || "{}").server_id || i.id
             return seen[id] ? false : (seen[id] = true)
         })
@@ -402,7 +423,7 @@ QtObject {
         if ((card.checked_by || []).some(s => s.state === "failed")) return { icon: "circle-x", tint: bad }
         return { icon: "circle-check", tint: card.group === "earlier" ? muted : ok }
     }
-    function workLine(card) { return card.group === "working" && card.steps && card.steps.now ? card.steps.now : card.outcome || "" }
+    function workLine(card) { return card.group === "working" && card.steps && card.steps.now ? card.steps.now : card.outcome || (card.group === "earlier" && card.status === "stopped" ? qsTr("Stopped") : "") }
     function workNew(kind) {
         return ({ question: qsTr("New question"), approval: qsTr("New approval"), report: qsTr("New result"), checks_failing: qsTr("Checks failing"), check: qsTr("New check"),
                   pull_ready: qsTr("Ready"), pull_merged: qsTr("Merged"), stopped: qsTr("Stopped"), proof: qsTr("New proof") })[kind] || qsTr("New")

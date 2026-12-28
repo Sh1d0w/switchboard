@@ -113,7 +113,7 @@ ColumnLayout {
                            : qsTr("Tidy now has nothing to free.")) + more
     }
     function parts(list) { return list.filter(p => p[1] > 0).map(p => p[0] + " " + bytes(p[1])).join("  ·  ") }
-    function stateTint(s) { return s === "running" ? Ui.accent : s === "idle" ? Ui.ok : s === "unknown" || s === "deleted" ? Ui.warn : Ui.muted }
+    function stateTint(s) { return s === "running" ? Ui.accentInk : s === "idle" ? Ui.ok : s === "unknown" || s === "deleted" ? Ui.warn : Ui.muted }
     function stateText(s) {
         return s === "running" ? qsTr("running") : s === "idle" ? qsTr("idle") : s === "done" ? qsTr("done")
              : s === "archived" ? qsTr("archived") : s === "deleted" ? qsTr("deleted") : qsTr("unknown")
@@ -162,7 +162,7 @@ ColumnLayout {
              : s === "stopped" ? qsTr("stopped") : s === "failed" ? qsTr("failed") : stateText(s)
     }
     function resTint(s) {
-        return s === "ready" ? Ui.ok : s === "preparing" || s === "starting" ? Ui.accent : s === "stopped" ? Ui.muted : s === "failed" ? Ui.bad : stateTint(s)
+        return s === "ready" ? Ui.ok : s === "preparing" || s === "starting" ? Ui.accentInk : s === "stopped" ? Ui.muted : s === "failed" ? Ui.bad : stateTint(s)
     }
     readonly property real taken: { let t = 0; for (const s of segments) t += segBytes(s.key); return t }
 
@@ -342,7 +342,6 @@ ColumnLayout {
         implicitHeight: errCol.implicitHeight + 28
         radius: Ui.cardCorner
         color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.08)
-        border.color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.4)
         ColumnLayout {
             id: errCol
             x: 16; y: 14
@@ -543,7 +542,7 @@ ColumnLayout {
                 name: modelData.kind === "base" ? qsTr("Base image") : modelData.project_name || modelData.project
                 detail: (modelData.names[0] || qsTr("untagged")) + (modelData.names.length > 1 ? "  +" + (modelData.names.length - 1) : "")
                 detail2: modelData.created ? qsTr("built %1").arg(view.ago(modelData.created)) : ""
-                chips: [modelData.current ? [qsTr("current"), Ui.accent] : modelData.current_unknown ? [qsTr("unknown"), Ui.warn] : [qsTr("earlier"), Ui.muted]]
+                chips: [modelData.current ? [qsTr("current"), Ui.accentInk] : modelData.current_unknown ? [qsTr("unknown"), Ui.warn] : [qsTr("earlier"), Ui.muted]]
                        .concat(modelData.in_use ? [[qsTr("in use"), Ui.ok]] : [])
                 size: modelData.unique
                 sizeTip: qsTr("%1 with the layers it shares").arg(view.bytes(modelData.size))
@@ -582,7 +581,7 @@ ColumnLayout {
                           here.held ? qsTr("%n chat(s) keep a workspace", "", here.held) : "",
                           here.freed ? qsTr("%n finished", "", here.freed) : "",
                           modelData.last_active ? qsTr("last active %1").arg(view.ago(modelData.last_active)) : ""].filter(s => s).join("  ·  ")
-                chips: here.running ? [[qsTr("running"), Ui.accent]] : here.held ? [] : modelData.name ? [[qsTr("inactive"), Ui.muted]] : []
+                chips: here.running ? [[qsTr("running"), Ui.accentInk]] : here.held ? [] : modelData.name ? [[qsTr("inactive"), Ui.muted]] : []
                 size: modelData.size
                 CleanButton { id: rmProject; kind: "project"; itemId: projectRow.modelData.id; label: qsTr("Remove"); opt: projectRow.modelData.clean; visible: !emptyCache.armed }
                 CleanButton { id: emptyCache; kind: "project_cache"; itemId: projectRow.modelData.id; label: qsTr("Empty cache"); icon: "eraser"; opt: projectRow.modelData.clean_cache; visible: !rmProject.armed } // (one asks at a time: its question needs the room)

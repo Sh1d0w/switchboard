@@ -78,7 +78,6 @@ Popup {
                     Layout.fillWidth: true
                     textFormat: Text.PlainText
                     text: list.tree ? qsTr("Running beside this chat's agents") : qsTr("Running beside this chat")
-                    font.capitalization: Font.AllUppercase
                     font.pixelSize: Ui.fontSmall
                     font.bold: true
                     color: Ui.muted

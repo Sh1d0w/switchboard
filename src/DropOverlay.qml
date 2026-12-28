@@ -68,7 +68,6 @@ Item {
                     width: 72; height: 72
                     radius: height / 2
                     color: Ui.accentSoft
-                    border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.4)
                     Icon {
                         anchors.centerIn: parent
                         name: "paperclip"

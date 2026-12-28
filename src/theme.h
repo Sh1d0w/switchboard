@@ -8,12 +8,15 @@
 
 // Follows the Omarchy theme live: the accent plus the full palette from
 // colors.toml, so the app sits in the desktop's own colours, and whether
-// Hyprland blurs what shows through a translucent window as `blur`.
+// Hyprland blurs what shows through a translucent window as `blur` (false while the user
+// has translucency off).
 class Theme : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString accent READ accent NOTIFY changed)
     Q_PROPERTY(QString accentForeground READ accentForeground NOTIFY changed)
     Q_PROPERTY(bool blur READ blur NOTIFY changed)
+    Q_PROPERTY(bool blurs READ blurs NOTIFY changed) // Hyprland's answer alone
+    Q_PROPERTY(bool translucent READ translucent WRITE setTranslucent NOTIFY changed) // the user's setting
     Q_PROPERTY(QString background READ background NOTIFY changed)
     Q_PROPERTY(QString surface READ surface NOTIFY changed)
     Q_PROPERTY(QString sunken READ sunken NOTIFY changed)
@@ -34,7 +37,10 @@ public:
 
     QString accent() const { return m_accent; }
     QString accentForeground() const;
-    bool blur() const { return m_blur; }
+    bool blur() const { return m_blur && m_translucent; }
+    bool blurs() const { return m_blur; }
+    bool translucent() const { return m_translucent; }
+    void setTranslucent(bool on);
     QString background() const { return color("background", "#1a1b26"); }
     QString surface() const { return color("lighter_background", "#24283b"); }
     QString sunken() const { return color("dark_background", "#13141c"); }
@@ -69,6 +75,7 @@ private:
     QTimer m_debounce;
     QString m_hyprctl;
     bool m_blur = false;
+    bool m_translucent = true;
     QProcess m_blurProcess;
     QTimer m_blurPoll, m_blurTimeout;
 };

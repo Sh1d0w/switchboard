@@ -445,8 +445,8 @@ Rectangle {
                 width: 28; height: 28; radius: Ui.rowCorner
                 anchors.verticalCenter: parent.verticalCenter
                 readonly property color tint: viewer.slides ? Ui.warn : Ui.link
-                color: Qt.rgba(tint.r, tint.g, tint.b, 0.16)
-                Icon { anchors.centerIn: parent; name: viewer.slides ? "presentation" : "file-text"; size: 15; color: parent.tint }
+                color: "transparent"
+                Icon { anchors.centerIn: parent; name: viewer.slides ? "presentation" : "file-text"; size: 18; color: parent.tint }
             }
             Column {
                 anchors.verticalCenter: parent.verticalCenter
@@ -537,12 +537,12 @@ Rectangle {
         width: parent.width
         height: viewer.tool === "comment" ? 30 : 0
         clip: true
-        color: Ui.accentSoft
+        color: Ui.fill
         Behavior on height { NumberAnimation { duration: Ui.fast } }
         Row {
             anchors.centerIn: parent
             spacing: 6
-            Icon { name: "message-square-plus"; size: 13; color: Ui.accentInk; anchors.verticalCenter: parent.verticalCenter }
+            Icon { name: "message-square-plus"; size: 13; color: Ui.muted; anchors.verticalCenter: parent.verticalCenter }
             Text {
                 anchors.verticalCenter: parent.verticalCenter
                 textFormat: Text.PlainText

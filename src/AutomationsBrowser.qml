@@ -401,7 +401,7 @@ ModalFrame {
             leftPadding: 30
             rightPadding: 30
             placeholderText: qsTr("Search (Ctrl+F)")
-            Icon { x: 10; anchors.verticalCenter: parent.verticalCenter; name: "search"; size: 14; color: search.activeFocus ? Ui.accentInk : Ui.muted }
+            Icon { x: 10; anchors.verticalCenter: parent.verticalCenter; name: "search"; size: 14; color: search.activeFocus ? Ui.text : Ui.muted }
             IconButton {
                 anchors.right: parent.right; anchors.rightMargin: 3; anchors.verticalCenter: parent.verticalCenter
                 width: 26; height: 26; iconSize: 13; tint: Ui.muted
@@ -429,7 +429,7 @@ ModalFrame {
             Layout.preferredHeight: br.showHint ? 36 : 0
             clip: true
             radius: Ui.rowCorner
-            color: Ui.accentSoft
+            color: Ui.fill
             opacity: br.showHint ? 1 : 0
             visible: opacity > 0
             Behavior on Layout.preferredHeight { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
@@ -439,7 +439,7 @@ ModalFrame {
                 anchors.leftMargin: 12
                 anchors.rightMargin: 4
                 spacing: 8
-                Icon { name: "info"; size: 14; color: Ui.accentInk }
+                Icon { name: "info"; size: 14; color: Ui.muted }
                 Text {
                     Layout.fillWidth: true
                     textFormat: Text.PlainText

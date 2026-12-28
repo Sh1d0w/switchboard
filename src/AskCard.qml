@@ -30,6 +30,10 @@ ColumnLayout {
     property bool sent: false // the answer is on its way (one answer per question)
     readonly property bool open: pending && !sent
 
+    function write() { // the answer in one's own words, or the first option where that's ruled out
+        if (otherAllowed) { writing = true; free.forceActiveFocus() }
+        else nextItemInFocusChain().forceActiveFocus()
+    }
     function send(text) {
         if (!open || text.trim() === "") return
         sent = true
@@ -101,11 +105,9 @@ ColumnLayout {
             Layout.fillWidth: true
             implicitHeight: optRow.implicitHeight + 18
             radius: Ui.rowCorner
-            color: isChosen ? Ui.accentSoft : optHover.hovered && card.pending ? Ui.selection : "transparent"
-            border.color: isChosen ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.6) : optHover.hovered && card.pending ? Qt.rgba(Ui.lineBase.r, Ui.lineBase.g, Ui.lineBase.b, 0.95) : Ui.line
+            color: isChosen || (optHover.hovered && card.pending) ? Ui.fillHot : Ui.fill
             opacity: card.pending || isChosen ? 1 : 0.45
             Behavior on color { ColorAnimation { duration: Ui.fast } }
-            Behavior on border.color { ColorAnimation { duration: Ui.fast } }
             // keyboard: Tab to an option, Space or Enter to pick it
             activeFocusOnTab: card.open
             function act() { card.kind === "choice" ? card.send(modelData.label) : card.toggle(modelData.label) }
@@ -136,7 +138,7 @@ ColumnLayout {
                     width: 15; height: 15
                     radius: card.kind === "choice" ? height / 2 : height / 4
                     color: opt.isChosen ? Ui.accent : "transparent"
-                    border.color: opt.isChosen ? Ui.accent : Ui.muted
+                    border.color: opt.isChosen ? Ui.accent : Ui.mutedOn(opt.isChosen || optHover.hovered)
                     border.width: 1.5
                     Icon {
                         anchors.centerIn: parent
@@ -163,7 +165,7 @@ ColumnLayout {
                             color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold
                             wrapMode: Text.Wrap
                         }
-                        Chip { visible: !!opt.modelData.recommended; Layout.alignment: Qt.AlignTop; text: qsTr("Recommended"); tint: Ui.accentInk; filled: true }
+                        Chip { visible: !!opt.modelData.recommended; Layout.alignment: Qt.AlignTop; text: qsTr("Recommended"); tint: Ui.accentInk }
                         Item { Layout.fillWidth: true }
                     }
                     Text {
@@ -171,7 +173,7 @@ ColumnLayout {
                         Layout.fillWidth: true
                         visible: !!opt.modelData.description
                         text: opt.modelData.description || ""
-                        color: Ui.muted
+                        color: Ui.mutedOn(opt.isChosen || optHover.hovered)
                         font.pixelSize: Ui.fontBody
                         wrapMode: Text.Wrap
                     }
@@ -204,7 +206,7 @@ ColumnLayout {
             font.pixelSize: Ui.fontBody
             font.underline: activeFocus
             activeFocusOnTab: card.open
-            function act() { card.writing = true; free.forceActiveFocus() }
+            function act() { card.write() }
             FocusRing {}
             Keys.onSpacePressed: act()
             Keys.onReturnPressed: act()

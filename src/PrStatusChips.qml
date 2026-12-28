@@ -1,6 +1,6 @@
 import QtQuick
 
-// How a pull or merge request stands, as chips: its state, then (while it's open and
+// How a pull or merge request stands, in words: its state, then (while it's open and
 // Switchboard has looked at it) checks, conflicts, changes requested, and the reviews so far.
 // The request's card in the chat and its row in the Pull requests panel both show it.
 //   PrStatusChips { pr: { state: "open", draft: true, checks: "failing", conflict: true, checked: 1764… } }
@@ -15,10 +15,7 @@ Flow {
     readonly property bool watched: (pr.checked || 0) > 0 || !!pr.watched
     readonly property var look: Ui.prLook(prState, !!pr.draft)
     readonly property var checks: Ui.checksLook(pr.checks || "unknown")
-    // on a light background the tints' own colours read too pale as text: a shade darker
-    readonly property bool light: Ui.light
-    function ink(tint, filled) { return light ? tint : filled ? Qt.lighter(tint, 1.15) : tint }
-    spacing: 6
+    spacing: 14
 
     function ago(ms) {
         const s = (ps.now - ms) / 1000
@@ -29,49 +26,48 @@ Flow {
     }
 
     Chip {
+        plain: true
         objectName: "prState"
         visible: ps.showState
-        filled: true
         icon: ps.look.icon
         text: ps.look.text
         tint: ps.look.tint
-        ink: ps.ink(tint, true)
     }
     Chip {
+        plain: true
         objectName: "prChecks"
         visible: ps.open && ps.watched
         icon: ps.checks.icon
         text: ps.checks.text
         tint: ps.checks.tint
-        ink: ps.ink(tint, false)
         tip: (ps.pr.checks || "unknown") !== "unknown" ? ""
            : ps.pr.kind === "merge_request" ? qsTr("Switchboard can't read its pipeline")
            : qsTr("Switchboard can't read its checks")
     }
     Chip {
+        plain: true
         objectName: "prConflict"
         visible: ps.open && !!ps.pr.conflict
         icon: "triangle-alert"
         text: qsTr("Conflicts")
         tint: Ui.bad
-        ink: ps.ink(tint, false)
         tip: qsTr("Conflicts with %1. The agent is asked to fix it.").arg(ps.pr.base || qsTr("its target"))
     }
     Chip {
+        plain: true
         objectName: "prChanges"
         visible: ps.open && !!ps.pr.changes_requested
         icon: "message-square-diff"
         text: qsTr("Changes requested")
         tint: Ui.warn
-        ink: ps.ink(tint, false)
     }
     Chip {
+        plain: true
         objectName: "prReviews"
         visible: (ps.pr.reviews || 0) > 0
         icon: "messages-square"
         text: ps.pr.reviews === 1 ? qsTr("1 review") : qsTr("%1 reviews").arg(ps.pr.reviews)
         tint: Ui.muted
-        ink: ps.ink(tint, false)
     }
     Row {
         visible: ps.now > 0 && ps.open
@@ -83,7 +79,7 @@ Flow {
             anchors.verticalCenter: parent.verticalCenter
             textFormat: Text.PlainText
             text: (ps.pr.checked || 0) > 0 ? ps.ago(ps.pr.checked) : qsTr("not checked yet")
-            color: ps.light ? Qt.darker(Ui.muted, 1.3) : Ui.muted
+            color: Ui.muted
             font.pixelSize: Ui.fontSmall
         }
     }

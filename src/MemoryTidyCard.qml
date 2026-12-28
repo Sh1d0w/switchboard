@@ -64,8 +64,8 @@ Rectangle {
             Rectangle {
                 implicitWidth: 30; implicitHeight: 30
                 radius: height / 2
-                color: Ui.accentSoft
-                Icon { anchors.centerIn: parent; name: "sparkles"; size: 15; color: Ui.accentInk }
+                color: "transparent"
+                Icon { anchors.centerIn: parent; name: "sparkles"; size: 18; color: Ui.text }
             }
             ColumnLayout {
                 Layout.fillWidth: true
