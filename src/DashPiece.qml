@@ -83,7 +83,11 @@ Rectangle {
 
     // (as on the Work tab: the ring shows for the keyboard, not for a click)
     Keys.onShortcutOverride: (e) => { if ([Qt.Key_Tab, Qt.Key_Backtab].includes(e.key)) Ui.keyFocus = true; e.accepted = false }
-    PointHandler { onActiveChanged: if (active) Ui.keyFocus = false }
+    Item { // (over the rest, which would take the press first)
+        anchors.fill: parent
+        z: 1000
+        PointHandler { onActiveChanged: if (active) Ui.keyFocus = false }
+    }
 
     IconButton { // (until the piece is here, with its own)
         objectName: "dashPieceBack"

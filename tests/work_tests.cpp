@@ -453,6 +453,10 @@ void SwitchboardTests::workByKeyboard() {
     }
     for (const char *name : {"projectTabs", "workBack", "workOpenChat", "workPic", "workDetailPull", "workDetailReview", "workDetailArtifact"})
         QVERIFY2(reached.contains(name), qPrintable(QString("%1 not in: %2").arg(name, QStringList(reached.values()).join(" "))));
+    auto ringShows = [w] { return QQmlExpression(qmlContext(w), w, "Ui.keyFocus").evaluate().toBool(); };
+    QVERIFY(ringShows());
+    tap(w, named(page, "workDetailOutcome"));
+    QVERIFY(!ringShows()); // (a click hides the ring)
     QTest::keyClick(w, Qt::Key_Escape);
     QTRY_VERIFY(!named(page, "workDetail"));
     QTRY_COMPARE(on(), QString("h2"));
@@ -719,6 +723,14 @@ void SwitchboardTests::workOpensFromTheDashboard() {
     }
     for (const char *name : {"workBack", "workOpenChat", "workPic"})
         QVERIFY2(reached.contains(name), qPrintable(QString("%1 not in: %2").arg(name, QStringList(reached.values()).join(" "))));
+    auto ringShows = [w] { return QQmlExpression(qmlContext(w), w, "Ui.keyFocus").evaluate().toBool(); };
+    for (const char *on : {"workDetailTitle", "workDetailOutcome"}) {
+        piece->forceActiveFocus();
+        QTest::keyClick(w, Qt::Key_Tab);
+        QVERIFY(ringShows());
+        tap(w, named(piece, on));
+        QVERIFY2(!ringShows(), on); // (a click hides the ring)
+    }
     // ---- its picture shows over it, and closes back to it
     auto *viewer = w->findChild<QObject *>("workViewer");
     QMetaObject::invokeMethod(named(piece, "workDetail"), "openMedia", Q_ARG(int, 0));

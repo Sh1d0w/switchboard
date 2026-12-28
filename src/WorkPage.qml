@@ -91,7 +91,11 @@ FocusScope {
 
     // (as in a dialog: the ring shows for the keyboard, not for a click)
     Keys.onShortcutOverride: (e) => { if ([Qt.Key_Tab, Qt.Key_Backtab, Qt.Key_Up, Qt.Key_Down].includes(e.key)) Ui.keyFocus = true; e.accepted = false }
-    PointHandler { onActiveChanged: if (active) Ui.keyFocus = false }
+    Item { // (over the rest, which would take the press first)
+        anchors.fill: parent
+        z: 1000
+        PointHandler { onActiveChanged: if (active) Ui.keyFocus = false }
+    }
 
     // The picture viewer, as large as the window
     Popup {
