@@ -687,6 +687,7 @@ void SwitchboardTests::workOpensFromTheDashboard() {
     };
     QTRY_VERIFY(row("h5"));
     QTRY_VERIFY2(scroll->property("contentHeight").toReal() > scroll->height() + 40, qPrintable(QString("%1 in %2").arg(scroll->property("contentHeight").toReal()).arg(scroll->height())));
+    QVERIFY(still(w, page));
     const qreal at = scroll->property("contentHeight").toReal() - scroll->height();
     scroll->setProperty("contentY", at);
     QSignalSpy views(w, SIGNAL(viewChanged()));
@@ -704,15 +705,20 @@ void SwitchboardTests::workOpensFromTheDashboard() {
     mw.shot(w, "dashboard-piece");
     // ---- a change to it is read; another project's isn't
     QTRY_VERIFY(!piece->property("reading").toBool() && !named(piece, "workDetail")->property("card").toMap()["new"].toBool());
-    const int reads = work.reads;
+    auto readsSoon = [&] { // (its timer starts with the event)
+        for (QObject *t : piece->findChildren<QObject *>(Qt::FindDirectChildrenOnly))
+            if (t->inherits("QQmlTimer") && t->property("running").toBool()) return true;
+        return false;
+    };
+    QVERIFY(!readsSoon());
     b.handleEvent(streamEvent(90, "work", "", {{"project", "pj_two"}}));
-    QTest::qWait(250);
-    QCOMPARE(work.reads, reads);
+    QVERIFY(!readsSoon());
     QJsonObject promo = work.cards[2].toObject();
     promo["outcome"] = "Ten seconds, silent"; promo["through"] = 91;
     promo["proof"] = QJsonArray{QJsonObject{{"sha", QString(64, 'a')}, {"mime", "image/png"}, {"name", "promo.png"}}};
     work.cards[2] = promo;
     b.handleEvent(streamEvent(91, "work", "", {{"project", mw.pid}}));
+    QVERIFY(readsSoon());
     QTRY_COMPARE(named(piece, "workDetailOutcome")->property("text").toString(), QString("Ten seconds, silent"));
     // ---- Tab goes through what it has, with the ring, and never to the Dashboard under it
     QSet<QString> reached;
@@ -767,14 +773,14 @@ void SwitchboardTests::workOpensFromTheDashboard() {
     QVERIFY(!piece->isVisible());
     // ---- another opened while the first is still being read: the late answer isn't taken for it
     QTRY_VERIFY(!piece->property("reading").toBool());
-    mw.host.getDelayMs = 200;
-    tap(w, row("h5"));
-    QTest::keyClick(w, Qt::Key_Escape);
-    scroll->setProperty("contentY", at);
-    tap(w, row("h1"));
-    QTRY_VERIFY(named(piece, "workDetailTitle"));
+    const QVariantMap project{{"project_id", mw.pid}, {"chat", "main"}};
+    auto open = [&](const char *id) { QMetaObject::invokeMethod(page, "openPiece", Q_ARG(QVariant, project), Q_ARG(QVariant, QString(id))); };
+    open("h5"); // (no event between the three, so its answer is still to come)
+    QMetaObject::invokeMethod(page, "closePiece");
+    open("h1");
+    QVERIFY(piece->property("reading").toBool() && !named(piece, "workDetail"));
+    QTRY_VERIFY(named(piece, "workDetail"));
     QCOMPARE(named(piece, "workDetail")->property("cardId").toString(), QString("h1"));
-    mw.host.getDelayMs = 0;
     QTest::keyClick(w, Qt::Key_Escape);
     // ---- one that can't be read says so, and tries again
     broken = true;
