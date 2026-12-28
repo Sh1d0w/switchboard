@@ -22,10 +22,10 @@ Rectangle {
             id: label
             anchors.verticalCenter: parent.verticalCenter
             textFormat: Text.PlainText
-            color: cap.tint
+            color: Ui.chipInk(cap.tint)
             font.family: Ui.mono
             font.pixelSize: cap.pixelSize
         }
-        Icon { anchors.verticalCenter: parent.verticalCenter; visible: cap.icon !== ""; name: cap.icon; size: 12; color: cap.tint }
+        Icon { anchors.verticalCenter: parent.verticalCenter; visible: cap.icon !== ""; name: cap.icon; size: 12; color: label.color }
     }
 }

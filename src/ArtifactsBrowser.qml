@@ -598,7 +598,7 @@ ModalFrame {
                                 name: "trash-2"
                                 size: 15
                                 opacity: row.armed ? 0 : 1
-                                color: delHover.hovered ? Ui.bad : Ui.muted
+                                color: delHover.hovered ? Ui.bad : Ui.mutedOn(row.checked)
                                 Behavior on opacity { NumberAnimation { duration: Ui.fast } }
                             }
                             Text {

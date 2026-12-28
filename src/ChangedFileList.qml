@@ -24,7 +24,7 @@ ListView {
         required property int index
         width: fl.width
         height: 28
-        color: index === fl.selected ? Qt.rgba(Ui.text.r, Ui.text.g, Ui.text.b, 0.12) : fh.hovered ? Ui.lit : "transparent"
+        color: index === fl.selected ? Ui.fillHot : fh.hovered ? Ui.lit : "transparent"
         RowLayout {
             anchors.fill: parent
             anchors.leftMargin: 14
@@ -43,12 +43,12 @@ ListView {
                 readonly property var n: fl.counts[fl.repo + "|" + modelData.path] || null
                 visible: n !== null
                 spacing: 3
-                Icon { anchors.verticalCenter: parent.verticalCenter; name: "message-square"; size: 12; color: parent.n && parent.n.open ? Ui.accentInk : Ui.muted }
-                Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: parent.n ? parent.n.total : ""; color: parent.n && parent.n.open ? Ui.accentInk : Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
+                Icon { anchors.verticalCenter: parent.verticalCenter; name: "message-square"; size: 12; color: parent.n && parent.n.open ? Ui.accentInk : Ui.mutedOn(index === fl.selected) }
+                Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: parent.n ? parent.n.total : ""; color: parent.n && parent.n.open ? Ui.accentInk : Ui.mutedOn(index === fl.selected); font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
             }
             Text { textFormat: Text.PlainText; visible: modelData.added >= 0; text: "+" + modelData.added; color: Ui.ok; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
             Text { textFormat: Text.PlainText; visible: modelData.removed >= 0; text: "−" + modelData.removed; color: Ui.bad; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
-            Text { textFormat: Text.PlainText; visible: modelData.added < 0; text: qsTr("binary"); color: Ui.muted; font.pixelSize: Ui.fontSmall }
+            Text { textFormat: Text.PlainText; visible: modelData.added < 0; text: qsTr("binary"); color: Ui.mutedOn(index === fl.selected); font.pixelSize: Ui.fontSmall }
         }
         HoverHandler { id: fh; cursorShape: Qt.PointingHandCursor }
         TapHandler { onTapped: fl.picked(index) }

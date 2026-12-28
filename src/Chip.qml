@@ -59,7 +59,7 @@ Rectangle {
             textFormat: Text.PlainText
             id: label
             anchors.verticalCenter: parent.verticalCenter
-            color: chip.ink
+            color: chip.plain ? chip.ink : Ui.chipInk(chip.ink)
             font.pixelSize: Ui.fontSmall
             elide: Text.ElideRight
             // from maximumWidth, not from the chip's own width: that width is derived from this

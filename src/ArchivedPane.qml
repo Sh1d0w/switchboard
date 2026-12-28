@@ -345,7 +345,7 @@ Item {
                         anchors.fill: parent
                         anchors.bottomMargin: 2
                         radius: Ui.rowCorner
-                        color: row.on ? Ui.fill : hover.hovered ? Ui.lit : "transparent"
+                        color: row.on ? Ui.fillHot : hover.hovered ? Ui.lit : "transparent"
                         Behavior on color { ColorAnimation { duration: Ui.fast } }
                         FocusRing { target: row; inset: true; corner: parent.radius }
                     }
@@ -397,7 +397,7 @@ Item {
                                     visible: row.runs
                                     name: "chevron-right"
                                     size: 14
-                                    color: Ui.muted
+                                    color: Ui.mutedOn(row.on)
                                     rotation: row.runs && pane.open[row.modelData.id] ? 90 : 0
                                     Behavior on rotation { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
                                 }
@@ -412,7 +412,7 @@ Item {
                                     width: Math.min(Math.ceil(implicitWidth), parent.width)
                                     textFormat: Text.PlainText
                                     text: row.head ? "" : row.modelData.warning
-                                    color: row.modelData.bad ? Ui.bad : Ui.muted
+                                    color: row.modelData.bad ? Ui.bad : Ui.mutedOn(row.on)
                                     font.pixelSize: Ui.fontSmall
                                     elide: Text.ElideRight
                                 }
@@ -422,7 +422,7 @@ Item {
                                     width: parent.width - x
                                     textFormat: Text.PlainText
                                     text: row.head ? "" : (row.modelData.warning !== "" ? " · " : "") + row.modelData.line
-                                    color: Ui.muted
+                                    color: Ui.mutedOn(row.on)
                                     font.pixelSize: Ui.fontSmall
                                     elide: Text.ElideRight
                                 }
@@ -431,7 +431,7 @@ Item {
                         Text {
                             textFormat: Text.PlainText
                             text: row.head ? "" : row.modelData.age
-                            color: Ui.muted
+                            color: Ui.mutedOn(row.on)
                             font.pixelSize: Ui.fontSmall
                         }
                         RowMenu {

@@ -107,7 +107,7 @@ ColumnLayout {
             Layout.fillWidth: true
             implicitHeight: col.implicitHeight + 36
             radius: Ui.cardCorner
-            color: marked ? Qt.tint(Ui.surface, Ui.accentSoft) : Ui.surface
+            color: marked ? Qt.tint(Ui.surface, Qt.alpha(Ui.accent, 0.07)) : Ui.surface
             border.color: marked ? Ui.accent : Ui.line
             Behavior on color { ColorAnimation { duration: Ui.normal } }
             ColumnLayout {

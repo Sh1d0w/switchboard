@@ -371,8 +371,8 @@ void SwitchboardTests::textReadsInEveryTheme() {
         QVERIFY2(h.load("import QtQuick\nItem {}"), qPrintable(h.warnings.join("\n")));
         const auto color = [&](const char *name) { return h.eval(h.view.rootObject(), (QByteArray(name).startsWith("Qt.") ? QString() : QString("Ui.")) + name).value<QColor>(); };
         for (const char *ink : {"text", "strong", "muted", "accentInk", "ok", "warn", "bad", "link", "agent"})
-            for (const char *ground : {"bg", "surface", "raised", "selection", "glassWorst", "Qt.tint(Ui.bg, Ui.fillHot)", "Qt.tint(Ui.surface, Ui.fillHot)", "Qt.tint(Ui.raised, Ui.fillHot)", "Qt.tint(Ui.glassWorst, Ui.fillHot)"}) {
-                const bool picked = QByteArray(ground).startsWith("Qt.");
+            for (const char *ground : {"bg", "surface", "raised", "selection", "glassWorst", "Qt.tint(Ui.bg, Ui.fill)", "Qt.tint(Ui.surface, Ui.fill)", "Qt.tint(Ui.raised, Ui.fill)", "Qt.tint(Ui.bg, Ui.fillHot)", "Qt.tint(Ui.surface, Ui.fillHot)", "Qt.tint(Ui.raised, Ui.fillHot)", "Qt.tint(Ui.glassWorst, Ui.fillHot)", "Qt.tint(Qt.tint(Ui.surface, Ui.fillHot), Ui.fill)", "Qt.tint(Ui.selection, Ui.fill)"}) {
+                const bool picked = QByteArray(ground).contains("fillHot") || QByteArray(ground).contains("Ui.selection,");
                 const double a = lum(color(picked && !strcmp(ink, "muted") ? "mutedPicked" : ink)), b = lum(color(ground)), ratio = (qMax(a, b) + .05) / (qMin(a, b) + .05);
                 QVERIFY2(ratio >= 4.45, qPrintable(QString("%1: %2 on %3 is %4:1").arg(it.key(), ink, ground).arg(ratio)));
             }

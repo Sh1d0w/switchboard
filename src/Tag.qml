@@ -16,7 +16,7 @@ Rectangle {
         anchors.centerIn: parent
         textFormat: Text.PlainText
         text: tag.text
-        color: tag.tone
+        color: Ui.chipInk(tag.tone)
         font.pixelSize: Ui.fontSmall; font.family: tag.mono ? Ui.mono : font.family
     }
 }

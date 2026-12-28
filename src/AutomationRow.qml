@@ -28,7 +28,7 @@ Item {
         if (st === "needs_you") return { color: Ui.warn, lamp: "error", text: qsTr("needs you") }
         if (st === "error" || st === "stopped") return { color: Ui.bad, lamp: "error", text: (st === "stopped" ? qsTr("stopped %1") : qsTr("failed %1")).arg(ago) }
         if (st === "start_failed") return { color: Ui.warn, lamp: "error", text: qsTr("couldn't start, retrying") }
-        if (st === "skipped") return { color: Ui.muted, lamp: "stopped", text: qsTr("skipped %1").arg(ago) }
+        if (st === "skipped") return { color: Ui.mutedOn(selected), lamp: "stopped", text: qsTr("skipped %1").arg(ago) }
         return null
     }
 
@@ -37,7 +37,7 @@ Item {
         anchors.topMargin: 2
         anchors.bottomMargin: 2
         radius: Ui.rowCorner
-        color: row.selected ? Qt.rgba(Ui.text.r, Ui.text.g, Ui.text.b, 0.12) : hover.hovered || row.current ? Ui.lit : "transparent"
+        color: row.selected ? Ui.fillHot : hover.hovered || row.current ? Ui.lit : "transparent"
         border.color: row.current && !row.selected ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.4) : "transparent"
         Behavior on color { ColorAnimation { duration: Ui.fast } }
     }
@@ -109,7 +109,7 @@ Item {
                         : !row.a.enabled ? qsTr("Paused")
                         : row.a.next && row.a.next.length ? schedule.nextText(row.a.next[0], row.now)
                         : qsTr("Not scheduled")
-                    color: row.running ? Ui.accentInk : Ui.muted
+                    color: row.running ? Ui.accentInk : Ui.mutedOn(row.selected)
                     font.pixelSize: Ui.fontSmall
                     font.weight: row.running ? Font.DemiBold : Font.Normal
                 }
@@ -121,7 +121,7 @@ Item {
                     Layout.fillWidth: true
                     textFormat: Text.PlainText
                     text: row.a.once_at > 0 || row.a.cron ? schedule.describe(row.a.cron || "", row.a.once_at || 0, row.a.tz || backend.serverTz) : (row.a.describe || "")
-                    color: Ui.muted
+                    color: Ui.mutedOn(row.selected)
                     font.pixelSize: Ui.fontSmall
                     elide: Text.ElideRight
                 }

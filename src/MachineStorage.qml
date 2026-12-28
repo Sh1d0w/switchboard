@@ -542,7 +542,7 @@ ColumnLayout {
                 name: modelData.kind === "base" ? qsTr("Base image") : modelData.project_name || modelData.project
                 detail: (modelData.names[0] || qsTr("untagged")) + (modelData.names.length > 1 ? "  +" + (modelData.names.length - 1) : "")
                 detail2: modelData.created ? qsTr("built %1").arg(view.ago(modelData.created)) : ""
-                chips: [modelData.current ? [qsTr("current"), Ui.accent] : modelData.current_unknown ? [qsTr("unknown"), Ui.warn] : [qsTr("earlier"), Ui.muted]]
+                chips: [modelData.current ? [qsTr("current"), Ui.accentInk] : modelData.current_unknown ? [qsTr("unknown"), Ui.warn] : [qsTr("earlier"), Ui.muted]]
                        .concat(modelData.in_use ? [[qsTr("in use"), Ui.ok]] : [])
                 size: modelData.unique
                 sizeTip: qsTr("%1 with the layers it shares").arg(view.bytes(modelData.size))
@@ -581,7 +581,7 @@ ColumnLayout {
                           here.held ? qsTr("%n chat(s) keep a workspace", "", here.held) : "",
                           here.freed ? qsTr("%n finished", "", here.freed) : "",
                           modelData.last_active ? qsTr("last active %1").arg(view.ago(modelData.last_active)) : ""].filter(s => s).join("  ·  ")
-                chips: here.running ? [[qsTr("running"), Ui.accent]] : here.held ? [] : modelData.name ? [[qsTr("inactive"), Ui.muted]] : []
+                chips: here.running ? [[qsTr("running"), Ui.accentInk]] : here.held ? [] : modelData.name ? [[qsTr("inactive"), Ui.muted]] : []
                 size: modelData.size
                 CleanButton { id: rmProject; kind: "project"; itemId: projectRow.modelData.id; label: qsTr("Remove"); opt: projectRow.modelData.clean; visible: !emptyCache.armed }
                 CleanButton { id: emptyCache; kind: "project_cache"; itemId: projectRow.modelData.id; label: qsTr("Empty cache"); icon: "eraser"; opt: projectRow.modelData.clean_cache; visible: !rmProject.armed } // (one asks at a time: its question needs the room)

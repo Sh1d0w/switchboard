@@ -221,7 +221,7 @@ Rectangle {
                 Rectangle { // monogram
                     implicitWidth: 22; implicitHeight: 22
                     radius: Ui.thumbCorner
-                    color: current ? Ui.fillHot : Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.18)
+                    color: current ? Ui.fill : Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.18)
                     Behavior on color { ColorAnimation { duration: Ui.normal } }
                     Text {
                         textFormat: Text.PlainText

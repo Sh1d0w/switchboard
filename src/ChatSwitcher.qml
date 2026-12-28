@@ -151,7 +151,7 @@ PaletteFrame {
                 visible: row.here
                 implicitWidth: curT.implicitWidth + 12; implicitHeight: 18
                 radius: Ui.thumbCorner
-                color: Ui.fill
+                color: row.selected ? "transparent" : Ui.fill
                 Text { id: curT; anchors.centerIn: parent; textFormat: Text.PlainText; text: qsTr("current"); color: Ui.mutedOn(row.selected); font.pixelSize: Ui.fontSmall }
             }
             Icon { // (a consult agent: @model in its parent's chat)

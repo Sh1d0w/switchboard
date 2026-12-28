@@ -43,7 +43,7 @@ Rectangle {
         height: seg.height - 4
         radius: height / 2
         readonly property color tint: seg.tints[seg.current] || Ui.text
-        color: Qt.rgba(tint.r, tint.g, tint.b, seg.tints[seg.current] ? 0.22 : 0.16)
+        color: Qt.rgba(tint.r, tint.g, tint.b, seg.tints[seg.current] ? 0.22 : 0.14)
         Behavior on x { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
         Behavior on color { ColorAnimation { duration: Ui.normal } }
     }

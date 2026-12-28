@@ -211,7 +211,7 @@ ModalFrame {
                         x: 6
                         height: 52
                         radius: Ui.rowCorner
-                        color: on ? Qt.rgba(Ui.text.r, Ui.text.g, Ui.text.b, 0.12) : rh.hovered ? Ui.lit : "transparent"
+                        color: on ? Ui.fillHot : rh.hovered ? Ui.lit : "transparent"
                         Behavior on color { ColorAnimation { duration: Ui.fast } }
                         RowLayout {
                             anchors.fill: parent
@@ -239,7 +239,7 @@ ModalFrame {
                                 Text {
                                     textFormat: Text.PlainText
                                     text: qsTr("%1 · v%2").arg(row.modelData.kind).arg(row.modelData.version)
-                                    color: Ui.muted; font.pixelSize: Ui.fontSmall
+                                    color: Ui.mutedOn(row.on); font.pixelSize: Ui.fontSmall
                                 }
                             }
                         }

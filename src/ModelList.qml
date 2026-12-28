@@ -158,7 +158,7 @@ ColumnLayout {
                 Layout.preferredWidth: 16
                 Layout.preferredHeight: 16
                 Icon { anchors.centerIn: parent; visible: mr.chosen; name: "check"; size: 15; color: Ui.accentInk }
-                Icon { anchors.centerIn: parent; visible: mr.older; name: "chevron-right"; size: 14; color: Ui.muted; rotation: mr.modelData.open ? 90 : 0 }
+                Icon { anchors.centerIn: parent; visible: mr.older; name: "chevron-right"; size: 14; color: Ui.mutedOn(mr.lit); rotation: mr.modelData.open ? 90 : 0 }
             }
             Text {
                 id: olderText
