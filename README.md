@@ -46,8 +46,8 @@ the labels you set.
 
 The **Dashboard** (Ctrl+D) has a card for each project, with the work that needs you first: a
 question you answer right there, an approval, then what is being worked on, then pull requests
-ready to merge and new results, the latest first. A project with nothing going on is one line. **Needs you**, at the
-top of the page, holds everything that waits, in full, on your phone too.
+ready to merge and new results, the latest first. A project with nothing going on is one line.
+**Needs you**, at the top of the page, holds everything that waits, in full, on your phone too.
 
 <img src="docs/images/needs-you.webp" width="100%" alt="Needs you: an approval to push a branch, with its exact commit, Deny and Approve; and an agent's question about tax rounding with two answers, one recommended.">
 
