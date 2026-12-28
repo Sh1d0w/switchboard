@@ -25,15 +25,15 @@ void SwitchboardTests::readmeCaptures() {
                     QVariantMap{{"id", "pj_docs"}, {"name", "Docs site"}}, QVariantMap{{"id", "pj_app"}, {"name", "Mobile app"}}};
     b.m_projectId = pid;
     b.m_project = b.m_projects.first().toMap();
-    struct T { const char *id, *pj, *parent, *kind, *role, *title, *status; int agoMin; };
+    struct T { const char *id; QString pj; const char *parent, *kind, *role, *title, *status; int agoMin; };
     for (const T &t : std::initializer_list<T>{
-             {"main", "pj_window", "", "orchestrator", "", "Storefront", "idle", 1},
-             {"h1", "pj_window", "main", "sub", "implementer", "Apple Pay on the cart page", "idle", 36},
-             {"h2", "pj_window", "main", "sub", "implementer", "Fix the coupon field on Safari", "idle", 9},
-             {"h3", "pj_window", "main", "sub", "implementer", "Search remembers your filters", "running", 1},
-             {"h4", "pj_window", "main", "sub", "implementer", "Rounding on split shipments", "idle", 9},
-             {"h5", "pj_window", "main", "sub", "implementer", "Order confirmation in dark mode", "idle", 2},
-             {"h6", "pj_window", "main", "sub", "implementer", "Zoom on product pictures", "idle", 70},
+             {"main", pid, "", "orchestrator", "", "Storefront", "idle", 1},
+             {"h1", pid, "main", "sub", "implementer", "Apple Pay on the cart page", "idle", 36},
+             {"h2", pid, "main", "sub", "implementer", "Fix the coupon field on Safari", "idle", 9},
+             {"h3", pid, "main", "sub", "implementer", "Search remembers your filters", "running", 1},
+             {"h4", pid, "main", "sub", "implementer", "Rounding on split shipments", "idle", 9},
+             {"h5", pid, "main", "sub", "implementer", "Order confirmation in dark mode", "idle", 2},
+             {"h6", pid, "main", "sub", "implementer", "Zoom on product pictures", "idle", 70},
              {"a0", "pj_app", "", "orchestrator", "", "Mobile app", "idle", 40},
              {"a1", "pj_app", "a0", "sub", "implementer", "Delivery notifications", "running", 3}})
         b.m_threads.insert(t.id, QVariantMap{{"id", t.id}, {"project_id", t.pj}, {"parent_id", t.parent}, {"kind", t.kind}, {"role", t.role},
@@ -98,7 +98,7 @@ void SwitchboardTests::readmeCaptures() {
         QJsonObject{{"id", "ar_canvas"}, {"title", "Fernwood: autumn storefront"}, {"kind", "html"}, {"version", 3}, {"latest", 3}, {"updated", now - 4 * min}},
         QJsonObject{{"id", "ar_plan"}, {"title", "Plan: faster checkout API"}, {"kind", "plan"}, {"version", 2}, {"latest", 2}, {"updated", now - 52 * min}},
         QJsonObject{{"id", "ar_flow"}, {"title", "Checkout flow"}, {"kind", "mermaid"}, {"version", 1}, {"latest", 1}, {"updated", now - 3 * 60 * min}},
-        QJsonObject{{"id", "ar_notes"}, {"title", "Release notes 4.2"}, {"kind", "markdown"}, {"version", 4}, {"latest", 4}, {"updated", now - 26 * 60 * min}}};
+        QJsonObject{{"id", "ar_notes"}, {"title", "Release notes 2.4"}, {"kind", "markdown"}, {"version", 4}, {"latest", 4}, {"updated", now - 26 * 60 * min}}};
     b.m_artifacts = artifactRows.toVariantList();
     QVERIFY(canvasFile.open(QIODevice::ReadOnly));
     const QString canvas = QString::fromUtf8(canvasFile.readAll());
@@ -267,8 +267,8 @@ void SwitchboardTests::readmeCaptures() {
     // Operator: a health check, and the message it proposes to an agent as a card
     const auto area = [](const char *name, const char *level, const char *text) { return QJsonObject{{"area", name}, {"level", level}, {"text", text}}; };
     op.push("user_message", "op_day", {{"text", "Run a health check"}});
-    op.push("op_health", "op_day", {{"areas", QJsonArray{area("server", "ok", "Version 1.22.0"), area("machines", "ok", "2 machines, 5 active chats"), area("models", "ok", "7 models"),
-                                                         area("agents", "ok", "2 running"), area("automations", "warn", "4 on; failing: Nightly ledger check"),
+    op.push("op_health", "op_day", {{"areas", QJsonArray{area("server", "ok", "Version 1.99.0"), area("machines", "ok", "2 machines, 5 active chats"), area("models", "ok", "7 models"),
+                                                         area("agents", "ok", "2 running"), area("automations", "warn", "5 on; failing: Nightly ledger check"),
                                                          area("backups", "ok", "Last one 03:10")}}, {"took_ms", 212}});
     op.push("assistant_text", "op_day", {{"message_id", "o1"}, {"text", "One thing: **Nightly ledger check** in Billing API failed, because the bank's export for 26 December wasn't there yet. "
                                                                          "It has arrived since. Shall I ask the coordinator to run the check again?"}});
@@ -469,6 +469,7 @@ void SwitchboardTests::readmeMoreCaptures() {
             mk("a3", "pj_mobile", "Crash report triage", "0 9 * * 1-5", nextRuns(9, 0, weekdays, 1), "Group last night's crash reports, link each group to an issue, and flag anything new.", "pv/claude-opus-5-5"),
             mk("a4", "pj_mobile", "Weekly release notes", "0 16 * * 5", nextRuns(16, 0, {5}, 1), "Draft the release notes for this week's build from the merged pull requests.", "pv/claude-haiku-5-5", false),
             mk("a5", "pj_api", "Certificate check", "0 7 * * 1", nextRuns(7, 0, {1}, 1), "Check every certificate and token expiry on the servers and report anything due within 30 days.", "pv/claude-haiku-5-5"),
+            mk("a6", "pj_api", "Nightly ledger check", "0 4 * * *", nextRuns(4, 0, daily, 1), "Compare the ledger with the bank's export and report every difference.", "pv/claude-opus-5-5"),
         };
         emit h.backend.automationsChanged();
         QTest::qWait(400);
