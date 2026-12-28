@@ -48,7 +48,27 @@ ApplicationWindow {
     // it). The app opens on the Dashboard. Picking a chat or switching projects goes back to the
     // project, but the chat the app opens by itself at start doesn't (backend.autoSelecting).
     property string view: "dashboard"
-    readonly property bool onProject: view === "chat" || view === "work"
+    // A page over the current view ("settings" or "automations"): what shows is over || view,
+    // so leaving a page is just clearing over — the view underneath never moved.
+    property string over: ""
+    readonly property string shown: over || view
+    readonly property bool onProject: over === "" && (view === "chat" || view === "work")
+    // false: Automations holds a draft or a save; the view may still change underneath,
+    // the page stays. close() on the page is its own decision, after its guard.
+    function uncover() {
+        if (over === "automations" && automations.held) { automations.nudge(); return false }
+        if (over === "settings" && settings.held) { settings.nudge(); return false } // (a pairing code is showing)
+        over = ""; return true
+    }
+    // (Settings from outside the page: a held Automations draft keeps its page)
+    function settingsFree() {
+        if (over === "automations" && automations.held) { automations.nudge(); return false }
+        return true
+    }
+    function openSettings(tab) {
+        if (settingsFree()) settings.openTab(tab)
+    }
+    function cover(p) { if (over !== p && uncover()) over = p }
     property string projectView: "" // the tab under the Dashboard or Operator ("": not shown yet, so the one kept)
     // A project opens on the tab last picked there, and on Chat while it has no work
     property bool tabPicked: false
@@ -65,19 +85,21 @@ ApplicationWindow {
     property string shownProject: "" // the project last shown, to tell a switch from a refresh
     function showProject() { view = projectView || projectTab() }
     function toggleView(page) {
+        if (over) { if (uncover()) view = page; return } // (from a page over, its key shows the page, it doesn't toggle it away)
         if (view === page && page === "dashboard" && dashboardPage.pieceShown) dashboardPage.closePiece()
         else if (view === page) showProject()
         else view = page
     }
     function openDashboard() {
-        if (!automations.opened) return toggleView("dashboard")
-        automations.pressEscape()
-        if (!automations.opened) view = "dashboard"
+        if (over === "automations") { automations.pressEscape(); if (over === "") view = "dashboard"; return }
+        if (over === "settings") { if (uncover()) view = "dashboard"; return }
+        toggleView("dashboard")
     }
     // Needs you, in full, on the Dashboard (a notification, an item's row): Esc goes back to where
     // the user was. What is open over the window closes, unless it holds an edit.
     property string needsFrom: ""
     function openNeeds(id) {
+        if (!uncover()) return
         for (const p of win.popups)
             if (p.visible) p.pressEscape ? p.pressEscape() : p.close()
         if (view !== "dashboard") needsFrom = view
@@ -94,20 +116,35 @@ ApplicationWindow {
     }
     function openProject(id) {
         if (id !== backend.projectId) return backend.selectProject(id) // (its page follows: onProjectChanged)
-        showProject()
-        backend.openMain()
+        if (uncover()) {
+            showProject()
+            backend.openMain()
+        }
     }
-    function openChat(id) { view = "chat"; backend.selectThread(id) }
+    function openChat(id) { if (uncover()) { view = "chat"; backend.selectThread(id) } }
     // (a page takes the focus while it shows; hand it back when it closes, or the keyboard
     //  lands on a hidden item and typing goes nowhere until the chat is clicked)
-    onViewChanged: {
-        if (view !== "dashboard") needsFrom = ""
-        if (view === "chat" || view === "work") projectView = view // (onProject may not have followed yet)
+    function focusView() {
+        if (over !== "") return
         if (view === "work") Qt.callLater(() => { if (workPage.visible && !win.popupOpen) workPage.forceActiveFocus() })
         if (view === "chat")
             Qt.callLater(() => { if (chat.visible) chat.composer.forceActiveFocus() })
         else if (view === "operator")
             Qt.callLater(() => { if (operatorPage.visible && !win.popupOpen) operatorPage.composer.forceActiveFocus() })
+    }
+    onOverChanged: if (over === "") focusView() // (the page itself takes the keyboard when it shows)
+    // (focus inside a page: its own Esc handler owns the key, the window's stands down)
+    property bool focusInPage: false
+    onActiveFocusItemChanged: {
+        focusInPage = false
+        for (let p = win.activeFocusItem; p; p = p.parent)
+            if (p === settings || p === automations) { focusInPage = true; break }
+    }
+    onViewChanged: {
+        uncover() // (the view changed underneath: a page over it leaves with it)
+        if (view !== "dashboard") needsFrom = ""
+        if (view === "chat" || view === "work") projectView = view // (onProject may not have followed yet)
+        focusView()
     }
     // The dock's views open large over the window (no side panel): Pull requests,
     // Artifacts (list and the one picked), Memory, Skills. An artifact is open only while the
@@ -136,7 +173,7 @@ ApplicationWindow {
     // when there is room or a chat without the panel opens; its button then
     // show it over the chat (sidebarPeek). Under 744 px (a tiling window manager ignores
     // minimumWidth) the panel goes.
-    readonly property bool panelShown: lean && view === "chat" && backend.threadId !== "" && width >= 744
+    readonly property bool panelShown: lean && over === "" && view === "chat" && backend.threadId !== "" && width >= 744
     readonly property int chatFloor: 636
     readonly property bool sidebarYields: panelShown && sidebarOpen && width - sidebarWidth - 264 < chatFloor
     readonly property bool sidebarDrawn: sidebarOpen && !sidebarYields
@@ -155,6 +192,7 @@ ApplicationWindow {
     // It goes into that chat's composer alone: another chat opening first drops it.
     property var pendingDraft: null
     function compose(text, toMain) {
+        if (!uncover()) return
         if (toMain && (backend.threadId === "" || (backend.thread.parent_id || "") !== "")) {
             pendingCompose = text
             backend.openMain()
@@ -317,6 +355,7 @@ ApplicationWindow {
         const views = ["pulls", "artifacts", "memory", "skills"]
         if (views.indexOf(what) >= 0) {
             if (backend.threadId === "") return
+            if (!uncover()) return
             if (!win.onProject) win.showProject() // (the views belong to the project that shows)
             Qt.callLater(() => win.inspect(what))
         } else if (what === "tools") backend.openProjectSettings(backend.projectId, "network")
@@ -324,7 +363,7 @@ ApplicationWindow {
         else if (what === "coordinator") win.compose("", true)
         else if (what === "archived") backend.openArchived(backend.projectId)
         else if (what === "model") picker.open()
-        else if (what === "timers") { win.view = "chat"; Qt.callLater(() => chat.openTimers()) }
+        else if (what === "timers") { if (uncover()) { win.view = "chat"; Qt.callLater(() => chat.openTimers()) } }
         else if (what === "operator") backend.askOperatorAbout(t.id)
         else if (what === "stop") backend.stop(!(t.parent_id || ""))
     }
@@ -339,13 +378,13 @@ ApplicationWindow {
         p.open()
     }
     Shortcut { sequence: "Ctrl+Q"; context: Qt.ApplicationShortcut; onActivated: Qt.quit() }
-    // (from Automations too: it closes as on Esc, unsaved changes asking first)
-    Shortcut { sequence: Ui.keys.dashboard; context: Qt.ApplicationShortcut; enabled: win.keysFree || (!win.blocked && automations.opened); onActivated: win.openDashboard() }
+    // (from Automations too: it leaves as on Esc, unsaved changes asking first)
+    Shortcut { sequence: Ui.keys.dashboard; context: Qt.ApplicationShortcut; enabled: win.keysFree; onActivated: win.openDashboard() }
     Shortcut { sequence: Ui.keys.operator; context: Qt.ApplicationShortcut; enabled: win.keysFree && backend.operatorSupported; onActivated: win.toggleView("operator") }
-    Shortcut { sequence: Ui.keys.automations; context: Qt.ApplicationShortcut; enabled: !win.blocked && (automations.opened || !win.popupShown); onActivated: automations.opened ? automations.pressEscape() : automations.open() }
-    Shortcut { sequence: Ui.keys.machines; context: Qt.ApplicationShortcut; enabled: win.keysFree && backend.ownerSurface; onActivated: settings.openTab(4) }
+    Shortcut { sequence: Ui.keys.automations; context: Qt.ApplicationShortcut; enabled: win.keysFree; onActivated: win.over === "automations" ? automations.pressEscape() : automations.open() }
+    Shortcut { sequence: Ui.keys.machines; context: Qt.ApplicationShortcut; enabled: win.keysFree && backend.ownerSurface; onActivated: win.openSettings(4) }
     // (Settings stays reachable while the window is blocked: the server's address is there)
-    Shortcut { sequence: Ui.keys.settings; context: Qt.ApplicationShortcut; enabled: !win.popupShown || win.blocked; onActivated: settings.openTab(0) }
+    Shortcut { sequence: Ui.keys.settings; context: Qt.ApplicationShortcut; enabled: !win.popupShown || win.blocked; onActivated: win.openSettings(0) }
     Shortcut {
         sequence: Ui.keys.switcher
         context: Qt.ApplicationShortcut
@@ -369,13 +408,14 @@ ApplicationWindow {
     // the server and this app can't work together (VersionBlock covers the window), or this
     // device isn't paired yet (the gate covers it): the shortcuts to what's under are off
     // (quitting and Settings stay)
-    readonly property bool blocked: versionBlock.visible || securityGate.visible
+    readonly property bool blocked: versionBlock.active || securityGate.active
     // a dialog with its own Ctrl+S is open: the editors behind it leave the key alone
-    readonly property bool saveKeyTaken: automations.opened || projectDlg.opened || memoryViewer.opened
+    readonly property bool saveKeyTaken: (automations.opened && Ui.modals === 0) || projectDlg.opened || memoryViewer.opened
     // The window's popups, in one place: the dialogs over it, and the dock's views (opened
     // large over it, one at a time). A page's own menu (the Dashboard's feed, Operator's
-    // pickers) takes Esc for itself but leaves the window usable.
-    readonly property var dialogs: [picker, settings, projectDlg, artifactsBrowser, automations, videoViewer, memoryViewer, help]
+    // pickers) takes Esc for itself but leaves the window usable. Settings and Automations
+    // are pages (win.over), not popups.
+    readonly property var dialogs: [picker, projectDlg, artifactsBrowser, videoViewer, memoryViewer, help]
     readonly property var popups: dialogs.concat([artifactViewer, workPage.pictures, pullsDialog, memoryDialog, skillsDialog, switcher, actions])
     readonly property bool pageMenuOpen: dashboardPage.menuOpen || operatorPage.menuOpen || workPage.menuOpen
     readonly property bool popupOpen: popups.some(p => p.opened) || pageMenuOpen || confirmDialog.opened || approvalRequest.opened
@@ -385,8 +425,8 @@ ApplicationWindow {
         sequence: "Esc"
         context: Qt.ApplicationShortcut
         // (not while the picture's save dialog is up: Esc is that dialog's, the viewer under it stays)
-        enabled: !win.blocked && !win.popupOpen && !chat.skillListOpen && !imageSaver.visible && (lightbox.visible || docViewer.shown || win.artifactOpen || !win.onProject || win.view === "work" && workPage.canBack || win.sidebarPeek)
-        onActivated: lightbox.visible ? lightbox.hide() : docViewer.shown ? docViewer.back() : win.sidebarPeek ? win.sidebarPeek = false : win.artifactOpen ? backend.closeArtifact() : win.view === "work" ? workPage.back() : win.leavePage()
+        enabled: (!win.blocked || win.over !== "") && !win.focusInPage && !win.popupOpen && !chat.skillListOpen && !imageSaver.visible && (lightbox.visible || docViewer.shown || win.artifactOpen || !win.onProject || win.view === "work" && workPage.canBack || win.sidebarPeek)
+        onActivated: win.over === "automations" ? automations.pressEscape() : win.over === "settings" ? settings.pressEscape() : lightbox.visible ? lightbox.hide() : docViewer.shown ? docViewer.back() : win.sidebarPeek ? win.sidebarPeek = false : win.artifactOpen ? backend.closeArtifact() : win.view === "work" ? workPage.back() : win.leavePage()
     }
 
     Connections {
@@ -399,6 +439,7 @@ ApplicationWindow {
             win.pendingDraft = null
             if (backend.autoSelecting && win.pendingCompose === "" && !draft)
                 return // the app opened it by itself: what shows stays
+            if (!uncover()) return
             // (a chat was picked, or a compose opened one: show it; a project opened: its tab)
             win.view = backend.projectOpening && win.pendingCompose === "" ? win.projectTab() : "chat"
             win.sidebarPeek = false // (picked from the sidebar shown over the chat: it goes)
@@ -410,13 +451,13 @@ ApplicationWindow {
             if (backend.projectId === win.shownProject)
                 return
             win.shownProject = backend.projectId
-            if (!backend.autoSelecting)
-                win.view = win.projectTab()
-            else if (!win.onProject)
+            if (!backend.autoSelecting) {
+                if (uncover()) win.view = win.projectTab()
+            } else if (!win.onProject)
                 win.projectView = ""
         }
         function onThreadRequested(id) { // the open chat asked for again: show it
-            if (!backend.autoSelecting && id === backend.threadId) win.view = backend.projectOpening ? win.projectTab() : "chat"
+            if (!backend.autoSelecting && id === backend.threadId) { if (uncover()) win.view = backend.projectOpening ? win.projectTab() : "chat" }
         }
         function onWorkChanged() { // (nothing there yet: the chat is where it starts)
             if (win.view === "work" && !win.tabPicked && (backend.workLoaded ? !(backend.work.cards || []).length : backend.workError !== "" && win.keptTab === ""))
@@ -446,6 +487,8 @@ ApplicationWindow {
             Item { // the sidebar slides under the chat's edge when hidden, keeping its own width
                 id: sidebarSlot
                 objectName: "sidebarSlot"
+                // (while blocked, the only way on from Settings is Esc, back to the block)
+                enabled: !win.blocked
                 Layout.preferredWidth: win.sidebarDrawn ? win.sidebarWidth : 0
                 Layout.fillHeight: true
                 clip: true
@@ -460,14 +503,14 @@ ApplicationWindow {
                     anchors.right: parent.right // (mirrored: the left, still the chat's side)
                     width: win.sidebarWidth
                     onNewProject: projectDlg.openFor(false)
-                    onOpenSettings: settings.openTab(0)
-                    onOpenServer: settings.openTab(3)
-                    onOpenBackups: settings.openTab(6)
-                    onOpenMachines: settings.openTab(4)
+                    onOpenSettings: win.openSettings(0)
+                    onOpenServer: win.openSettings(3)
+                    onOpenBackups: win.openSettings(6)
+                    onOpenMachines: win.openSettings(4)
                     onOpenAutomations: automations.open()
                     onOpenDashboard: { win.sidebarPeek = false; win.toggleView("dashboard") }
                     onOpenOperator: { win.sidebarPeek = false; win.toggleView("operator") }
-                    view: win.view === "work" ? "chat" : win.view // (the project whose page shows)
+                    view: win.shown === "work" ? "chat" : win.shown // (the project whose page shows)
                     onHide: win.toggleSidebar()
                 }
             }
@@ -475,7 +518,7 @@ ApplicationWindow {
                 id: chat
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                visible: win.view === "chat" // a page stands in its place while it shows
+                visible: win.shown === "chat" // a page stands in its place while it shows
                 sideInset: win.panelShown ? win.panelWidth : 0
                 onShowWork: win.pickTab("work")
                 onPickModel: picker.open()
@@ -530,7 +573,7 @@ ApplicationWindow {
                 id: workPage
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                visible: win.view === "work"
+                visible: win.shown === "work"
                 sidebarOpen: win.sidebarDrawn
                 openTab: win.openView
                 onShowSidebar: win.toggleSidebar()
@@ -542,30 +585,51 @@ ApplicationWindow {
                 onSaveImage: (item, from) => imageSaver.save(item, from)
                 // (agents at work change their cards several times a second: beside the chat they can wait a little)
                 Binding { target: backend; property: "workReadAfter"; value: workPage.visible ? 150 : slimWork.visible ? 1500 : -1 }
-                Binding { target: Ui; property: "pageTabs"; value: workPage.visible || dashboardPage.pieceShown }
+                Binding { target: Ui; property: "pageTabs"; value: win.over !== "" || workPage.visible || dashboardPage.pieceShown }
             }
             DashboardPage {
                 id: dashboardPage
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                visible: win.view === "dashboard"
+                visible: win.shown === "dashboard"
                 onModeChanged: if (mode === "all") win.needsFrom = ""
                 onOpenChat: (threadId) => win.openChat(threadId)
                 onOpenProject: (id) => win.openProject(id)
                 onOpenMedia: (card, index) => workPage.openMedia(card, index)
-                onOpenUsage: settings.openTab(2)
+                onOpenUsage: win.openSettings(2)
                 onOpenPull: (pr) => win.openPull(pr)
             }
             OperatorPage {
                 id: operatorPage
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                visible: win.view === "operator"
-                onOpenSettings: settings.openTab(11)
+                visible: win.shown === "operator"
+                onOpenSettings: win.openSettings(11)
                 onOpenThread: (threadId) => win.openChat(threadId)
                 onOpenImage: (items, index) => lightbox.show(items, index)
                 onOpenDocument: (doc) => docViewer.show(doc)
                 onSaveImage: (item) => imageSaver.save(item, win.activeFocusItem)
+            }
+            // Pages over the current view (win.over), not popups: Esc returns to the view
+            // underneath. A draft in Automations holds the page (uncover refuses).
+            Settings {
+                id: settings
+                objectName: "settings"
+                blockedHint: win.blocked
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                visible: win.over === "settings"
+                onShowRequested: win.cover("settings")
+                onLeaveRequested: if (win.over === "settings") win.over = ""
+            }
+            AutomationsBrowser {
+                id: automations
+                objectName: "automations"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                visible: win.over === "automations"
+                onShowRequested: win.cover("automations")
+                onLeaveRequested: if (win.over === "automations") win.over = ""
             }
         }
 
@@ -595,7 +659,7 @@ ApplicationWindow {
             anchors.fill: parent
             color: Ui.bg
             visible: opacity > 0
-            opacity: ((!backend.connected && !win.everConnected) || win.needsProvider || win.needsProject) ? 1 : 0
+            opacity: win.over !== "settings" && ((!backend.connected && !win.everConnected) || win.needsProvider || win.needsProject) ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: Ui.slow } }
             Column {
                 anchors.centerIn: parent
@@ -624,13 +688,13 @@ ApplicationWindow {
                     visible: !backend.connected
                     quiet: true
                     text: qsTr("Connect to a server…")
-                    onClicked: settings.openTab(3)
+                    onClicked: win.openSettings(3)
                 }
                 PrimaryButton {
                     anchors.horizontalCenter: parent.horizontalCenter
                     visible: backend.connected
                     text: win.needsProvider ? qsTr("Add a model provider") : qsTr("Create a project")
-                    onClicked: win.needsProvider ? settings.openTab(0) : projectDlg.openFor(false)
+                    onClicked: win.needsProvider ? win.openSettings(0) : projectDlg.openFor(false)
                 }
             }
         }
@@ -655,17 +719,17 @@ ApplicationWindow {
     ModelPicker { id: picker; objectName: "picker"; chip: chat.modelChipItem }
     ChatSwitcher { id: switcher }
     ProjectActions { id: actions; onAct: (what) => win.runAction(what) }
-    Settings { id: settings; objectName: "settings" }
     ProjectDialog { id: projectDlg; objectName: "projectDlg"; onCompose: (text) => win.compose(text, true) }
     Connections { // an inbox item's "Sign in", a project's Open Settings: Settings → Connections → Connected tools
         target: backend
-        function onSettingsRequested(tab) { if (tab === 1) settings.openPart(1, "tools"); else settings.openTab(tab) }
-        function onArchivedRequested(projectId) { settings.openArchived(projectId) }
+        function onSettingsRequested(tab) { if (!settingsFree()) return; if (tab === 1) settings.openPart(1, "tools"); else win.openSettings(tab) }
+        function onArchivedRequested(projectId) { if (settingsFree()) settings.openArchived(projectId) }
         // (Operator gone from the server, /whoami says: its page goes with it)
         function onServerChanged() { if (win.view === "operator" && !backend.operatorSupported) win.showProject() }
-        function onOperatorRequested() { win.view = "operator" }
+        function onOperatorRequested() { if (uncover()) win.view = "operator" }
         // a deep link's draft: that chat, the text in its composer (never sent from here)
         function onDraftRequested(threadId, text) {
+            if (!uncover()) return
             if (backend.threadId === threadId) {
                 win.view = "chat"
                 chat.putDraft(text)
@@ -679,11 +743,11 @@ ApplicationWindow {
         function onDeviceWatchRequested(tid) { win.watchDevice(tid) }
         function onBrowserWatchRequested(tid) { win.watchScreen(tid, "browser") }
         function onMachineRequested(id, tab) { // a resource notice's Open: that machine's sheet, over Settings → Machines
-            settings.openMachine(id, tab)
+            if (settingsFree()) settings.openMachine(id, tab)
         }
         function onProjectSettingsRequested(pid, section) { // (Settings' link to a project's own connected tools)
             if (!backend.projects.some(p => p.id === pid)) return // (gone meanwhile)
-            settings.close()
+            if (!uncover()) return
             backend.selectProject(pid)
             projectDlg.openFor(true)
             projectDlg.section = section
@@ -695,7 +759,6 @@ ApplicationWindow {
         function onOpenInbox() { win.openNeeds("") } // (several at once)
         function onOpenApproval(id) { backend.reviewApproval(id) }
         function onOpenChat(projectId, threadId) { // a chat that finished its turn
-            settings.close()
             win.openChat(threadId)
         }
     }
@@ -785,14 +848,13 @@ ApplicationWindow {
             onClosed: skillsDialog.close()
         }
     }
-    AutomationsBrowser { id: automations; objectName: "automations" }
 
     // The server and this app can't work together (versions.md): which to update
-    VersionBlock { id: versionBlock; anchors.fill: parent; z: 900; onOpenServerSettings: settings.openTab(3) }
+    VersionBlock { id: versionBlock; anchors.fill: parent; z: 900; yielded: win.over === "settings"; onOpenServerSettings: win.openSettings(3) }
 
     // Device auth: the pairing gate stands in for the app until this device is paired with the
     // server (claim with the bootstrap secret, or a code from an Owner device)
-    SecurityGate { id: securityGate; anchors.fill: parent; z: 950 }
+    SecurityGate { id: securityGate; objectName: "securityGate"; anchors.fill: parent; z: 950; yielded: win.over === "settings" }
 
     // A high-risk change waiting for its confirmation (the bootstrap secret, or a card another
     // Owner device answers): the request behind it waits in the Backend

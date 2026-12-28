@@ -31,23 +31,22 @@ void SwitchboardTests::backupsPaneLoadsCleanBeforeTheServerAnswers() {
     QVERIFY2(seen.isEmpty(), qPrintable(seen.join("\n")));
 }
 
-void SwitchboardTests::settingsCloseButtonCloses() {
+void SwitchboardTests::settingsPageOpensAndCloses() {
     HostSetup hostSetup;
     Clipboard clipboard;
     QmlHarness h(2400, 1500);
     h.view.rootContext()->setContextProperty("hostSetup", &hostSetup);
     h.view.rootContext()->setContextProperty("clipboard", &clipboard);
-    QVERIFY2(h.load("import QtQuick\nRectangle { color: Ui.bg; Settings { objectName: \"settings\" } }"), qPrintable(h.warnings.join("\n")));
+    QVERIFY2(h.load("import QtQuick\nRectangle { color: Ui.bg; Settings { objectName: \"settings\"; anchors.fill: parent; onShowRequested: visible = true; onLeaveRequested: visible = false } }"), qPrintable(h.warnings.join("\n")));
     QObject *settings = h.find("settings");
     QVERIFY(settings);
+    QVERIFY(!settings->property("visible").toBool()); // (a page, not a modal: hidden until shown)
     QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, 0)); // Settings → Models
     QTRY_VERIFY(settings->property("opened").toBool());
-    QList<QQuickItem *> closeBtns = itemsNamed(h.view.contentItem(), "settingsClose");
-    QVERIFY(!closeBtns.isEmpty());
-    QVERIFY(!itemsNamed(closeBtns.first(), "settingsCloseWash").isEmpty());
-    QVERIFY(!itemsNamed(closeBtns.first(), "settingsCloseIcon").isEmpty());
-    h.click(closeBtns.first());
-    QTRY_VERIFY_WITH_TIMEOUT(!settings->property("opened").toBool(), 2000);
+    QCOMPARE(settings->property("tab").toInt(), 0);
+    QVERIFY(itemsNamed(h.view.contentItem(), "settingsClose").isEmpty()); // (no modal X on a page)
+    QMetaObject::invokeMethod(settings, "pressEscape");
+    QTRY_VERIFY(!settings->property("opened").toBool());
     QStringList bad;
     for (const QString &w : h.warnings)
         if (!w.contains("Connection refused")) bad << w;
@@ -244,7 +243,7 @@ void SwitchboardTests::exportPane() {
         h.view.rootContext()->setContextProperty("hostSetup", &hostSetup);
         h.backend.m_projects = {QVariantMap{{"id", "p1"}, {"name", "Switchboard"}}, QVariantMap{{"id", "p2"}, {"name", "Website"}}};
         QVERIFY2(h.load("Rectangle { color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent; Material.background: Ui.raised;"
-                        " Material.foreground: Ui.strong; Settings { objectName: \"settings\" } }"),
+                        " Material.foreground: Ui.strong; Settings { objectName: \"settings\"; anchors.fill: parent; onShowRequested: visible = true; onLeaveRequested: visible = false } }"),
                  qPrintable(h.warnings.join("\n")));
         QObject *settings = h.find("settings");
         QVERIFY(settings);
@@ -377,7 +376,7 @@ void SwitchboardTests::settingsStateShots() {
         {"next", QDateTime::currentMSecsSinceEpoch() + 20 * 3600 * 1000},
     };
     QVERIFY(h.load("import QtQuick\nimport QtQuick.Controls.Material\nRectangle { color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent;"
-                   " Material.background: Ui.raised; Material.foreground: Ui.strong; Settings { objectName: \"settings\" } }"));
+                   " Material.background: Ui.raised; Material.foreground: Ui.strong; Settings { objectName: \"settings\"; anchors.fill: parent; onShowRequested: visible = true; onLeaveRequested: visible = false } }"));
     QObject *settings = h.find("settings");
     QVERIFY(settings);
     auto pane = [&](const char *name) { return h.view.rootObject()->findChild<QObject *>(name); };

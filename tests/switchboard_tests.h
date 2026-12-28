@@ -945,6 +945,8 @@ private slots:
     // window_tests.cpp
     void helpOverlayFitsWindow();
     void windowShortcutsAndPalettes();
+    void settingsAndAutomationsArePages();
+    void settingsPageKeyboardAndGuards();
     void windowMarksAreTheAppIcon();
     void windowSidebarHides();
     void dockViewsStackSafely();
@@ -1063,7 +1065,7 @@ private slots:
     void transcriptCardCorners();
     // settings_tests.cpp
     void backupsPaneLoadsCleanBeforeTheServerAnswers();
-    void settingsCloseButtonCloses();
+    void settingsPageOpensAndCloses();
     void archivedChatsPage();
     void archivedChatsOnAnOlderServer();
     void usagePaneOfAnOlderServer();
@@ -1198,7 +1200,6 @@ private slots:
     void repoPickerDesignShots();
     void repoPolicyPaneLoads();
     // automations_tests.cpp
-    void automationsCloseHover();
     void automationsGroupHeadersTakeTheirSpace();
     void schedulePresetsRoundTrip();
     void scheduleInWords();

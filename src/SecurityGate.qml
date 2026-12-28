@@ -11,7 +11,9 @@ import QtQuick.Layouts
 Rectangle {
     id: gate
     color: Ui.bg
-    visible: backend.securityGate !== ""
+    property bool yielded: false // (Settings shows over the gate: the server's address is there)
+    readonly property bool active: backend.securityGate !== ""
+    visible: active && !yielded
     property bool busy: false
     property string err: ""
     property string secretText: ""

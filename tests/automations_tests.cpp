@@ -1,60 +1,5 @@
 #include "switchboard_tests.h"
 
-// The modals' header close buttons are the shared CloseButton (the RepoPicker corner
-// close's pattern): the hover wash and the icon colour are its only feedback, so on
-// Automations they are checked in full — the wash covers the whole hit area, the rest and
-// hover colours, leaving clears them, and the click closes the modal. The other three modals
-// get their own checks below (the button is there, correctly named, and clicking it closes).
-void SwitchboardTests::automationsCloseHover() {
-    QmlHarness h(2400, 1500);
-    QVERIFY2(h.load("import QtQuick\nItem { width: 2400; height: 1500; AutomationsBrowser { objectName: \"ab\" } }"), qPrintable(h.warnings.join("\n")));
-    h.backend.setEngine(h.view.engine());
-    QObject *ab = h.find("ab");
-    QVERIFY(ab);
-    QMetaObject::invokeMethod(ab, "open");
-    QTRY_VERIFY(ab->property("opened").toBool());
-    // the corner close: its state, its wash and its icon are the only feedback it has
-    QList<QQuickItem *> closeBtns = itemsNamed(h.view.contentItem(), "automationsClose");
-    QVERIFY(!closeBtns.isEmpty());
-    QQuickItem *btn = closeBtns.first();
-    QVERIFY2(btn->property("closeHovered").isValid(),
-             "automationsClose has no hover state to check: this cannot tell a lit button from a dead one");
-    QList<QQuickItem *> washes = itemsNamed(btn, "automationsCloseWash");
-    QVERIFY(!washes.isEmpty());
-    QQuickItem *wash = washes.first();
-    QList<QQuickItem *> icons = itemsNamed(btn, "automationsCloseIcon");
-    QVERIFY(!icons.isEmpty());
-    QQuickItem *icon = icons.first();
-    const auto washAlpha = [wash] { return wash->property("color").value<QColor>().alpha(); };
-    const auto iconColor = [icon] { return icon->property("color").value<QColor>().name(); };
-    QCOMPARE(btn->property("closeHovered").toBool(), false);
-    QCOMPARE(wash->width(), btn->width()); // (the feedback covers the whole hit area)
-    QCOMPARE(wash->height(), btn->height());
-    QCOMPARE(washAlpha(), 0);
-    QCOMPARE(iconColor(), QColor(h.theme.foreground()).name()); // (Ui.text, not Ui.muted)
-    h.shot("automations-close-rest");
-    // hovering lights it up: the state, the wash and the icon together
-    const QPoint at = btn->mapToScene(QPointF(btn->width() / 2, btn->height() / 2)).toPoint();
-    QTest::mouseMove(&h.view, at);
-    QTRY_VERIFY_WITH_TIMEOUT(btn->property("closeHovered").toBool(), 2000);
-    QTRY_VERIFY_WITH_TIMEOUT(washAlpha() > 0, 2000);
-    QCOMPARE(iconColor(), QColor(h.theme.strong()).name());
-    h.shot("automations-close-hover");
-    // leaving clears it
-    QTest::mouseMove(&h.view, btn->mapToScene(QPointF(-400, 300)).toPoint());
-    QTRY_VERIFY_WITH_TIMEOUT(!btn->property("closeHovered").toBool(), 2000);
-    QTRY_VERIFY_WITH_TIMEOUT(washAlpha() == 0, 2000);
-    // and the X closes the browser (a fresh one is not dirty, so pressEscape closes at once)
-    QTest::mouseMove(&h.view, at);
-    QTRY_VERIFY_WITH_TIMEOUT(btn->property("closeHovered").toBool(), 2000);
-    QTest::mouseClick(&h.view, Qt::LeftButton, {}, at);
-    QTRY_VERIFY(!ab->property("opened").toBool());
-    QStringList bad;
-    for (const QString &w : h.warnings)
-        if (!w.contains("Connection refused")) bad << w;
-    QVERIFY2(bad.isEmpty(), qPrintable(bad.join("\n")));
-}
-
 // The automations list groups rows under project headers. The headers are model items of
 // their own (kind "h"), not ListView sections: a section property turning on over a changing
 // model left the view's flow stale (headers painted over the rows). This walks the app's exact
@@ -62,7 +7,7 @@ void SwitchboardTests::automationsCloseHover() {
 // items still sit in a clean flow: each header takes its own space, nothing overlaps.
 void SwitchboardTests::automationsGroupHeadersTakeTheirSpace() {
     QmlHarness h(2400, 1500);
-    QVERIFY2(h.load("import QtQuick\nItem { width: 2400; height: 1500; AutomationsBrowser { objectName: \"ab\" } }"), qPrintable(h.warnings.join("\n")));
+    QVERIFY2(h.load("import QtQuick\nItem { width: 2400; height: 1500; AutomationsBrowser { objectName: \"ab\"; anchors.fill: parent; onShowRequested: visible = true; onLeaveRequested: visible = false } }"), qPrintable(h.warnings.join("\n")));
     h.backend.setEngine(h.view.engine());
     h.backend.m_projects = {
         QVariantMap{{"id", "p1"}, {"name", "IrisMaster"}},
@@ -109,7 +54,7 @@ void SwitchboardTests::automationsGroupHeadersTakeTheirSpace() {
             for (let i = 1; i < vis.length; ++i)
                 if (vis[i].y < vis[i - 1].y + vis[i - 1].height - 0.5)
                     s += " OVERLAP at " + vis[i].y
-            return s
+            return "currentIndex=" + list.currentIndex + " selected=" + br.selectedId + "\n" + s
         })())").toString();
     QVERIFY2(!flow.contains("OVERLAP"), qPrintable(flow));
     // keyboard: stepping never lands on a header, and reaches every row

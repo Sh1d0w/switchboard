@@ -6,18 +6,50 @@ import Switchboard
 // Automations across projects: work that starts on a timetable, each run an agent in its
 // own container. The list on the left (this project's by default), the selected one's
 // editor on the right. Edits are a draft until saved; a draft is never thrown away by
-// accident: picking another row nudges the footer, and Esc asks once before closing.
-// The enabled switches act at once.
-ModalFrame {
+// accident: picking another row nudges the footer, and Esc asks once before leaving.
+// The enabled switches act at once. A main-area page over the current view (win.over);
+// leaving returns to the view underneath.
+FocusScope {
     id: br
-    size: "large"
-    title: qsTr("Automations")
-    note: hasAny ? qsTr("%1 on  ·  %2 in all").arg(backend.automations.filter(a => a.enabled).length).arg(backend.automations.length)
-                 : qsTr("Recurring work, on a timetable")
-    closeName: "automationsClose"
-    fixedHeight: 600
-    holdOpen: dirty || saving
-    initialFocus: search
+    visible: false
+    readonly property bool opened: visible
+    readonly property bool held: dirty || saving // (a draft or a save in flight: Main must not uncover)
+    signal showRequested()
+    signal leaveRequested()
+    focus: true
+    function focusSearch() { br.forceActiveFocus(); search.forceActiveFocus() }
+    property var focusBeforeModal: null // (restored when the last modal over the page closes)
+    Connections {
+        target: Ui
+        function onOpenModalsChanged() {
+            if (!br.visible) return
+            if (Ui.modals > 0) {
+                const f = br.Window.activeFocusItem
+                for (let p = f; p; p = p.parent)
+                    if (p === br) { br.focusBeforeModal = f; break }
+            } else {
+                const f = br.focusBeforeModal; br.focusBeforeModal = null
+                Qt.callLater(() => {
+                    if (f && f.visible) { f.forceActiveFocus(); return }
+                    const cur = br.Window.activeFocusItem
+                    for (let p = cur; p; p = p.parent)
+                        if (p === br) return // (already inside the page)
+                    br.focusSearch()
+                })
+            }
+        }
+    }
+    function open() { if (!visible) showRequested() }
+    function close() { if (visible) leaveRequested() }
+    // (as in a dialog: the ring shows for the keyboard, not for a click; Esc belongs to a
+    //  focused control's own handler first, and leaves the page only if it doesn't take it)
+    Keys.onShortcutOverride: (e) => { if ([Qt.Key_Tab, Qt.Key_Backtab, Qt.Key_Up, Qt.Key_Down].includes(e.key)) Ui.keyFocus = true; e.accepted = false }
+    Item {
+        anchors.fill: parent
+        z: 1000
+        PointHandler { onActiveChanged: if (active) Ui.keyFocus = false }
+    }
+    Keys.onEscapePressed: (e) => { e.accepted = true; if (!e.isAutoRepeat) pressEscape() }
 
     // ---- state ----
     property string projectFilter: ""  // "" = all projects
@@ -270,18 +302,23 @@ ModalFrame {
         } else if (approval && approval.project_id && !dirty) // one project's list
             Qt.callLater(() => br.projectFilter = approval.project_id)
     }
-    onAboutToShow: {
-        now = Date.now()
-        backend.reloadModels()
-        if (!dirty) projectFilter = backend.projectId
-        sync()
-    }
-    onOpened: { const first = firstRow(); if (selectedId === "" && !isNew && first !== "") select(first) }
-    onClosed: { // a draft goes with the popup
-        if (isNew) { isNew = false; draft = null; base = null }
-        else if (dirty) discard()
-        escArmed = false
-        resolves = ""
+    onVisibleChanged: {
+        if (visible) {
+            now = Date.now()
+            backend.reloadModels()
+            if (!dirty) projectFilter = backend.projectId
+            sync()
+            Qt.callLater(br.takeFocus)
+            // (the first row, when one is already here; openOn's own
+            //  select, going on synchronously after open(), wins over it)
+            const first = firstRow()
+            if (selectedId === "" && !isNew && first !== "") select(first)
+        } else { // a draft goes with the page
+            if (isNew) { isNew = false; draft = null; base = null }
+            else if (dirty) discard()
+            escArmed = false
+            resolves = ""
+        }
     }
     function pressEscape() {
         if (editor.dismiss()) return
@@ -289,6 +326,13 @@ ModalFrame {
         close()
     }
     Timer { id: disarmEsc; interval: 4000; onTriggered: br.escArmed = false }
+    function takeFocus() {
+        if (!br.visible || Ui.modals > 0) return
+        const f = br.Window.activeFocusItem
+        for (let p = f; p; p = p.parent)
+            if (p === br) return // (already inside: openOn may have focused the name)
+        br.focusSearch()
+    }
     Timer { interval: 30000; repeat: true; running: br.opened; onTriggered: br.now = Date.now() }
 
     // ---- the list: filtered, sorted, grouped; rows move rather than redraw ----
@@ -379,45 +423,83 @@ ModalFrame {
     }
 
     // ---- keys ----
-    Shortcut { sequence: "Ctrl+N"; context: Qt.ApplicationShortcut; enabled: br.opened; onActivated: br.newAutomation() }
-    Shortcut { sequence: "Ctrl+S"; context: Qt.ApplicationShortcut; enabled: br.opened; onActivated: br.save() }
-    Shortcut { sequences: ["Ctrl+Return", "Ctrl+Enter"]; context: Qt.ApplicationShortcut; enabled: br.opened && !br.isNew && br.selectedId !== "" && !br.dirty; onActivated: editor.run() }
-    Shortcut { sequence: "Ctrl+F"; context: Qt.ApplicationShortcut; enabled: br.opened; onActivated: { search.forceActiveFocus(); search.selectAll() } }
+    Shortcut { sequence: "Ctrl+N"; context: Qt.ApplicationShortcut; enabled: br.opened && Ui.modals === 0; onActivated: br.newAutomation() }
+    Shortcut { sequence: "Ctrl+S"; context: Qt.ApplicationShortcut; enabled: br.opened && Ui.modals === 0; onActivated: br.save() }
+    Shortcut { sequences: ["Ctrl+Return", "Ctrl+Enter"]; context: Qt.ApplicationShortcut; enabled: br.opened && Ui.modals === 0 && !br.isNew && br.selectedId !== "" && !br.dirty; onActivated: editor.run() }
+    Shortcut { sequence: "Ctrl+F"; context: Qt.ApplicationShortcut; enabled: br.opened && Ui.modals === 0; onActivated: { search.forceActiveFocus(); search.selectAll() } }
 
-    headerActions: [
-        Select {
-            id: projectBox
-            Layout.preferredWidth: 190
-            readonly property var options: [{ id: "", label: qsTr("All projects") }].concat(
-                backend.projects.map(p => ({ id: p.id, label: p.id === backend.projectId ? qsTr("%1 (this project)").arg(p.name) : p.name })))
-            model: options
-            textRole: "label"
-            currentIndex: Math.max(0, options.findIndex(o => o.id === br.projectFilter))
-            onActivated: (i) => br.projectFilter = options[i].id
-        },
-        Field {
-            id: search
-            Layout.preferredWidth: 220
-            leftPadding: 30
-            rightPadding: 30
-            placeholderText: qsTr("Search (Ctrl+F)")
-            Icon { x: 10; anchors.verticalCenter: parent.verticalCenter; name: "search"; size: 14; color: search.activeFocus ? Ui.text : Ui.muted }
-            IconButton {
-                anchors.right: parent.right; anchors.rightMargin: 3; anchors.verticalCenter: parent.verticalCenter
-                width: 26; height: 26; iconSize: 13; tint: Ui.muted
-                visible: search.text !== ""
-                icon: "x"; tip: qsTr("Clear search")
-                onClicked: { search.text = ""; search.forceActiveFocus() }
-            }
-            Keys.onDownPressed: { br.step(1); list.forceActiveFocus() } // (into the list: Space and Delete act on it)
-            Keys.onUpPressed: { br.step(-1); list.forceActiveFocus() }
-        },
-        PrimaryButton { text: qsTr("New"); icon: "plus"; quiet: true; onClicked: br.newAutomation() }
-    ]
+    Rectangle { anchors.fill: parent; color: Ui.bg }
 
-    fill: ColumnLayout {
+    ColumnLayout {
         anchors.fill: parent
         spacing: 0
+
+        // header: title, count, filter, search, New
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 56
+            Layout.leftMargin: 20
+            Layout.rightMargin: 12
+            spacing: 8
+            Text {
+                textFormat: Text.PlainText
+                text: qsTr("Automations")
+                color: Ui.strong
+                font.pixelSize: Ui.fontLarge
+                font.weight: Font.Bold
+            }
+            Text {
+                visible: text !== "" && br.width >= 700
+                Layout.fillWidth: true
+                Layout.maximumWidth: implicitWidth + 1
+                textFormat: Text.PlainText
+                text: br.hasAny ? qsTr("%1 on  ·  %2 in all").arg(backend.automations.filter(a => a.enabled).length).arg(backend.automations.length)
+                                : qsTr("Recurring work, on a timetable")
+                color: Ui.muted
+                font.pixelSize: Ui.fontBody
+                elide: Text.ElideRight
+            }
+            Select {
+                id: projectBox
+                Layout.preferredWidth: 190
+                Layout.minimumWidth: 120
+                Layout.fillWidth: true
+                Layout.maximumWidth: 190
+                readonly property var options: [{ id: "", label: qsTr("All projects") }].concat(
+                    backend.projects.map(p => ({ id: p.id, label: p.id === backend.projectId ? qsTr("%1 (this project)").arg(p.name) : p.name })))
+                model: options
+                textRole: "label"
+                currentIndex: Math.max(0, options.findIndex(o => o.id === br.projectFilter))
+                onActivated: (i) => br.projectFilter = options[i].id
+            }
+            Field {
+                id: search
+                Layout.preferredWidth: 220
+                Layout.minimumWidth: 120
+                Layout.fillWidth: true
+                Layout.maximumWidth: 220
+                leftPadding: 30
+                rightPadding: 30
+                placeholderText: qsTr("Search (Ctrl+F)")
+                Icon { x: 10; anchors.verticalCenter: parent.verticalCenter; name: "search"; size: 14; color: search.activeFocus ? Ui.text : Ui.muted }
+                IconButton {
+                    anchors.right: parent.right; anchors.rightMargin: 3; anchors.verticalCenter: parent.verticalCenter
+                    width: 26; height: 26; iconSize: 13; tint: Ui.muted
+                    visible: search.text !== ""
+                    icon: "x"; tip: qsTr("Clear search")
+                    onClicked: { search.text = ""; search.forceActiveFocus() }
+                }
+                Keys.onDownPressed: { br.step(1); list.forceActiveFocus() } // (into the list: Space and Delete act on it)
+                Keys.onUpPressed: { br.step(-1); list.forceActiveFocus() }
+            }
+            PrimaryButton { text: qsTr("New"); icon: "plus"; quiet: true; onClicked: br.newAutomation() }
+        }
+        Rectangle { Layout.fillWidth: true; height: 1; color: Ui.line }
+
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            spacing: 0
 
         // the one-time note for schedules made before this screen
         Rectangle {
@@ -658,9 +740,11 @@ ModalFrame {
         }
     }
 
-    // ---- unsaved changes: the footer is there while there are some ----
-    footerShown: dirty
-    footerStart: RowLayout {
+        // ---- unsaved changes: the footer is there while there are some ----
+        ModalFooter {
+            shown: br.dirty
+            lined: true
+            side: RowLayout {
         id: state
         readonly property bool failed: br.saveError !== ""
         readonly property bool warning: br.escArmed || br.warned
@@ -686,17 +770,19 @@ ModalFrame {
             font.pixelSize: Ui.fontBody
         }
     }
-    footer: [
-        PrimaryButton { objectName: "automationDiscard"; text: br.conflict ? qsTr("Reload") : qsTr("Discard"); quiet: true; onClicked: br.discard() },
-        PrimaryButton {
-            objectName: "automationSave"
-            text: br.conflict ? qsTr("Overwrite") : br.isNew ? qsTr("Create") : qsTr("Save")
-            enabled: br.canSave; busy: br.saving
-            onClicked: br.conflict ? br.overwrite() : br.save()
-            Tip.shown: pointed
-            Tip.keys: "Ctrl+S"
+            main: [
+                PrimaryButton { objectName: "automationDiscard"; text: br.conflict ? qsTr("Reload") : qsTr("Discard"); quiet: true; onClicked: br.discard() },
+                PrimaryButton {
+                    objectName: "automationSave"
+                    text: br.conflict ? qsTr("Overwrite") : br.isNew ? qsTr("Create") : qsTr("Save")
+                    enabled: br.canSave; busy: br.saving
+                    onClicked: br.conflict ? br.overwrite() : br.save()
+                    Tip.shown: pointed
+                    Tip.keys: "Ctrl+S"
+                }
+            ]
         }
-    ]
+    }
     SequentialAnimation {
         id: shake
         NumberAnimation { target: shiftX; property: "x"; to: 8; duration: 45 }

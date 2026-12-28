@@ -46,7 +46,7 @@ Rectangle {
 
         DashboardEntry { Layout.fillWidth: true; on: side.view === "dashboard"; onOpen: side.openDashboard() }
         OperatorEntry { Layout.fillWidth: true; visible: backend.operatorSupported; on: side.view === "operator"; onOpen: side.openOperator() }
-        AutomationsEntry { Layout.fillWidth: true; Layout.bottomMargin: 8; onOpen: side.openAutomations() }
+        AutomationsEntry { Layout.fillWidth: true; Layout.bottomMargin: 8; on: side.view === "automations"; onOpen: side.openAutomations() }
 
         RowLayout {
             Layout.fillWidth: true
@@ -150,10 +150,10 @@ Rectangle {
             Layout.fillWidth: true
             implicitHeight: 36
             radius: Ui.rowCorner
-            color: setHover.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
+            color: side.view === "settings" ? Ui.selection : setHover.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
             Behavior on color { ColorAnimation { duration: Ui.fast } }
-            Icon { id: setIcon; anchors.left: parent.left; anchors.leftMargin: 10; anchors.verticalCenter: parent.verticalCenter; name: "settings"; size: 16; color: setHover.hovered ? Ui.strong : Ui.text }
-            Text { anchors.left: setIcon.right; anchors.leftMargin: 10; anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: qsTr("Settings"); color: Ui.text; font.pixelSize: Ui.fontBody }
+            Icon { id: setIcon; anchors.left: parent.left; anchors.leftMargin: 10; anchors.verticalCenter: parent.verticalCenter; name: "settings"; size: 16; color: side.view === "settings" || setHover.hovered ? Ui.strong : Ui.text }
+            Text { anchors.left: setIcon.right; anchors.leftMargin: 10; anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: qsTr("Settings"); color: side.view === "settings" ? Ui.strong : Ui.text; font.pixelSize: Ui.fontBody; font.weight: side.view === "settings" ? Font.DemiBold : Font.Normal }
             Accessible.role: Accessible.Button
             Accessible.name: qsTr("Settings")
             Accessible.onPressAction: side.openSettings()

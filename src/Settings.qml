@@ -3,21 +3,61 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 
-// Settings: a panel with its sections listed on the left and the open one on the right,
-// each with its own scroll. The sections keep their numbers (openTab(i) from elsewhere):
+// Settings: a main-area page with its sections listed on the left and the open one on the
+// right, each with its own scroll. The sections keep their numbers (openTab(i) from elsewhere):
 // 0 Models, 1 Connections, 2 Usage, 3 Server, 4 Machines, 5 Chat, 6 Backups, 7 Web search,
 // 8 Export, 9 Notifications, 10 Docker & devices, 11 Operator, 12 Security, 13 Archived chats.
-// Every page stays made while the panel is, so what's typed in one survives a visit to
-// another; a page loads what it shows when it's opened.
-ModalFrame {
+// Every page stays made while the page is, so what's typed in one survives a visit to
+// another; a page loads what it shows when it's opened. Main shows it over the current
+// view (win.over); leaving returns to the view underneath.
+FocusScope {
     id: dlg
-    size: "large"
-    title: qsTr("Settings")
-    closeName: "settingsClose"
-    fixedHeight: 720
-    // (what changes is saved at once; a key half typed or a pairing code would be lost)
-    form: true
-    holdOpen: securityPane.pairing
+    visible: false
+    readonly property bool opened: visible
+    signal showRequested()
+    signal leaveRequested()
+    focus: true
+    property bool blockedHint: false // (a blocked window shows over Settings only for its address)
+    readonly property bool held: securityPane.pairing // (a live pairing code: Esc asks once)
+    property bool escArmed: false
+    Timer { id: disarmEsc; interval: 4000; onTriggered: dlg.escArmed = false }
+    function focusRail() { dlg.forceActiveFocus(); nav.forceActiveFocus() }
+    property var focusBeforeModal: null // (restored when the last modal over the page closes)
+    Connections {
+        target: Ui
+        function onOpenModalsChanged() {
+            if (!dlg.visible) return
+            if (Ui.modals > 0) {
+                const f = dlg.Window.activeFocusItem
+                for (let p = f; p; p = p.parent)
+                    if (p === dlg) { dlg.focusBeforeModal = f; break }
+            } else {
+                const f = dlg.focusBeforeModal; dlg.focusBeforeModal = null
+                Qt.callLater(() => {
+                    if (f && f.visible) { f.forceActiveFocus(); return }
+                    const cur = dlg.Window.activeFocusItem
+                    for (let p = cur; p; p = p.parent)
+                        if (p === dlg) return // (already inside the page)
+                    dlg.focusRail()
+                })
+            }
+        }
+    }
+    function open() { if (!visible) showRequested() }
+    function close() { if (visible) leaveRequested() }
+    function pressEscape() {
+        if (held && !escArmed) { escArmed = true; disarmEsc.restart(); return }
+        Qt.callLater(close) // (hiding inside the key event crashes key delivery)
+    }
+    // (the ring shows for the keyboard, not for a click; Esc belongs to a
+    //  focused control's own handler first, and leaves the page only if it doesn't take it)
+    Keys.onShortcutOverride: (e) => { if ([Qt.Key_Tab, Qt.Key_Backtab, Qt.Key_Up, Qt.Key_Down].includes(e.key)) Ui.keyFocus = true; e.accepted = false }
+    Item {
+        anchors.fill: parent
+        z: 1000
+        PointHandler { onActiveChanged: if (active) Ui.keyFocus = false }
+    }
+    Keys.onEscapePressed: (e) => { e.accepted = true; if (!e.isAutoRepeat) pressEscape() }
     property int tab: 0
     // the sections in the order the list shows them, under their group's name
     readonly property var sections: [
@@ -56,10 +96,54 @@ ModalFrame {
         if (i === 13) archivedPane.load()
         if (i === 12) backend.loadSecurityData() // (the devices, confirmations and audit move)
     }
-    function openTab(i) { backend.loadConnections(); loadTab(i); open() }
-    // (the Security pane's pairing code leaves with the panel: a live credential isn't left
-    //  showing after the user has moved on; the pane also clears it when its tab closes)
-    onAboutToHide: securityPane.clearSecrets()
+    function openTab(i) {
+        backend.loadConnections(); loadTab(i); open()
+        // (the focused control may belong to the section just left: focus doesn't
+        //  follow a hidden item, so hand it back to the rail)
+        Qt.callLater(() => {
+            for (let p = dlg.Window.activeFocusItem; p && p !== dlg; p = p.parent)
+                if (!p.visible) { nav.forceActiveFocus(); return }
+        })
+    }
+    function takeFocus() {
+        if (!dlg.visible || Ui.modals > 0) return
+        const f = dlg.Window.activeFocusItem
+        for (let p = f; p; p = p.parent)
+            if (p === dlg) return // (already inside: a deep link may have focused a control)
+        dlg.focusRail()
+    }
+    onVisibleChanged: {
+        if (visible) Qt.callLater(dlg.takeFocus)
+        else {
+            escArmed = false
+            // (the Security pane's pairing code leaves with the page: a live credential
+            //  isn't left showing after the user has moved on; the pane also clears it
+            //  when its tab closes)
+            securityPane.clearSecrets()
+        }
+    }
+    // what the arrows, Page Up and Page Down, Home and End scroll: the scroll view the
+    // focus is in, else the largest visible one (the current section's page)
+    function scroller() {
+        const usable = (c) => c.visible && c.originY !== undefined && c.contentY !== undefined && c.height > 0 && c.contentHeight > c.height + 1
+        for (let p = dlg.Window.activeFocusItem; p; p = p.parent)
+            if (usable(p)) return p
+        let best = null
+        const look = (item) => {
+            for (const c of item.children) {
+                if (usable(c) && (!best || c.width * c.height > best.width * best.height)) best = c
+                look(c)
+            }
+        }
+        look(dlg)
+        return best
+    }
+    Keys.onPressed: (e) => {
+        const f = dlg.scroller(), page = f ? f.height - 40 : 0
+        const by = { [Qt.Key_Down]: 60, [Qt.Key_Up]: -60, [Qt.Key_PageDown]: page, [Qt.Key_PageUp]: -page, [Qt.Key_Home]: -Infinity, [Qt.Key_End]: Infinity }[e.key]
+        if (!f || by === undefined || e.modifiers & ~Qt.KeypadModifier) { e.accepted = false; return }
+        f.contentY = Math.max(f.originY, Math.min(f.contentY + by, f.originY + f.contentHeight - f.height))
+    }
     // Machines, with a machine's sheet open on a tab (a resource notice's Open)
     function openMachine(id, which) { openTab(4); machinesPane.showMachine(id, which) }
     // Archived chats, a project's only ("" every project's)
@@ -67,32 +151,61 @@ ModalFrame {
     // a section opened on one of its parts (Connections: "git", "tools", "repos")
     function openPart(i, part) { if (i === 1) connectionsPane.part = part; openTab(i) }
 
-    fill: RowLayout {
+    Rectangle { anchors.fill: parent; color: Ui.bg }
+
+    RowLayout {
         anchors.fill: parent
         spacing: 0
 
         // ===== the sections =====
         PanelNav {
+            id: nav
             Layout.fillHeight: true
             Layout.preferredWidth: implicitWidth
             Behavior on Layout.preferredWidth { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
             sections: dlg.sections
             current: dlg.tab
             onPicked: (k) => dlg.loadTab(k)
-            footer: Text { // this app's version, out of the way
-                Layout.leftMargin: 10
-                textFormat: Text.PlainText
-                text: qsTr("Switchboard %1").arg(backend.appVersion)
-                color: Ui.muted
-                font.pixelSize: Ui.fontSmall
-                elide: Text.ElideRight
-                Layout.fillWidth: true
+            footer: ColumnLayout {
+                spacing: 4
+                Text {
+                    visible: dlg.escArmed
+                    Layout.leftMargin: 10
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    text: qsTr("A pairing code is showing. Press Esc again to leave without it.")
+                    color: Ui.warn
+                    font.pixelSize: Ui.fontSmall
+                }
+                Text {
+                    visible: dlg.blockedHint
+                    Layout.leftMargin: 10
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    text: qsTr("This device isn't paired. Esc goes back to pairing.")
+                    color: Ui.warn
+                    font.pixelSize: Ui.fontSmall
+                }
+                Text { // this app's version, out of the way
+                    Layout.leftMargin: 10
+                    textFormat: Text.PlainText
+                    text: qsTr("Switchboard %1").arg(backend.appVersion)
+                    color: Ui.muted
+                    font.pixelSize: Ui.fontSmall
+                    elide: Text.ElideRight
+                    Layout.fillWidth: true
+                }
             }
         }
 
         // ===== the open section =====
+        // (on a wide window the column keeps the 746 px measure, left-aligned)
         ColumnLayout {
             Layout.fillWidth: true
+            Layout.minimumWidth: 0 // (a narrow window compresses the panes, it doesn't overflow)
+            Layout.maximumWidth: 746
             Layout.fillHeight: true
             spacing: 0
 
