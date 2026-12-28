@@ -5,7 +5,7 @@ import QtQuick.Layouts
 import Switchboard
 
 // The message box under a transcript (ChatPane's, OperatorPage's): the text, the keys it takes,
-// and Send (Stop while the other side works). A project's chat (extras) also has its files, "/"
+// and Send (Stop while the other side works), and files. A project's chat (extras) also has "/"
 // for the project's skills, "@" for models and colours, "#" for its artifacts and the push / PR
 // permission chips; Operator's box has none of those. Hex colours get a swatch in both.
 // The lists that open above it draw over `overlay` (the pane), which they fill.
@@ -14,6 +14,7 @@ Item {
     id: box
     property Item overlay: parent
     property bool extras: true      // a project's chat: files, skills, @models, #artifacts, permissions
+    property bool files: extras     // the attach button, dropped and pasted files
     property bool working: false    // the other side works: Enter queues the message
     property bool canSendNow: true  // while working, Ctrl+Enter sends now (its current step stops)
     property bool closed: false     // read only (an ended consult agent): nothing is sent
@@ -105,7 +106,7 @@ Item {
     }
     // files dropped or picked: they attach to the message being written
     function addFiles(urls) {
-        if (!box.extras)
+        if (!box.files)
             return
         fileStrip.addUrls(urls)
         field.forceActiveFocus()
@@ -146,7 +147,7 @@ Item {
         AttachmentStrip {
             id: fileStrip
             chatId: box.chatId // each chat keeps its own files
-            visible: box.extras
+            visible: box.files
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top
@@ -251,7 +252,7 @@ Item {
                             return
                         }
                     }
-                    if (box.extras && e.matches(StandardKey.Paste) && fileStrip.paste()) { // an image or files: attach them
+                    if (box.files && e.matches(StandardKey.Paste) && fileStrip.paste()) { // an image or files: attach them
                         e.accepted = true
                         return
                     }
@@ -273,7 +274,7 @@ Item {
             anchors.bottomMargin: 8
             height: 36
             spacing: 8
-            AttachButton { visible: box.extras; onPicked: (urls) => box.addFiles(urls) }
+            AttachButton { visible: box.files; onPicked: (urls) => box.addFiles(urls) }
             ModelChip {
                 id: chip
                 visible: box.modelChip

@@ -563,6 +563,9 @@ ApplicationWindow {
                 visible: win.view === "operator"
                 onOpenSettings: settings.openTab(11)
                 onOpenThread: (threadId) => win.openChat(threadId)
+                onOpenImage: (items, index) => lightbox.show(items, index)
+                onOpenDocument: (doc) => docViewer.show(doc)
+                onSaveImage: (item) => imageSaver.save(item, win.activeFocusItem)
             }
         }
 

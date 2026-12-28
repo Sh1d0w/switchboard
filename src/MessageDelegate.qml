@@ -255,6 +255,7 @@ Item {
                             items: userRow.attachments
                             maxWidth: msg.colW * 0.82
                             messageText: msg.text
+                            viewOnly: msg.noLinks
                             onOpenImage: (items, index) => msg.openImage(items, index)
                             onOpenDocument: (doc) => msg.openDocument(doc)
                             onSaveImage: (item) => msg.saveImage(item)

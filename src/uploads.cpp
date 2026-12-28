@@ -31,9 +31,9 @@ QString ChunkedUpload::refusal(int status, qint64 maxFile) {
     return tr("Upload failed");
 }
 
-ChunkedUpload::ChunkedUpload(const QString &threadId, const QString &filePath, const QString &name, qint64 size, qint64 maxFile, Send send,
+ChunkedUpload::ChunkedUpload(const QString &holder, const QString &filePath, const QString &name, qint64 size, qint64 maxFile, Send send,
                              QObject *parent)
-    : QObject(parent), m_threadId(threadId), m_path(filePath), m_name(name), m_size(size), m_maxFile(maxFile), m_send(std::move(send)),
+    : QObject(parent), m_holder(holder), m_path(filePath), m_name(name), m_size(size), m_maxFile(maxFile), m_send(std::move(send)),
       m_file(filePath) {
     m_wait.setSingleShot(true);
     connect(&m_wait, &QTimer::timeout, this, [this] {
@@ -120,7 +120,7 @@ void ChunkedUpload::create() {
     QPointer<ChunkedUpload> self(this);
     static const QRegularExpression upId(QStringLiteral("^up_[0-9a-f]{32}$")); // (it becomes a path)
     m_creating = true;
-    m_reply = m_send("POST", "/threads/" + m_threadId + "/uploads", body, 60000, [self, send = m_send](int status, const QVariant &json, bool reached) {
+    m_reply = m_send("POST", m_holder + "/uploads", body, 60000, [self, send = m_send](int status, const QVariant &json, bool reached) {
         if (self)
             self->m_creating = false;
         if (!self || self->m_state == State::Cancelled) {

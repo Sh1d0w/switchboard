@@ -1543,10 +1543,12 @@ struct FakeOperator {
                          {"used_today", 183402}, {"proposable", QJsonArray{"set_model_label", "set_project_machines", "set_shiny_thing"}}};
     QMap<QString, QJsonObject> convs;
     QMap<QString, QJsonObject> proposals;
+    QMap<QString, QJsonObject> uploads; // by sha
     QJsonArray events; // stored, oldest first
     qint64 nextId = 1;
     int made = 0;
     QString approveAs = "applied"; // the state an approve answers
+    int messageStatus = 200;       // (a message refused)
     int answerStatus = 200;        // (409: answered meanwhile)
     QStringList sinces;            // each stream's since=, in order
 
@@ -1614,7 +1616,30 @@ struct FakeOperator {
                     mine.append(e);
             body = json(mine);
         } else if (r.method == "POST" && parts.size() == 5 && parts[4] == "messages") {
-            push("user_message", parts[3], QJsonObject{{"text", r.body["text"]}});
+            if (messageStatus != 200) {
+                status = messageStatus;
+                body = R"({"error":"8 messages wait already"})";
+                return true;
+            }
+            QJsonObject said{{"text", r.body["text"]}};
+            if (r.body.contains("attachments")) {
+                QJsonArray files; // (whole, as they were uploaded)
+                for (const QJsonValue &a : r.body["attachments"].toArray())
+                    files.append(uploads.value(a["sha"].toString()));
+                said["attachments"] = files;
+            }
+            push("user_message", parts[3], said);
+            body = R"({"ok":true})";
+        } else if (r.method == "POST" && parts.size() == 5 && parts[4] == "attachments") {
+            const QString name = QUrlQuery(r.query).queryItemValue("name", QUrl::FullyDecoded);
+            QJsonObject ref{{"sha", QString::fromLatin1(QCryptographicHash::hash(name.toUtf8(), QCryptographicHash::Sha256).toHex())}, {"name", name},
+                            {"mime", name.endsWith(".png") ? "image/png" : "text/plain"}, {"size", 5}};
+            if (name.endsWith(".zip"))
+                ref["note"] = "Operator can't open this file. It can pass it on to an agent.";
+            uploads[ref["sha"].toString()] = ref;
+            status = 201;
+            body = json(ref);
+        } else if (r.method == "DELETE" && parts.size() == 6 && parts[4] == "attachments") {
             body = R"({"ok":true})";
         } else if (r.method == "POST" && parts.size() == 5 && parts[4] == "stop") {
             body = R"({"ok":true})";

@@ -1767,7 +1767,7 @@ void SwitchboardTests::streamWaitsWhileTooOld() {
     QTemporaryDir out;
     b.requestText("/memory/RULES.md", js.evaluate("cb('text')"));
     b.download("/export", out.path() + "/export.tar", QJSValue(), js.evaluate("cb('download')"));
-    b.uploadAttachment("th_1", QUrl::fromLocalFile(out.path() + "/x").toString(), "x", QJSValue(), js.evaluate("cb('attachment')"));
+    b.uploadAttachment("/threads/th_1", QUrl::fromLocalFile(out.path() + "/x").toString(), "x", QJSValue(), js.evaluate("cb('attachment')"));
     QSignalSpy toast(&b, &Backend::toast);
     b.cacheBlob(QString(64, 'a'), "a.png", [](const QString &) {});
     for (const char *k : {"text", "download", "attachment"})
