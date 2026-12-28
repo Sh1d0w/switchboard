@@ -21,6 +21,7 @@ Rectangle {
     readonly property bool menuOpen: feed.menuOpen || piece.menuOpen
     readonly property alias pieceShown: piece.visible
     function closePiece() { piece.close() }
+    function takeFocus() { if (pieceShown) piece.takeFocus(); else forceActiveFocus() }
     readonly property alias needs: needsView
     function openNeeds(id) {
         mode = "needs"

@@ -435,6 +435,7 @@ void SwitchboardTests::workByKeyboard() {
         }
         return out.join(" ");
     };
+    QVERIFY(still(w, page)); // (the keys go by where the rows are)
     QCOMPARE(walk(Qt::Key_Down, 6), QString("h1 h2 h5 h4 earlier earlier"));
     QTest::keyClick(w, Qt::Key_Return);
     QTRY_COMPARE(walk(Qt::Key_Down, 1), QString("h7"));
@@ -663,7 +664,7 @@ void SwitchboardTests::workOpensFromTheDashboard() {
         auto row = [&](const char *kind, const char *id, const char *title) {
             return QJsonObject{{"kind", kind}, {"id", id}, {"group", "new"}, {"title", title}, {"updated", work.now}, {"new", true}, {"asks", QJsonArray{}}, {"pulls", QJsonArray{}}};
         };
-        const QJsonArray mine{row("agent", "h5", "Cut the autumn-drop promo"), row("agent", "h9", "No card"), row("coordinator", "main", "The coordinator asks")};
+        const QJsonArray mine{row("agent", "h5", "Cut the autumn-drop promo"), row("agent", "h1", "One to answer"), row("agent", "h9", "No card"), row("coordinator", "main", "The coordinator asks")};
         body = QJsonDocument(QJsonObject{{"projects", QJsonArray{QJsonObject{{"project_id", "pj_two"}, {"chat", "w_main"}, {"rows", QJsonArray{row("chat", "w1", "One"), row("chat", "w2", "Two"), row("chat", "w3", "Three"), row("chat", "w4", "Four"), row("chat", "w5", "Five"), row("chat", "w6", "Six")}}},
                                                                  QJsonObject{{"project_id", mw.pid}, {"chat", "main"}, {"rows", mine}}}}}).toJson();
         return true;
@@ -759,8 +760,22 @@ void SwitchboardTests::workOpensFromTheDashboard() {
     QVERIFY(!piece->isVisible());
     QTest::keyClick(w, Qt::Key_Escape);
     QVERIFY(piece->isVisible());
+    QVERIFY(piece->isAncestorOf(w->activeFocusItem())); // (the keyboard is back in it)
+    QTest::keyClick(w, Qt::Key_Tab);
+    QVERIFY(ringShows());
     QTest::keyClick(w, Qt::Key_Escape);
     QVERIFY(!piece->isVisible());
+    // ---- another opened while the first is still being read: the late answer isn't taken for it
+    QTRY_VERIFY(!piece->property("reading").toBool());
+    mw.host.getDelayMs = 200;
+    tap(w, row("h5"));
+    QTest::keyClick(w, Qt::Key_Escape);
+    scroll->setProperty("contentY", at);
+    tap(w, row("h1"));
+    QTRY_VERIFY(named(piece, "workDetailTitle"));
+    QCOMPARE(named(piece, "workDetail")->property("cardId").toString(), QString("h1"));
+    mw.host.getDelayMs = 0;
+    QTest::keyClick(w, Qt::Key_Escape);
     // ---- one that can't be read says so, and tries again
     broken = true;
     tap(w, row("h5"));
@@ -798,6 +813,24 @@ void SwitchboardTests::workOpensFromTheDashboard() {
         QTest::keyClick(w, Qt::Key_Escape);
         QVERIFY(!piece->isVisible() && scroll->isVisible());
     }
+
+    // ---- a server without the one read of every project: the same page
+    b.m_server.remove("work_all");
+    b.m_projectsLoaded = true;
+    b.m_threads.insert("h1", QVariantMap{{"id", "h1"}, {"project_id", mw.pid}, {"parent_id", "main"}, {"kind", "sub"}, {"title", "One to answer"}, {"status", "running"}});
+    emit b.serverChanged();
+    emit b.threadsChanged();
+    QTRY_VERIFY(row("h1") && !row("h5"));
+    scroll->setProperty("contentY", 0);
+    QVERIFY(still(w, page));
+    tap(w, row("h1"));
+    QTRY_VERIFY(named(piece, "workDetail"));
+    QCOMPARE(view(), QString("dashboard"));
+    QTest::keyClick(w, Qt::Key_Escape);
+    b.m_server.insert("work_all", true);
+    emit b.serverChanged();
+    QTRY_VERIFY(row("h9") && row("h5"));
+    QVERIFY(still(w, page));
 
     // ---- no card for it: its chat; the coordinator's own: the project's
     scroll->setProperty("contentY", at);

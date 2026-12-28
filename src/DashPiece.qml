@@ -25,10 +25,12 @@ Rectangle {
     function open(project, chat, id) {
         card = null
         error = ""
+        marked = 0
         piece = { project: project, chat: chat, id: id }
         read()
         forceActiveFocus()
     }
+    function takeFocus() { (detail.item || dp).forceActiveFocus() }
     function close() {
         if (!piece) return
         mark() // (what came while it was on screen was seen)
@@ -45,7 +47,7 @@ Rectangle {
         if (reading) { again = true; return }
         reading = true
         const of = piece.id
-        backend.request("GET", "/projects/" + piece.project + "/work?chat=" + piece.chat, null, (e, r) => {
+        backend.request("GET", "/projects/" + encodeURIComponent(piece.project) + "/work?chat=" + encodeURIComponent(piece.chat), null, (e, r) => {
             dp.reading = false
             if (dp.piece && dp.piece.id === of) dp.landed(e, r)
             else dp.again = true
@@ -68,12 +70,14 @@ Rectangle {
         if (first) { since = c.seen; sinceAt = c.seen_at || 0 }
         card = c
         if (first) mark()
-        if (keyed) Qt.callLater(() => { if (detail.item) detail.item.forceActiveFocus() })
+        if (keyed) Qt.callLater(takeFocus)
     }
+    property double marked: 0 // posted, perhaps not read back yet
     function mark() {
-        if (!card || card.through <= card.seen) return
-        backend.request("POST", "/projects/" + piece.project + "/work/seen", { chat: piece.chat, cards: [{ id: card.id, through: card.through }] },
-                        (e) => { if (e) backend.toast(e); dp.read() })
+        if (!card || card.through <= Math.max(card.seen, marked)) return
+        marked = card.through
+        backend.request("POST", "/projects/" + encodeURIComponent(piece.project) + "/work/seen", { chat: piece.chat, cards: [{ id: card.id, through: card.through }] },
+                        (e) => { if (e) { backend.toast(e); dp.marked = 0 } dp.read() })
     }
     Timer { id: soon; interval: 150; onTriggered: dp.read() }
     Connections {

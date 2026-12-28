@@ -299,7 +299,7 @@ void SwitchboardTests::planRibbonSitsAboveTheComposer() {
         check(width, "Reproduce the redirect loop", "Step 1 of 2");
     // no plan: no ribbon, the composer moves down to the transcript
     b.handleEvent(streamEvent(61, "todo_update", "h1", {{"items", QVariantList{}}}));
-    QTRY_COMPARE(plan->height(), 0.0);
+    QTRY_VERIFY(!plan->isVisible() && plan->implicitHeight() == 0); // (hidden, its layout no longer sets its height)
     QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
 }
 

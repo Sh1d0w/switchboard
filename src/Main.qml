@@ -87,7 +87,7 @@ ApplicationWindow {
     function leavePage() {
         if (view === "dashboard" && dashboardPage.mode === "needs" && needsFrom === "") {
             dashboardPage.mode = "all"
-            return dashboardPage.forceActiveFocus()
+            return dashboardPage.takeFocus()
         }
         if (view === "dashboard" && dashboardPage.pieceShown) return dashboardPage.closePiece()
         if (view === "dashboard" && needsFrom === "operator") view = "operator"; else showProject()
