@@ -3,7 +3,7 @@ import QtQuick.Controls
 import Switchboard
 
 // The video viewer's scrubber: a 4 px track (6 px while hovered), the played part in the accent,
-// a 12 px knob. Hovering shows the time (and the chapter) above the pointer; a click or a drag
+// a 12 px knob; what is downloaded shows lighter. Hovering shows the time (and the chapter) above the pointer; a click or a drag
 // seeks (seek(seconds, final): final once the drag ends, the picture follows meanwhile, one seek
 // at a time, which the caller throttles). Each queued note is a 10 px dot (a range note: a band
 // with its dot at its start), its number on hover; a click on one gives noteClicked. The marked
@@ -18,6 +18,7 @@ Item {
     property bool rangeMode: false
     property var notes: []          // [{n, at, to}]
     property var chapters: []       // [{t, title}]
+    property var downloaded: []     // the stretches that are here, x to y as fractions
     signal seek(real seconds, bool final)
     signal noteClicked(int index)
     signal rangeEdited(real from, real to)
@@ -49,6 +50,17 @@ Item {
         height: hover.hovered || drag.active ? 6 : 4
         Behavior on height { NumberAnimation { duration: Ui.fast } }
         Rectangle { anchors.fill: parent; radius: height / 2; color: Ui.line }
+        Repeater {
+            model: sc.downloaded
+            Rectangle {
+                required property point modelData
+                objectName: "videoDownloaded"
+                x: trackBox.width * modelData.x
+                width: trackBox.width * (modelData.y - modelData.x)
+                height: parent.height; radius: height / 2
+                color: Qt.alpha(Ui.strong, 0.3)
+            }
+        }
         Rectangle {
             width: Math.max(0, sc.xAt(sc.position) - sc.pad)
             height: parent.height; radius: height / 2

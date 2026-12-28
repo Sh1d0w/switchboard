@@ -1769,7 +1769,7 @@ void SwitchboardTests::streamWaitsWhileTooOld() {
     b.download("/export", out.path() + "/export.tar", QJSValue(), js.evaluate("cb('download')"));
     b.uploadAttachment("/threads/th_1", QUrl::fromLocalFile(out.path() + "/x").toString(), "x", QJSValue(), js.evaluate("cb('attachment')"));
     QSignalSpy toast(&b, &Backend::toast);
-    b.fetchBlob(QString(64, 'a'), "a.png", QJSValue());
+    b.cacheBlob(QString(64, 'a'), "a.png", [](const QString &) {});
     for (const char *k : {"text", "download", "attachment"})
         QTRY_VERIFY2(js.evaluate(QString("got['%1']").arg(k)).toString().contains("can't work together"), k);
     QTRY_VERIFY(!toast.isEmpty() && toast.first().first().toString().contains("can't work together"));

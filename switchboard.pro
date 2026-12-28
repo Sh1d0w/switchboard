@@ -19,6 +19,8 @@ TEMPLATE = app
 
 HEADERS += \
     src/backend.h \
+    src/blobparts.h \
+    src/blobplayer.h \
     src/clipboard.h \
     src/highlighter.h \
     src/hostsetup.h \
@@ -54,6 +56,8 @@ HEADERS += \
 SOURCES += \
     src/main.cpp \
     src/backend.cpp \
+    src/blobparts.cpp \
+    src/blobplayer.cpp \
     src/operator.cpp \
     src/resourcestore.cpp \
     src/workall.cpp \

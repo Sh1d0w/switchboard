@@ -22,7 +22,7 @@ Rectangle {
         anchors.margins: 1
         radius: tile.radius
         visible: tile.drawn
-        source: tile.image ? backend.blobUrl(tile.media.sha) : tile.posterSha !== "" ? backend.posterUrl(tile.posterSha) : ""
+        source: tile.image ? backend.pictureUrl(tile.media.sha) : tile.posterSha !== "" ? backend.posterUrl(tile.posterSha) : ""
         decodeWidth: Ui.tileDecode
     }
     Icon {

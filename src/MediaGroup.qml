@@ -50,7 +50,7 @@ Item {
                     anchors.fill: parent
                     radius: Ui.cardCorner
                     visible: !cell.video || (cell.posterSha !== "" && pic.status !== Image.Error)
-                    source: cell.video ? (cell.posterSha !== "" ? backend.posterUrl(cell.posterSha) : "") : backend.blobUrl(cell.modelData.sha)
+                    source: cell.video ? (cell.posterSha !== "" ? backend.posterUrl(cell.posterSha) : "") : backend.pictureUrl(cell.modelData.sha)
                     decodeWidth: Ui.tileDecode
                 }
                 Rectangle { // a video's play disc, over its poster (the film icon below stands in when there is none)
