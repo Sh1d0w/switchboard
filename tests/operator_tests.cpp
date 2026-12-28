@@ -1324,6 +1324,7 @@ void SwitchboardTests::operatorSettingsAndEntryPoints() {
     // ---- Models: a model's display name ----
     // (last: a saved model reloads everything; the mock answers /whoami as it stands)
     // A server with Operator takes a model's display name (they came at the same level).
+    w->resize(1320, 860); // (the price editor's five columns want the room the modal gave it)
     b.m_server.insert("operator", true);
     emit b.serverChanged();
     QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, 0));

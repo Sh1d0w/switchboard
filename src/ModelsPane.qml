@@ -641,6 +641,7 @@ ColumnLayout {
                                     visible: pane.labelsSupported
                                     Layout.columnSpan: 4
                                     Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
                                     Layout.bottomMargin: 6
                                     placeholderText: qsTr("As the provider names it")
                                     maximumLength: 60
@@ -648,13 +649,14 @@ ColumnLayout {
                                     onTextEdited: pane.prices.label = text
                                 }
                                 Item { visible: pane.labelsSupported; implicitWidth: 1 }
-                                FieldLabel { text: qsTr("Context (tokens)"); topPadding: 0 }
-                                FieldLabel { text: qsTr("Input $/M"); topPadding: 0 }
-                                FieldLabel { text: qsTr("Cached $/M"); topPadding: 0 }
-                                FieldLabel { text: qsTr("Output $/M"); topPadding: 0 }
+                                FieldLabel { text: qsTr("Context (tokens)"); topPadding: 0; Layout.minimumWidth: 0; elide: Text.ElideRight }
+                                FieldLabel { text: qsTr("Input $/M"); topPadding: 0; Layout.minimumWidth: 0; elide: Text.ElideRight }
+                                FieldLabel { text: qsTr("Cached $/M"); topPadding: 0; Layout.minimumWidth: 0; elide: Text.ElideRight }
+                                FieldLabel { text: qsTr("Output $/M"); topPadding: 0; Layout.minimumWidth: 0; elide: Text.ElideRight }
                                 Item { implicitWidth: 1 }
                                 Field {
                                     Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
                                     placeholderText: pane.priceModel && pane.priceModel.caps.context ? String(pane.priceModel.caps.context) : qsTr("as reported")
                                     text: pane.prices.ctx || ""
                                     onTextEdited: pane.prices.ctx = text
@@ -665,6 +667,7 @@ ColumnLayout {
                                     Field {
                                         required property string modelData
                                         Layout.fillWidth: true
+                                        Layout.minimumWidth: 0
                                         placeholderText: "0.00"
                                         text: pane.prices[modelData] || ""
                                         onTextEdited: pane.prices[modelData] = text

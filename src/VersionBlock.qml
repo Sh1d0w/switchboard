@@ -10,7 +10,9 @@ Rectangle {
     readonly property string kind: backend.serverUpdate // "app-too-old" | "server-too-old"
     readonly property bool canUpdate: kind === "server-too-old" && backend.canUpdateServer
     property string err: ""
-    visible: kind === "app-too-old" || kind === "server-too-old"
+    property bool yielded: false // (Settings shows over the block: the server's address is there)
+    readonly property bool active: kind === "app-too-old" || kind === "server-too-old"
+    visible: active && !yielded
     color: Ui.bg
     MouseArea { anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.AllButtons } // (nothing under it)
 

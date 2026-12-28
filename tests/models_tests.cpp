@@ -52,11 +52,10 @@ void SwitchboardTests::providersOpenCollapsed() {
     h.view.rootContext()->setContextProperty("hostSetup", &hostSetup);
     h.view.rootContext()->setContextProperty("clipboard", &clipboard);
     QVERIFY2(h.load("import QtQuick\nimport QtQuick.Controls.Material\nRectangle { color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent;"
-                    " Material.background: Ui.raised; Material.foreground: Ui.strong; Settings { objectName: \"settings\" } }"),
+                    " Material.background: Ui.raised; Material.foreground: Ui.strong; Settings { objectName: \"settings\"; anchors.fill: parent; onShowRequested: visible = true; onLeaveRequested: visible = false } }"),
              qPrintable(h.warnings.join("\n")));
     QObject *settings = h.find("settings");
     QVERIFY(settings);
-    settings->setProperty("fixedHeight", 840); // (tall enough to click what unfolds without scrolling)
     QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, 0)); // Settings → Models
     QTest::qWait(300);
     QObject *mp = nullptr;

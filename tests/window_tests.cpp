@@ -228,9 +228,11 @@ void SwitchboardTests::windowShortcutsAndPalettes() {
     QObject *settings = w->findChild<QObject *>("settings");
     QTest::keyClick(w, Qt::Key_Comma, Qt::ControlModifier);
     QTRY_VERIFY(settings->property("opened").toBool());
+    QTRY_COMPARE(w->property("over").toString(), QString("settings"));
     QCOMPARE(settings->property("tab").toInt(), 0);
     QTest::keyClick(w, Qt::Key_Escape);
     QTRY_VERIFY(!settings->property("visible").toBool());
+    QCOMPARE(w->property("over").toString(), QString("")); // (back to the chat, not a forced Dashboard)
     QTest::keyClick(w, Qt::Key_M, Qt::ControlModifier);
     QTRY_VERIFY(settings->property("opened").toBool());
     QCOMPARE(settings->property("tab").toInt(), 4); // Machines
@@ -259,9 +261,12 @@ void SwitchboardTests::windowShortcutsAndPalettes() {
         QTest::qWait(100);
         QVERIFY(automations->property("opened").toBool());
     }
-    itemsNamed(w->contentItem(), "automationsClose").value(0)->forceActiveFocus();
+    // (a page, not a modal: no corner X — focus the page itself, outside any field)
+    if (QQuickItem *focused = w->activeFocusItem()) focused->setFocus(false);
+    qobject_cast<QQuickItem *>(automations)->forceActiveFocus();
     QTest::keyClick(w, Qt::Key_A, Qt::ControlModifier);
     QTRY_VERIFY(!automations->property("visible").toBool());
+    QCOMPARE(w->property("over").toString(), QString("")); // (Esc/Ctrl+A returns to the view underneath)
     // Ctrl+D from Automations: it closes, the Dashboard shows
     QTest::keyClick(w, Qt::Key_A, Qt::ControlModifier);
     QTRY_VERIFY(automations->property("opened").toBool());
@@ -584,5 +589,163 @@ void SwitchboardTests::dockViewsStackSafely() {
     QObject *panel = panels.first();
     QMetaObject::invokeMethod(panel, "chatOpened");
     QTRY_COMPARE(w->property("openView").toString(), QString());
+    QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+}
+
+// Settings and Automations as main-area pages (win.over over win.view): deep links land
+// on the page, Esc returns to the view underneath, and an Automations draft holds the
+// page against every leave path until Esc twice.
+void SwitchboardTests::settingsAndAutomationsArePages() {
+    MainWindowHarness mw;
+    QVERIFY(mw.ready);
+    seedWindow(mw.backend, mw.pid);
+    Backend &b = mw.backend;
+    b.m_server.insert("operator", true);
+    const auto mk = [](const char *id, const char *name) {
+        return QVariantMap{{"id", id}, {"project_id", "pj_window"}, {"name", name}, {"cron", "0 9 * * 1-5"},
+                           {"once_at", 0}, {"tz", "Europe/Berlin"}, {"enabled", true}, {"task", "Do the thing"},
+                           {"model", ""}, {"next", QVariantList{QVariant::fromValue<qint64>(1765000000000)}}};
+    };
+    b.m_automations = {mk("au_1", "Nightly dependency check"), mk("au_2", "Monday changelog")};
+    emit b.automationsChanged();
+    std::unique_ptr<QQmlApplicationEngine> engine;
+    QQuickWindow *w = mw.open(engine);
+    QVERIFY(w);
+    QObject *settings = w->findChild<QObject *>("settings");
+    QObject *automations = w->findChild<QObject *>("automations");
+    QVERIFY(settings && automations);
+
+    // ---- Settings: a page in the main area, deep-linked, Esc returns underneath ----
+    w->setProperty("view", "dashboard");
+    QTRY_COMPARE(w->property("view").toString(), QString("dashboard"));
+    QVERIFY(b.openDeepLink("switchboard:settings/usage"));
+    QTRY_COMPARE(w->property("over").toString(), QString("settings"));
+    QCOMPARE(settings->property("tab").toInt(), 2);
+    QCOMPARE(w->property("view").toString(), QString("dashboard")); // (the view underneath did not move)
+    QVERIFY(!w->property("popupShown").toBool());
+    QTest::keyClick(w, Qt::Key_Escape);
+    QTRY_COMPARE(w->property("over").toString(), QString(""));
+    QCOMPARE(w->property("view").toString(), QString("dashboard"));
+    // from Operator, Ctrl+, goes to Models and Esc brings Operator back
+    w->setProperty("view", "operator");
+    QTest::keyClick(w, Qt::Key_Comma, Qt::ControlModifier);
+    QTRY_COMPARE(w->property("over").toString(), QString("settings"));
+    QCOMPARE(settings->property("tab").toInt(), 0);
+    QTest::keyClick(w, Qt::Key_Escape);
+    QTRY_COMPARE(w->property("over").toString(), QString(""));
+    QCOMPARE(w->property("view").toString(), QString("operator"));
+    // an unknown deep link opens nothing
+    QVERIFY(!b.openDeepLink("switchboard:settings/nope"));
+    QCOMPARE(w->property("over").toString(), QString(""));
+
+    // ---- Automations: deep link selects the automation ----
+    w->setProperty("view", "chat");
+    QVERIFY(b.openDeepLink("switchboard:automation/au_2"));
+    QTRY_COMPARE(w->property("over").toString(), QString("automations"));
+    QTRY_COMPARE(automations->property("selectedId").toString(), QString("au_2"));
+    QTest::keyClick(w, Qt::Key_Escape); // (clean page: Esc leaves at once)
+    QTRY_COMPARE(w->property("over").toString(), QString(""));
+
+    // ---- the draft guard: row pick, openChat and Ctrl+D hold the page ----
+    QMetaObject::invokeMethod(automations, "open");
+    QTRY_VERIFY(automations->property("opened").toBool());
+    QTRY_COMPARE(automations->property("selectedId").toString(), QString("au_2")); // (reopening keeps the last selection, as the modal did)
+    QMetaObject::invokeMethod(automations, "setField", Q_ARG(QVariant, QString("name")), Q_ARG(QVariant, QString("Changed name")));
+    QTRY_VERIFY(automations->property("dirty").toBool());
+    QMetaObject::invokeMethod(automations, "select", Q_ARG(QVariant, QString("au_1")));
+    QCOMPARE(automations->property("selectedId").toString(), QString("au_2")); // (a draft is never lost on a row pick)
+    QMetaObject::invokeMethod(w, "openChat", Q_ARG(QVariant, QString("h1")));
+    QCOMPARE(w->property("over").toString(), QString("automations")); // (the chat changed underneath, the page stays)
+    QTest::keyClick(w, Qt::Key_D, Qt::ControlModifier); // (Ctrl+D arms the discard, it does not leave)
+    QCOMPARE(w->property("over").toString(), QString("automations"));
+    QTRY_VERIFY(automations->property("escArmed").toBool());
+    QTest::keyClick(w, Qt::Key_Escape); // (second Esc discards and leaves)
+    QTRY_COMPARE(w->property("over").toString(), QString(""));
+    QVERIFY(!automations->property("dirty").toBool());
+    QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+}
+
+// Settings as a page: Esc inside an in-place editor closes the editor, not the page;
+// Tab shows the focus ring and a click clears it; a live pairing code asks once before
+// leaving; over a blocked window the gate yields to Settings and Esc returns to it.
+void SwitchboardTests::settingsPageKeyboardAndGuards() {
+    MainWindowHarness mw;
+    QVERIFY(mw.ready);
+    seedWindow(mw.backend, mw.pid);
+    Backend &b = mw.backend;
+    b.m_providers = {QVariantMap{{"id", "pv"}, {"name", "Local"}, {"kind", "anthropic"}, {"base_url", ""}, {"has_key", true}}};
+    b.m_models = {QVariantMap{{"id", "pv/claude-opus-5-6"}, {"provider_id", "pv"}, {"name", "claude-opus-5-6"}, {"caps", QVariantMap{{"tools", true}}}}};
+    b.m_modelsLoaded = true;
+    emit b.modelsChanged();
+
+    std::unique_ptr<QQmlApplicationEngine> engine;
+    QQuickWindow *w = mw.open(engine);
+    QVERIFY(w);
+    QObject *settings = w->findChild<QObject *>("settings");
+    QVERIFY(settings);
+    auto uiProp = [&](const char *name) {
+        QQmlExpression e(qmlContext(w), w, QString("Ui.") + name);
+        const QVariant v = e.evaluate();
+        if (e.hasError()) qWarning() << "uiProp:" << e.error().toString();
+        return v;
+    };
+
+    QTest::keyClick(w, Qt::Key_Comma, Qt::ControlModifier);
+    QTRY_COMPARE(w->property("over").toString(), QString("settings"));
+    QTRY_VERIFY(settings->property("tab").toInt() == 0);
+    QTRY_VERIFY(qobject_cast<QQuickItem *>(settings)->isAncestorOf(w->activeFocusItem()) || qobject_cast<QQuickItem *>(settings) == w->activeFocusItem());
+
+    // ---- F2: Tab sets the focus ring, a click clears it ----
+    QTest::keyClick(w, Qt::Key_Tab);
+    QTRY_VERIFY(uiProp("keyFocus").toBool());
+    QTRY_VERIFY(uiProp("showsFocus").toBool());
+    QTest::mouseClick(w, Qt::LeftButton, {}, QPoint(900, 200));
+    QTRY_VERIFY(!uiProp("keyFocus").toBool());
+
+    // ---- F1: Esc in the rename field closes the editor, not Settings ----
+    QObject *pane = nullptr;
+    for (QObject *o : w->findChildren<QObject *>())
+        if (o->property("renaming").isValid()) { pane = o; break; }
+    QVERIFY(pane);
+    QMetaObject::invokeMethod(pane, "startRename", Q_ARG(QVariant, b.m_providers.first()));
+    QQuickItem *field = nullptr;
+    QTRY_VERIFY((field = itemsNamed(w->contentItem(), "providerRenameField").value(0)));
+    field->forceActiveFocus();
+    QTRY_VERIFY(field->hasActiveFocus());
+    QTRY_VERIFY(w->property("focusInPage").toBool());
+    QTest::keyClick(w, Qt::Key_Escape);
+    QTRY_COMPARE(pane->property("renaming").toString(), QString(""));
+    QCOMPARE(w->property("over").toString(), QString("settings"));
+
+    // ---- F4: a live pairing code asks once before leaving ----
+    b.m_security = QVariantMap{{"mode", "enforced"}};
+    b.m_pairCode = QVariantMap{{"code", "ABCD-EFGH"}};
+    emit b.securityChanged();
+    emit b.securityDataChanged();
+    QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, 12));
+    QTRY_VERIFY(settings->property("held").toBool());
+    QMetaObject::invokeMethod(settings, "focusRail"); // (the rail, not a field that swallows Esc)
+    QTRY_VERIFY(w->property("focusInPage").toBool());
+    QTest::keyClick(w, Qt::Key_Escape);
+    QTRY_VERIFY(settings->property("escArmed").toBool());
+    QCOMPARE(w->property("over").toString(), QString("settings"));
+    QTest::keyClick(w, Qt::Key_Escape);
+    QTRY_COMPARE(w->property("over").toString(), QString(""));
+    b.m_pairCode = QVariantMap{};
+    emit b.securityDataChanged();
+
+    // ---- F6: over a blocked window, Settings yields the gate and Esc returns to it ----
+    b.m_securityGate = "pair";
+    emit b.securityChanged();
+    QTRY_VERIFY(w->findChild<QObject *>("securityGate")->property("visible").toBool());
+    QTest::keyClick(w, Qt::Key_Comma, Qt::ControlModifier);
+    QTRY_COMPARE(w->property("over").toString(), QString("settings"));
+    QVERIFY(!w->findChild<QObject *>("securityGate")->property("visible").toBool());
+    QVERIFY(!w->findChild<QObject *>("sidebarSlot")->property("enabled").toBool());
+    QTest::keyClick(w, Qt::Key_Escape);
+    QTRY_COMPARE(w->property("over").toString(), QString(""));
+    QTRY_VERIFY(w->findChild<QObject *>("securityGate")->property("visible").toBool());
+    b.m_securityGate = "";
+    emit b.securityChanged();
     QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
 }

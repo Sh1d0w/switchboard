@@ -79,7 +79,7 @@ QtObject {
     readonly property bool showsFocus: keyFocus || !tabStops // (a click hides it there)
     // Tab leaving a text box (which keeps the key to itself); outside a modal it types a tab
     function tabOn(from, forward, e) {
-        if (modals === 0) { e.accepted = false; return }
+        if (modals === 0 && !pageTabs) { e.accepted = false; return }
         keyFocus = true
         from.nextItemInFocusChain(forward).forceActiveFocus(forward ? Qt.TabFocusReason : Qt.BacktabFocusReason)
     }

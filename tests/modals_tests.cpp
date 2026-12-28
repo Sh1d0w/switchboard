@@ -506,8 +506,9 @@ void SwitchboardTests::modalsShareOneFrame_data() {
     QTest::addColumn<int>("height"); // (0: by its content)
     const std::initializer_list<std::tuple<const char *, int, int>> all{
         {"confirm", 440, 0}, {"approve", 440, 0}, {"archive-delete", 440, 0}, {"pulls", 640, 0}, {"memory", 640, 0}, {"skills", 640, 240},
-        {"mcp-connect", 640, 0}, {"mcp-tools", 640, 0}, {"or-models", 640, 0}, {"skill-file", 640, 240}, {"settings-5", 960, 720}, {"project-danger", 960, 600},
-        {"new-project", 960, 600}, {"automations", 960, 600}, {"artifacts", 960, 0}, {"machine-usage", 960, 0}, {"help", 960, 0}, {"memory-note", 960, 0}, {"artifact", 1392, 852}};
+        {"mcp-connect", 640, 0}, {"mcp-tools", 640, 0}, {"or-models", 640, 0}, {"skill-file", 640, 240}, {"project-danger", 960, 600},
+        {"new-project", 960, 600}, {"artifacts", 960, 0}, {"machine-usage", 960, 0}, {"help", 960, 0}, {"memory-note", 960, 0}, {"artifact", 1392, 852}};
+        // (Settings and Automations are main-area pages now, not modals: settingsAndAutomationsArePages)
     for (auto [key, width, height] : all)
         QTest::newRow(key) << QString(key) << width << height;
 }
@@ -601,6 +602,14 @@ void SwitchboardTests::modalPagesReachedByTab() {
         winDo(w, open.toUtf8().constData());
         if (!QTest::qWaitFor([&] { QObject *o = w->findChild<QObject *>(dialog); return o && o->property("opened").toBool(); })) { wrong << what + ": didn't open"; return; }
         QObject *m = w->findChild<QObject *>(dialog);
+        // (Settings and Automations are pages now: no contentItem, and Tab may leave to the
+        //  sidebar — they settle and take the keyboard, but the modal Tab-walk doesn't apply)
+        if (QString(dialog) == "settings" || QString(dialog) == "automations") {
+            auto *body = qobject_cast<QQuickItem *>(m);
+            if (!still(w, body)) { wrong << what + ": never settled"; return; }
+            if (!(body == w->activeFocusItem() || body->isAncestorOf(w->activeFocusItem()))) wrong << what + ": didn't take the keyboard";
+            return;
+        }
         if (!still(w, m->property("contentItem").value<QQuickItem *>())) { wrong << what + ": never settled"; return; }
         if (const QString miss = tabMisses(w, m->property("contentItem").value<QQuickItem *>()); miss != "")
             wrong << what + ": " + miss;
@@ -689,7 +698,7 @@ void SwitchboardTests::modalPagesReachedByTab() {
     QTRY_COMPARE(scroller->property("contentY").toReal(), scroller->property("contentHeight").toReal() - scroller->height());
     winDo(w, "help.close(); settings.openTab(0)"); // (its panes scroll themselves)
     QTRY_VERIFY(w->findChild<QObject *>("settings")->property("opened").toBool());
-    QVERIFY(still(w, w->findChild<QObject *>("settings")->property("contentItem").value<QQuickItem *>()));
+    QVERIFY(still(w, qobject_cast<QQuickItem *>(w->findChild<QObject *>("settings"))));
     QMetaObject::invokeMethod(w->findChild<QObject *>("settings"), "scroller", Q_RETURN_ARG(QVariant, view));
     scroller = view.value<QQuickItem *>();
     QVERIFY(scroller);
@@ -709,7 +718,7 @@ void SwitchboardTests::modalsGiveTheFocusBack() {
     QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
     w->resize(900, 560);
     auto tabTo = [&](const std::function<bool(QQuickItem *)> &is) {
-        for (int i = 0; i < 80; ++i) {
+        for (int i = 0; i < 300; ++i) {
             QTest::keyClick(w, Qt::Key_Tab);
             if (w->activeFocusItem() && is(w->activeFocusItem()))
                 return w->activeFocusItem();
@@ -788,7 +797,12 @@ void SwitchboardTests::modalsGiveTheFocusBack() {
     // the menu of an automation; Delete on its row arms the deletion, Delete again does it
     winDo(w, "automations.open()");
     QTRY_VERIFY(isOpen("automations"));
-    opener = tabTo([](QQuickItem *i) { return i->property("icon").toString() == "ellipsis"; });
+    opener = nullptr;
+    for (int i = 0; i < 300 && !opener; ++i) {
+        QTest::keyClick(w, Qt::Key_Tab);
+        if (w->activeFocusItem() && w->activeFocusItem()->property("icon").toString() == "ellipsis")
+            opener = w->activeFocusItem();
+    }
     QVERIFY(opener);
     QTest::keyClick(w, Qt::Key_Return);
     QTRY_VERIFY(isOpen("automationMoreMenu"));
@@ -1201,7 +1215,7 @@ void SwitchboardTests::modalsKeepWhatsTyped() {
     auto item = [&](const char *name) { return itemsNamed(w->contentItem(), name).value(0); };
     auto shows = [&](const char *name) { QQuickItem *i = item(name); return i && i->isVisible(); };
     // (a modal that closed hands the keyboard on a turn later)
-    auto hasKeys = [&](QObject *modal) { auto *in = modal->property("contentItem").value<QQuickItem *>(); return in && w->activeFocusItem() && (in == w->activeFocusItem() || in->isAncestorOf(w->activeFocusItem())); };
+    auto hasKeys = [&](QObject *modal) { auto *in = modal->property("contentItem").value<QQuickItem *>(); if (!in) in = qobject_cast<QQuickItem *>(modal); return in && w->activeFocusItem() && (in == w->activeFocusItem() || in->isAncestorOf(w->activeFocusItem())); };
 
     QObject *pd = openModal(mw, w, "project-general");
     QVERIFY(pd && pd->property("opened").toBool());

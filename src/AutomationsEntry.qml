@@ -8,11 +8,12 @@ Rectangle {
     id: entry
     objectName: "automationsEntry"
     signal open()
+    property bool on: false // (the page shows)
     readonly property bool running: backend.automations.some(a => (a.running_thread || "") !== "")
     readonly property int failing: backend.automations.filter(a => a.failing).length
     implicitHeight: 36
     radius: Ui.rowCorner
-    color: hover.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
+    color: on ? Ui.selection : hover.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
     Behavior on color { ColorAnimation { duration: Ui.fast } }
 
     Icon { id: ic; anchors.left: parent.left; anchors.leftMargin: 10; anchors.verticalCenter: parent.verticalCenter; name: "calendar-clock"; size: 16; color: hover.hovered ? Ui.strong : Ui.text }
