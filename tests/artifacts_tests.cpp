@@ -261,7 +261,8 @@ void SwitchboardTests::planAnswersGoToTheChat() {
         if (r.method == "GET" && r.path == "/artifacts/ar_plan") {
             out = QJsonDocument(QJsonObject{{"id", "ar_plan"}, {"thread_id", "h2"}, {"title", "Plan: export chats"}, {"kind", "plan"},
                                             {"version", version}, {"latest", version}, {"author", "h2"}, {"content", "# Export chats"},
-                                            {"page", QString("<!doctype html><title>Plan</title><h1 style=\"height:3000px\">v%1</h1>").arg(version)}}).toJson();
+                                            {"page", QString("<!doctype html><title>Plan</title><h1 style=\"height:3000px\">v%1</h1><script>window.sbPlan = {"
+                                                             "update: p => { document.title += '+' + /v\\d/.exec(p)[0]; return true }, retry: () => { document.title += '+retry' }}</script>").arg(version)}}).toJson();
             return true;
         }
         if (r.method == "POST" && r.path == "/artifacts/ar_plan/answer") {
@@ -300,17 +301,23 @@ for (const a of [1, 0]) console.info('sb-plan {"t":"answer","q":0,"a":' + a + '}
     QCOMPARE(toasts.size(), 1);
     QVERIFY2(toasts[0].startsWith("Answer sent to "), qPrintable(toasts[0]));
 
+    // the open page takes the answered version: no load, no cover, the reader's place kept
     QQuickItem *page = web();
-    QTRY_COMPARE_WITH_TIMEOUT(page->property("scrollPosition").toPointF().y(), 700.0, 20000); // (the reader's place is kept)
+    const QVariant url = page->property("pageUrl");
+    QTRY_COMPARE(page->property("title").toString(), QString("Plan+v2"));
+    QCOMPARE(page->property("scrollPosition").toPointF().y(), 700.0);
 
     refuse = true;
-    QTRY_VERIFY_WITH_TIMEOUT(web()->property("source").toString().contains("v2") && !web()->property("covered").toBool(), 20000);
     js(R"(console.info('sb-plan {"t":"answer","q":1,"a":0}'))");
     QTRY_COMPARE(mw.backend.artifact()["version"].toInt(), 3);
     QCOMPARE(posted.size(), 2);
     QCOMPARE(posted[1]["version"].toInt(), 2);
     QCOMPARE(toasts.size(), 2);
     QVERIFY2(toasts[1].startsWith("Not sent: the plan changed"), qPrintable(toasts[1]));
+    QTRY_COMPARE(page->property("title").toString(), QString("Plan+v2+retry+v3"));
+    QCOMPARE(web(), page);
+    QCOMPARE(page->property("pageUrl"), url);
+    QVERIFY(!page->property("covered").toBool());
 }
 
 // An artifact's download name: its title, safe on any file system, with the format's

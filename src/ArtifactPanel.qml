@@ -1057,23 +1057,26 @@ Rectangle {
         const id = a.id, to = target()
         const failed = (why) => {
             backend.toast(why)
-            if (panel.a.id === id && pageLoader.item) // (its buttons wait on this answer: fresh ones)
-                pageLoader.item.reload()
+            if (panel.a.id === id && pageLoader.item)
+                pageLoader.item.runJavaScript("sbPlan.retry()")
         }
         if (!to.id) {
             failed(qsTr("Not sent: open a chat of this project first."))
             return
         }
         answering = true
-        pageLoader.item.keepPlace()
         backend.request("POST", "/artifacts/" + id + "/answer", { version: a.version || 1, q: Number(m[1]), a: Number(m[2]), thread_id: to.id }, (err) => {
             panel.answering = false
+            const conflict = err === "version conflict"
             if (err)
-                failed(err === "version conflict" ? qsTr("Not sent: the plan changed or was answered meanwhile.") : qsTr("Not sent: %1").arg(err))
+                failed(conflict ? qsTr("Not sent: the plan changed or was answered meanwhile.") : qsTr("Not sent: %1").arg(err))
             else
                 backend.toast(qsTr("Answer sent to %1").arg(to.title))
-            if (panel.a.id === id)
-                backend.openArtifact(id, 0, false, false)
+            if (panel.a.id !== id)
+                return
+            if (pageLoader.item)
+                pageLoader.item.inPlace = !err || conflict
+            backend.openArtifact(id, 0, false, false)
         })
     }
     // The pop-up on a part (another part while one is open takes it over; its text is kept).

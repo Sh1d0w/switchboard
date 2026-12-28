@@ -98,8 +98,7 @@ WebEngineView {
     }
 
     property url pageUrl
-    property int keepY: 0 // where the next page opens (keepPlace)
-    function keepPlace() { view.runJavaScript("scrollY", y => keepY = Math.round(Number(y)) || 0) }
+    property bool inPlace: false // the next source is the open plan's next version: its page takes it without a load
     property string pushedTheme: "" // the theme the page has (baked in, or pushed last)
     function reload() {
         stopped = false
@@ -299,7 +298,15 @@ WebEngineView {
     // it goes with the view, so a view closed meanwhile isn't called)
     Timer { id: reloadSoon; interval: 0; onTriggered: view.reload() }
     Timer { id: pushSoon; interval: 0; onTriggered: view.pushTheme() }
-    onSourceChanged: reloadSoon.restart()
+    onSourceChanged: {
+        if (!inPlace) {
+            reloadSoon.restart()
+            return
+        }
+        inPlace = false
+        const next = source
+        runJavaScript("sbPlan.update(" + JSON.stringify(next) + ")", (took) => { if (took !== true && source === next) reloadSoon.restart() })
+    }
     onKindChanged: reloadSoon.restart()
     function pushTheme() {
         // While loading, the new document may not exist yet and the push would be lost: it
@@ -327,9 +334,6 @@ WebEngineView {
             return
         if (info.status === WebEngineLoadingInfo.LoadSucceededStatus) {
             pushTheme()
-            if (keepY > 0)
-                view.runJavaScript("scrollTo({top:" + keepY + ",behavior:'instant'})")
-            keepY = 0
             whenDrawn()
         } else if (info.status === WebEngineLoadingInfo.LoadFailedStatus || info.status === WebEngineLoadingInfo.LoadStoppedStatus) {
             uncover()
