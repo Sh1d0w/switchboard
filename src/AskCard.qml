@@ -165,7 +165,7 @@ ColumnLayout {
                             color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold
                             wrapMode: Text.Wrap
                         }
-                        Chip { visible: !!opt.modelData.recommended; Layout.alignment: Qt.AlignTop; text: qsTr("Recommended"); tint: Ui.accentInk; filled: true }
+                        Chip { visible: !!opt.modelData.recommended; Layout.alignment: Qt.AlignTop; text: qsTr("Recommended"); tint: Ui.accentInk }
                         Item { Layout.fillWidth: true }
                     }
                     Text {

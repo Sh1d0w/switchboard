@@ -33,6 +33,7 @@ QtObject {
     readonly property color muted: readable(theme.muted, grounds.concat([bg, surface, raised].map(g => Qt.tint(g, fill))), text)
     readonly property color mutedPicked: readable(muted, picked.concat(stacked), text)
     function mutedOn(isPicked) { return isPicked ? mutedPicked : muted }
+    function chipFill(c) { return Qt.alpha(c, 0.14) }
     function chipInk(c) { return Qt.colorEqual(c, muted) ? mutedPicked : c }
     // the tooltip's ground (a step above a modal; white in a light theme) and its text
     readonly property color tipGround: light ? "#ffffff" : Qt.lighter(theme.surface, 1.35)
@@ -285,19 +286,19 @@ QtObject {
         return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05)
     }
     // c, mixed towards `end` (black or white, by the theme) until it reads on every ground
-    function readable(color, on, end) {
+    function readable(color, on, end, chipsOn) {
         const c = Qt.alpha(color, 1) // (a theme's are strings)
         const to = end || Qt.color(light ? "black" : "white")
         for (let t = 0; t < 1; t += 0.05) {
             const m = Qt.rgba(c.r + (to.r - c.r) * t, c.g + (to.g - c.g) * t, c.b + (to.b - c.b) * t, 1)
-            if (on.every(g => contrast(m, g) >= 4.5)) return m
+            if (on.every(g => contrast(m, g) >= 4.5) && (chipsOn || []).every(g => contrast(m, Qt.tint(g, chipFill(m))) >= 4.5)) return m
         }
         return to
     }
     // a fill under the pointer or pressed: a step away from the words on it, so they still read
     function stepped(fill, ink, by) { return ink.hslLightness > fill.hslLightness ? Qt.darker(fill, by) : Qt.lighter(fill, by) }
-    // a colour of the theme as words and icons, on the plain grounds and on its own soft fill
-    function tinted(c) { return readable(c, grounds.concat(picked, [raised, Qt.tint(surface, fillHot)].map(g => Qt.tint(g, Qt.alpha(c, 0.18))))) }
+    // a colour of the theme as words and icons, on the plain grounds and in a chip filled with it
+    function tinted(c) { return readable(c, grounds.concat(picked, stacked), undefined, [surface, raised]) }
     // A request's status as one glyph, first match wins (also the severity order: rank), with
     // its word; null for none. The dock's pill and the coordinator's Overview panel say the same.
     function prGlyph(pr) {

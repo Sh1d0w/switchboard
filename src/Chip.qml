@@ -30,7 +30,7 @@ Rectangle {
     implicitHeight: 20
     clip: true
     radius: clickable ? height / 2 : Ui.thumbCorner
-    color: plain ? "transparent" : filled ? Qt.rgba(tint.r, tint.g, tint.b, hover.hovered && clickable ? 0.28 : 0.18)  : hover.hovered && clickable ? Ui.fillHot : Ui.fill
+    color: plain ? "transparent" : filled ? hover.hovered && clickable ? Qt.alpha(tint, 0.2) : Ui.chipFill(tint)  : hover.hovered && clickable ? Ui.fillHot : Ui.fill
     Behavior on color { ColorAnimation { duration: Ui.fast } }
     Row {
         id: content

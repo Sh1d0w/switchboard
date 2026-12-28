@@ -376,6 +376,12 @@ void SwitchboardTests::textReadsInEveryTheme() {
                 const double a = lum(color(picked && !strcmp(ink, "muted") ? "mutedPicked" : ink)), b = lum(color(ground)), ratio = (qMax(a, b) + .05) / (qMin(a, b) + .05);
                 QVERIFY2(ratio >= 4.45, qPrintable(QString("%1: %2 on %3 is %4:1").arg(it.key(), ink, ground).arg(ratio)));
             }
+        // a coloured chip, on a plain row and a picked one
+        for (const char *ink : {"accentInk", "ok", "warn", "bad", "link", "agent"})
+            for (const char *under : {"Ui.surface", "Ui.raised"}) {
+                const double a = lum(color(ink)), b = lum(color(qPrintable(QString("Qt.tint(%1, Ui.chipFill(Ui.%2))").arg(under, ink)))), ratio = (qMax(a, b) + .05) / (qMin(a, b) + .05);
+                QVERIFY2(ratio >= 4.45, qPrintable(QString("%1: a chip of %2 on %3 is %4:1").arg(it.key(), ink, under).arg(ratio)));
+            }
         if (it.key().startsWith("midtone selection")) QVERIFY(color("muted") != color("text"));
         // a button's words, at rest, under the pointer and pressed
         for (const auto &[ink, fill] : {std::pair("accentText", "accent"), std::pair("bg", "bad")})
