@@ -214,6 +214,7 @@ pendingSpawnsInSidebar 1.7
 pickerKeepsItsModel 0.5
 pictureDownloads 2.5
 plainHttpNeedsMeshRoute 1.0
+planAnswersGoToTheChat 3.2
 planRibbonSitsAboveTheComposer 3.4
 previewThemedPageFollowsTheTheme 12.7
 projectAdvisorChoiceSurvives 0.2
