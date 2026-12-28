@@ -316,43 +316,17 @@ Item {
                     }
                 }
             }
-            Item { // the keys, or what holds the message back
+            Text { // what holds the message back
+                objectName: box.inputName + "Note"
                 Layout.fillWidth: true
-                implicitHeight: keys.implicitHeight
-                clip: true
-                readonly property string note: box.sendQueued ? qsTr("Sends when the upload finishes")
-                                             : fileStrip.failed > 0 ? qsTr("Remove the files that couldn't be attached to send")
-                                             : box.goneMention ? qsTr("A mentioned model is gone: replace it to send") : ""
-                Row {
-                    id: keys
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 5
-                    visible: parent.note === ""
-                    opacity: field.activeFocus ? 0.9 : 0.55
-                    Behavior on opacity { NumberAnimation { duration: Ui.normal } }
-                    Repeater {
-                        model: box.working ? [{ k: qsTr("Enter"), t: qsTr("queue") }].concat(box.canSendNow ? [{ k: qsTr("Ctrl+Enter"), t: qsTr("send now") }] : [])
-                                                .concat([{ k: qsTr("Shift+Enter"), t: qsTr("new line") }])
-                                           : [{ k: qsTr("Enter"), t: qsTr("send") }, { k: qsTr("Shift+Enter"), t: qsTr("new line") }]
-                        delegate: Row {
-                            required property var modelData
-                            spacing: 4
-                            rightPadding: 6
-                            KeyCap { text: modelData.k; tint: Ui.muted; pixelSize: Ui.fontSmall }
-                            Text { textFormat: Text.PlainText; anchors.verticalCenter: parent.verticalCenter; text: modelData.t; color: Ui.muted; font.pixelSize: Ui.fontSmall }
-                        }
-                    }
-                }
-                Text {
-                    textFormat: Text.PlainText
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: parent.width
-                    visible: parent.note !== ""
-                    text: parent.note
-                    elide: Text.ElideRight
-                    color: fileStrip.failed > 0 || box.goneMention ? Ui.bad : Ui.muted
-                    font.pixelSize: Ui.fontSmall
-                }
+                Layout.preferredWidth: 0 // (it takes the room left, never the model chip's)
+                textFormat: Text.PlainText
+                text: box.sendQueued ? qsTr("Sends when the upload finishes")
+                    : fileStrip.failed > 0 ? qsTr("Remove the files that couldn't be attached to send")
+                    : box.goneMention ? qsTr("A mentioned model is gone: replace it to send") : ""
+                elide: Text.ElideRight
+                color: fileStrip.failed > 0 || box.goneMention ? Ui.bad : Ui.muted
+                font.pixelSize: Ui.fontSmall
             }
             SendButton {
                 objectName: box.inputName + "Send"

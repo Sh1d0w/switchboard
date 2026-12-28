@@ -320,7 +320,6 @@ void SwitchboardTests::queuedBubbleSendNow() {
     QTRY_COMPARE(shown("sendNowButton").size(), 1);
     QTRY_VERIFY(shownTexts(view).contains("Queued"));
     QTRY_VERIFY(shownTexts(view).contains("Queued until the agent's current step ends"));
-    QVERIFY(shownTexts(view).contains("send now")); // (the Ctrl+Enter key hint)
     if (const QString dir = qEnvironmentVariable("SB_SHOTS"); !dir.isEmpty()) {
         QTest::qWait(400);
         view.grabWindow().save(dir + "/queued-send-now.png");
@@ -344,7 +343,12 @@ void SwitchboardTests::queuedBubbleSendNow() {
     };
     QTRY_COMPARE(host.count("POST", "/threads/main/messages"), 1);
     QVERIFY(lastSent().value("now").toBool());
+    // Shift+Enter is a new line, and sends nothing
     input->setProperty("text", "and run the tests");
+    QMetaObject::invokeMethod(input, "select", Q_ARG(int, 17), Q_ARG(int, 17));
+    QTest::keyClick(&view, Qt::Key_Return, Qt::ShiftModifier);
+    QCOMPARE(input->property("text").toString(), QString("and run the tests\n"));
+    QCOMPARE(host.count("POST", "/threads/main/messages"), 1);
     QTest::keyClick(&view, Qt::Key_Return);
     QTRY_COMPARE(host.count("POST", "/threads/main/messages"), 2);
     QVERIFY(!lastSent().contains("now"));
