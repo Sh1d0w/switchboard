@@ -165,14 +165,19 @@ void SwitchboardTests::operatorDeepLinkForms() {
 void SwitchboardTests::operatorTranscriptTakesItsOwnEvents() {
     // the filter itself
     for (const char *type : {"pull_request", "pr_status", "pushed", "media", "artifact", "approval", "question", "agent_message",
-                             "subagent_started", "consult", "memory_tidied", "mcp_call", "automation_ran", "attachment_preview",
+                             "subagent_started", "consult", "memory_tidied", "mcp_call", "automation_ran",
                              "handoff", "status", "interrupt_deferred", "op_conversation", "op_settings", "", "nope"})
         QVERIFY2(Backend::operatorTranscriptEvent(ev(1, type, {{"url", "https://evil.example/x"}, {"text", "x"}})).isEmpty(), type);
     const QVariantMap user = Backend::operatorTranscriptEvent(ev(7, "user_message", {{"text", "Why?"}, {"chat", "t1b35c7a398"}, {"queued", true},
         {"attachments", QVariantList{QVariantMap{{"sha", "abc"}, {"name", "x.png"}, {"mime", "image/png"}}}}, {"review", QVariantMap{{"id", "r"}}},
         {"skill", "deploy"}, {"mentions", QVariantList{QVariantMap{{"model_id", "m"}}}}}));
     QCOMPARE(user.value("id").toLongLong(), qint64(7));
-    QCOMPARE(user.value("payload").toMap(), (QVariantMap{{"text", "Why?"}, {"chat", "t1b35c7a398"}}));
+    QCOMPARE(user.value("payload").toMap(), (QVariantMap{{"text", "Why?"}, {"chat", "t1b35c7a398"}})); // ("abc" is no file's id)
+    const QString sha(64, 'a');
+    const QVariantMap sent = Backend::operatorTranscriptEvent(ev(7, "user_message", {{"text", ""}, {"attachments", QVariantList{QVariantMap{
+        {"sha", sha}, {"name", "x.png"}, {"mime", "image/png"}, {"size", 5}, {"url", "https://evil.example/x"}, {"path", "/etc/passwd"}}}}}));
+    QCOMPARE(sent.value("payload").toMap().value("attachments").toList(),
+             (QVariantList{QVariantMap{{"sha", sha}, {"name", "x.png"}, {"mime", "image/png"}, {"size", 5}}}));
     const QVariantMap tool = Backend::operatorTranscriptEvent(ev(8, "tool_call", {{"id", "c1"}, {"title", "switchboard_report done"}, {"kind", "execute"},
         {"status", "completed"}, {"input", "{}"}, {"output", "ok"}, {"since", 5}, {"url", "https://evil.example"}}));
     QCOMPARE(tool.value("payload").toMap(), (QVariantMap{{"id", "c1"}, {"title", "switchboard_report done"}, {"kind", "operator"},
@@ -1561,4 +1566,177 @@ void SwitchboardTests::operatorConversationsAndStates() {
         QVERIFY2(!(r.method == "POST" && (r.path.contains("tdraft01") || r.path.contains("tother01"))), qPrintable(r.path));
     QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     QVERIFY2(operatorWarnings(mw).isEmpty(), qPrintable(operatorWarnings(mw)));
+}
+
+// Files in Operator's box: a new conversation is made with the first one, a removed one leaves
+// the server, one never sent takes its conversation with it, a refused message gives them back.
+void SwitchboardTests::operatorFilesInTheWindow() {
+    MainWindowHarness mw;
+    QVERIFY(mw.ready);
+    seedWindow(mw.backend, mw.pid);
+    Backend &b = mw.backend;
+    b.m_opRetryMs = 100;
+    FakeOperator op;
+    op.settings["model_local"] = false;
+    op.convs["op_old"] = FakeOperator::conv("op_old", "", "Server health", 0, false, 5);
+    QByteArray png;
+    mw.custom = [&op, &png](const MockGitHost::Req &r, int &status, QByteArray &body) {
+        if (r.method == "GET" && r.path.startsWith("/blobs/")) {
+            body = png;
+            return true;
+        }
+        return op.handle(r, status, body);
+    };
+    std::unique_ptr<QQmlApplicationEngine> engine;
+    QQuickWindow *w = mw.open(engine);
+    QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+    QVariantMap server{{"version", "1.20.0"}, {"api", 4}, {"api_min", 1}, {"operator", true}, {"operator_global", true}};
+    b.m_server = server;
+    emit b.serverChanged();
+    QTRY_COMPARE(b.operatorConversations().size(), 1);
+    QTest::keyClick(w, Qt::Key_O, Qt::ControlModifier);
+    auto *page = w->findChild<QQuickItem *>("operatorPage");
+    QTRY_VERIFY(page && page->isVisible());
+    QObject *input = page->property("composer").value<QObject *>();
+    auto *box = page->findChild<QQuickItem *>("operatorComposer");
+    QVERIFY(input && box);
+    QObject *strip = box->property("strip").value<QObject *>();
+    QVERIFY(strip);
+
+    QTemporaryDir dir;
+    QImage img(320, 200, QImage::Format_RGB32);
+    img.fill(QColor("#33bb77"));
+    QBuffer buf(&png);
+    buf.open(QIODevice::WriteOnly);
+    img.save(&buf, "PNG");
+    auto file = [&dir, &png](const QString &name) {
+        QFile f(dir.path() + "/" + name);
+        if (!f.open(QIODevice::WriteOnly))
+            return QString();
+        f.write(name.endsWith(".png") ? png : QByteArray("hello"));
+        return QUrl::fromLocalFile(f.fileName()).toString();
+    };
+    auto add = [box](const QStringList &urls) { QMetaObject::invokeMethod(box, "addFiles", Q_ARG(QVariant, QVariant(urls))); };
+    auto count = [strip] { return strip->property("count").toInt(); };
+    auto uploaded = [&](int n) { return count() == n && strip->property("uploading").toInt() == 0 && strip->property("failed").toInt() == 0; };
+    const QString convs = "/operator/conversations";
+
+    // ---- a server without files: none taken ----
+    add({file("notes.txt")});
+    QCOMPARE(count(), 0);
+    server["operator_files"] = true;
+    b.m_server = server;
+    emit b.serverChanged();
+
+    // ---- the first file makes the conversation; Earlier conversations doesn't list it ----
+    QCOMPARE(b.operatorConversationId(), QString());
+    input->setProperty("text", "Pass these on");
+    add({file("notes.txt"), file("shot.png"), file("logs.zip")});
+    QCOMPARE(count(), 3);
+    QTRY_VERIFY(uploaded(3));
+    QCOMPARE(op.count(mw.host, "POST", convs + "/op_new1/attachments"), 3);
+    QCOMPARE(asked(mw.host, "POST", convs).size(), 1);
+    QCOMPARE(b.operatorConversationId(), QString("op_new1"));
+    QCOMPARE(b.operatorConversations().size(), 1);
+    QCOMPARE(input->property("text").toString(), QString("Pass these on"));
+    QQuickItem *notes = named(page, "operatorFileNotes");
+    QTRY_VERIFY(notes && notes->isVisible());
+    QVERIFY2(textsIn(notes).contains("goes to") && textsIn(notes).contains("logs.zip: Operator can't open this file"), qPrintable(textsIn(notes)));
+    mw.shot(w, "operator-files-waiting");
+
+    // ---- one removed goes from the server; the last one takes the conversation ----
+    auto removeFirst = [&] {
+        QObject *files = strip->property("files").value<QObject *>();
+        QJSValue row;
+        QMetaObject::invokeMethod(files, "get", Q_RETURN_ARG(QJSValue, row), Q_ARG(int, 0));
+        QMetaObject::invokeMethod(strip, "remove", Q_ARG(QVariant, row.property("uid").toInt()));
+    };
+    removeFirst();
+    QTRY_COMPARE(op.count(mw.host, "DELETE", convs + "/op_new1/attachments/"), 1);
+    removeFirst();
+    removeFirst();
+    QTRY_VERIFY(!op.convs.contains("op_new1"));
+    QCOMPARE(b.operatorConversationId(), QString());
+    QCOMPARE(input->property("text").toString(), QString("Pass these on"));
+
+    // ---- left without sending: gone too ----
+    add({file("notes.txt")});
+    QTRY_VERIFY(uploaded(1));
+    QCOMPARE(b.operatorConversationId(), QString("op_new2"));
+    b.openOperatorConversation("op_old");
+    QTRY_VERIFY(!op.convs.contains("op_new2"));
+    QCOMPARE(count(), 0);
+    b.newOperatorConversation({});
+    QCOMPARE(count(), 0);
+
+    // ---- left while the conversation is still being made ----
+    add({file("notes.txt")});
+    b.openOperatorConversation("op_old");
+    QTRY_VERIFY(op.made == 3 && !op.convs.contains("op_new3"));
+    QCOMPARE(b.operatorConversationId(), QString("op_old"));
+    b.newOperatorConversation({});
+
+    // ---- Enter while they upload sends once they're there; refused, they come back ----
+    op.messageStatus = 429;
+    input->setProperty("text", "Read these");
+    add({file("notes.txt"), file("shot.png")});
+    QMetaObject::invokeMethod(box, "send", Q_ARG(QVariant, false));
+    QTRY_COMPARE(asked(mw.host, "POST", convs + "/op_new4/messages").size(), 1);
+    QTRY_VERIFY(uploaded(2));
+    QCOMPARE(input->property("text").toString(), QString("Read these"));
+    op.messageStatus = 200;
+
+    // ---- files alone: sent, shown in the transcript, and still there when opened again ----
+    input->setProperty("text", "");
+    QMetaObject::invokeMethod(box, "send", Q_ARG(QVariant, false));
+    QTRY_COMPARE(asked(mw.host, "POST", convs + "/op_new4/messages").size(), 2);
+    const QJsonObject sent = asked(mw.host, "POST", convs + "/op_new4/messages")[1];
+    QCOMPARE(sent["text"].toString(), QString());
+    QCOMPARE(sent["attachments"].toArray().size(), 2);
+    QCOMPARE(sent["attachments"][0].toObject().keys(), (QStringList{"name", "sha"}));
+    QCOMPARE(count(), 0);
+    auto shown = [&b] { return b.m_opChat.items().isEmpty() ? 0 : b.m_opChat.items().first().meta.value("attachments").toList().size(); };
+    QTRY_COMPARE_WITH_TIMEOUT(shown(), 2, 6000);
+    b.openOperatorConversation("op_old");
+    QVERIFY(op.convs.contains("op_new4"));
+    b.openOperatorConversation("op_new4");
+    QTRY_COMPARE(shown(), 2);
+    mw.shot(w, "operator-files-sent");
+
+    // ---- each conversation keeps its own waiting files ----
+    add({file("notes.txt")});
+    QTRY_VERIFY(uploaded(1));
+    b.openOperatorConversation("op_old");
+    QCOMPARE(count(), 0);
+    b.openOperatorConversation("op_new4");
+    QCOMPARE(count(), 1);
+    b.deleteOperatorConversation("op_new4");
+    QTRY_COMPARE(b.operatorConversationId(), QString());
+    QCOMPARE(count(), 0);
+    QVERIFY2(mw.warnings.isEmpty(), qPrintable(mw.warnings.join("\n")));
+}
+
+// A conversation an earlier run made for files and never sent to is deleted at the next start;
+// one that was sent to since stays.
+void SwitchboardTests::operatorUnsentConversationGoesAtTheNextStart() {
+    for (const QString &title : {QString(), QString("notes.txt")}) {
+        MockGitHost host;
+        FakeOperator op;
+        op.convs["op_left"] = FakeOperator::conv("op_left", "", title, 0, false, 10);
+        host.custom = [&op](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (!op.handle(r, status, body))
+                body = "[]";
+            return true;
+        };
+        QSettings().setValue("operator/draft", "op_left");
+        Backend b(host.url());
+        b.m_connected = true;
+        b.m_server = QVariantMap{{"version", "1.20.0"}, {"api", 4}, {"api_min", 1}, {"operator", true}, {"operator_global", true}, {"operator_files", true}};
+        emit b.serverChanged();
+        QTRY_VERIFY(!QSettings().contains("operator/draft"));
+        if (title.isEmpty())
+            QTRY_VERIFY(!op.convs.contains("op_left"));
+        else // (the delete would have gone out with the snapshot, before the record went)
+            QCOMPARE(op.count(host, "DELETE", "/operator/conversations/op_left"), 0);
+    }
 }

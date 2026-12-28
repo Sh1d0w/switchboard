@@ -8,8 +8,13 @@
 #include <QJsonDocument>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QRegularExpression>
+#include <QSettings>
 #include <QUrlQuery>
 #include <algorithm>
+
+// the conversation made for files that no message was sent to yet
+static const QString kDraftKey = QStringLiteral("operator/draft");
 
 static QString pathId(const QString &id) { return QString::fromLatin1(QUrl::toPercentEncoding(id)); }
 
@@ -21,7 +26,8 @@ static QString pathId(const QString &id) { return QString::fromLatin1(QUrl::toPe
 // health check, a feed post, news of a chat) show their fields as plain text, so they pass whole.
 QVariantMap Backend::operatorTranscriptEvent(const QVariantMap &ev) {
     static const QHash<QString, QStringList> fields = {
-        {"user_message", {"text", "chat"}},
+        {"user_message", {"text", "chat", "attachments"}},
+        {"attachment_preview", {"sha", "preview"}},
         {"run_started", {}},
         {"assistant_delta", {"message_id", "text"}},
         {"assistant_text", {"message_id", "text"}},
@@ -44,6 +50,23 @@ QVariantMap Backend::operatorTranscriptEvent(const QVariantMap &ev) {
     for (const QString &k : *it)
         if (from.contains(k))
             payload.insert(k, from.value(k));
+    if (payload.contains("attachments")) { // (the user's files, with the fields their cards use alone)
+        static const QRegularExpression hex(QStringLiteral("^[0-9a-f]{64}$"));
+        QVariantList files;
+        for (const QVariant &v : payload.value("attachments").toList()) {
+            const QVariantMap f = v.toMap();
+            if (!hex.match(f.value("sha").toString()).hasMatch())
+                continue;
+            QVariantMap file;
+            for (const char *k : {"sha", "name", "mime", "size", "w", "h", "preview"})
+                if (f.contains(k))
+                    file.insert(k, f.value(k));
+            files.append(file);
+        }
+        payload.remove("attachments");
+        if (!files.isEmpty())
+            payload.insert("attachments", files);
+    }
     // (a step is Operator's own, whatever kind the event names: its title is the server's line
     // as it is (ChatModel's titledKind), never a chat's command, file or switchboard_ tool)
     if (type == "tool_progress" || type == "tool_call")
@@ -57,7 +80,8 @@ QVariantList Backend::operatorConversations() const {
     QVariantList list;
     list.reserve(m_opConvs.size());
     for (const QVariant &c : m_opConvs)
-        list.append(c);
+        if (m_opDraft.isEmpty() || c.toMap().value("id") != m_opDraft)
+            list.append(c);
     std::stable_sort(list.begin(), list.end(), [](const QVariant &a, const QVariant &b) {
         const qint64 ua = a.toMap().value("updated").toLongLong(), ub = b.toMap().value("updated").toLongLong();
         return ua != ub ? ua > ub : a.toMap().value("created").toLongLong() > b.toMap().value("created").toLongLong();
@@ -188,6 +212,12 @@ void Backend::onOperatorStreamData() {
 }
 
 void Backend::dropOperator() {
+    if (!m_opDraft.isEmpty() || m_opDraftWanted) { // (its record stays: deleted when that server is back)
+        const QString id = m_opDraft;
+        m_opDraft.clear();
+        m_opDraftWanted = false;
+        emit operatorFilesDropped(id);
+    }
     const bool had = !m_opConvs.isEmpty() || !m_opSettings.isEmpty() || !m_opConvId.isEmpty() || m_opChat.rowCount() > 0;
     ++m_opGen;
     m_opConvs.clear();
@@ -217,6 +247,12 @@ void Backend::applyOperatorSnapshot(const QVariantMap &data) {
     m_opSettings = data.value("settings").toMap();
     for (const QVariant &c : data.value("conversations").toList())
         putOperatorConversation(c.toMap());
+    // one an earlier run made for files and never sent to
+    if (const QString id = QSettings().value(kDraftKey).toString(); !id.isEmpty() && id != m_opDraft && m_opConvs.contains(id)) {
+        QSettings().remove(kDraftKey);
+        if (m_opConvs.value(id).toMap().value("title").toString().isEmpty())
+            forgetOperatorConversation(id);
+    }
     emit operatorSettingsChanged();
     operatorListChanged();
 }
@@ -254,6 +290,8 @@ void Backend::handleOperatorEvent(const QVariantMap &ev) {
     } else if (type == "op_conversation_deleted") {
         const QString gone = p.value("id").toString();
         const bool held = m_opConvs.contains(m_opConvId);
+        if (gone == m_opDraft)
+            setOperatorDraft({});
         if (gone == "*") {
             // Every conversation there was then. In the replay "then" is in the past: the ones
             // made since (the snapshot's, the open one) stay.
@@ -265,6 +303,7 @@ void Backend::handleOperatorEvent(const QVariantMap &ev) {
                     it = it->toMap().value("created").toLongLong() <= at ? m_opConvs.erase(it) : std::next(it);
         } else {
             m_opConvs.remove(gone);
+            emit operatorFilesDropped(gone);
         }
         if (!m_opConvId.isEmpty() && (gone == m_opConvId || (gone == "*" && (m_opLive || held) && !m_opConvs.contains(m_opConvId)))) {
             // the open one is gone (deleted elsewhere too): a new one in its scope
@@ -339,6 +378,7 @@ void Backend::setOperatorSettings(const QVariantMap &fields) {
 void Backend::openOperatorConversation(const QString &id) {
     if (!operatorSupported() || id.isEmpty())
         return;
+    leaveOperatorDraft(id);
     const int gen = ++m_opGen;
     m_opConvId = id;
     m_opScope = m_opConvs.value(id).toMap().value("scope").toString();
@@ -403,6 +443,7 @@ void Backend::loadOperatorHistory(const QString &id, int gen, const QVariantList
 void Backend::newOperatorConversation(const QString &scope) {
     if (!operatorSupported())
         return;
+    leaveOperatorDraft({});
     ++m_opGen;
     m_opConvId.clear();
     m_opScope = operatorGlobal() ? QString() : scope;
@@ -412,51 +453,135 @@ void Backend::newOperatorConversation(const QString &scope) {
     emit operatorConversationChanged();
 }
 
-void Backend::operatorSend(const QString &text) {
+void Backend::operatorSend(const QString &text, const QVariantList &attachments) {
     const QString t = text.trimmed();
-    if (t.isEmpty() || !operatorSupported())
+    if ((t.isEmpty() && attachments.isEmpty()) || !operatorSupported())
         return;
     if (!m_opConvId.isEmpty())
-        return sendOperatorMessage(m_opConvId, t);
-    if (m_opCreating) { // (a first message is making it already: this one waits for it)
-        emit operatorSendFailed(t, tr("The conversation is still being made"));
+        return sendOperatorMessage(m_opConvId, t, attachments);
+    if (m_opCreating) { // (a first message, or a first file, is making it already)
+        emit operatorSendFailed(t, tr("The conversation is still being made"), attachments, {});
         return;
     }
-    // a new conversation: made first, in the scope picked for it
-    m_opCreating = true;
-    emit operatorSendingChanged();
     const int gen = m_opGen;
-    call("POST", "/operator/conversations", QVariantMap{{"scope", m_opScope}}, [this, t, gen](const QString &err, const QVariant &data) {
+    createOperatorConversation([this, t, attachments, gen](const QString &err, const QString &id) {
         if (!err.isEmpty()) {
-            m_opCreating = false;
-            emit operatorSendingChanged();
-            emit operatorSendFailed(t, err);
+            if (m_opDraftWanted) // (files were added meanwhile)
+                emit operatorConversationNotMade(err);
+            m_opDraftWanted = false;
+            emit operatorSendFailed(t, err, attachments, {});
             return;
         }
-        const QVariantMap conv = data.toMap();
-        const QString id = conv.value("id").toString();
-        putOperatorConversation(conv);
-        if (gen == m_opGen && m_opConvId.isEmpty()) { // (still the new one on the page: it is this one now)
-            ++m_opGen;
-            m_opConvId = id;
-            m_opScope = conv.value("scope").toString();
-        }
+        if (gen == m_opGen && m_opConvId.isEmpty()) // (still the new one on the page: it is this one now)
+            takeOperatorConversation(id);
         operatorListChanged();
-        sendOperatorMessage(id, t);
-        m_opCreating = false; // (the message is on its way: still sending)
-        emit operatorSendingChanged();
+        sendOperatorMessage(id, t, attachments);
     });
 }
 
-void Backend::sendOperatorMessage(const QString &id, const QString &text) {
+// A new conversation in the scope picked for it; done(error, id).
+void Backend::createOperatorConversation(std::function<void(const QString &, const QString &)> done) {
+    m_opCreating = true;
+    emit operatorSendingChanged();
+    call("POST", "/operator/conversations", QVariantMap{{"scope", m_opScope}}, [this, done](const QString &err, const QVariant &data) {
+        const QVariantMap conv = data.toMap();
+        if (err.isEmpty())
+            putOperatorConversation(conv);
+        done(err, conv.value("id").toString());
+        m_opCreating = false; // (a message is on its way: still sending)
+        emit operatorSendingChanged();
+        if (m_opDraftWanted && m_opConvId.isEmpty()) // (files of another new one waited for this)
+            startOperatorDraft();
+    });
+}
+
+void Backend::takeOperatorConversation(const QString &id) {
+    ++m_opGen;
+    m_opDraftWanted = false;
+    emit operatorConversationMade(id);
+    m_opConvId = id;
+    m_opScope = m_opConvs.value(id).toMap().value("scope").toString();
+}
+
+void Backend::startOperatorDraft() {
+    if (!operatorFiles() || !m_opConvId.isEmpty())
+        return;
+    m_opDraftWanted = true;
+    if (m_opCreating)
+        return;
+    createOperatorConversation([this](const QString &err, const QString &id) {
+        if (!err.isEmpty()) {
+            if (m_opDraftWanted)
+                emit operatorConversationNotMade(err);
+            m_opDraftWanted = false;
+        } else if (m_opDraftWanted && m_opConvId.isEmpty()) {
+            setOperatorDraft(id);
+            takeOperatorConversation(id);
+            operatorListChanged();
+        } else {
+            forgetOperatorConversation(id);
+            operatorListChanged();
+        }
+    });
+}
+
+void Backend::discardOperatorDraft() {
+    if (m_opDraftWanted || (!m_opDraft.isEmpty() && m_opDraft == m_opConvId))
+        newOperatorConversation(m_opScope);
+}
+
+// The page goes to another conversation (or a new one, ""): one made for files alone goes.
+void Backend::leaveOperatorDraft(const QString &to) {
+    if (m_opConvId.isEmpty())
+        emit operatorFilesDropped({});
+    m_opDraftWanted = false;
+    if (m_opDraft.isEmpty() || m_opDraft == to)
+        return;
+    const QString id = m_opDraft;
+    setOperatorDraft({});
+    emit operatorFilesDropped(id);
+    forgetOperatorConversation(id);
+}
+
+void Backend::setOperatorDraft(const QString &id) {
+    m_opDraft = id;
+    if (id.isEmpty())
+        QSettings().remove(kDraftKey);
+    else
+        QSettings().setValue(kDraftKey, id);
+}
+
+void Backend::forgetOperatorConversation(const QString &id) {
+    m_opConvs.remove(id);
+    call("DELETE", "/operator/conversations/" + pathId(id), {});
+}
+
+void Backend::sendOperatorMessage(const QString &id, const QString &text, const QVariantList &attachments) {
     ++m_opSending;
     emit operatorSendingChanged();
-    call("POST", "/operator/conversations/" + pathId(id) + "/messages", QVariantMap{{"text", text}},
-         [this, text](const QString &err, const QVariant &) {
+    const bool draft = id == m_opDraft;
+    if (draft) {
+        setOperatorDraft({});
+        operatorListChanged();
+    }
+    QVariantMap body{{"text", text}};
+    if (!attachments.isEmpty()) {
+        QVariantList files;
+        for (const QVariant &a : attachments)
+            files.append(QVariantMap{{"sha", a.toMap().value("sha")}, {"name", a.toMap().value("name")}});
+        body.insert("attachments", files);
+    }
+    call("POST", "/operator/conversations/" + pathId(id) + "/messages", body,
+         [this, id, text, attachments, draft](const QString &err, const QVariant &) {
              --m_opSending;
              emit operatorSendingChanged();
-             if (!err.isEmpty())
-                 emit operatorSendFailed(text, err); // (a reached daily cap says so: 429's words)
+             if (err.isEmpty())
+                 return;
+             if (draft && id == m_opConvId && m_opDraft.isEmpty() && m_opConvs.value(id).toMap().value("title").toString().isEmpty()) {
+                 setOperatorDraft(id);
+                 operatorListChanged();
+             }
+             emit operatorSendFailed(text, err, attachments, id); // (a reached daily cap says so: 429's words)
          });
 }
 
@@ -478,6 +603,7 @@ void Backend::deleteOperatorConversation(const QString &id) {
             return;
         }
         m_opConvs.remove(id); // (its event says the same)
+        emit operatorFilesDropped(id);
         if (id == m_opConvId)
             newOperatorConversation(m_opScope);
         operatorListChanged();

@@ -134,7 +134,7 @@ void SwitchboardTests::chunkedUploadResumes() {
     host.tearAt = 2;
     host.mismatchAt = 4;
     {
-        ChunkedUpload up("th_1", f.fileName(), "big.mp4", bytes.size(), 4LL << 30, send);
+        ChunkedUpload up("/threads/th_1", f.fileName(), "big.mp4", bytes.size(), 4LL << 30, send);
         QSignalSpy done(&up, &ChunkedUpload::finished);
         QStringList states;
         QObject::connect(&up, &ChunkedUpload::changed, &up, [&] {
@@ -158,7 +158,7 @@ void SwitchboardTests::chunkedUploadResumes() {
     host.patches = 0;
     host.sweptAt = 2;
     {
-        ChunkedUpload up("th_1", f.fileName(), "big.mp4", bytes.size(), 4LL << 30, send);
+        ChunkedUpload up("/threads/th_1", f.fileName(), "big.mp4", bytes.size(), 4LL << 30, send);
         QSignalSpy done(&up, &ChunkedUpload::finished);
         up.start();
         QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 15000);
@@ -169,7 +169,7 @@ void SwitchboardTests::chunkedUploadResumes() {
     // refused: the chip says why
     host.failCreate = 413;
     {
-        ChunkedUpload up("th_1", f.fileName(), "big.mp4", bytes.size(), 4LL << 30, send);
+        ChunkedUpload up("/threads/th_1", f.fileName(), "big.mp4", bytes.size(), 4LL << 30, send);
         QSignalSpy done(&up, &ChunkedUpload::finished);
         up.start();
         QTRY_COMPARE(done.size(), 1);
@@ -182,7 +182,7 @@ void SwitchboardTests::chunkedUploadResumes() {
     host.failPatchAt = 2;
     host.failPatch = 503;
     {
-        ChunkedUpload up("th_1", f.fileName(), "big.mp4", bytes.size(), 4LL << 30, send);
+        ChunkedUpload up("/threads/th_1", f.fileName(), "big.mp4", bytes.size(), 4LL << 30, send);
         QSignalSpy done(&up, &ChunkedUpload::finished);
         up.start();
         QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 15000);
@@ -194,7 +194,7 @@ void SwitchboardTests::chunkedUploadResumes() {
     {
         const int gets = host.count("GET", "/uploads/up_");
         const int deletes = host.count("DELETE", "/uploads/up_");
-        ChunkedUpload up("th_1", f.fileName(), "big.mp4", bytes.size(), 4LL << 30, send);
+        ChunkedUpload up("/threads/th_1", f.fileName(), "big.mp4", bytes.size(), 4LL << 30, send);
         QSignalSpy done(&up, &ChunkedUpload::finished);
         up.start();
         QTRY_COMPARE(done.size(), 1);
@@ -209,7 +209,7 @@ void SwitchboardTests::chunkedUploadResumes() {
     host.failCreate = 507; // (on create too: final, not retried)
     {
         const int creates = host.count("POST", "/threads/th_1/uploads");
-        ChunkedUpload up("th_1", f.fileName(), "big.mp4", bytes.size(), 4LL << 30, send);
+        ChunkedUpload up("/threads/th_1", f.fileName(), "big.mp4", bytes.size(), 4LL << 30, send);
         QSignalSpy done(&up, &ChunkedUpload::finished);
         up.start();
         QTRY_COMPARE(done.size(), 1);
@@ -223,7 +223,7 @@ void SwitchboardTests::chunkedUploadResumes() {
     host.patches = 0;
     {
         const int deletes = host.count("DELETE", "/uploads/up_"); // (the 507 above cancelled one)
-        ChunkedUpload up("th_1", f.fileName(), "big.mp4", bytes.size(), 4LL << 30, send);
+        ChunkedUpload up("/threads/th_1", f.fileName(), "big.mp4", bytes.size(), 4LL << 30, send);
         QSignalSpy done(&up, &ChunkedUpload::finished);
         QObject::connect(&up, &ChunkedUpload::changed, &up, [&] {
             if (up.offset() > 0 && up.state() == ChunkedUpload::State::Sending)
@@ -241,7 +241,7 @@ void SwitchboardTests::chunkedUploadResumes() {
     host.busyAt = 2;
     {
         const int gets = host.count("GET", "/uploads/up_");
-        ChunkedUpload up("th_1", f.fileName(), "big.mp4", bytes.size(), 4LL << 30, send);
+        ChunkedUpload up("/threads/th_1", f.fileName(), "big.mp4", bytes.size(), 4LL << 30, send);
         QSignalSpy done(&up, &ChunkedUpload::finished);
         QStringList states;
         QObject::connect(&up, &ChunkedUpload::changed, &up, [&] { states << up.info().value("state").toString(); });
@@ -260,7 +260,7 @@ void SwitchboardTests::chunkedUploadResumes() {
     {
         const int completes = host.count("POST", "/uploads/up_");
         const int deletes = host.count("DELETE", "/uploads/up_");
-        ChunkedUpload up("th_1", f.fileName(), "big.mp4", bytes.size(), 4LL << 30, send);
+        ChunkedUpload up("/threads/th_1", f.fileName(), "big.mp4", bytes.size(), 4LL << 30, send);
         QSignalSpy done(&up, &ChunkedUpload::finished);
         up.start();
         QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 15000);
@@ -274,7 +274,7 @@ void SwitchboardTests::chunkedUploadResumes() {
     host.completeGone = true;
     {
         const int made = host.ids;
-        ChunkedUpload up("th_1", f.fileName(), "big.mp4", bytes.size(), 4LL << 30, send);
+        ChunkedUpload up("/threads/th_1", f.fileName(), "big.mp4", bytes.size(), 4LL << 30, send);
         QSignalSpy done(&up, &ChunkedUpload::finished);
         up.start();
         QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 15000);
@@ -289,7 +289,7 @@ void SwitchboardTests::chunkedUploadResumes() {
     {
         const int deletes = host.count("DELETE", "/uploads/up_");
         const int made = host.ids;
-        auto *up = new ChunkedUpload("th_1", f.fileName(), "big.mp4", bytes.size(), 4LL << 30, send);
+        auto *up = new ChunkedUpload("/threads/th_1", f.fileName(), "big.mp4", bytes.size(), 4LL << 30, send);
         up->start();
         up->cancel();
         delete up;
@@ -333,7 +333,7 @@ void SwitchboardTests::uploadLimitsAndRoute() {
     b.setEngine(&js);
     js.evaluate("var states = []; var got = null; function progress(p, i) { if (i && states[states.length - 1] !== i.state) states.push(i.state) }"
                 "function done(e, ref) { got = { e: e, ref: ref } }");
-    b.uploadAttachment("th_1", QUrl::fromLocalFile(f.fileName()).toString(), "raw.mp4", js.evaluate("progress"), js.evaluate("done"));
+    b.uploadAttachment("/threads/th_1", QUrl::fromLocalFile(f.fileName()).toString(), "raw.mp4", js.evaluate("progress"), js.evaluate("done"));
     QTRY_VERIFY_WITH_TIMEOUT(!js.evaluate("got").isNull(), 20000);
     QVERIFY2(js.evaluate("got.e").isNull(), qPrintable(js.evaluate("got.e").toString()));
     QCOMPARE(js.evaluate("got.ref.sha").toString(), VideoHost::sha(host.part));
@@ -345,7 +345,7 @@ void SwitchboardTests::uploadLimitsAndRoute() {
     b.loadUploadLimits();
     QTRY_VERIFY(!b.uploadLimits().value("chunked").toBool());
     js.evaluate("got = null");
-    b.uploadAttachment("th_1", QUrl::fromLocalFile(f.fileName()).toString(), "raw.mp4", js.evaluate("progress"), js.evaluate("done"));
+    b.uploadAttachment("/threads/th_1", QUrl::fromLocalFile(f.fileName()).toString(), "raw.mp4", js.evaluate("progress"), js.evaluate("done"));
     QTRY_VERIFY_WITH_TIMEOUT(!js.evaluate("got").isNull(), 20000);
     QCOMPARE(host.count("POST", "/threads/th_1/attachments"), 1);
     QCOMPARE(host.attachment.size(), 21 * 1024 * 1024);

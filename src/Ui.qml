@@ -468,6 +468,18 @@ QtObject {
     readonly property var operatorModels: backend.models.filter(m => m.tested && !m.untested
         && (m.caps || {}).tools !== false && !/embed/i.test(m.name)
         && (backend.providers.find(p => p.id === m.provider_id) || {}).kind !== "claude-subscription")
+    // what a model's provider is, and where ("Anthropic · api.anthropic.com")
+    function providerOf(modelId) {
+        const m = backend.models.find(x => x.id === modelId)
+        const p = m ? backend.providers.find(x => x.id === m.provider_id) : null
+        if (!p)
+            return ""
+        const hosts = { anthropic: "api.anthropic.com", openai: "api.openai.com", google: "generativelanguage.googleapis.com", openrouter: "openrouter.ai" }
+        // (the address's host: after the scheme, before a path; no user part)
+        const addr = /^[a-z][a-z0-9+.-]*:\/\/(?:[^@\/?#]*@)?([^\/?#]+)/i.exec(p.base_url || "")
+        const host = (addr ? addr[1] : "") || hosts[p.kind] || ""
+        return host ? qsTr("%1 · %2").arg(p.name || p.kind).arg(host) : (p.name || p.kind || "")
+    }
     // The window's shortcuts (Main.qml binds these strings; the cheat sheet and the palettes
     // name them): only these, no others (the cheat sheet lists them)
     readonly property var keys: ({

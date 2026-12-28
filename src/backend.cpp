@@ -4481,7 +4481,7 @@ void Backend::refreshQueued(const QString &id) {
 
 // ---------- attachments ----------
 
-int Backend::uploadAttachment(const QString &threadId, const QString &fileUrl, const QString &name, const QJSValue &progress, const QJSValue &done) {
+int Backend::uploadAttachment(const QString &holder, const QString &fileUrl, const QString &name, const QJSValue &progress, const QJSValue &done) {
     const int handle = ++m_uploadSeq;
     QJSValue onDone = done, onProgress = progress;
     auto finish = [this, onDone](const QString &err, const QVariant &ref) mutable {
@@ -4494,12 +4494,12 @@ int Backend::uploadAttachment(const QString &threadId, const QString &fileUrl, c
         QTimer::singleShot(0, this, [finish, err]() mutable { finish(err, {}); });
         return handle;
     }
-    if (gate("/threads/" + threadId + "/attachments") != Gate::Go) { // (a chat is open: the levels are known)
+    if (gate(holder + "/attachments") != Gate::Go) { // (a chat is open: the levels are known)
         delete f;
         QTimer::singleShot(0, this, [finish]() mutable { finish(refusedText(), {}); });
         return handle;
     }
-    if (threadId.isEmpty() || !f->open(QIODevice::ReadOnly)) {
+    if (holder.isEmpty() || !f->open(QIODevice::ReadOnly)) {
         delete f;
         QTimer::singleShot(0, this, [finish, err = tr("Can't read this file.")]() mutable { finish(err, {}); });
         return handle;
@@ -4509,7 +4509,7 @@ int Backend::uploadAttachment(const QString &threadId, const QString &fileUrl, c
         const QString path = f->fileName();
         delete f;
         auto *up = new ChunkedUpload(
-            threadId, path, name, size, qint64(m_uploadLimits.value("max_file").toDouble()),
+            holder, path, name, size, qint64(m_uploadLimits.value("max_file").toDouble()),
             [this](const QString &method, const QString &p, const QByteArray &body, int timeoutMs, ChunkedUpload::Done d) {
                 return sendRaw(method, p, body, timeoutMs, std::move(d));
             },
@@ -4537,7 +4537,7 @@ int Backend::uploadAttachment(const QString &threadId, const QString &fileUrl, c
         nextChunked();
         return handle;
     }
-    QUrl url(dialBase() + "/api/v1/threads/" + threadId + "/attachments");
+    QUrl url(dialBase() + "/api/v1" + holder + "/attachments");
     url.setQuery("name=" + QString::fromLatin1(QUrl::toPercentEncoding(name)), QUrl::StrictMode);
     QNetworkRequest req = serverRequest(url);
     req.setHeader(QNetworkRequest::ContentTypeHeader, "application/octet-stream");
@@ -4662,10 +4662,10 @@ QNetworkReply *Backend::sendRaw(const QString &method, const QString &path, cons
     return reply;
 }
 
-void Backend::deleteAttachment(const QString &threadId, const QString &sha) {
+void Backend::deleteAttachment(const QString &holder, const QString &sha) {
     static const QRegularExpression hex("^[0-9a-f]{64}$");
-    if (!threadId.isEmpty() && hex.match(sha).hasMatch())
-        call("DELETE", "/threads/" + threadId + "/attachments/" + sha, {});
+    if (!holder.isEmpty() && hex.match(sha).hasMatch())
+        call("DELETE", holder + "/attachments/" + sha, {});
 }
 
 QVariantMap Backend::localFile(const QString &fileUrl) const {

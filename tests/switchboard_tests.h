@@ -1431,6 +1431,8 @@ private slots:
     void operatorStreamFollowsTheServer();
     void operatorPageInTheWindow();
     void operatorOverEveryProject();
+    void operatorFilesInTheWindow();
+    void operatorUnsentConversationGoesAtTheNextStart();
     void operatorSettingsAndEntryPoints();
     void operatorConversationsAndStates();
     // deviceauth_tests.cpp
