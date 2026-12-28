@@ -1064,6 +1064,7 @@ private slots:
     void backupsPaneLoadsCleanBeforeTheServerAnswers();
     void settingsCloseButtonCloses();
     void archivedChatsPage();
+    void archivedChatsOnAnOlderServer();
     void usagePaneOfAnOlderServer();
     void usagePaneFiltersAndPlans();
     void prefsLiveInTheAppsDirectory();

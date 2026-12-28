@@ -502,6 +502,50 @@ void SwitchboardTests::settingsShots() {
     }
 }
 
+// The same page on a server without GET /archived: Select all is there, and leaves unsaved files.
+void SwitchboardTests::archivedChatsOnAnOlderServer() {
+    MainWindowHarness mw;
+    QVERIFY(mw.ready);
+    seedWindow(mw.backend, mw.pid);
+    Backend &b = mw.backend;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch(), day = 86400000;
+    const QStringList titles{"Rebuild the product page", "Compare payment providers", "Retry failed webhooks", "Rewrite the size guide", "Trace slow queries", "Loyalty points prototype"};
+    for (int i = 0; i < 6; ++i) {
+        const QString id = QString("old%1").arg(i);
+        b.m_threads.insert(id, QVariantMap{{"id", id}, {"project_id", mw.pid}, {"parent_id", "main"}, {"kind", "sub"}, {"role", "coder"}, {"title", titles[i]}, {"status", "done"},
+                                           {"archived", true}, {"created", 1}, {"updated", now - (i == 4 ? 20 : 100 + i) * day}, {"disk", i == 5 ? "kept" : "freed"}});
+    }
+    mw.custom = [&](const MockGitHost::Req &r, int &, QByteArray &body) {
+        if (r.path == "/settings/retention") body = R"({"days":0})";
+        else if (r.path.endsWith("/archive/delete")) body = QJsonDocument(QJsonObject{{"deleted", r.body["ids"].toArray()}, {"skipped", QJsonArray()}}).toJson();
+        else return false;
+        return true;
+    };
+    std::unique_ptr<QQmlApplicationEngine> engine;
+    QQuickWindow *w = mw.open(engine);
+    QVERIFY(w);
+    auto *pane = qobject_cast<QQuickItem *>(w->findChild<QObject *>("archivedPane"));
+    QVERIFY(pane && !b.archivedSupported());
+    b.openArchived("");
+    QTRY_COMPARE(pane->property("clear").toList().size(), 4); // (one is too new)
+    QCOMPARE(pane->property("held").toList().size(), 1);
+    QQuickItem *all = nullptr;
+    auto shown = [&] { for (QQuickItem *i : itemsNamed(pane, "archiveSelectAll")) if (i->isVisible()) all = i; return all != nullptr; };
+    QTRY_VERIFY(shown());
+    QVERIFY(settledOn(*w, all));
+    QTest::mouseClick(w, Qt::LeftButton, {}, all->mapToScene(QPointF(all->width() / 2, all->height() / 2)).toPoint());
+    const QVariantList picked = pane->property("pickedChats").toList();
+    QCOMPARE(picked.size(), 4);
+    for (const QVariant &c : picked) QVERIFY(c.toMap().value("id") != "old5");
+    QCOMPARE(pane->property("pickedHeld").toList().size(), 4); // (it can't vouch for them: said before they go)
+    mw.shot(w, "archived-older-server");
+    mw.host.log.clear();
+    QVERIFY(QMetaObject::invokeMethod(pane, "remove", Q_ARG(QVariant, QVariant(picked))));
+    QTRY_COMPARE(mw.host.changes().size(), 1);
+    QCOMPARE(mw.host.changes().first().body["ids"].toArray().size(), 4);
+    QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+}
+
 // Settings → Archived chats: 200 of them in four projects, found, opened, brought back and
 // deleted. Select all leaves those that hold work; an automation's runs are one row.
 void SwitchboardTests::archivedChatsPage() {
@@ -642,9 +686,24 @@ void SwitchboardTests::archivedChatsPage() {
     QTRY_COMPARE(pane->property("chats").toList().size(), 200 - clear);
     QTRY_VERIFY(row("Loyalty points prototype") && row("Move orders to Postgres 17") && row("Rename the guides"));
 
+    // one still being checked goes only if it turns out clear
+    mw.host.log.clear();
+    QVariant checked;
+    for (const QVariant &c : pane->property("chats").toList()) if (c.toMap().value("id") == "check1") checked = QVariant(QVariantList{c});
+    QVERIFY(QMetaObject::invokeMethod(pane, "remove", Q_ARG(QVariant, checked)));
+    QTRY_COMPARE(mw.host.changes().size(), 1);
+    QCOMPARE(mw.host.changes().first().body, (QJsonObject{{"ids", QJsonArray{"check1"}}}));
+
     // what the check finds arrives by itself
     b.handleEvent({{"type", "archived_holds"}, {"payload", QVariantMap{{"checking", 0}, {"items", QVariantList{QVariantMap{{"id", "check1"}, {"holds", QVariantMap{{"state", "clear"}}}}}}}}});
     QTRY_COMPARE(pane->property("clear").toList().size(), 1);
+    // and stays when it's told while an older answer is on its way
+    QTRY_VERIFY(!pane->property("loading").toBool());
+    const int before = reads;
+    QVERIFY(QMetaObject::invokeMethod(pane, "read"));
+    b.handleEvent({{"type", "archived_holds"}, {"payload", QVariantMap{{"checking", 0}, {"items", QVariantList{QVariantMap{{"id", "check1"}, {"holds", QVariantMap{{"state", "clear"}}}}}}}}});
+    QTRY_VERIFY(reads > before && !pane->property("loading").toBool());
+    QCOMPARE(pane->property("clear").toList().size(), 1);
 
     // one that holds work: says what would be lost, and only then goes with it
     middle(itemsNamed(row("Move orders to Postgres 17"), "archiveMenu").value(0));

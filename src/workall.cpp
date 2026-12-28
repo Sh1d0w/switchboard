@@ -155,9 +155,12 @@ void Backend::composeWorkAll() {
         if (kind != "mcp_auth" && kind != "resource" && !chat.isEmpty())
             asksOf[pieceOf(chat)] << item;
     }
+    QHash<QString, QVariantList> piecesOf; // by project
     for (const QVariant &v : std::as_const(m_threads)) {
         const QVariantMap t = v.toMap();
-        const QString piece = pieceOf(t.value("id").toString());
+        const QString id = t.value("id").toString(), piece = pieceOf(id);
+        if (piece == id)
+            piecesOf[t.value("project_id").toString()] << v;
         busy[piece] = busy.value(piece) || stateOf(t, 0) == "working" || stateOf(t, 0) == "queued";
         updated[piece] = std::max(updated.value(piece), t.value("updated").toLongLong());
     }
@@ -166,11 +169,9 @@ void Backend::composeWorkAll() {
         const QString pid = v.toMap().value("id").toString(), main = mainOf(pid);
         QVariantList rows;
         qint64 latest = m_threads.value(main).toMap().value("updated").toLongLong();
-        for (const QVariant &tv : std::as_const(m_threads)) {
+        for (const QVariantList pieces = piecesOf.value(pid); const QVariant &tv : pieces) {
             const QVariantMap t = tv.toMap();
             const QString id = t.value("id").toString();
-            if (t.value("project_id") != pid || pieceOf(id) != id)
-                continue;
             const QVariantList asks = asksOf.value(id);
             latest = std::max(latest, updated.value(id));
             const bool top = t.value("parent_id").toString().isEmpty(), coordinator = top && t.value("kind") == "orchestrator";
