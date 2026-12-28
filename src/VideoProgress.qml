@@ -39,6 +39,6 @@ Column {
         width: label.implicitWidth + 20; height: label.implicitHeight + (vp.ring >= 56 ? 10 : 6)
         radius: Ui.thumbCorner
         color: Qt.rgba(0, 0, 0, 0.55)
-        Text { id: label; objectName: "videoProgressText"; anchors.centerIn: parent; textFormat: Text.PlainText; text: vp.text; color: "white"; font.pixelSize: vp.ring >= 56 ? Ui.fontBody : Ui.fontSmall }
+        Text { id: label; objectName: "videoProgressText"; anchors.centerIn: parent; textFormat: Text.PlainText; text: vp.text; color: "white"; font.pixelSize: Ui.fontBody }
     }
 }
