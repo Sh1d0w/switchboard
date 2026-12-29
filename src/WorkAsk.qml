@@ -18,14 +18,13 @@ Rectangle {
     readonly property var a: item.ask || ({ kind: "text" })
     readonly property var picks: !question || a.network ? [] : a.kind === "confirm" ? [{ label: "Yes", shown: qsTr("Yes"), recommended: true }, { label: "No", shown: qsTr("No") }]
                                : a.kind === "choice" && (a.options || []).length <= 3 ? a.options : []
-    property string sent: "" // (the pick on its way)
+    readonly property string sent: backend.answering[item.id] || "" // (the pick on its way)
     property bool full: false
     signal opened()
     signal answered()
     signal noteTapped()
     signal linkActivated(string link)
     function open() { if (question && inPlace) { full = true; whole.item.write() } else opened() }
-    Timer { running: wa.sent !== ""; interval: 6000; onTriggered: wa.sent = "" } // (it didn't go through)
     Layout.fillWidth: true
     implicitHeight: (full ? whole.implicitHeight : askCol.implicitHeight) + 20
     radius: Ui.rowCorner
@@ -73,7 +72,7 @@ Rectangle {
                     text: modelData.shown || modelData.label
                     enabled: wa.sent === ""
                     busy: wa.sent === modelData.label
-                    onClicked: { wa.sent = modelData.label; backend.answer(wa.item.id, modelData.label); wa.answered() }
+                    onClicked: { backend.answer(wa.item.id, modelData.label); wa.answered() }
                     Tip.shown: pointed && !!modelData.description
                     Tip.text: modelData.description || ""
                 }
@@ -83,6 +82,7 @@ Rectangle {
                 visible: !wa.question || !wa.picks.length || wa.a.allow_other !== false
                 height: 30
                 quiet: true; flat: wa.picks.length > 0
+                enabled: wa.sent === ""
                 text: !wa.question ? Ui.inboxLook(wa.item).action : wa.picks.length ? qsTr("Something else…") : qsTr("Answer")
                 onClicked: wa.open()
             }

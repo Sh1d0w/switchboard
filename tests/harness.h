@@ -630,6 +630,17 @@ struct MockGitHost {
     QString failError;
     // answers a request first when it returns true (other APIs than Git connections)
     std::function<bool(const Req &, int &status, QByteArray &body)> custom;
+    // requests it says true to are answered only at release() (made when they came, sent then)
+    std::function<bool(const Req &)> held;
+    QList<std::pair<Req, std::function<void()>>> waiting;
+    void release(const QString &method, const QString &path) {
+        for (qsizetype i = waiting.size() - 1; i >= 0; --i)
+            if (waiting[i].first.method == method && waiting[i].first.path == path)
+                waiting.takeAt(i).second();
+    }
+    int holding(const QString &method, const QString &path) const {
+        return int(std::count_if(waiting.cbegin(), waiting.cend(), [&](const auto &w) { return w.first.method == method && w.first.path == path; }));
+    }
     QByteArray headers; // more header lines for the answer being made ("X-Total-Count: 3\r\n"): custom sets them, one answer takes them
 
     MockGitHost() {
@@ -690,7 +701,9 @@ private:
                         QByteArray::number(body.size()) + "\r\n\r\n" + (cut >= 0 ? body.left(cut) : body));
             sock->disconnectFromHost();
         };
-        if (const int late = req.method == "GET" ? getDelayMs : delayMs; late > 0)
+        if (held && held(req))
+            waiting << std::pair{req, std::function<void()>([sock = QPointer(sock), send] { if (sock) send(); })};
+        else if (const int late = req.method == "GET" ? getDelayMs : delayMs; late > 0)
             QTimer::singleShot(late, sock, send);
         else
             send();

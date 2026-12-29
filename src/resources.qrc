@@ -38,6 +38,7 @@
         <file>ChangedFileList.qml</file>
         <file>DiffView.qml</file>
         <file>StagedDiff.qml</file>
+        <file>AnswerButton.qml</file>
         <file>OutdatedSection.qml</file>
         <file>Review.qml</file>
         <file>PullComments.qml</file>

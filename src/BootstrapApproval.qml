@@ -187,11 +187,12 @@ Rectangle {
                 color: Ui.muted; font.pixelSize: Ui.fontSmall
                 wrapMode: Text.Wrap
             }
-            PrimaryButton { text: qsTr("Decline"); quiet: true; onClicked: backend.answer(card.meta.id, "deny") }
-            PrimaryButton { // approving what was read: all of it
+            AnswerButton { text: qsTr("Decline"); quiet: true; itemId: card.meta.id || ""; answer: "deny" }
+            AnswerButton { // approving what was read: all of it
                 text: card.meta.op === "clear" ? qsTr("Remove script") : qsTr("Save and rebuild")
-                enabled: card.read
-                onClicked: backend.answer(card.meta.id, "approve")
+                ready: card.read
+                itemId: card.meta.id || ""
+                answer: "approve"
             }
         }
         RowLayout {

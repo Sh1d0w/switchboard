@@ -27,7 +27,8 @@ ColumnLayout {
     readonly property var chosen: answer === "" ? [] : answer.split("; ")
     property var picked: [] // multi: labels ticked so far
     property bool writing: kind === "text" // the free answer field is open
-    property bool sent: false // the answer is on its way (one answer per question)
+    readonly property string sending: backend.answering[itemId] || "" // the answer on its way (one per question)
+    readonly property bool sent: sending !== ""
     readonly property bool open: pending && !sent
 
     function write() { // the answer in one's own words, or the first option where that's ruled out
@@ -36,7 +37,6 @@ ColumnLayout {
     }
     function send(text) {
         if (!open || text.trim() === "") return
-        sent = true
         backend.answer(itemId, text.trim())
     }
     function sendOwn(text) { // in the user's own words (with what's ticked, for several)
@@ -58,7 +58,6 @@ ColumnLayout {
     }
     onPickedChanged: saveDraft()
     onWritingChanged: saveDraft()
-    Timer { running: card.sent && card.pending; interval: 6000; onTriggered: card.sent = false } // it didn't go through
     spacing: 8
 
     RowLayout { // the host a network request is about (switchboard-core: internal/core/netask.go)
@@ -101,12 +100,13 @@ ColumnLayout {
         Rectangle {
             id: opt
             required property var modelData
-            readonly property bool isChosen: card.pending ? card.picked.indexOf(modelData.label) >= 0 : card.chosen.indexOf(modelData.label) >= 0
+            readonly property bool onItsWay: card.kind === "choice" && card.sending === modelData.label
+            readonly property bool isChosen: card.pending ? card.picked.indexOf(modelData.label) >= 0 || onItsWay : card.chosen.indexOf(modelData.label) >= 0
             Layout.fillWidth: true
             implicitHeight: optRow.implicitHeight + 18
             radius: Ui.rowCorner
-            color: isChosen || (optHover.hovered && card.pending) ? Ui.fillHot : Ui.fill
-            opacity: card.pending || isChosen ? 1 : 0.45
+            color: isChosen || (optHover.hovered && card.open) ? Ui.fillHot : Ui.fill
+            opacity: card.open || isChosen ? 1 : 0.45
             Behavior on color { ColorAnimation { duration: Ui.fast } }
             // keyboard: Tab to an option, Space or Enter to pick it
             activeFocusOnTab: card.open
@@ -179,6 +179,7 @@ ColumnLayout {
                     }
                 }
             }
+            Spinner { objectName: "askSending"; anchors.right: parent.right; anchors.rightMargin: 12; anchors.verticalCenter: parent.verticalCenter; running: opt.onItsWay; size: 14 }
             HoverHandler { id: optHover; enabled: card.open; cursorShape: Qt.PointingHandCursor }
             TapHandler { enabled: card.open; onTapped: opt.act() }
         }
@@ -189,11 +190,12 @@ ColumnLayout {
         visible: card.pending && (card.kind === "confirm" || card.kind === "multi" || (card.otherAllowed && !card.writing))
         enabled: !card.sent
         spacing: 8
-        PrimaryButton { visible: card.kind === "confirm"; text: qsTr("Yes"); onClicked: card.send("Yes") }
-        PrimaryButton { visible: card.kind === "confirm"; text: qsTr("No"); quiet: true; onClicked: card.send("No") }
+        PrimaryButton { visible: card.kind === "confirm"; text: qsTr("Yes"); busy: card.sending === "Yes"; onClicked: card.send("Yes") }
+        PrimaryButton { visible: card.kind === "confirm"; text: qsTr("No"); quiet: true; busy: card.sending === "No"; onClicked: card.send("No") }
         PrimaryButton {
             visible: card.kind === "multi"
             enabled: card.picked.length > 0
+            busy: card.sent && card.sending === card.picked.join("\n")
             text: card.picked.length > 1 ? qsTr("Send %1 choices").arg(card.picked.length) : qsTr("Send")
             onClicked: card.send(card.picked.join("\n"))
         }
@@ -202,6 +204,7 @@ ColumnLayout {
             Layout.leftMargin: card.kind === "choice" ? 0 : 6
             visible: card.otherAllowed && !card.writing
             text: qsTr("Something else…")
+            opacity: card.open ? 1 : 0.45
             color: otherHover.hovered || activeFocus ? Ui.strong : Ui.link
             font.pixelSize: Ui.fontBody
             font.underline: activeFocus
@@ -228,7 +231,7 @@ ColumnLayout {
             onAccepted: card.sendOwn(text)
             onTextEdited: card.saveDraft()
         }
-        PrimaryButton { text: qsTr("Answer"); enabled: free.text.trim() !== ""; busy: card.sent; onClicked: card.sendOwn(free.text) }
+        PrimaryButton { text: qsTr("Answer"); enabled: free.text.trim() !== ""; busy: card.sent && !(card.kind === "multi" && card.sending === card.picked.join("\n")); onClicked: card.sendOwn(free.text) }
     }
 
     // ---- no longer waiting (answered elsewhere, or the chat moved on) ----

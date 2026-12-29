@@ -2219,8 +2219,8 @@ Item {
                         text: isTool ? "" : qsTr("Tip: tick “Allow push / open PR/MR” in the composer when you ask, to skip this.")
                         color: Ui.muted; font.pixelSize: Ui.fontSmall
                     }
-                    PrimaryButton { text: qsTr("Deny"); quiet: true; onClicked: backend.answer(msg.meta.id, "deny") }
-                    PrimaryButton { text: isTool ? qsTr("Allow") : qsTr("Approve"); onClicked: backend.answer(msg.meta.id, "approve") }
+                    AnswerButton { text: qsTr("Deny"); quiet: true; itemId: msg.meta.id || ""; answer: "deny" }
+                    AnswerButton { text: isTool ? qsTr("Allow") : qsTr("Approve"); itemId: msg.meta.id || ""; answer: "approve" }
                 }
                 RowLayout {
                     visible: !pending

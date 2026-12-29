@@ -280,8 +280,8 @@ Rectangle {
             spacing: 8
             PrimaryButton { text: qsTr("Review in editor"); quiet: true; flat: true; onClicked: backend.reviewAutomation(card.meta) }
             Item { Layout.fillWidth: true }
-            PrimaryButton { text: qsTr("Decline"); quiet: true; onClicked: backend.answer(card.meta.id, "deny") }
-            PrimaryButton { text: qsTr("Approve"); onClicked: backend.answer(card.meta.id, "approve") }
+            AnswerButton { text: qsTr("Decline"); quiet: true; itemId: card.meta.id || ""; answer: "deny" }
+            AnswerButton { text: qsTr("Approve"); itemId: card.meta.id || ""; answer: "approve" }
         }
         RowLayout { // resolved
             visible: !card.pending

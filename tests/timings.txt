@@ -114,6 +114,7 @@ damagedPostersShowTheFallback 0.2
 dashboardFeedColumn 3.6
 dashboardFirstReadAndFailures 1.6
 dashboardNeedsYou 1.0
+answersSettleTheirCards 1.0
 dashboardServerCard 1.7
 dashboardShowsEachProjectsWork 2.7
 dashboardUsageFollowsTheChats 9.5

@@ -139,7 +139,7 @@ ColumnLayout {
                 Text { Layout.fillWidth: true; textFormat: Text.PlainText; wrapMode: Text.Wrap; text: notice.words.title || ""; color: Ui.text; font.pixelSize: Ui.fontBody }
                 Text { visible: text !== ""; Layout.fillWidth: true; textFormat: Text.PlainText; wrapMode: Text.Wrap; text: notice.words.text || ""; color: Ui.muted; font.pixelSize: Ui.fontBody }
             }
-            PrimaryButton { objectName: "machineNoticeDismiss"; Layout.alignment: Qt.AlignTop; quiet: true; implicitHeight: 28; text: qsTr("Dismiss"); onClicked: backend.answer(notice.modelData.id, "dismiss") }
+            AnswerButton { objectName: "machineNoticeDismiss"; Layout.alignment: Qt.AlignTop; quiet: true; implicitHeight: 28; text: qsTr("Dismiss"); itemId: notice.modelData.id; answer: "dismiss" }
         }
     }
 

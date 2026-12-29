@@ -97,6 +97,7 @@ class Backend : public QObject {
     // subscription's, which answer agents only (switchboard-core: internal/core/claudesub.go)
     Q_PROPERTY(QVariantList ownCallModels READ ownCallModels NOTIFY modelsChanged)
     Q_PROPERTY(QVariantList inbox READ inbox NOTIFY inboxChanged)
+    Q_PROPERTY(QVariantMap answering READ answering NOTIFY answeringChanged) // inbox id -> the answer on its way ("always": approveAlways)
     Q_PROPERTY(QVariantList artifacts READ artifacts NOTIFY artifactsChanged)
     // how many the project has (the list holds the newest 1000 of them)
     Q_PROPERTY(int artifactsTotal READ artifactsTotal NOTIFY artifactsChanged)
@@ -232,6 +233,7 @@ public:
     QVariantList advisorModels() const { return m_models; }
     QVariantList ownCallModels() const;
     QVariantList inbox() const { return m_inbox; }
+    QVariantMap answering() const { return m_answering; }
     QVariantList artifacts() const { return m_artifacts; }
     int artifactsTotal() const { return qMax(m_artifactsTotal, int(m_artifacts.size())); }
     QString artifactScope() const { return m_artifactScope; }
@@ -1056,6 +1058,7 @@ signals:
     void modelsChanged();
     void machinesChanged();
     void inboxChanged();
+    void answeringChanged();
     // every event from the live stream, as it arrives (before it's applied): the notifier's
     void eventReceived(const QVariantMap &ev);
     void artifactsChanged();
@@ -1220,6 +1223,10 @@ private:
     void waitForLocal(int tries, std::function<void(const QString &)> done);
     static void pruneCache(qint64 most = 2LL * 1024 * 1024 * 1024);
     void loadInbox();
+    void sendAnswer(const QString &inboxId, const QString &shown, const QVariantMap &body);
+    void inboxSettled(const QString &inboxId);
+    bool settledSince(const QString &inboxId, quint64 sentAt) const { return m_settled.value(inboxId) > sentAt; }
+    void dropSettled(QVariantMap &view, const QString &rowsKey, quint64 sentAt) const;
     void loadArtifacts();
     void loadProject();
     // failed: given, it hears why instead of a toast (a document card says it itself)
@@ -1366,6 +1373,8 @@ private:
     QString m_projectId;
     QVariantMap m_project;
     QVariantMap m_threads; // id -> thread map
+    QVariantMap m_answering;
+    QHash<QString, quint64> m_settled; // inbox id -> m_changes when it was answered: a list asked for before still has it
     QHash<QString, QVariantMap> m_drafts; // inbox id -> a question's unsent answer
     ThreadModel m_threadModel;
     QVariantList m_switchRows;

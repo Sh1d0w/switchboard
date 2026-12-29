@@ -100,7 +100,7 @@ void Backend::readWorkAll() {
     m_workAllStale.clear();
     m_workAllLoading = true;
     call("GET", "/work" + (whole ? QString() : "?project=" + QString::fromLatin1(QUrl::toPercentEncoding(project))), {},
-         [this, project](const QString &err, const QVariant &data) {
+         [this, project, sentAt = m_changes](const QString &err, const QVariant &data) {
         m_workAllLoading = false;
         if (!err.isEmpty()) {
             m_workAllError = err; // (what was read before stays on screen)
@@ -114,6 +114,11 @@ void Backend::readWorkAll() {
             m_workAllError.clear();
             const QVariantMap answer = data.toMap();
             QVariantList list = answer.value("projects").toList();
+            for (QVariant &v : list) {
+                QVariantMap p = v.toMap();
+                dropSettled(p, "rows", sentAt);
+                v = p;
+            }
             if (!project.isEmpty()) {
                 QVariantList others = m_workAll.value("projects").toList();
                 others.removeIf([&](const QVariant &p) { return p.toMap().value("project_id") == project; });
@@ -127,6 +132,38 @@ void Backend::readWorkAll() {
         if (err.isEmpty() && (m_workAllWhole || !m_workAllStale.isEmpty()))
             readWorkAll();
     });
+}
+
+// Takes off a view's rows (a project's rows, the work's cards) what was answered since sentAt.
+void Backend::dropSettled(QVariantMap &view, const QString &rowsKey, quint64 sentAt) const {
+    QVariantList rows = view.value(rowsKey).toList();
+    QVariantMap counts = view.value("counts").toMap();
+    bool moved = false;
+    for (QVariant &v : rows) {
+        QVariantMap row = v.toMap();
+        QVariantList asks = row.value("asks").toList();
+        const int gone = int(asks.removeIf([&](const QVariant &a) { return settledSince(a.toMap().value("id").toString(), sentAt); }));
+        if (gone == 0)
+            continue;
+        moved = true;
+        const int left = std::max(int(asks.size()), row.value("asks_total").toInt() - gone);
+        row["asks"] = asks;
+        if (row.contains("asks_total"))
+            row["asks_total"] = left;
+        if (left == 0 && row.value("group") == "needs" && row.value("error").toString().isEmpty()) { // (its agent goes on; the next read says where it stands)
+            row["group"] = "working";
+            if (!counts.isEmpty()) {
+                counts["needs"] = std::max(0, counts.value("needs").toInt() - 1);
+                counts["working"] = counts.value("working").toInt() + 1;
+            }
+        }
+        v = row;
+    }
+    if (!moved)
+        return;
+    view[rowsKey] = rows;
+    if (!counts.isEmpty())
+        view["counts"] = counts;
 }
 
 // (only for a server without GET /work: it says itself which requests are ready)
