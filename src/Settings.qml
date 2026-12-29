@@ -163,7 +163,6 @@ FocusScope {
             objectName: "settingsSections"
             Layout.fillHeight: true
             Layout.preferredWidth: implicitWidth
-            Behavior on Layout.preferredWidth { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
             sections: dlg.sections
             current: dlg.tab
             onPicked: (k) => dlg.loadTab(k)
@@ -232,6 +231,7 @@ FocusScope {
             Item {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+                Layout.topMargin: 8
 
                 PanelPage {
                     id: modelsPage

@@ -121,7 +121,7 @@ Item {
                 Layout.fillWidth: true
                 spacing: 6
                 Text {
-                    Layout.fillWidth: true
+                    Layout.fillWidth: !row.narrow || !lastText.visible
                     textFormat: Text.PlainText
                     text: row.narrow ? row.nextWords : row.a.once_at > 0 || row.a.cron ? schedule.describe(row.a.cron || "", row.a.once_at || 0, row.a.tz || backend.serverTz) : (row.a.describe || "")
                     color: row.narrow && row.running ? Ui.accentInk : Ui.mutedOn(row.selected)
@@ -130,7 +130,10 @@ Item {
                 }
                 StatusLamp { visible: !!row.lastLook && !row.running; status: row.lastLook ? row.lastLook.lamp : "idle"; scale: 0.8 }
                 Text {
+                    id: lastText
                     visible: !!row.lastLook && !row.running
+                    Layout.fillWidth: row.narrow
+                    elide: Text.ElideRight
                     textFormat: Text.PlainText
                     text: row.lastLook ? row.lastLook.text : ""
                     color: row.lastLook ? row.lastLook.color : Ui.muted
