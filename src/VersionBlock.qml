@@ -63,7 +63,7 @@ Rectangle {
                 onClicked: { vb.err = ""; backend.updateServer((e) => vb.err = e || "") }
             }
             PrimaryButton { visible: backend.canStopWork && vb.canUpdate && swbctl.state !== "downloading"; quiet: true; icon: "x"; text: qsTr("Stop"); onClicked: backend.stopWork() }
-            PrimaryButton { quiet: true; icon: "settings"; text: qsTr("Server settings"); onClicked: vb.openServerSettings() }
+            PrimaryButton { objectName: "versionSettings"; quiet: true; icon: "settings"; text: qsTr("Server settings"); onClicked: vb.openServerSettings() }
         }
     }
 }

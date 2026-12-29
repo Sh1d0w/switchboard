@@ -749,3 +749,99 @@ void SwitchboardTests::settingsPageKeyboardAndGuards() {
     emit b.securityChanged();
     QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
 }
+
+// The first screens cover the window and each other: a click on them never presses what they
+// hide, be it the "first run" page's button that opens Settings or a lower one's own.
+void SwitchboardTests::firstScreensTakeTheirClicks() {
+    const QByteArray addr = qgetenv("SB_ADDR"); // (it would skip the welcome screen)
+    qunsetenv("SB_ADDR");
+    const auto restore = qScopeGuard([&] { if (!addr.isNull()) qputenv("SB_ADDR", addr); });
+    MainWindowHarness mw;
+    QVERIFY(mw.ready);
+    QVERIFY(QFile::remove(mw.config.path() + "/switchboard/local")); // (a new user)
+    std::unique_ptr<QQmlApplicationEngine> engine;
+    QQuickWindow *w = mw.open(engine, true);
+    QVERIFY(w);
+    Backend &b = mw.backend;
+    auto *firstRun = w->findChild<QQuickItem *>("firstRun");
+    QVERIFY(firstRun);
+    const auto firstRunButton = [&]() -> QQuickItem * {
+        for (QQuickItem *i : itemsNamed(firstRun, "firstRunButton"))
+            if (i->isVisible())
+                return i;
+        return nullptr;
+    };
+    const auto clickOver = [&](QQuickItem *i) {
+        QVERIFY(settledOn(*w, i, 2000));
+        QTest::mouseClick(w, Qt::LeftButton, {}, i->mapToScene(QPointF(i->width() / 2, i->height() / 2)).toPoint());
+    };
+
+    // the welcome screen, over "Connect to a server…"
+    QVERIFY(!b.setupDone());
+    auto *welcome = w->findChild<QQuickItem *>("welcome");
+    QVERIFY(welcome && welcome->isVisible());
+    QTRY_VERIFY(firstRunButton());
+    clickOver(firstRunButton());
+    QCOMPARE(w->property("over").toString(), QString());
+
+    // the welcome screen, over the pairing gate's Pair (a server set up here already)
+    auto *gate = w->findChild<QQuickItem *>("securityGate");
+    b.m_securityGate = "pair";
+    emit b.securityChanged();
+    QTRY_VERIFY(gate->isVisible());
+    gate->setProperty("codeText", "ABCD-EFGH"); // (Pair is ready to press)
+    clickOver(itemsNamed(gate, "gateGo").value(0));
+    QVERIFY(!gate->property("busy").toBool());
+    b.m_securityGate = "";
+    emit b.securityChanged();
+
+    const auto cards = itemsNamed(welcome, "welcomeOption");
+    QCOMPARE(cards.size(), 2);
+    clickOver(cards[1]); // (its own clicks still work)
+    QCOMPARE(welcome->property("choice").toString(), QString("here"));
+    QCOMPARE(w->property("over").toString(), QString());
+    QTest::keyClick(w, Qt::Key_Comma, Qt::ControlModifier);
+    QCOMPARE(w->property("over").toString(), QString());
+
+    // the pairing gate, over "Add a model provider"
+    QFile local(mw.config.path() + "/switchboard/local");
+    QVERIFY(local.open(QIODevice::WriteOnly));
+    local.close();
+    emit b.setupDoneChanged();
+    b.m_connected = true;
+    emit b.connectedChanged();
+    b.m_securityGate = "pair";
+    emit b.securityChanged();
+    QTRY_VERIFY(gate->isVisible());
+    QTRY_VERIFY(!welcome->isVisible() && firstRunButton());
+    clickOver(firstRunButton());
+    QCOMPARE(w->property("over").toString(), QString());
+
+    // the pairing gate, over the version block's "Server settings"
+    auto *version = w->findChild<QQuickItem *>("versionBlock");
+    const QVariantMap server = b.m_server;
+    b.m_server = {{"version", "9.0.0"}, {"api", 99}, {"api_min", 99}};
+    emit b.serverChanged();
+    QTRY_VERIFY(version->isVisible());
+    clickOver(itemsNamed(version, "versionSettings").value(0));
+    QCOMPARE(w->property("over").toString(), QString());
+    b.m_server = server;
+    emit b.serverChanged();
+    QTRY_VERIFY(!version->isVisible());
+
+    // paired: the button is there to press
+    b.m_securityGate = "";
+    emit b.securityChanged();
+    QTRY_VERIFY(!gate->isVisible());
+    clickOver(firstRunButton());
+    QTRY_COMPARE(w->property("over").toString(), QString("settings"));
+
+    // the welcome screen again, over Settings
+    QVERIFY(local.remove());
+    emit b.setupDoneChanged();
+    QTRY_VERIFY(welcome->isVisible());
+    QVERIFY(!w->findChild<QQuickItem *>("settings")->isEnabled());
+    QTest::keyClick(w, Qt::Key_Escape);
+    QCOMPARE(w->property("over").toString(), QString("settings"));
+    QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+}

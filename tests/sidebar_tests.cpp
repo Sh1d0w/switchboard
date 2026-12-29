@@ -706,15 +706,6 @@ void SwitchboardTests::sidebarSaysWhatsWrongWhileItLasts() {
         QMetaObject::invokeMethod(settings, "close");
         QTRY_VERIFY(!settings->property("visible").toBool());
     }
-    // not connected: that alone (the rest is from before)
-    b.m_connected = false;
-    emit b.connectedChanged();
-    QTRY_VERIFY(lines().contains("Not connected, trying again"));
-    QTRY_VERIFY(!lines().contains("nas is offline"));
-    QVERIFY(!w->findChild<QObject *>("firstRun")->property("visible").toBool()); // (what was open stays readable)
-    b.m_connected = true;
-    emit b.connectedChanged();
-    QTRY_VERIFY(!lines().contains("Not connected, trying again"));
 
     b.m_server.insert("operator", true);
     b.m_opConvs = {{"op1", QVariantMap{{"id", "op1"}, {"title", "Operator"}, {"running", true}}}};
@@ -722,6 +713,21 @@ void SwitchboardTests::sidebarSaysWhatsWrongWhileItLasts() {
     emit b.operatorConversationsChanged();
     QQuickItem *ring = nullptr;
     QTRY_VERIFY((ring = itemsNamed(side, "operatorAtWork").value(0)) && ring->isVisible());
+
+    // not connected: that alone (the rest is from before). The server drops every connection,
+    // open or new: any answer would say connected again
+    const auto drop = [&] {
+        for (QTcpSocket *s : mw.host.server.findChildren<QTcpSocket *>())
+            s->abort();
+    };
+    const auto down = QObject::connect(&mw.host.server, &QTcpServer::newConnection, &mw.host.server, drop);
+    drop();
+    b.startStream();
+    QTRY_VERIFY(!b.connected() && lines().contains("Not connected, trying again") && !lines().contains("nas is offline"));
+    QVERIFY(!w->findChild<QObject *>("firstRun")->property("visible").toBool()); // (what was open stays readable)
+    QObject::disconnect(down);
+    b.refresh();
+    QTRY_VERIFY(b.connected() && !lines().contains("Not connected, trying again"));
     QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
 }
 

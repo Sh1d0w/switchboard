@@ -384,7 +384,7 @@ ApplicationWindow {
     Shortcut { sequence: Ui.keys.automations; context: Qt.ApplicationShortcut; enabled: win.keysFree; onActivated: win.over === "automations" ? automations.pressEscape() : automations.open() }
     Shortcut { sequence: Ui.keys.machines; context: Qt.ApplicationShortcut; enabled: win.keysFree && backend.ownerSurface; onActivated: win.openSettings(4) }
     // (Settings stays reachable while the window is blocked: the server's address is there)
-    Shortcut { sequence: Ui.keys.settings; context: Qt.ApplicationShortcut; enabled: !win.popupShown || win.blocked; onActivated: win.openSettings(0) }
+    Shortcut { sequence: Ui.keys.settings; context: Qt.ApplicationShortcut; enabled: backend.setupDone && (!win.popupShown || win.blocked); onActivated: win.openSettings(0) }
     Shortcut {
         sequence: Ui.keys.switcher
         context: Qt.ApplicationShortcut
@@ -405,10 +405,11 @@ ApplicationWindow {
         onActivated: help.toggle()
         onActivatedAmbiguously: help.toggle()
     }
-    // the server and this app can't work together (VersionBlock covers the window), or this
-    // device isn't paired yet (the gate covers it): the shortcuts to what's under are off
-    // (quitting and Settings stay)
-    readonly property bool blocked: versionBlock.active || securityGate.active
+    // where the control plane runs isn't chosen yet (Welcome covers the window), the server and
+    // this app can't work together (VersionBlock does), or this device isn't paired yet (the
+    // gate does): the shortcuts to what's under are off (quitting stays, and Settings after
+    // Welcome)
+    readonly property bool blocked: !backend.setupDone || versionBlock.active || securityGate.active
     // a dialog with its own Ctrl+S is open: the editors behind it leave the key alone
     readonly property bool saveKeyTaken: (automations.opened && Ui.modals === 0) || projectDlg.opened || memoryViewer.opened
     // The window's popups, in one place: the dialogs over it, and the dock's views (opened
@@ -425,7 +426,7 @@ ApplicationWindow {
         sequence: "Esc"
         context: Qt.ApplicationShortcut
         // (not while the picture's save dialog is up: Esc is that dialog's, the viewer under it stays)
-        enabled: (!win.blocked || win.over !== "") && !win.focusInPage && !win.popupOpen && !chat.skillListOpen && !imageSaver.visible && (lightbox.visible || docViewer.shown || win.artifactOpen || !win.onProject || win.view === "work" && workPage.canBack || win.sidebarPeek)
+        enabled: backend.setupDone && (!win.blocked || win.over !== "") && !win.focusInPage && !win.popupOpen && !chat.skillListOpen && !imageSaver.visible && (lightbox.visible || docViewer.shown || win.artifactOpen || !win.onProject || win.view === "work" && workPage.canBack || win.sidebarPeek)
         onActivated: win.over === "automations" ? automations.pressEscape() : win.over === "settings" ? settings.pressEscape() : lightbox.visible ? lightbox.hide() : docViewer.shown ? docViewer.back() : win.sidebarPeek ? win.sidebarPeek = false : win.artifactOpen ? backend.closeArtifact() : win.view === "work" ? workPage.back() : win.leavePage()
     }
 
@@ -470,6 +471,8 @@ ApplicationWindow {
     Item {
         id: page
         anchors.fill: parent
+        // (a cover's own MouseArea can't keep taps from the handlers under it: see the RowLayout)
+        enabled: backend.setupDone && (!win.blocked || win.over === "settings")
         LayoutMirroring.enabled: Qt.application.layoutDirection === Qt.RightToLeft
         LayoutMirroring.childrenInherit: true
 
@@ -684,6 +687,7 @@ ApplicationWindow {
                 }
                 Spinner { anchors.horizontalCenter: parent.horizontalCenter; running: !backend.connected; size: 18 }
                 PrimaryButton {
+                    objectName: "firstRunButton"
                     anchors.horizontalCenter: parent.horizontalCenter
                     visible: !backend.connected
                     quiet: true
@@ -691,6 +695,7 @@ ApplicationWindow {
                     onClicked: win.openSettings(3)
                 }
                 PrimaryButton {
+                    objectName: "firstRunButton"
                     anchors.horizontalCenter: parent.horizontalCenter
                     visible: backend.connected
                     text: win.needsProvider ? qsTr("Add a model provider") : qsTr("Create a project")
@@ -849,12 +854,15 @@ ApplicationWindow {
         }
     }
 
+    // The three first screens stand over each other too (VersionBlock, SecurityGate, Welcome):
+    // only the top one is enabled, as with the page under them.
+
     // The server and this app can't work together (versions.md): which to update
-    VersionBlock { id: versionBlock; anchors.fill: parent; z: 900; yielded: win.over === "settings"; onOpenServerSettings: win.openSettings(3) }
+    VersionBlock { id: versionBlock; objectName: "versionBlock"; anchors.fill: parent; z: 900; enabled: backend.setupDone && !securityGate.active; yielded: win.over === "settings"; onOpenServerSettings: win.openSettings(3) }
 
     // Device auth: the pairing gate stands in for the app until this device is paired with the
     // server (claim with the bootstrap secret, or a code from an Owner device)
-    SecurityGate { id: securityGate; objectName: "securityGate"; anchors.fill: parent; z: 950; yielded: win.over === "settings" }
+    SecurityGate { id: securityGate; objectName: "securityGate"; anchors.fill: parent; z: 950; enabled: backend.setupDone; yielded: win.over === "settings" }
 
     // A high-risk change waiting for its confirmation (the bootstrap secret, or a card another
     // Owner device answers): the request behind it waits in the Backend
@@ -864,6 +872,7 @@ ApplicationWindow {
 
     // First launch: choose where the control plane runs; nothing else until that's done.
     Welcome {
+        objectName: "welcome"
         anchors.fill: parent
         visible: !backend.setupDone
         z: 1000

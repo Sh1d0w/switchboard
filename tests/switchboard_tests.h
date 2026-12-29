@@ -947,6 +947,7 @@ private slots:
     void windowShortcutsAndPalettes();
     void settingsAndAutomationsArePages();
     void settingsPageKeyboardAndGuards();
+    void firstScreensTakeTheirClicks();
     void windowMarksAreTheAppIcon();
     void windowSidebarHides();
     void dockViewsStackSafely();
