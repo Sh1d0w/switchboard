@@ -158,6 +158,7 @@ void TipHost::show(Tip *tip) {
     m_popup->setProperty("keys", tip->keys());
     m_popup->setProperty("link", tip->link());
     m_popup->setProperty("note", tip->note());
+    m_popup->setProperty("beside", tip->beside());
     m_popup->setProperty("visible", true);
     if (before != tip) {
         if (before) {

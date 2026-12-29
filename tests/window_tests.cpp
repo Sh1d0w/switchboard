@@ -671,6 +671,13 @@ void SwitchboardTests::settingsAndAutomationsKeepTheirMeasure() {
     MainWindowHarness mw;
     QVERIFY(mw.ready);
     seedModals(mw);
+    mw.custom = [seeded = mw.custom](const MockGitHost::Req &r, int &status, QByteArray &out) {
+        if (r.path.section('?', 0, 0).endsWith("/runs")) {
+            out = "[]";
+            return true;
+        }
+        return seeded(r, status, out);
+    };
     Backend &b = mw.backend;
     b.m_server.insert("operator", true);
     const auto machines = b.m_machines;
@@ -694,7 +701,8 @@ void SwitchboardTests::settingsAndAutomationsKeepTheirMeasure() {
             if (!c->isVisible() || c->opacity() == 0)
                 continue;
             const QString text = c->property("text").toString();
-            if (!text.isEmpty() && rect(c).right() > right + 1)
+            const bool time = c->property("minutesOnly").isValid(); // (a TimeField)
+            if ((time || !text.isEmpty()) && rect(c).right() > right + 1)
                 wrong << QString("%1: \"%2\" ends at %3, its column at %4").arg(what, text.left(40)).arg(rect(c).right()).arg(right);
             if (!c->clip())
                 inside(c, right, what);
@@ -755,6 +763,24 @@ void SwitchboardTests::settingsAndAutomationsKeepTheirMeasure() {
         if (qAbs(rect(save).right() - rect(form).right()) > 1)
             wrong << what + ": Save doesn't end where the form does";
         mw.shot(w, QString("automations-page-%1").arg(width));
+        QQuickItem *controls = shown(automations, "scheduleControls"); // (clipped, so looked at on their own)
+        QVERIFY(controls);
+        for (const char *preset : {"once", "hourly", "daily", "weekdays", "weekly", "monthly", "cron"}) {
+            QMetaObject::invokeMethod(itemsNamed(automations, "schedulePresets").first()->parentItem(), "choose", Q_ARG(QVariant, QString(preset)));
+            QVERIFY(still(w, automations));
+            inside(controls, rect(form).right(), what + ", " + preset);
+            if (!qstrcmp(preset, "weekly"))
+                mw.shot(w, QString("automations-weekly-%1").arg(width));
+        }
+        const QRectF pane = rect(automations->property("editorPane").value<QQuickItem *>());
+        automations->property("editorPane").value<QQuickItem *>()->setProperty("tab", "runs");
+        QTRY_VERIFY(shown(automations, "automationRunsEmpty"));
+        QVERIFY(still(w, automations));
+        const QRectF empty = rect(shown(automations, "automationRunsEmpty"));
+        if (empty.left() < pane.left() + 20 || empty.right() > w->width() - 20)
+            wrong << what + ": the empty Runs tab has no margin";
+        mw.shot(w, QString("automations-runs-%1").arg(width));
+        automations->property("editorPane").value<QQuickItem *>()->setProperty("tab", "setup");
         QMetaObject::invokeMethod(automations, "discard");
         QMetaObject::invokeMethod(automations, "close");
         QTRY_COMPARE(w->property("over").toString(), QString());

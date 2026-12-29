@@ -155,6 +155,7 @@ Rectangle {
                             }
                         }
                         Tip.shown: nav.compact && navHover.hovered && !entry.isGroup
+                        Tip.beside: true
                         Tip.text: entry.isGroup ? "" : entry.modelData.name
                         HoverHandler { id: navHover; enabled: !entry.isGroup; cursorShape: Qt.PointingHandCursor }
                         TapHandler { enabled: !entry.isGroup; onTapped: if (!entry.on) nav.picked(entry.modelData.key) }

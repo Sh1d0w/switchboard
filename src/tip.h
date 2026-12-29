@@ -22,6 +22,7 @@ class Tip : public QObject {
     Q_PROPERTY(QString text READ text WRITE setText NOTIFY changed)
     Q_PROPERTY(QString keys READ keys WRITE setKeys NOTIFY changed)
     Q_PROPERTY(bool note READ note WRITE setNote NOTIFY changed)
+    Q_PROPERTY(bool beside READ beside WRITE setBeside NOTIFY changed) // (to its right: in a column of icons)
     Q_PROPERTY(QString link READ link WRITE setLink NOTIFY changed)
     Q_PROPERTY(bool open READ open NOTIFY openChanged) // (on screen now)
 public:
@@ -38,6 +39,8 @@ public:
     void setKeys(const QString &keys) { set(m_keys, keys); }
     bool note() const { return m_note; }
     void setNote(bool on) { set(m_note, on); }
+    bool beside() const { return m_beside; }
+    void setBeside(bool on) { set(m_beside, on); }
     QString link() const { return m_link; }
     void setLink(const QString &link) { set(m_link, link); }
     bool open() const { return m_open; }
@@ -60,7 +63,7 @@ private:
     void tell();
     QPointer<QQuickItem> m_item;
     QPointer<TipHost> m_host;
-    bool m_shown = false, m_note = false, m_open = false;
+    bool m_shown = false, m_note = false, m_beside = false, m_open = false;
     bool m_dismissed = false; // (a click or Esc closed it: not again until the pointer has left)
     QString m_text, m_keys, m_link;
 };

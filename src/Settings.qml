@@ -207,7 +207,7 @@ FocusScope {
                 Layout.topMargin: 4
                 visible: text !== ""
                 textFormat: Text.PlainText
-                elide: Text.ElideRight
+                wrapMode: Text.Wrap
                 text: dlg.current.blurb || ""
                 color: Ui.muted
                 font.pixelSize: Ui.fontBody

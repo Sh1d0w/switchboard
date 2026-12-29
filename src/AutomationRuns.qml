@@ -132,6 +132,7 @@ Item {
         }
     }
     Column { // nothing yet
+        objectName: "automationRunsEmpty"
         anchors.verticalCenter: parent.verticalCenter
         x: runs.edge + (runs.column - width) / 2
         spacing: 8
@@ -140,6 +141,9 @@ Item {
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
             textFormat: Text.PlainText
+            width: Math.min(implicitWidth, runs.column)
+            wrapMode: Text.Wrap
+            horizontalAlignment: Text.AlignHCenter
             text: runs.error ? runs.error : qsTr("No runs yet")
             color: runs.error ? Ui.bad : Ui.strong
             font.pixelSize: Ui.fontBody
@@ -149,6 +153,9 @@ Item {
             visible: !runs.error
             anchors.horizontalCenter: parent.horizontalCenter
             textFormat: Text.PlainText
+            width: Math.min(implicitWidth, runs.column)
+            wrapMode: Text.Wrap
+            horizontalAlignment: Text.AlignHCenter
             text: qsTr("Each run shows here with its chat. Run now (Ctrl+Enter) to try it.")
             color: Ui.muted
             font.pixelSize: Ui.fontBody
