@@ -10,6 +10,8 @@ ColumnLayout {
     id: sp
     spacing: 12
 
+    readonly property bool narrow: width < 460 // (the seven presets don't fit side by side)
+
     // ---- what it holds ----
     property string preset: "daily"
     property int hour: 9
@@ -108,8 +110,7 @@ ColumnLayout {
         }
     }
 
-    // ---- preset: a segmented control with a sliding highlight ----
-    readonly property bool narrow: width < 460 // (the seven of them don't fit side by side)
+    // ---- preset: a segmented control with a sliding highlight, or a list in a narrow form ----
     Select {
         objectName: "schedulePresets"
         visible: sp.narrow

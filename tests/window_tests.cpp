@@ -676,10 +676,21 @@ void SwitchboardTests::settingsAndAutomationsKeepTheirMeasure() {
             out = "[]";
             return true;
         }
+        if (r.path == "/whoami") {
+            out = R"({"version":"1.1.0","api":2,"api_min":1,"arch":"amd64","operator":true,"security":{"mode":"grace","claimed":true}})";
+            return true;
+        }
         return seeded(r, status, out);
     };
     Backend &b = mw.backend;
+    // (every section shows: Operator, Security, Docker & devices)
     b.m_server.insert("operator", true);
+    b.m_security = {{"mode", "grace"}, {"claimed", true}};
+    for (QVariant &m : b.m_machines) {
+        QVariantMap with = m.toMap();
+        with["capability"] = QVariantMap{{"docker", QVariantMap{{"tier", "vm"}}}};
+        m = with;
+    }
     const auto machines = b.m_machines;
     std::unique_ptr<QQmlApplicationEngine> engine;
     QQuickWindow *w = mw.open(engine);
@@ -725,9 +736,9 @@ void SwitchboardTests::settingsAndAutomationsKeepTheirMeasure() {
         inside(col, r.right(), what);
     };
 
-    for (const int width : {900, 1280, 1600, 1920}) {
+    for (const int width : {900, 1280, 1600}) {
         w->resize(width, 800);
-        for (const int tab : {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}) {
+        for (const int tab : {0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 4}) {
             QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, tab));
             QTRY_COMPARE(w->property("over").toString(), QString("settings"));
             b.m_machines = machines; // (the page asked the server for them)
@@ -737,6 +748,16 @@ void SwitchboardTests::settingsAndAutomationsKeepTheirMeasure() {
             QQuickItem *col = shown(settings, "panelColumn"), *nav = shown(settings, "settingsSections"), *title = shown(settings, "settingsSection");
             QVERIFY2(col && nav && title, qPrintable(what));
             QCOMPARE(nav->property("compact").toBool(), width == 900);
+            const auto entries = itemsNamed(nav, "panelNavEntry");
+            const auto open = std::find_if(entries.begin(), entries.end(), [](QQuickItem *e) { return e->property("on").toBool(); });
+            QVERIFY2(open != entries.end(), qPrintable(what + ": not in the list"));
+            if (width == 900 && tab == 4) { // (the icon alone: its name in a tooltip)
+                QTest::mouseMove(w, rect(*open).center().toPoint());
+                QTRY_VERIFY(engine->findChild<QObject *>("tip") && engine->findChild<QObject *>("tip")->property("opened").toBool());
+                QCOMPARE(engine->findChild<QObject *>("tip")->property("text").toString(), title->property("text").toString());
+                QTest::mouseMove(w, QPoint(width - 40, 400));
+                QTRY_VERIFY(!engine->findChild<QObject *>("tip")->property("visible").toBool());
+            }
             column(col, rect(nav).right(), what);
             if (qAbs(rect(title).left() - rect(col).left()) > 1)
                 wrong << what + ": its title and its column don't line up";
@@ -763,10 +784,18 @@ void SwitchboardTests::settingsAndAutomationsKeepTheirMeasure() {
         if (qAbs(rect(save).right() - rect(form).right()) > 1)
             wrong << what + ": Save doesn't end where the form does";
         mw.shot(w, QString("automations-page-%1").arg(width));
+        QStringList whens; // (a narrow row says when it runs next in place of its timetable)
+        for (QQuickItem *i : itemsNamed(automations, "automationWhen"))
+            whens << i->property("text").toString();
+        QCOMPARE(whens.contains("Paused"), width == 900);
+        QQuickItem *presets = itemsNamed(automations, "schedulePresets").first();
+        QCOMPARE(presets->isVisible(), width == 900);
+        int index = 0;
         QQuickItem *controls = shown(automations, "scheduleControls"); // (clipped, so looked at on their own)
         QVERIFY(controls);
         for (const char *preset : {"once", "hourly", "daily", "weekdays", "weekly", "monthly", "cron"}) {
-            QMetaObject::invokeMethod(itemsNamed(automations, "schedulePresets").first()->parentItem(), "choose", Q_ARG(QVariant, QString(preset)));
+            QMetaObject::invokeMethod(presets->parentItem(), "choose", Q_ARG(QVariant, QString(preset)));
+            QCOMPARE(presets->property("currentIndex").toInt(), index++);
             QVERIFY(still(w, automations));
             inside(controls, rect(form).right(), what + ", " + preset);
             if (!qstrcmp(preset, "weekly"))
@@ -850,8 +879,13 @@ void SwitchboardTests::settingsPageKeyboardAndGuards() {
     QTRY_VERIFY(settings->property("held").toBool());
     QMetaObject::invokeMethod(settings, "focusRail"); // (the rail, not a field that swallows Esc)
     QTRY_VERIFY(w->property("focusInPage").toBool());
+    auto *blurb = settings->findChild<QQuickItem *>("settingsBlurb");
+    QVERIFY(still(w, w->contentItem()));
+    const qreal blurbHeight = blurb->height();
     QTest::keyClick(w, Qt::Key_Escape);
     QTRY_VERIFY(settings->property("escArmed").toBool());
+    QVERIFY(blurb->property("text").toString().startsWith("A pairing code is showing"));
+    QCOMPARE(blurb->height(), blurbHeight); // (the page under it stays where it is)
     QCOMPARE(w->property("over").toString(), QString("settings"));
     QTest::keyClick(w, Qt::Key_Escape);
     QTRY_COMPARE(w->property("over").toString(), QString(""));

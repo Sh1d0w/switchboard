@@ -215,7 +215,9 @@ Item {
 
         // ---- tabs ----
         Row {
-            Layout.leftMargin: ed.edge - 11 // (the first label lines up with the title)
+            id: tabs
+            readonly property int pad: 11 // beside a label
+            Layout.leftMargin: ed.edge - pad // (the first label lines up with the title)
             Layout.topMargin: 12
             spacing: 2
             visible: !br.isNew
@@ -224,7 +226,7 @@ Item {
                 Item {
                     required property var modelData
                     readonly property bool on: ed.tab === modelData.key
-                    width: tabRow.implicitWidth + 22
+                    width: tabRow.implicitWidth + 2 * tabs.pad
                     height: 32
                     Row {
                         id: tabRow

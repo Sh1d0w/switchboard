@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Templates as T
 
 // The one tooltip on screen (tip.cpp shows it for every Tip): above its item, or below it when
-// there's no room. As a help note (InfoTip.qml): wider, below its icon, with a link.
+// there's no room, or to its right (beside). As a help note (InfoTip.qml): wider, below its icon, with a link.
 T.ToolTip {
     id: tip
     objectName: "tip"

@@ -123,8 +123,10 @@ Item {
                 Text {
                     Layout.fillWidth: !row.narrow || !lastText.visible
                     textFormat: Text.PlainText
+                    objectName: "automationWhen"
                     text: row.narrow ? row.nextWords : row.a.once_at > 0 || row.a.cron ? schedule.describe(row.a.cron || "", row.a.once_at || 0, row.a.tz || backend.serverTz) : (row.a.describe || "")
                     color: row.narrow && row.running ? Ui.accentInk : Ui.mutedOn(row.selected)
+                    font.weight: row.narrow && row.running ? Font.DemiBold : Font.Normal
                     font.pixelSize: Ui.fontSmall
                     elide: Text.ElideRight
                 }

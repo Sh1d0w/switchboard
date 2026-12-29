@@ -208,23 +208,11 @@ FocusScope {
                 visible: text !== ""
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
-                text: dlg.current.blurb || ""
-                color: Ui.muted
-                font.pixelSize: Ui.fontBody
-            }
-            Text { // what Esc does here, when that isn't just leaving
-                objectName: "settingsEscHint"
-                Layout.fillWidth: true
-                Layout.maximumWidth: Ui.pageColumn
-                Layout.leftMargin: section.edge
-                Layout.rightMargin: section.edge
-                Layout.topMargin: 8
-                visible: text !== ""
-                textFormat: Text.PlainText
-                wrapMode: Text.Wrap
-                text: dlg.escArmed ? qsTr("A pairing code is showing. Press Esc again to leave without it.")
+                // (what Esc does, when that isn't just leaving, takes its place: the page under it doesn't move)
+                readonly property string hint: dlg.escArmed ? qsTr("A pairing code is showing. Press Esc again to leave without it.")
                     : dlg.blockedHint ? qsTr("This device isn't paired. Esc goes back to pairing.") : ""
-                color: Ui.warn
+                text: hint || dlg.current.blurb || ""
+                color: hint !== "" ? Ui.warn : Ui.muted
                 font.pixelSize: Ui.fontBody
             }
 

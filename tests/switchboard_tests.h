@@ -1435,6 +1435,7 @@ private slots:
     void tipSitsOverItsItem();
     void oneTipAtATime();
     void tipByKeyboard();
+    void tipBesideItsItem();
     void tipTextsAreShort();
     // operator_tests.cpp
     void operatorTranscriptRows();

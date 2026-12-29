@@ -8,8 +8,8 @@ import QtQuick.Layouts
 Item {
     id: runs
     property string automationId: ""
-    property int edge: 20
-    property int column: Ui.pageColumn
+    required property int edge
+    required property int column
     property real now: Date.now()
     property bool active: false // the tab shows: load, and follow changes
     property var items: []

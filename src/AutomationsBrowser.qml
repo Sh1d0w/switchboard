@@ -63,6 +63,7 @@ FocusScope {
     property bool conflict: false      // the save found it changed elsewhere: reload or overwrite
     property bool saving: false
     property bool escArmed: false      // Esc once more discards and closes
+    readonly property bool narrow: width < 800 // (no room for the count, nor for words beside the buttons under the form)
     readonly property Item editorPane: editor // (for the screenshot harness)
     property real now: Date.now()
     readonly property string query: search.text.trim().toLowerCase()
@@ -449,7 +450,7 @@ FocusScope {
                 font.weight: Font.DemiBold
             }
             Text {
-                visible: br.width >= 760
+                visible: !br.narrow
                 Layout.leftMargin: 8
                 textFormat: Text.PlainText
                 text: br.hasAny ? qsTr("%1 on  ·  %2 in all").arg(backend.automations.filter(a => a.enabled).length).arg(backend.automations.length)
@@ -749,7 +750,7 @@ FocusScope {
             lined: true
             // its buttons end where the form does; its words start there too, given the room
             readonly property int formX: listPane.width + 1 + editor.edge
-            insetLeft: br.width < 800 ? Ui.pageMargin : formX
+            insetLeft: br.narrow ? Ui.pageMargin : formX
             insetRight: Math.max(editor.edge, width - formX - editor.column)
             side: RowLayout {
         id: state

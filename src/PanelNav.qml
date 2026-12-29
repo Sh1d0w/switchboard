@@ -98,6 +98,11 @@ Rectangle {
                         readonly property bool marked: !isGroup && !!nav.marks[modelData.key]
                         readonly property color ink: danger ? Ui.bad : Ui.strong
                         visible: shown
+                        objectName: "panelNavEntry"
+                        Accessible.ignored: isGroup
+                        Accessible.role: Accessible.PageTab
+                        Accessible.name: isGroup ? "" : modelData.name
+                        Accessible.selected: on
                         width: navCol.width
                         height: !shown ? 0 : !isGroup ? nav.rowHeight : nav.compact ? (index > 0 ? 14 : 0) : index > 0 ? nav.rowHeight : 22
                         onOnChanged: if (on) hl.target = entry
@@ -135,6 +140,7 @@ Rectangle {
                             }
                             Text {
                                 visible: !nav.compact
+                                Accessible.ignored: true // (the entry says it)
                                 Layout.fillWidth: true
                                 textFormat: Text.PlainText
                                 text: entry.isGroup ? "" : entry.modelData.name
