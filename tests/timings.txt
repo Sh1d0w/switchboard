@@ -214,6 +214,7 @@ overviewPanelShowsTheCoordinatorsWork 3.1
 pairCodeCapsScopeAndSpending 0.4
 pairingGateHoldsEverythingElse 0.1
 pendingSpawnsInSidebar 1.7
+pickedRowShowsInEveryTheme 7.5
 pickerKeepsItsModel 0.5
 pictureDownloads 2.5
 plainHttpNeedsMeshRoute 1.0
