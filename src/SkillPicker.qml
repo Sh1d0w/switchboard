@@ -260,12 +260,10 @@ Item {
                 onCurrentIndexChanged: if (currentIndex >= 0) positionViewAtIndex(currentIndex, ListView.Contain)
                 // the highlight covers the row, never its section's heading
                 highlightFollowsCurrentItem: false
-                highlight: Rectangle {
+                highlight: PickedRow {
                     y: list.currentItem ? list.currentItem.y + list.currentItem.headH : 0
                     width: list.width
                     height: 54
-                    radius: Ui.rowCorner
-                    color: Ui.selection
                     Behavior on y { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
                 }
                 ScrollBar.vertical: ScrollBar { policy: list.contentHeight > list.height ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff }
@@ -310,7 +308,7 @@ Item {
                         Rectangle {
                             implicitWidth: 32; implicitHeight: 32
                             radius: Ui.rowCorner
-                            readonly property color tint: row.armed ? Ui.warn : Ui.accent
+                            readonly property color tint: row.armed ? Ui.warn : Ui.accentInk
                             color: "transparent"
                             Behavior on color { ColorAnimation { duration: Ui.fast } }
                             Icon {
@@ -336,7 +334,7 @@ Item {
                                     Layout.fillWidth: true
                                     textFormat: Text.PlainText
                                     text: row.modelData.arguments || ""
-                                    color: Ui.muted
+                                    color: Ui.mutedOn(row.current)
                                     font.pixelSize: Ui.fontSmall
                                     font.italic: true
                                     elide: Text.ElideRight
@@ -398,7 +396,7 @@ Item {
         height: 28
         radius: height / 2
         color: Ui.raised
-        readonly property color tint: sp.armed ? Ui.warn : Ui.accent
+        readonly property color tint: sp.armed ? Ui.warn : Ui.accentInk
         border.color: Qt.rgba(tint.r, tint.g, tint.b, 0.45)
         opacity: on ? 1 : 0
         visible: opacity > 0.01

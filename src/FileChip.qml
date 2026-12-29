@@ -17,7 +17,7 @@ Rectangle {
     implicitWidth: Math.min(240, Math.max(150, 74 + Math.max(nameText.implicitWidth, subText.implicitWidth)))
     implicitHeight: 56
     radius: Ui.cardCorner
-    color: clickable && hover.hovered ? Ui.selection : Ui.raised
+    color: clickable && hover.hovered ? Qt.tint(Ui.raised, Ui.lit) : Ui.raised
     border.color: failed ? Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.7) : clickable && hover.hovered ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.45) : Ui.line
     scale: tap.pressed ? 0.98 : 1
     Behavior on color { ColorAnimation { duration: Ui.fast } }

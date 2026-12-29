@@ -155,13 +155,12 @@ Rectangle {
                     spacing: 1
                     Repeater {
                         model: tb.viewer.speeds
-                        Rectangle {
+                        PickedRow {
                             id: sp
                             required property real modelData
                             width: speedMenu.availableWidth
                             height: 28
-                            radius: Ui.rowCorner
-                            color: spHover.hovered ? Ui.selection : "transparent"
+                            lit: spHover.hovered
                             Accessible.role: Accessible.MenuItem
                             Accessible.name: tb.speedLabel(sp.modelData)
                             Accessible.onPressAction: { tb.viewer.setSpeed(sp.modelData); speedMenu.close() }

@@ -102,7 +102,7 @@ ColumnLayout {
         unfolded = []
         target = ""
         filter.text = ""
-        seen = null
+        pointer.seen = null
         filter.forceActiveFocus()
         const i = indexOf(value)
         show(i < 0 ? 0 : i, ListView.Center)
@@ -117,12 +117,7 @@ ColumnLayout {
         unfolded = r.open ? unfolded.filter(g => g !== r.group) : unfolded.concat([r.group])
     }
     // the mouse highlights when it moves, not when rows move under it
-    property var seen: null
-    function hover(i, p) {
-        if (seen && seen.x === p.x && seen.y === p.y) return
-        seen = Qt.point(p.x, p.y)
-        at = i
-    }
+    readonly property RowPointer pointer: RowPointer {}
     // text with the searched words in the accent (StyledText)
     function mark(text) {
         const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
@@ -209,7 +204,7 @@ ColumnLayout {
                 elide: Text.ElideRight
             }
         }
-        HoverHandler { cursorShape: Qt.PointingHandCursor; onPointChanged: if (hovered) ml.hover(mr.index + mr.offset, point.scenePosition) }
+        HoverHandler { cursorShape: Qt.PointingHandCursor; onPointChanged: if (hovered && ml.pointer.moved(point.scenePosition)) ml.at = mr.index + mr.offset }
         TapHandler { onTapped: ml.choose(mr.index + mr.offset) }
     }
 

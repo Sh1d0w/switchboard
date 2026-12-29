@@ -446,6 +446,7 @@ Item {
         padding: 6
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
         onAboutToShow: hi = Math.max(0, rows.findIndex(r => r.id === current))
+        readonly property RowPointer pointer: RowPointer { view: pickRows }
         function pick(i) { if (i >= 0 && i < rows.length) { picked(rows[i].id); close() } }
         enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast } }
         exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Ui.fast } }
@@ -465,10 +466,12 @@ Item {
                 font.pixelSize: Ui.fontSmall
             }
             ListView {
+                id: pickRows
                 width: menu.availableWidth
                 height: Math.min(contentHeight, 360)
                 clip: true
                 model: menu.rows
+                currentIndex: menu.hi // (kept in view)
                 boundsBehavior: Flickable.StopAtBounds
                 delegate: Item {
                     id: row
@@ -478,18 +481,17 @@ Item {
                     readonly property string rowId: modelData.id
                     width: ListView.view.width
                     height: 40
-                    Rectangle {
+                    PickedRow {
                         anchors.fill: parent
-                        radius: Ui.rowCorner
-                        color: menu.hi === row.index || rowHover.hovered ? Ui.selection : "transparent"
+                        lit: menu.hi === row.index
                     }
                     Rectangle { // the open one
                         visible: menu.current === row.modelData.id
                         anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter
                         width: 3; height: 18; radius: width / 2
-                        color: Ui.accent
+                        color: Ui.accentInk
                     }
-                    HoverHandler { id: rowHover; cursorShape: Qt.PointingHandCursor }
+                    HoverHandler { cursorShape: Qt.PointingHandCursor; onPointChanged: if (hovered && menu.pointer.moved(point.scenePosition)) menu.hi = row.index }
                     TapHandler { onTapped: menu.pick(row.index) }
                     RowLayout {
                         anchors.fill: parent
@@ -511,7 +513,7 @@ Item {
                                 visible: text !== ""
                                 textFormat: Text.PlainText
                                 text: row.modelData.sub || ""
-                                color: Ui.muted
+                                color: Ui.mutedOn(menu.hi === row.index)
                                 font.pixelSize: Ui.fontSmall
                                 elide: Text.ElideRight
                             }

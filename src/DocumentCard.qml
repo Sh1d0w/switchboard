@@ -134,7 +134,7 @@ Rectangle {
     implicitWidth: thumbW + 2
     implicitHeight: thumbArea.height + footer.height + 1
     radius: Ui.cardCorner
-    color: hover.hovered ? Ui.selection : Ui.raised
+    color: hover.hovered ? Qt.tint(Ui.raised, Ui.lit) : Ui.raised
     border.color: hover.hovered ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.45) : Ui.line
     clip: true
     Behavior on color { ColorAnimation { duration: Ui.fast } }

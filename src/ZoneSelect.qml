@@ -45,9 +45,17 @@ Rectangle {
 
     Popup {
         id: pop
-        y: zs.height + 4
+        // under the field, else on the larger side: never over it, where the pointer that opened it is
+        property bool above: false
+        property real room: 320
+        onAboutToShow: {
+            const top = zs.mapToItem(null, 0, 0).y, under = zs.Window.height - top - zs.height - 12
+            above = under < 320 && top - 12 > under
+            room = above ? top - 12 : under
+        }
+        y: above ? -height - 4 : zs.height + 4
         width: Math.max(zs.width, 300)
-        height: 320
+        height: Math.min(320, room)
         padding: 6
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
         onOpened: { filter.text = ""; filter.forceActiveFocus(); list.currentIndex = Math.max(0, list.model.indexOf(zs.zone)) ; list.positionViewAtIndex(list.currentIndex, ListView.Center) }
@@ -76,14 +84,15 @@ Rectangle {
                 highlightMoveDuration: Ui.fast
                 ScrollBar.vertical: ScrollBar {}
                 // the server's own time first (where it's on offer), then the zones that match
-                model: (zs.offerServer || zs.zone === "" ? [""] : []).concat(Array.from(schedule.findZones(filter.text, 400)))
+                model: (zs.offerServer || zs.zone === "" ? [""] : []).concat(Array.from(schedule.findZones(filter.text)))
                 function choose(i) {
                     if (i < 0 || i >= count) return
                     zs.picked(model[i])
                     pop.close()
                     zs.forceActiveFocus()
                 }
-                highlight: Rectangle { radius: Ui.rowCorner; color: Ui.selection }
+                readonly property RowPointer pointer: RowPointer { view: list }
+                highlight: PickedRow {}
                 delegate: Item {
                     required property string modelData
                     required property int index
@@ -99,7 +108,7 @@ Rectangle {
                         font.pixelSize: Ui.fontBody
                         elide: Text.ElideRight
                     }
-                    HoverHandler { cursorShape: Qt.PointingHandCursor; onHoveredChanged: if (hovered) list.currentIndex = index }
+                    HoverHandler { cursorShape: Qt.PointingHandCursor; onPointChanged: if (hovered && list.pointer.moved(point.scenePosition)) list.currentIndex = index }
                     TapHandler { onTapped: list.choose(index) }
                 }
             }

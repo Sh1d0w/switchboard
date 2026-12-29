@@ -935,6 +935,15 @@ void SwitchboardTests::videoViewerNotes() {
     h.eval(vv, "undoRemove()");
     QCOMPARE(h.eval(vv, "drafts.map(n => n.text).join(',')").toString(), QString("note 3,note 1,note 2"));
     QCOMPARE(h.backend.videoDraftCount("ar_0123456789"), 3);
+    for (const char *name : {"videoSpeedMenu", "videoDownloadMenu"}) {
+        QObject *menu = h.find(name);
+        QVERIFY2(menu, name);
+        QMetaObject::invokeMethod(menu, "open");
+        QTRY_VERIFY2(menu->property("opened").toBool(), name);
+        pointerLightsRows(&h.view, menu);
+        QMetaObject::invokeMethod(menu, "close");
+        QTRY_VERIFY2(!menu->property("visible").toBool(), name);
+    }
     // the send button counts the notes and names the chat (none here: it says so)
     QCOMPARE(h.eval(vv, "pendingCount").toInt(), 3);
     QVERIFY(h.texts().contains("No chat to send to"));

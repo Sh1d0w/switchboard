@@ -56,6 +56,8 @@
         <file>MemoryTidyCard.qml</file>
         <file>SkillsEditor.qml</file>
         <file>SkillPicker.qml</file>
+        <file>PickedRow.qml</file>
+        <file>RowPointer.qml</file>
         <file>ArtifactPicker.qml</file>
         <file>MentionPicker.qml</file>
         <file>ColorPicker.qml</file>

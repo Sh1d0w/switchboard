@@ -645,6 +645,10 @@ private: // (helpers of one or two features, written beside their tests)
     static QString tableAnswer();
     static QHash<QString, QByteArray> lookThemes();
     static void writeTheme(const QString &dir, const QByteArray &toml);
+    static QHash<QString, QByteArray> pickedThemes();
+    static void pickedReads(QQuickItem *mark, QQuickItem *row, const QColor &panel, const QString &where);
+    static QList<QQuickItem *> litRows(QQuickItem *in, bool all = false);
+    static void pointerLightsRows(QQuickWindow *w, QObject *popup);
     static QPointF onQuestionLink(QQuickItem *t);
     static QObject *tipPopup(QmlHarness &h);
     static QRectF tipRect(QObject *tip);
@@ -1362,6 +1366,10 @@ private slots:
     void mentionTokensFollowEdits();
     void mentionComposer();
     void mentionPickerLight();
+    void pickedRowShowsInEveryTheme();
+    void menuRowsShowInEveryTheme();
+    void menuRowsFollowKeysAndPointer();
+    void zoneListKeepsClearOfItsField();
     void mentionTranscript();
     void mentionsLive();
     void mentionComposerReview();

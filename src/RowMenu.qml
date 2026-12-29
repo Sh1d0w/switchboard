@@ -46,15 +46,14 @@ IconButton {
             Keys.onEnterPressed: more.pick(more.current)
             Repeater {
                 model: more.items
-                Rectangle {
+                PickedRow {
                     id: item
                     required property var modelData
                     required property int index
                     objectName: "rowMenu_" + modelData.key
                     width: menu.availableWidth
                     height: 32
-                    radius: Ui.rowCorner
-                    color: more.current === index ? Ui.selection : "transparent"
+                    lit: more.current === index
                     Accessible.role: Accessible.MenuItem
                     Accessible.name: modelData.label
                     Accessible.onPressAction: more.pick(index)

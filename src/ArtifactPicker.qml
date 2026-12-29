@@ -187,10 +187,7 @@ Item {
                 highlightMoveDuration: 140
                 highlightMoveVelocity: -1
                 highlightFollowsCurrentItem: true
-                highlight: Rectangle {
-                    radius: Ui.rowCorner
-                    color: Ui.selection
-                }
+                highlight: PickedRow {}
                 ScrollBar.vertical: ScrollBar { policy: list.contentHeight > list.height ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff }
                 delegate: Item {
                     id: row
@@ -223,7 +220,7 @@ Item {
                         Text {
                             textFormat: Text.PlainText
                             text: (row.modelData.version > 1 ? "v" + row.modelData.version + "  ·  " : "") + ap.ago(row.modelData.updated)
-                            color: Ui.muted
+                            color: Ui.mutedOn(row.current)
                             font.pixelSize: Ui.fontSmall
                         }
                     }

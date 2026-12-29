@@ -209,10 +209,7 @@ Item {
                 highlightMoveDuration: 140
                 highlightMoveVelocity: -1
                 highlightFollowsCurrentItem: true
-                highlight: Rectangle {
-                    radius: Ui.rowCorner
-                    color: Ui.selection
-                }
+                highlight: PickedRow {}
                 ScrollBar.vertical: ScrollBar { policy: list.contentHeight > list.height ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff }
                 section.property: "provider_id"
                 section.delegate: Item { // the account: its kind's icon and its name
@@ -265,7 +262,7 @@ Item {
                             Layout.fillWidth: true
                             textFormat: Text.PlainText
                             text: qsTr("pick a color, sent as its hex")
-                            color: Ui.muted
+                            color: Ui.mutedOn(row.current)
                             font.pixelSize: Ui.fontSmall
                             elide: Text.ElideRight
                         }
@@ -290,7 +287,7 @@ Item {
                             visible: row.modelData.name !== row.modelData.label
                             textFormat: Text.PlainText
                             text: row.modelData.name
-                            color: Ui.muted
+                            color: Ui.mutedOn(row.current)
                             font.family: Ui.mono
                             font.pixelSize: Ui.fontSmall
                             elide: Text.ElideRight

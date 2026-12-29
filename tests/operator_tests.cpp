@@ -904,6 +904,18 @@ void SwitchboardTests::operatorPageInTheWindow() {
     QQuickItem *oldRow = nullptr;
     QTRY_VERIFY((oldRow = rowOf("op_old")));
     mw.shot(w, "operator-conversations");
+    { // one row lit: the pointer's, then the keys'
+        const auto lit = [w] {
+            const auto rows = litRows(w->contentItem());
+            return rows.size() == 1 ? rows[0]->parentItem() : nullptr;
+        };
+        QTRY_VERIFY(convMenu->property("activeFocus").toBool());
+        QVERIFY(settledOn(*w, oldRow));
+        QTest::mouseMove(w, oldRow->mapToScene(QPointF(oldRow->width() / 2, oldRow->height() / 2)).toPoint());
+        QTRY_COMPARE(lit(), oldRow);
+        QTest::keyClick(w, oldRow->property("index").toInt() == 0 ? Qt::Key_Down : Qt::Key_Up);
+        QTRY_VERIFY(lit() && lit() != oldRow);
+    }
     tapItem(w, oldRow);
     QTRY_COMPARE(b.operatorConversationId(), QString("op_old"));
     QCOMPARE(b.operatorScope(), QString());
@@ -1026,6 +1038,7 @@ void SwitchboardTests::operatorOverEveryProject() {
     const QString rows = textsIn(w->contentItem());
     QVERIFY2(rows.contains("Booking flow") && rows.contains("Tide Tables") && rows.contains("needs you"), qPrintable(rows));
     mw.shot(w, "operator-global-following");
+    pointerLightsRows(w, list);
     tapItem(w, itemsNamed(w->contentItem(), "operatorUnfollow").value(1));
     QTRY_COMPARE(op.count(mw.host, "DELETE", "/operator/conversations/op_all/following/t2"), 1);
     QTRY_VERIFY(named(page, "operatorFollowingText")->property("text").toString().startsWith("Following 1 chat")); // (no translator here: "1 chats")
