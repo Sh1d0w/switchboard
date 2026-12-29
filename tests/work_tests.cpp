@@ -99,6 +99,7 @@ void SwitchboardTests::workTabListsAndOpens() {
         work.cards[0] = c;
         work.counts["new"] = 2;
     }
+    auto newOnes = [&] { int n = 0; for (const QVariant &c : b.m_workView.value("cards").toList()) n += c.toMap()["new"].toBool(); return n; };
     QTRY_VERIFY(!b.m_workLoading);
     const int reads = work.reads;
     for (int i = 0; i < 5; ++i)
@@ -110,6 +111,7 @@ void SwitchboardTests::workTabListsAndOpens() {
     QCOMPARE(work.reads, reads + 1); // (another project's)
     tap(w, workNamed(page, "Autumn storefront homepage"));
     QTRY_COMPARE(work.marks.size(), 4); // (the one left, and the one opened)
+    QTRY_COMPARE(newOnes(), 1); // (the list read again: Mark all takes what it still shows as new)
     QCOMPARE(work.marks[2]["cards"].toArray()[0].toObject()["through"].toInt(), 70);
 
     // ---- Mark all seen: what is still new, no more
