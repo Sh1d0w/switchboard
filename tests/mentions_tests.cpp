@@ -656,10 +656,11 @@ void SwitchboardTests::menuRowsFollowKeysAndPointer() {
 // The time zone list opens inside the window and beside its field, at the smallest window too:
 // over the field, the pointer that opened it would pick a row.
 void SwitchboardTests::zoneListKeepsClearOfItsField() {
+    const QString zone = Schedule::zones().last(); // (the whole list is there, however many the system knows)
     for (const auto &[height, y] : {std::pair(800, 20), std::pair(800, 660), std::pair(560, 260), std::pair(560, 500)}) {
         const QString where = QString("a field at %1 of %2").arg(y).arg(height);
         AppHarness h("http://127.0.0.1:1", "dark", 1000, height);
-        QVERIFY2(h.load("import QtQuick\nItem { ZoneSelect { objectName: \"zones\"; x: 20; y: " + QByteArray::number(y) + "; zone: \"Europe/Sofia\"; onPicked: (z) => zone = z } }"),
+        QVERIFY2(h.load("import QtQuick\nItem { ZoneSelect { objectName: \"zones\"; x: 20; y: " + QByteArray::number(y) + "; zone: \"" + zone.toUtf8() + "\"; onPicked: (z) => zone = z } }"),
                  qPrintable(h.warnings.join("\n")));
         auto *zones = qobject_cast<QQuickItem *>(h.find("zones"));
         h.click(zones);
@@ -669,10 +670,10 @@ void SwitchboardTests::zoneListKeepsClearOfItsField() {
         const QRectF at = list->mapRectToScene(QRectF(0, 0, list->width(), list->height()));
         QVERIFY2(at.top() >= 0 && at.bottom() <= height, qPrintable(where));
         QVERIFY2(!at.intersects(zones->mapRectToScene(QRectF(0, 0, zones->width(), zones->height()))), qPrintable(where));
-        QCOMPARE(h.eval(zones, "list.model[list.currentIndex]").toString(), QString("Europe/Sofia"));
+        QCOMPARE(h.eval(zones, "list.model[list.currentIndex]").toString(), zone);
         h.key(Qt::Key_Return);
         QTRY_VERIFY2(!h.eval(zones, "pop.visible").toBool(), qPrintable(where));
-        QCOMPARE(zones->property("zone").toString(), QString("Europe/Sofia"));
+        QCOMPARE(zones->property("zone").toString(), zone);
         QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
     }
 }

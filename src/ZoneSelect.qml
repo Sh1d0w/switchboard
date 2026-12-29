@@ -84,7 +84,7 @@ Rectangle {
                 highlightMoveDuration: Ui.fast
                 ScrollBar.vertical: ScrollBar {}
                 // the server's own time first (where it's on offer), then the zones that match
-                model: (zs.offerServer || zs.zone === "" ? [""] : []).concat(Array.from(schedule.findZones(filter.text, 400)))
+                model: (zs.offerServer || zs.zone === "" ? [""] : []).concat(Array.from(schedule.findZones(filter.text)))
                 function choose(i) {
                     if (i < 0 || i >= count) return
                     zs.picked(model[i])

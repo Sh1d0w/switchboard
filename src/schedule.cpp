@@ -199,15 +199,13 @@ QStringList Schedule::zones() {
     return all;
 }
 
-QStringList Schedule::findZones(const QString &query, int limit) {
+QStringList Schedule::findZones(const QString &query) {
     const QStringList words = query.toLower().replace('_', ' ').split(QRegularExpression("[\\s/]+"), Qt::SkipEmptyParts);
     QStringList out;
     for (const QString &z : zones()) {
         const QString hay = QString(z).toLower().replace('_', ' ');
         if (std::all_of(words.begin(), words.end(), [&](const QString &w) { return hay.contains(w); }))
             out << z;
-        if (out.size() >= limit)
-            break;
     }
     return out;
 }
