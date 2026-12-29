@@ -5000,8 +5000,8 @@ QString Backend::pasteChatGptPlan(const QString &address) {
         const QString v = query.queryItemValue(key, QUrl::FullyDecoded);
         return v.isEmpty() ? fragment.queryItemValue(key, QUrl::FullyDecoded) : v;
     };
-    if (value("code").isEmpty() && value("error").isEmpty())
-        return tr("That doesn't look like the address the browser ended on: it has ?code=… in it.");
+    if (value("state").isEmpty() || (value("code").isEmpty() && value("error").isEmpty()))
+        return tr("That isn't the whole address the browser ended on: it has code=… and state=… in it.");
     if (value("state") != m_gptState)
         return tr("That address belongs to another sign-in. Paste the one the browser ended on now.");
     m_gptAuth->pause(); // (the browser may still come back)

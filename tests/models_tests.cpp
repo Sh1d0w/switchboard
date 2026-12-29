@@ -672,7 +672,7 @@ void SwitchboardTests::chatGptPlan() {
     start();
     h.click(h.showing("chatGptPaste"));
     const qsizetype before = host.log.size();
-    for (const auto &[address, why] : {std::pair("http://127.0.0.1:5/callback", "doesn't look like the address"), std::pair("http://127.0.0.1:5/callback?error=access_denied&state=s1", "belongs to another sign-in")}) {
+    for (const auto &[address, why] : {std::pair("http://127.0.0.1:5/callback", "isn't the whole address"), std::pair("http://127.0.0.1:5/callback?code=c&sta", "isn't the whole address"), std::pair("http://127.0.0.1:5/callback?error=access_denied&state=s1", "belongs to another sign-in")}) {
         h.showing("chatGptAddress")->setProperty("text", address);
         h.click(h.showing("chatGptFinish"));
         QTRY_VERIFY(h.showing("chatGptPasteError") && h.showing("chatGptPasteError")->property("text").toString().contains(why));
