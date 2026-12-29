@@ -277,7 +277,7 @@ savedModelsStayChosen 0.2
 sendNowWaitsForCommand 0.5
 sendVideoNotesPosts 0.2
 serverWorkStops 0.2
-settingsAndAutomationsKeepTheirMeasure 26.8
+settingsAndAutomationsKeepTheirMeasure 37.2
 settingsCloseButtonCloses 0.5
 sharedLoadSeesAChange 1.0
 sidebarAndChatPaneLoad 0.9

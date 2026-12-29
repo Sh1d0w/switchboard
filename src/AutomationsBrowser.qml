@@ -63,7 +63,7 @@ FocusScope {
     property bool conflict: false      // the save found it changed elsewhere: reload or overwrite
     property bool saving: false
     property bool escArmed: false      // Esc once more discards and closes
-    readonly property bool narrow: width < 800 // (no room for the count, nor for words beside the buttons under the form)
+    readonly property bool narrow: width < 960 // (no room for the count, nor for words beside the buttons under the form)
     readonly property Item editorPane: editor // (for the screenshot harness)
     property real now: Date.now()
     readonly property string query: search.text.trim().toLowerCase()

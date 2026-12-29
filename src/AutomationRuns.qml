@@ -73,10 +73,11 @@ Item {
             color: rHover.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
             Behavior on color { ColorAnimation { duration: Ui.fast } }
             HoverHandler { id: rHover }
+            objectName: "automationRun"
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: 10
-                anchors.rightMargin: 8
+                anchors.rightMargin: 10
                 spacing: 10
                 StatusLamp { status: rr.live ? "running" : rr.r.status === "done" ? "done" : rr.r.status === "skipped" ? "stopped" : "error" }
                 ColumnLayout {
@@ -91,6 +92,7 @@ Item {
                             font.pixelSize: Ui.fontBody
                         }
                         Chip {
+                            visible: !rr.live || runs.column >= 460 // (a live run has two buttons)
                             text: rr.r.trigger === "manual" ? qsTr("run now") : qsTr("scheduled")
                             icon: rr.r.trigger === "manual" ? "play" : "calendar-clock"
                             implicitHeight: 18

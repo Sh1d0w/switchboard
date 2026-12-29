@@ -671,9 +671,10 @@ void SwitchboardTests::settingsAndAutomationsKeepTheirMeasure() {
     MainWindowHarness mw;
     QVERIFY(mw.ready);
     seedModals(mw);
-    mw.custom = [seeded = mw.custom](const MockGitHost::Req &r, int &status, QByteArray &out) {
+    QByteArray runs = "[]";
+    mw.custom = [&runs, seeded = mw.custom](const MockGitHost::Req &r, int &status, QByteArray &out) {
         if (r.path.section('?', 0, 0).endsWith("/runs")) {
-            out = "[]";
+            out = runs;
             return true;
         }
         if (r.path == "/whoami") {
@@ -686,6 +687,11 @@ void SwitchboardTests::settingsAndAutomationsKeepTheirMeasure() {
     // (every section shows: Operator, Security, Docker & devices)
     b.m_server.insert("operator", true);
     b.m_security = {{"mode", "grace"}, {"claimed", true}};
+    DeviceToken::Record device; // (unpaired, the app's calls stop at the gate)
+    device.token = "sbd_me";
+    device.deviceId = "dev_me";
+    device.scope = "owner";
+    b.m_device = device;
     for (QVariant &m : b.m_machines) {
         QVariantMap with = m.toMap();
         with["capability"] = QVariantMap{{"docker", QVariantMap{{"tier", "vm"}}}};
@@ -803,13 +809,27 @@ void SwitchboardTests::settingsAndAutomationsKeepTheirMeasure() {
         }
         const QRectF pane = rect(automations->property("editorPane").value<QQuickItem *>());
         automations->property("editorPane").value<QQuickItem *>()->setProperty("tab", "runs");
+        runs = "[]";
+        emit b.automationEvent(automations->property("selectedId").toString(), "run");
         QTRY_VERIFY(shown(automations, "automationRunsEmpty"));
         QVERIFY(still(w, automations));
         const QRectF empty = rect(shown(automations, "automationRunsEmpty"));
         if (empty.left() < pane.left() + 20 || empty.right() > w->width() - 20)
             wrong << what + ": the empty Runs tab has no margin";
         mw.shot(w, QString("automations-runs-%1").arg(width));
+        runs = QByteArray(R"([{"id":"ru_1","status":"running","trigger":"manual","thread_id":"h1","thread_gone":false,"started":%1}])").replace("%1", QByteArray::number(QDateTime::currentMSecsSinceEpoch()));
+        emit b.automationEvent(automations->property("selectedId").toString(), "run");
+        QTRY_VERIFY(shown(automations, "automationRun") && shown(automations, "automationRun")->opacity() == 1);
+        inside(shown(automations, "automationRun"), rect(form).right(), what + ", a live run");
+        mw.shot(w, QString("automations-live-%1").arg(width));
         automations->property("editorPane").value<QQuickItem *>()->setProperty("tab", "setup");
+        automations->setProperty("escArmed", true); // (its longest words, at the widths between too)
+        for (const int footer : {width, width + 100, width + 164, width + 250}) {
+            w->resize(footer, 800);
+            QVERIFY(still(w, automations));
+            if (shown(automations, "automationState")->property("truncated").toBool())
+                wrong << QString("Automations at %1: the Esc warning is cut off").arg(footer);
+        }
         QMetaObject::invokeMethod(automations, "discard");
         QMetaObject::invokeMethod(automations, "close");
         QTRY_COMPARE(w->property("over").toString(), QString());
