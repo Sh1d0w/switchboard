@@ -485,6 +485,20 @@ void SwitchboardTests::answersSettleTheirCards() {
     mw.host.held = [](const MockGitHost::Req &r) { return r.path == "/inbox"; };
     b.handleEvent(streamEvent(70, "answer", "h1", {{"id", "ib_e"}, {"text", "Yes"}}));
     QTRY_VERIFY(!card("ib_e"));
+
+    // the event came, the request failed: it was answered, nothing to say
+    b.m_inbox = {QVariantMap{{"id", "ib_l"}, {"kind", "question"}, {"project_id", mw.pid}, {"thread_id", "h1"}, {"body", "And in names?"}}};
+    emit b.inboxChanged();
+    QTRY_VERIFY(card("ib_l"));
+    mw.host.held = [](const MockGitHost::Req &r) { return r.path.startsWith("/inbox"); };
+    refuse = 500;
+    b.answer("ib_l", "Yes");
+    QTRY_COMPARE(mw.host.holding("POST", "/inbox/ib_l/answer"), 1);
+    b.handleEvent(streamEvent(71, "answer", "h1", {{"id", "ib_l"}, {"text", "Yes"}}));
+    QTRY_VERIFY(!card("ib_l"));
+    mw.host.release("POST", "/inbox/ib_l/answer");
+    QTRY_VERIFY(b.answering().isEmpty());
+    QCOMPARE(toasts.count(), 1); // (the refusal's, above)
     QVERIFY(page->isVisible());
     QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
 }

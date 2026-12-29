@@ -5060,9 +5060,10 @@ void Backend::sendAnswer(const QString &inboxId, const QString &shown, const QVa
         return;
     m_answering.insert(inboxId, shown);
     emit answeringChanged();
-    call("POST", "/inbox/" + inboxId + "/answer", body, [this, inboxId](const QString &err, const QVariant &) {
-        // answered already (on another device, or twice) or gone: settled as well
-        if (!err.isEmpty() && err != "version conflict" && err != "not found") {
+    call("POST", "/inbox/" + inboxId + "/answer", body, [this, inboxId, sentAt = m_changes](const QString &err, const QVariant &) {
+        // answered already (on another device, or twice) or gone: settled as well; so is one the
+        // stream settled meanwhile, whatever became of this request
+        if (!err.isEmpty() && err != "version conflict" && err != "not found" && !settledSince(inboxId, sentAt)) {
             emit toast(tr("Not answered: %1").arg(err));
         } else {
             m_drafts.remove(inboxId);
