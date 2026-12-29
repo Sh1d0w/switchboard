@@ -519,6 +519,10 @@ void SwitchboardTests::pointerLightsRows(QQuickWindow *w, QObject *popup) {
     for (QQuickItem *row : rows) {
         QVERIFY(settledOn(*w, row));
         QTest::mouseMove(w, row->mapToScene(QPointF(row->width() / 3, row->height() / 2)).toPoint());
+        if (row->property("off").toBool()) { // (a row that does nothing)
+            QTRY_VERIFY(litRows(content).isEmpty());
+            continue;
+        }
         QTRY_COMPARE(litRows(content), QList<QQuickItem *>{row});
         QCOMPARE(row->property("border").value<QObject *>()->property("width").toInt(), 2);
     }
