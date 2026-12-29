@@ -31,7 +31,8 @@ WebEngineView {
     signal linkRequested(string url)
     signal escapeUnhandled() // Esc in the page, and the page didn't use it (preventDefault)
     signal keyPressed()      // another key the user pressed in the page
-    property string keyToken: "" // the key script's lines for the page loaded last (keyScript)
+    property string keyToken: "" // the key and height scripts' lines for the page loaded last (keyScript)
+    property real pageHeight: 0 // a "pr" page's own height (on a busy machine contentsSize can stay the view's for good)
 
     profile: preview.profile
     backgroundColor: kind === "mermaid" || kind === "pr" || themedPage ? Ui.bg : "white"
@@ -58,7 +59,7 @@ WebEngineView {
             injectionPoint: WebEngineScript.DocumentCreation,
             worldId: WebEngineScript.MainWorld
         }
-        return token === "" ? [frame] : [frame, keyScript(token)]
+        return token === "" ? [frame] : kind === "pr" ? [frame, keyScript(token), heightScript(token)] : [frame, keyScript(token)]
     }
     // The user's keys in the page, as the app sees them: Esc the page didn't take for itself (a
     // page's own handlers run first, the window's last: whether it was taken is known once the
@@ -74,6 +75,16 @@ WebEngineView {
                 + "if(e.key==='Escape'){if(!e.repeat&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&!e.shiftKey)setTimeout(function(){if(!e.defaultPrevented)console.info('sb-escape " + token + "')},0)}"
                 + "else console.info('sb-key " + token + "')},true)",
             injectionPoint: WebEngineScript.DocumentCreation,
+            worldId: WebEngineScript.ApplicationWorld
+        }
+    }
+
+    // The page's height, at first and whenever it changes (a picture loaded, the view's width).
+    function heightScript(token) {
+        return {
+            name: "sb-height",
+            sourceCode: "new ResizeObserver(function(){console.info('sb-height " + token + " '+Math.round(document.documentElement.getBoundingClientRect().height))}).observe(document.documentElement)",
+            injectionPoint: WebEngineScript.DocumentReady,
             worldId: WebEngineScript.ApplicationWorld
         }
     }
@@ -240,6 +251,8 @@ WebEngineView {
                 view.escapeUnhandled()
             } else if (view.keyToken !== "" && message === "sb-key " + view.keyToken) {
                 view.keyPressed()
+            } else if (view.keyToken !== "" && message.startsWith("sb-height " + view.keyToken + " ")) {
+                view.pageHeight = Number(message.split(" ")[2])
             } else if (message.startsWith("sb-frame ") && view.samePage(message.slice(9))) {
                 view.framed = true
                 if (view.overdue && view.covered && !view.parked && !view.stopped) {
