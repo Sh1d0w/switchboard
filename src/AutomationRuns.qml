@@ -67,6 +67,7 @@ Item {
             required property var modelData
             readonly property var r: modelData
             readonly property bool live: r.status === "running" || r.status === "starting"
+            readonly property bool tight: live && runs.column < 460 // (its two buttons need the room)
             width: runs.column + 20
             implicitHeight: 54
             radius: Ui.rowCorner
@@ -86,13 +87,15 @@ Item {
                     RowLayout {
                         spacing: 6
                         Text {
+                            Layout.fillWidth: rr.tight
+                            elide: Text.ElideRight
                             textFormat: Text.PlainText
                             text: schedule.when(rr.r.started || 0)
                             color: Ui.strong
                             font.pixelSize: Ui.fontBody
                         }
                         Chip {
-                            visible: !rr.live || runs.column >= 460 // (a live run has two buttons)
+                            visible: !rr.tight
                             text: rr.r.trigger === "manual" ? qsTr("run now") : qsTr("scheduled")
                             icon: rr.r.trigger === "manual" ? "play" : "calendar-clock"
                             implicitHeight: 18
@@ -125,7 +128,7 @@ Item {
                 PrimaryButton {
                     visible: !!rr.r.thread_id && !rr.r.thread_gone
                     text: qsTr("Open chat")
-                    trailingIcon: "chevron-right"
+                    trailingIcon: rr.tight ? "" : "chevron-right"
                     quiet: true; flat: true
                     implicitHeight: 28
                     onClicked: runs.openChat(rr.r.thread_id)
