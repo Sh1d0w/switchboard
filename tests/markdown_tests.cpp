@@ -961,6 +961,12 @@ void SwitchboardTests::markdownComesBackAboveATable() {
     coupon["report"] = doc;
     coupon["asks"] = coupon["pulls"] = coupon["checked_by"] = QJsonArray{};
     work.cards[0] = coupon;
+    mw.custom = [&](const MockGitHost::Req &r, int &, QByteArray &out) {
+        if (r.method != "GET" || r.path != "/projects/" + mw.pid + "/memory/notes/checkout.md")
+            return false;
+        out = QJsonDocument(QJsonObject{{"content", doc}}).toJson(QJsonDocument::Compact);
+        return true;
+    };
     work.serve(mw);
     std::unique_ptr<QQmlApplicationEngine> engine;
     QQuickWindow *w = mw.open(engine);
@@ -971,15 +977,17 @@ void SwitchboardTests::markdownComesBackAboveATable() {
     } else if (where == "artifact") {
         mw.backend.m_artifact = QVariantMap{{"id", "ar_0123456789"}, {"title", "Checkout report"}, {"kind", "markdown"}, {"version", 1}, {"latest", 1}, {"content", doc}};
         emit mw.backend.artifactChanged();
-        QMetaObject::invokeMethod(w->findChild<QObject *>("artifactViewer"), "open");
         auto *viewer = w->findChild<QObject *>("artifactViewer");
+        QVERIFY(viewer);
+        QMetaObject::invokeMethod(viewer, "open");
         QTRY_VERIFY(viewer->property("opened").toBool());
         text = named(viewer->property("panel").value<QQuickItem *>(), "artifactReadText");
     } else {
         auto *popup = w->findChild<QObject *>("memoryViewerPopup");
+        QVERIFY(popup);
         QMetaObject::invokeMethod(popup, "openFile", Q_ARG(QVariant, "notes/checkout.md"));
-        popup->setProperty("content", doc);
         QTRY_VERIFY(popup->property("opened").toBool());
+        QTRY_COMPARE(popup->property("content").toString(), doc);
         text = named(popup->property("contentItem").value<QQuickItem *>(), "memoryReadText");
     }
     QVERIFY(text);

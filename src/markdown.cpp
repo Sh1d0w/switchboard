@@ -394,17 +394,21 @@ static Markdown::Content contentOf(const QTextDocument &doc) {
     return {QTextDocumentFragment(&doc), first.blockFormat(), first.charFormat(), 2 * qsizetype(doc.characterCount()) + 256};
 }
 
+static QByteArray digestOf(const QString &html) { return QCryptographicHash::hash(html.toUtf8(), QCryptographicHash::Sha1); }
+
+// (through render()'s HTML, once: the HTML import adds what the transcript has always shown,
+// such as underlined links and its heading sizes)
+static Markdown::Content proseContent(const QString &html) {
+    QTextDocument doc;
+    doc.setHtml(html);
+    Markdown::Content c = contentOf(doc);
+    c.digest = digestOf(html);
+    return c;
+}
+
 Markdown::Content Markdown::proseDocument(const QString &markdown, int px, bool keep, bool noLinks) const {
-    return cached<Content>(m_proseDocs, {QString::number(px), modeKey(noLinks), markdown}, [&] {
-        // (through render()'s HTML, once: the HTML import adds what the transcript has always
-        // shown, such as underlined links and its heading sizes)
-        const QString html = render(markdown, px, noLinks);
-        QTextDocument doc;
-        doc.setHtml(html);
-        Content c = contentOf(doc);
-        c.digest = QCryptographicHash::hash(html.toUtf8(), QCryptographicHash::Sha1);
-        return c;
-    }, keep);
+    return cached<Content>(m_proseDocs, {QString::number(px), modeKey(noLinks), markdown},
+                           [&] { return proseContent(render(markdown, px, noLinks)); }, keep);
 }
 
 Markdown::Content Markdown::codeDocument(const QString &code, const QString &lang, int lines, bool keep) const {
@@ -435,11 +439,20 @@ int Markdown::fill(QQuickTextDocument *target, const QString &markdown, int px, 
     if (!doc)
         return ++m_fills;
     // (another chat's new title re-renders every text: one that reads the same keeps its selection)
-    const Content content = proseDocument(markdown, px, keep, noLinks);
-    if (doc->property("filledWith").toByteArray() != content.digest) {
-        put(doc, content);
-        doc->setProperty("filledWith", content.digest);
+    const QByteArray shown = doc->property("filledWith").toByteArray();
+    Content content;
+    if (keep) {
+        content = proseDocument(markdown, px, true, noLinks);
+        if (content.digest == shown)
+            return ++m_fills;
+    } else {
+        const QString html = render(markdown, px, noLinks);
+        if (digestOf(html) == shown)
+            return ++m_fills;
+        content = proseContent(html);
     }
+    put(doc, content);
+    doc->setProperty("filledWith", content.digest);
     return ++m_fills;
 }
 

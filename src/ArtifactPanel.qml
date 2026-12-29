@@ -531,7 +531,7 @@ Rectangle {
                 // (worked out from the artifact itself, never from readView.visible or previewable:
                 // a binding can run before those caught up with a new artifact, and a design
                 // canvas's whole page landed here for a moment, laid out for seconds)
-                function kept(asRich) {
+                function shownText(asRich) {
                     const k = panel.a.kind
                     const page = k === "html" || k === "mermaid" || (k === "plan" && !!panel.a.page)
                     if (panel.a.id === undefined || !panel.visible || asRich !== (k === "markdown" || k === "plan"))
@@ -545,7 +545,7 @@ Rectangle {
                     visible: reading.rich
                     width: parent.width
                     padding: 28
-                    md: reading.kept(true)
+                    md: reading.shownText(true)
                     keep: false
                     onLinkActivated: (link) => backend.openLink(link)
                 }
@@ -554,7 +554,7 @@ Rectangle {
                     visible: !reading.rich
                     width: parent.width
                     padding: 28
-                    text: reading.kept(false)
+                    text: reading.shownText(false)
                     textFormat: TextEdit.PlainText
                     font.family: Ui.mono
                     font.pixelSize: Ui.fontBody
