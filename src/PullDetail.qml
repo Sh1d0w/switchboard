@@ -545,8 +545,8 @@ Item {
                                     onWheel: (e) => {
                                         const dy = -flick.travel(e)
                                         const y = desc.scrollPosition.y, over = descBox.overflow
-                                        // (a whole pixel: at 125% scale the page can end that much short of its height)
-                                        if (over > 0 && ((dy > 0 && y < over - 1) || (dy < 0 && y > 0.5))) {
+                                        // (2 px: at a fractional scale the page can end over a pixel short of its height)
+                                        if (over > 0 && ((dy > 0 && y < over - 2) || (dy < 0 && y > 0.5))) {
                                             flick.cancelFlick()
                                             desc.runJavaScript("window.scrollBy(0," + Math.round(dy) + ")")
                                         } else
