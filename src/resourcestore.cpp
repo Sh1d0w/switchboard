@@ -31,6 +31,7 @@ bool Backend::usageReportSupported() const { return m_server.value("usage_report
 bool Backend::chatUsageSupported() const { return m_server.value("chat_usage").toBool(); }
 bool Backend::pullPreviewSupported() const { return m_server.value("pull_preview").toBool(); }
 bool Backend::pullReviewSupported() const { return m_server.value("pull_review").toBool(); }
+bool Backend::exportTrainingSupported() const { return m_server.value("export_training").toBool(); }
 
 bool Backend::resourcesSupported() const {
     for (const auto &m : m_machines)

@@ -5,8 +5,10 @@ import QtQuick.Dialogs
 import QtQuick.Layouts
 
 // Settings → Export: chats as JSON Lines (an events.jsonl per chat) in a zip, to see what a
-// model did (local models above all). Pick a range, and optionally projects and models (none picked: all);
-// the server counts what the export holds as the choices change.
+// model did (local models above all), plus a training-ready dataset (training/train.jsonl,
+// eval.jsonl and stats.json) built from the same chats. Pick a range, and optionally
+// projects and models (none picked: all); the server counts what the export holds as the
+// choices change.
 ColumnLayout {
     id: pane
     spacing: 20
@@ -195,7 +197,9 @@ ColumnLayout {
                 Text {
                     Layout.fillWidth: true
                     textFormat: Text.PlainText
-                    text: qsTr("A zip with an events.jsonl per chat (one JSON object per line: every event, with reasoning, tool calls, model changes, errors, compactions and usage) and a manifest.")
+                    text: backend.exportTrainingSupported
+                        ? qsTr("A zip with an events.jsonl per chat (one JSON object per line: every event, with reasoning, tool calls, model changes, errors, compactions and usage), a manifest, and a training dataset (training/train.jsonl, eval.jsonl and stats.json: single-turn user → assistant examples, ready for fine-tuning).")
+                        : qsTr("A zip with an events.jsonl per chat (one JSON object per line: every event, with reasoning, tool calls, model changes, errors, compactions and usage) and a manifest.")
                     color: Ui.muted; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap
                 }
             }
@@ -237,7 +241,9 @@ ColumnLayout {
         Text {
             textFormat: Text.PlainText
             Layout.fillWidth: true
-            text: qsTr("Secret values were masked when the chats were recorded; nothing else is removed. Check the export before you share it.")
+            text: backend.exportTrainingSupported
+                ? qsTr("Secret values were masked when the chats were recorded; nothing else is removed from the events.jsonl files. The training dataset is redacted further (secrets, home paths and internal ids in the text). Check the export before you share it.")
+                : qsTr("Secret values were masked when the chats were recorded; nothing else is removed. Check the export before you share it.")
             color: Ui.muted; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap
         }
     }

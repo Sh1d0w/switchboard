@@ -168,14 +168,15 @@ Item {
                                 { key: "runs", icon: "history", label: qsTr("Run history"), keys: "" },
                                 { key: "del", icon: "trash-2", label: qsTr("Delete"), keys: "Del" }
                             ].filter(m => !br.isNew || m.key === "pause")
-                            Rectangle {
+                            PickedRow {
                                 required property var modelData
                                 readonly property bool danger: modelData.key === "del"
                                 readonly property bool armed: danger && ed.delArmed
                                 width: 280
                                 height: 32
-                                radius: Ui.rowCorner
-                                color: armed ? Ui.bad : mh.hovered ? (danger ? Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.14) : Ui.selection) : "transparent"
+                                lit: mh.hovered || armed
+                                color: armed ? Ui.bad : !lit ? "transparent" : danger ? Ui.chipFill(Ui.bad) : Ui.fillHot
+                                border.color: danger ? Ui.bad : Ui.accentInk
                                 Behavior on color { ColorAnimation { duration: Ui.fast } }
                                 RowLayout {
                                     anchors.fill: parent

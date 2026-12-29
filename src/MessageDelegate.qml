@@ -197,18 +197,12 @@ Item {
                     height: adv.open ? adviceText.implicitHeight : Math.min(adviceText.implicitHeight, 96)
                     clip: true
                     Behavior on height { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
-                    TextEdit {
+                    MarkdownText {
                         id: adviceText
                         width: parent.width
-                        readOnly: true
-                        selectByMouse: true
-                        textFormat: TextEdit.RichText
-                        wrapMode: TextEdit.Wrap
-                        text: (theme.accent, markdown.revision, markdown.renderCached(msg.text, Ui.fontBody, msg.noLinks))
-                        color: Ui.text
-                        selectionColor: Ui.selection
+                        md: msg.text
+                        noLinks: msg.noLinks
                         onLinkActivated: (url) => msg.noLinks ? backend.openInAppLink(url) : backend.openLink(url)
-                        LinkCursor {}
                     }
                 }
                 Text {
@@ -1012,22 +1006,17 @@ Item {
                                     color: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.5)
                                 }
                                 HoverHandler { id: noteHover }
-                                TextEdit {
+                                MarkdownText {
                                     id: noteText
                                     objectName: "narrationText"
                                     Accessible.name: entry.note
                                     Accessible.role: Accessible.StaticText
                                     x: 14; y: 5
                                     width: parent.width - 14 - 30
-                                    readOnly: true
-                                    selectByMouse: true
-                                    textFormat: TextEdit.RichText
-                                    wrapMode: TextEdit.Wrap
-                                    text: (theme.accent, markdown.revision, markdown.renderCached(entry.note, Ui.fontLarge, msg.noLinks))
-                                    color: Ui.text
-                                    selectionColor: Ui.selection
+                                    md: entry.note
+                                    fontSize: Ui.fontLarge
+                                    noLinks: msg.noLinks
                                     onLinkActivated: (url) => msg.noLinks ? backend.openInAppLink(url) : backend.openLink(url)
-                                    LinkCursor {}
                                 }
                                 CopyButton {
                                     x: parent.width - width

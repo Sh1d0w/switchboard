@@ -56,18 +56,10 @@ ColumnLayout {
                 Text { text: said.author; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold; textFormat: Text.PlainText }
                 Text { text: [said.did, (pc.now, pc.ago(said.at))].filter(x => x).join(" · "); color: Ui.muted; font.pixelSize: Ui.fontBody; textFormat: Text.PlainText }
             }
-            TextEdit {
+            MarkdownText {
                 Layout.fillWidth: true
-                readOnly: true
-                selectByMouse: true
-                selectionColor: Ui.selection
-                textFormat: TextEdit.RichText
-                wrapMode: Text.Wrap
-                color: Ui.text
-                font.pixelSize: Ui.fontBody
-                text: (theme.accent, markdown.revision, markdown.renderCached(said.body || "", Ui.fontBody))
+                md: said.body || ""
                 onLinkActivated: (link) => backend.openLink(link)
-                LinkCursor {}
             }
         }
     }

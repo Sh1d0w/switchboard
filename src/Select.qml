@@ -98,14 +98,13 @@ B.ComboBox {
                 anchors.verticalCenter: parent.verticalCenter
                 textFormat: Text.PlainText
                 text: c.counts ? c.counts[d.index] : ""
-                color: Ui.muted
+                color: Ui.mutedOn(d.highlighted)
                 font.pixelSize: Ui.fontSmall
                 font.family: Ui.mono
             }
         }
-        background: Rectangle {
-            radius: Ui.rowCorner
-            color: d.highlighted ? Ui.selection : "transparent"
+        background: PickedRow {
+            lit: d.highlighted
         }
     }
     popup: B.Popup {

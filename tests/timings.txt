@@ -163,6 +163,7 @@ loopbackScratchServerIsNotAutoClaimed 0.5
 lostStreamSaysNotConnected 7.2
 machineStorage 5.4
 machinesTailscaleVersion 0.1
+markdownComesBackAboveATable 5.7
 markdownTables 4.8
 mcpApprovalCardStates 0.2
 mcpConnectDialog 1.0
@@ -175,6 +176,8 @@ memoryOpensLargeAndScrolls 2.5
 mentionComposer 0.7
 mentionComposerReview 1.4
 mentionPickerLight 0.6
+menuRowsFollowKeysAndPointer 1.9
+menuRowsShowInEveryTheme 24.5
 modalListsAndFormsTakeTheKeyboard 3.5
 modalPagesReachedByTab 14.9
 modalPullRequestByKeyboard 10.5
@@ -214,6 +217,7 @@ overviewPanelShowsTheCoordinatorsWork 3.1
 pairCodeCapsScopeAndSpending 0.4
 pairingGateHoldsEverythingElse 0.1
 pendingSpawnsInSidebar 1.7
+pickedRowShowsInEveryTheme 7.5
 pickerKeepsItsModel 0.5
 pictureDownloads 2.5
 plainHttpNeedsMeshRoute 1.0
@@ -348,3 +352,4 @@ workNeedsTheServersFlag 1.4
 workOpensFromTheDashboard 1.1
 workReviewOpensTheRequest 6.1
 workTabListsAndOpens 2.0
+zoneListKeepsClearOfItsField 0.8

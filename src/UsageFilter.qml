@@ -90,7 +90,8 @@ B.AbstractButton {
             Keys.onReturnPressed: pick(model[currentIndex])
             Keys.onSpacePressed: pick(model[currentIndex])
             function pick(id) { if (id === "") { f.cleared(); pop.close() } else f.flipped(id) }
-            delegate: Rectangle {
+            readonly property RowPointer pointer: RowPointer { view: list }
+            delegate: PickedRow {
                 id: opt
                 required property int index
                 required property string modelData
@@ -99,8 +100,7 @@ B.AbstractButton {
                 objectName: "usageOption"
                 width: ListView.view.width
                 height: 32
-                radius: Ui.rowCorner
-                color: optHover.hovered || (ListView.isCurrentItem && list.activeFocus) ? Ui.selection : "transparent"
+                lit: ListView.isCurrentItem && list.activeFocus
                 Accessible.role: Accessible.CheckBox
                 Accessible.name: option.name
                 Accessible.checkable: true
@@ -122,10 +122,10 @@ B.AbstractButton {
                     anchors { right: parent.right; rightMargin: 9; verticalCenter: parent.verticalCenter }
                     textFormat: Text.PlainText
                     text: opt.option.note || ""
-                    color: Ui.text; opacity: 0.8
+                    color: Ui.mutedOn(opt.lit)
                     font.pixelSize: Ui.fontSmall
                 }
-                HoverHandler { id: optHover; cursorShape: Qt.PointingHandCursor }
+                HoverHandler { cursorShape: Qt.PointingHandCursor; onPointChanged: if (hovered && list.pointer.moved(point.scenePosition)) list.currentIndex = opt.index }
                 TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: { list.currentIndex = opt.index; list.pick(opt.modelData) } }
             }
         }

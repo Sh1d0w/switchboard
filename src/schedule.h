@@ -28,8 +28,8 @@ public:
     // This computer's IANA zone, and every zone this system knows (sorted)
     Q_INVOKABLE static QString localZone();
     Q_INVOKABLE static QStringList zones();
-    // zones whose id contains every word of query (any case), at most limit
-    Q_INVOKABLE static QStringList findZones(const QString &query, int limit = 200);
+    // zones whose id contains every word of query (any case)
+    Q_INVOKABLE static QStringList findZones(const QString &query);
 
     // When the next run is, as the list says it: "next in 5 h" within a day, else
     // "next Mon 09:00" (in this computer's time).

@@ -430,20 +430,13 @@ Item {
                         onOpened: (path) => viewer.showFrom(se.url(view.s.name) + "/files/" + path.split("/").map(encodeURIComponent).join("/"), view.s.name + "/" + path)
                     }
                     Item { width: 1; height: 6; visible: (view.s.files || []).length > 0 }
-                    TextEdit {
+                    MarkdownText {
                         width: parent.width
                         padding: 20
                         topPadding: 6
-                        text: (theme.accent, markdown.revision, markdown.render(se.open ? se.open.body : "", Ui.fontBody))
-                        textFormat: TextEdit.RichText
-                        color: Ui.text
-                        font.pixelSize: Ui.fontBody
-                        wrapMode: Text.Wrap
-                        readOnly: true
-                        selectByMouse: true
-                        selectionColor: Ui.selection
+                        md: se.open ? se.open.body || "" : ""
+                        keep: false
                         onLinkActivated: (link) => backend.openLink(link)
-                        LinkCursor {}
                     }
                 }
             }

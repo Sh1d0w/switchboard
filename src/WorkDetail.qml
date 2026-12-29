@@ -319,19 +319,12 @@ Item {
                     color: Ui.text; font.pixelSize: Ui.fontBody
                     wrapMode: Text.Wrap
                 }
-                TextEdit {
+                MarkdownText {
                     objectName: "workReport"
                     visible: !!wd.card.report
                     Layout.fillWidth: true
-                    readOnly: true
-                    selectByMouse: true
-                    textFormat: TextEdit.RichText
-                    wrapMode: TextEdit.Wrap
-                    text: (theme.accent, markdown.revision, markdown.renderCached(wd.card.report || "", Ui.fontBody))
-                    color: Ui.text
-                    selectionColor: Ui.selection
+                    md: wd.card.report || ""
                     onLinkActivated: (link) => wd.linkActivated(link)
-                    LinkCursor {}
                 }
                 Text {
                     visible: wd.card.report_cut === true

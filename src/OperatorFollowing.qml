@@ -97,14 +97,13 @@ Item {
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
                 model: KeyedModel { key: "chat"; rows: fw.chats }
-                delegate: Rectangle {
+                delegate: PickedRow {
                     id: chat
                     required property var modelData
                     objectName: "operatorFollowed"
                     width: ListView.view ? ListView.view.width : 0
                     implicitHeight: 46
-                    radius: Ui.rowCorner
-                    color: chatHover.hovered ? Ui.selection : "transparent"
+                    lit: chatHover.hovered
                     HoverHandler { id: chatHover; cursorShape: Qt.PointingHandCursor }
                     TapHandler { onTapped: { list.close(); fw.openThread(chat.modelData.chat) } }
                     RowLayout {
@@ -127,7 +126,7 @@ Item {
                                 Layout.fillWidth: true
                                 textFormat: Text.PlainText
                                 text: chat.modelData.project_name || ""
-                                color: Ui.muted
+                                color: Ui.mutedOn(chat.lit)
                                 font.pixelSize: Ui.fontSmall
                                 elide: Text.ElideRight
                             }

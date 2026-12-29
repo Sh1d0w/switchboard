@@ -247,14 +247,13 @@ Rectangle {
                                     { brand: false, icon: "copy", label: imageMenu.board ? qsTr("Copy %1 as an image").arg(imageMenu.board.title) : qsTr("Copy the artboard as an image") },
                                     { brand: true, icon: "image", label: qsTr("Copy it with the Switchboard mark") }
                                 ]
-                                Rectangle {
+                                PickedRow {
                                     id: imageItem
                                     required property var modelData
                                     objectName: modelData.brand ? "copyImageBranded" : "copyImagePlain"
                                     width: imageMenu.availableWidth
                                     height: 32
-                                    radius: Ui.rowCorner
-                                    color: iih.hovered ? Ui.selection : "transparent"
+                                    lit: iih.hovered
                                     Accessible.role: Accessible.MenuItem
                                     Accessible.name: modelData.label
                                     Accessible.onPressAction: imageItem.choose()
@@ -270,7 +269,7 @@ Rectangle {
                                         x: 10
                                         width: parent.width - 20
                                         spacing: 10
-                                        Icon { name: imageItem.modelData.icon; size: 14; color: Ui.muted; anchors.verticalCenter: parent.verticalCenter }
+                                        Icon { name: imageItem.modelData.icon; size: 14; color: Ui.mutedOn(imageItem.lit); anchors.verticalCenter: parent.verticalCenter }
                                         Text {
                                             anchors.verticalCenter: parent.verticalCenter
                                             width: parent.width - 24
@@ -315,7 +314,7 @@ Rectangle {
                             spacing: 2
                             Repeater {
                                 model: downloadMenu.formats.length + 1 // the formats, then Save as…
-                                Rectangle {
+                                PickedRow {
                                     id: item
                                     required property int index
                                     readonly property bool saveAs: index === downloadMenu.formats.length
@@ -324,8 +323,7 @@ Rectangle {
                                     objectName: saveAs ? "downloadSaveAs" : "downloadFormat"
                                     width: downloadMenu.availableWidth
                                     height: 32
-                                    radius: Ui.rowCorner
-                                    color: ih.hovered ? Ui.selection : "transparent"
+                                    lit: ih.hovered
                                     Accessible.role: Accessible.MenuItem
                                     Accessible.name: label
                                     Accessible.onPressAction: item.choose()
@@ -348,7 +346,7 @@ Rectangle {
                                         anchors.verticalCenter: parent.verticalCenter
                                         x: 10
                                         spacing: 10
-                                        Icon { name: item.saveAs ? "folder" : "download"; size: 14; color: Ui.muted; anchors.verticalCenter: parent.verticalCenter }
+                                        Icon { name: item.saveAs ? "folder" : "download"; size: 14; color: Ui.mutedOn(item.lit); anchors.verticalCenter: parent.verticalCenter }
                                         Text {
                                             anchors.verticalCenter: parent.verticalCenter
                                             textFormat: Text.PlainText
@@ -518,43 +516,52 @@ Rectangle {
                     color: Qt.rgba(Ui.text.r, Ui.text.g, Ui.text.b, readBar.pressed ? 0.55 : readBar.hovered ? 0.42 : 0.28)
                 }
             }
-            TextEdit {
-                objectName: "artifactReadText"
+            Column {
+                id: reading
                 // (a column that stays readable on a wide screen; by the view's width, not the parent's:
                 // a text that wraps again while ScrollView sets that one keeps its old height there)
                 width: Math.min(readView.availableWidth, 980)
                 x: (readView.availableWidth - width) / 2
-                padding: 28
+                readonly property bool rich: panel.a.kind === "markdown" || panel.a.kind === "plan"
                 // (only while shown: hidden, it was laid out for nothing, as a plan's is behind its
                 // page. Kept while an edit hides what showed, the read view or the source, so its
                 // place is kept.)
                 // (worked out from the artifact itself, never from readView.visible or previewable:
                 // a binding can run before those caught up with a new artifact, and a design
                 // canvas's whole page landed here for a moment, laid out for seconds)
-                readonly property bool kept: {
+                function shownText(asRich) {
                     const k = panel.a.kind
-                    const md = k === "markdown" || k === "plan"
                     const page = k === "html" || k === "mermaid" || (k === "plan" && !!panel.a.page)
-                    if (panel.a.id === undefined || !panel.visible)
-                        return false
-                    return panel.editing ? md && (!page || panel.showSource) : (!page || panel.showSource)
+                    if (panel.a.id === undefined || !panel.visible || asRich !== (k === "markdown" || k === "plan"))
+                        return ""
+                    if ((page && !panel.showSource) || (panel.editing && !asRich))
+                        return ""
+                    return panel.a.content || ""
                 }
-                readonly property string shownText: !kept ? "" : (panel.a.kind === "markdown" || panel.a.kind === "plan") ? (theme.accent, markdown.revision, markdown.render(panel.a.content || "", Ui.fontBody)) : (panel.a.content || "")
-                text: shownText
-                // (from rich text to plain, a TextEdit turns its document into its HTML, whichever
-                // binding ran first: Markdown, then a canvas, left an empty page's HTML here as text.
-                // So the text is set again in the new format.)
-                onTextFormatChanged: text = Qt.binding(() => shownText)
-                textFormat: (panel.a.kind === "markdown" || panel.a.kind === "plan") ? TextEdit.RichText : TextEdit.PlainText
-                font.family: (panel.a.kind === "markdown" || panel.a.kind === "plan") ? Qt.application.font.family : Ui.mono
-                font.pixelSize: Ui.fontBody
-                color: Ui.text
-                wrapMode: Text.Wrap
-                readOnly: true
-                selectByMouse: true
-                selectionColor: Ui.selection
-                onLinkActivated: (link) => backend.openLink(link)
-                LinkCursor {}
+                MarkdownText {
+                    objectName: "artifactReadText"
+                    visible: reading.rich
+                    width: parent.width
+                    padding: 28
+                    md: reading.shownText(true)
+                    keep: false
+                    onLinkActivated: (link) => backend.openLink(link)
+                }
+                TextEdit {
+                    objectName: "artifactReadSource"
+                    visible: !reading.rich
+                    width: parent.width
+                    padding: 28
+                    text: reading.shownText(false)
+                    textFormat: TextEdit.PlainText
+                    font.family: Ui.mono
+                    font.pixelSize: Ui.fontBody
+                    color: Ui.text
+                    wrapMode: Text.Wrap
+                    readOnly: true
+                    selectByMouse: true
+                    selectionColor: Ui.selection
+                }
             }
         }
 

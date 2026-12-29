@@ -24,7 +24,6 @@ Item {
         Review.closeNote(kind + ":" + comment.id)
         if (here) opener.forceActiveFocus()
     }
-    function md(s) { return (theme.accent, markdown.revision, markdown.render(s, Ui.fontBody)) }
 
     Rectangle {
         id: card
@@ -150,19 +149,11 @@ Item {
                 text: qsTr("Was on %1 (%2) at %3").arg(Review.lineLabel(th.comment)).arg(th.comment.side === "old" ? qsTr("removed side") : qsTr("new side")).arg(String(th.comment.commit || "").slice(0, 7))
             }
 
-            TextEdit { // the comment
+            MarkdownText { // the comment
                 Layout.fillWidth: true
                 visible: th.open && !th.editing
-                readOnly: true
-                selectByMouse: true
-                selectionColor: Ui.selection
-                textFormat: TextEdit.RichText
-                wrapMode: Text.Wrap
-                color: Ui.text
-                font.pixelSize: Ui.fontBody
-                text: th.open ? th.md(th.comment.body || "") : ""
+                md: th.open ? th.comment.body || "" : ""
                 onLinkActivated: (link) => backend.openLink(link)
-                LinkCursor {}
             }
             ColumnLayout { // editing a draft
                 Layout.fillWidth: true
@@ -235,18 +226,10 @@ Item {
                             font.pixelSize: Ui.fontSmall
                             text: (modelData.author === "agent" ? qsTr("Agent") : qsTr("You")) + " · " + Review.ago(modelData.created)
                         }
-                        TextEdit {
+                        MarkdownText {
                             Layout.fillWidth: true
-                            readOnly: true
-                            selectByMouse: true
-                            selectionColor: Ui.selection
-                            textFormat: TextEdit.RichText
-                            wrapMode: Text.Wrap
-                            color: Ui.text
-                            font.pixelSize: Ui.fontBody
-                            text: th.md(modelData.body)
+                            md: modelData.body || ""
                             onLinkActivated: (link) => backend.openLink(link)
-                            LinkCursor {}
                         }
                     }
                 }

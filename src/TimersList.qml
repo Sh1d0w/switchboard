@@ -64,7 +64,7 @@ Popup {
                 width: list.availableWidth
                 implicitHeight: rl.implicitHeight + 16
                 radius: Ui.rowCorner
-                color: rh.hovered ? Ui.selection : "transparent"
+                color: rh.hovered ? Ui.lit : "transparent"
                 Behavior on color { ColorAnimation { duration: Ui.fast } }
                 HoverHandler { id: rh }
                 RowLayout {

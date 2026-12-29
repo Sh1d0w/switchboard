@@ -78,24 +78,16 @@ Item {
 
                 Component {
                     id: proseC
-                    TextEdit {
+                    MarkdownText {
                         // (once the new text is in and laid out: `length` changes while it's
                         // being replaced)
                         readonly property rect caret: (filled, contentWidth, contentHeight, positionToRectangle(length))
                         width: seg.width
-                        // The text is filled in from C++ with a copy of the rendered document
-                        // (kept there): no `text`, so a row made again parses no HTML. Again
-                        // when the theme (revision), the markdown or the size changes.
-                        readonly property int filled: (markdown.revision, markdown.fill(textDocument, seg.md, root.fontSize, seg.keep, root.noLinks))
-                        textFormat: TextEdit.RichText
-                        color: Ui.text
-                        font.pixelSize: root.fontSize
-                        wrapMode: Text.Wrap
-                        readOnly: true
-                        selectByMouse: true
-                        selectionColor: Ui.selection
+                        md: seg.md
+                        fontSize: root.fontSize
+                        keep: seg.keep
+                        noLinks: root.noLinks
                         onLinkActivated: (link) => root.activate(link)
-                        LinkCursor {}
                     }
                 }
                 Component {

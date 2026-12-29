@@ -72,7 +72,7 @@ Popup {
         spacing: 2
         Repeater {
             model: menu.rows
-            Rectangle {
+            PickedRow {
                 id: item
                 required property var modelData
                 required property int index
@@ -80,8 +80,7 @@ Popup {
                 objectName: "videoDownload_" + modelData.key
                 width: menu.availableWidth
                 height: 32
-                radius: Ui.rowCorner
-                color: ih.hovered && !off ? Ui.selection : "transparent"
+                lit: ih.hovered && !off
                 Accessible.role: Accessible.MenuItem
                 Accessible.name: modelData.label
                 Accessible.onPressAction: if (!off) menu.save(modelData)
@@ -97,7 +96,7 @@ Popup {
                     x: 10
                     width: parent.width - 20
                     spacing: 10
-                    Icon { name: item.modelData.icon; size: 14; color: item.modelData.key === "gone" ? Ui.warn : Ui.muted; anchors.verticalCenter: parent.verticalCenter }
+                    Icon { name: item.modelData.icon; size: 14; color: item.modelData.key === "gone" ? Ui.warn : Ui.mutedOn(item.lit); anchors.verticalCenter: parent.verticalCenter }
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
                         width: parent.width - 24
