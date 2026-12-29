@@ -1011,6 +1011,27 @@ void SwitchboardTests::markdownComesBackAboveATable() {
     QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
 }
 
+// A chat gets a new title: a text that doesn't name it keeps its selection, one that does shows
+// the title.
+void SwitchboardTests::markdownKeepsItsSelection() {
+    QmlHarness h;
+    Markdown md(&h.theme);
+    h.view.rootContext()->setContextProperty("markdown", &md);
+    QVERIFY2(h.load("import QtQuick\nColumn {\n"
+                    " MarkdownText { objectName: \"plain\"; width: 400; keep: false; md: \"Some **finished** text\" }\n"
+                    " MarkdownText { objectName: \"naming\"; width: 400; md: \"See t07cb27175a\" } }"),
+             qPrintable(h.warnings.join("\n")));
+    QObject *plain = h.find("plain"), *naming = h.find("naming");
+    QMetaObject::invokeMethod(plain, "select", Q_ARG(int, 5), Q_ARG(int, 13));
+    QCOMPARE(plain->property("selectedText").toString(), QString("finished"));
+    md.setChatTitles({{"t07cb27175a", "Fix chat follow"}});
+    QCOMPARE(plain->property("selectedText").toString(), QString("finished"));
+    QVERIFY(naming->property("text").toString().contains("Fix chat follow"));
+    plain->setProperty("md", "Another text");
+    QVERIFY(plain->property("text").toString().contains("Another text"));
+    QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+}
+
 // Tables in answers are their own segments (in a list item too, at its depth), sized in
 // C++: aligned as their delimiter row says; as wide as their text when they fit; a wide one
 // keeps its columns readable and scrolls instead of squashing them; selectable as text.

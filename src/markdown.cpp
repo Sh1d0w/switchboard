@@ -398,9 +398,12 @@ Markdown::Content Markdown::proseDocument(const QString &markdown, int px, bool 
     return cached<Content>(m_proseDocs, {QString::number(px), modeKey(noLinks), markdown}, [&] {
         // (through render()'s HTML, once: the HTML import adds what the transcript has always
         // shown, such as underlined links and its heading sizes)
+        const QString html = render(markdown, px, noLinks);
         QTextDocument doc;
-        doc.setHtml(render(markdown, px, noLinks));
-        return contentOf(doc);
+        doc.setHtml(html);
+        Content c = contentOf(doc);
+        c.digest = QCryptographicHash::hash(html.toUtf8(), QCryptographicHash::Sha1);
+        return c;
     }, keep);
 }
 
@@ -428,8 +431,15 @@ void Markdown::put(QTextDocument *doc, const Content &content) {
 }
 
 int Markdown::fill(QQuickTextDocument *target, const QString &markdown, int px, bool keep, bool noLinks) const {
-    if (target)
-        put(target->textDocument(), proseDocument(markdown, px, keep, noLinks));
+    QTextDocument *doc = target ? target->textDocument() : nullptr;
+    if (!doc)
+        return ++m_fills;
+    // (another chat's new title re-renders every text: one that reads the same keeps its selection)
+    const Content content = proseDocument(markdown, px, keep, noLinks);
+    if (doc->property("filledWith").toByteArray() != content.digest) {
+        put(doc, content);
+        doc->setProperty("filledWith", content.digest);
+    }
     return ++m_fills;
 }
 

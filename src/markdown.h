@@ -76,7 +76,8 @@ public:
     // still being written (not worth caching).
     Q_INVOKABLE QVariantList segments(const QString &markdown, int fontPixelSize, bool streaming = false) const;
     // Replaces a TextEdit's text (its textDocument; textFormat RichText, no `text` bound) with
-    // render()'s, from a cached document unless `keep` is false. Returns a number that is new
+    // render()'s, from a cached document unless `keep` is false; one that already shows the same
+    // is left as it is. Returns a number that is new
     // with every fill: bind what reads the laid-out text (positionToRectangle) to it, as the
     // TextEdit's own signals come while the text is being replaced.
     Q_INVOKABLE int fill(QQuickTextDocument *target, const QString &markdown, int fontPixelSize, bool keep = true, bool noLinks = false) const;
@@ -101,6 +102,7 @@ public:
         QTextBlockFormat block;
         QTextCharFormat blockChar;
         qsizetype size = 0; // a guess at the memory it holds, in QChars
+        QByteArray digest; // prose: of the HTML it was made from
     };
     // What fill() and fillCode() copy in, and the copying (for QTextDocuments in C++ and tests).
     Content proseDocument(const QString &markdown, int fontPixelSize, bool keep = true, bool noLinks = false) const;
