@@ -192,6 +192,8 @@ class Backend : public QObject {
     Q_PROPERTY(bool usageReportSupported READ usageReportSupported NOTIFY serverChanged)
     // Whether the server previews and merges requests: /whoami's "pull_preview" (additive).
     Q_PROPERTY(bool pullPreviewSupported READ pullPreviewSupported NOTIFY serverChanged)
+    // Whether GET /export also writes the training dataset: /whoami's "export_training" (additive).
+    Q_PROPERTY(bool exportTrainingSupported READ exportTrainingSupported NOTIFY serverChanged)
     Q_PROPERTY(bool pullReviewSupported READ pullReviewSupported NOTIFY serverChanged)
     Q_PROPERTY(QVariantList resources READ resources NOTIFY resourcesChanged)
     // the machines' shared items (the VM image…), by machine and id
@@ -268,6 +270,7 @@ public:
     bool chatUsageSupported() const; // /whoami's "chat_usage" (additive)
     bool pullPreviewSupported() const;
     bool pullReviewSupported() const;
+    bool exportTrainingSupported() const; // /whoami's "export_training" (additive)
     QVariantList resources() const { return m_resources.values(); }
     QVariantList resourceShared() const { return m_resShared.values(); }
     double resourceOffset() const { return double(m_resOffset); }

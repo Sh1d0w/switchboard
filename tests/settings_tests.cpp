@@ -241,6 +241,7 @@ void SwitchboardTests::exportPane() {
     for (const QString look : {"dark", "light"}) {
         AppHarness h(host.url(), look, 1100, 860);
         h.view.rootContext()->setContextProperty("hostSetup", &hostSetup);
+        h.backend.m_server = {{"export_training", true}}; // (a server with the dataset: the pane says so)
         h.backend.m_projects = {QVariantMap{{"id", "p1"}, {"name", "Switchboard"}}, QVariantMap{{"id", "p2"}, {"name", "Website"}}};
         QVERIFY2(h.load("Rectangle { color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent; Material.background: Ui.raised;"
                         " Material.foreground: Ui.strong; Settings { objectName: \"settings\"; anchors.fill: parent; onShowRequested: visible = true; onLeaveRequested: visible = false } }"),
@@ -251,6 +252,7 @@ void SwitchboardTests::exportPane() {
         QObject *pane = h.find("exportPane");
         QVERIFY(pane);
         QTRY_COMPARE_WITH_TIMEOUT(pane->property("loaded").toBool(), true, 5000);
+        QVERIFY2(h.texts().contains("training/train.jsonl"), qPrintable(h.texts()));
         auto lastQuery = [&] {
             QString q;
             for (const auto &r : host.log)
@@ -339,6 +341,25 @@ void SwitchboardTests::exportPane() {
         // a pick the new range no longer offers stays as a chip (it still filters)
         pane->setProperty("models", QVariantList{"pv_9/gone"});
         QTRY_VERIFY(h.texts().contains("gone  0"));
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+    // an older server (no export_training): the pane promises only the raw zip
+    {
+        AppHarness h(host.url(), "dark", 1100, 860);
+        h.view.rootContext()->setContextProperty("hostSetup", &hostSetup);
+        h.backend.m_projects = {QVariantMap{{"id", "p1"}, {"name", "Switchboard"}}};
+        QVERIFY2(h.load("Rectangle { color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent; Material.background: Ui.raised;"
+                        " Material.foreground: Ui.strong; Settings { objectName: \"settings\"; anchors.fill: parent; onShowRequested: visible = true; onLeaveRequested: visible = false } }"),
+                 qPrintable(h.warnings.join("\n")));
+        QObject *settings = h.find("settings");
+        QVERIFY(settings);
+        QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, 8));
+        QObject *pane = h.find("exportPane");
+        QVERIFY(pane);
+        QTRY_COMPARE_WITH_TIMEOUT(pane->property("loaded").toBool(), true, 5000);
+        QVERIFY(h.texts().contains("events.jsonl per chat"));
+        QVERIFY(!h.texts().contains("training/train.jsonl"));
+        QVERIFY(h.texts().contains("nothing else is removed."));
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 }
