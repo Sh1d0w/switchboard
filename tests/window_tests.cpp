@@ -810,26 +810,39 @@ void SwitchboardTests::settingsAndAutomationsKeepTheirMeasure() {
         const QRectF pane = rect(automations->property("editorPane").value<QQuickItem *>());
         automations->property("editorPane").value<QQuickItem *>()->setProperty("tab", "runs");
         runs = "[]";
-        emit b.automationEvent(automations->property("selectedId").toString(), "run");
+        emit b.automationEvent("au_1", "run");
         QTRY_VERIFY(shown(automations, "automationRunsEmpty"));
         QVERIFY(still(w, automations));
         const QRectF empty = rect(shown(automations, "automationRunsEmpty"));
         if (empty.left() < pane.left() + 20 || empty.right() > w->width() - 20)
             wrong << what + ": the empty Runs tab has no margin";
         mw.shot(w, QString("automations-runs-%1").arg(width));
-        runs = QByteArray(R"([{"id":"ru_1","status":"running","trigger":"manual","thread_id":"h1","thread_gone":false,"started":%1}])").replace("%1", QByteArray::number(QDateTime::currentMSecsSinceEpoch()));
-        emit b.automationEvent(automations->property("selectedId").toString(), "run");
-        QTRY_VERIFY(shown(automations, "automationRun") && shown(automations, "automationRun")->opacity() == 1);
-        inside(shown(automations, "automationRun"), rect(form).right(), what + ", a live run");
-        mw.shot(w, QString("automations-live-%1").arg(width));
+        for (const char *status : {"running", "done"}) {
+            runs = QByteArray(R"([{"id":"ru_%1","status":"%1","trigger":"schedule","thread_id":"h1","thread_gone":false,"started":1798632000000}])").replace("%1", status);
+            emit b.automationEvent("au_1", "run");
+            const auto row = [&] {
+                QQuickItem *r = shown(automations, "automationRun");
+                return r && r->opacity() == 1 && r->property("live").toBool() == !qstrcmp(status, "running") ? r : nullptr;
+            };
+            QTRY_VERIFY(row());
+            inside(row(), rect(form).right(), what + ", a run: " + status);
+            mw.shot(w, QString("automations-run-%1-%2").arg(status).arg(width));
+        }
         automations->property("editorPane").value<QQuickItem *>()->setProperty("tab", "setup");
         automations->setProperty("escArmed", true); // (its longest words, at the widths between too)
-        for (const int footer : {width, width + 100, width + 164, width + 250}) {
+        const int beside = width - int(automations->width());
+        for (const int footer : {width, width + 100, width + 164, beside + 960}) { // (960: the footer's words move)
             w->resize(footer, 800);
-            QVERIFY(still(w, automations));
-            if (shown(automations, "automationState")->property("truncated").toBool())
-                wrong << QString("Automations at %1: the Esc warning is cut off").arg(footer);
+            for (const bool conflict : {false, true}) {
+                automations->setProperty("conflict", conflict);
+                automations->setProperty("saveError", conflict ? QString("Changed elsewhere since you opened it: reload or overwrite") : QString());
+                QVERIFY(still(w, automations));
+                if (shown(automations, "automationState")->property("truncated").toBool())
+                    wrong << QString("Automations at %1: the footer's words are cut off").arg(footer);
+            }
         }
+        automations->setProperty("conflict", false);
+        automations->setProperty("saveError", QString());
         QMetaObject::invokeMethod(automations, "discard");
         QMetaObject::invokeMethod(automations, "close");
         QTRY_COMPARE(w->property("over").toString(), QString());

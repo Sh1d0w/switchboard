@@ -208,7 +208,7 @@ FocusScope {
                 visible: text !== ""
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
-                // (what Esc does, when that isn't just leaving, takes its place: the page under it doesn't move)
+                // (in the blurb's place, so the page under it doesn't move)
                 readonly property string hint: dlg.escArmed ? qsTr("A pairing code is showing. Press Esc again to leave without it.")
                     : dlg.blockedHint ? qsTr("This device isn't paired. Esc goes back to pairing.") : ""
                 text: hint || dlg.current.blurb || ""

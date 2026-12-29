@@ -67,7 +67,7 @@ Item {
             required property var modelData
             readonly property var r: modelData
             readonly property bool live: r.status === "running" || r.status === "starting"
-            readonly property bool tight: live && runs.column < 460 // (its two buttons need the room)
+            readonly property bool tight: runs.column < (live ? 480 : 380) // (its buttons need the room)
             width: runs.column + 20
             implicitHeight: 54
             radius: Ui.rowCorner
@@ -95,7 +95,7 @@ Item {
                             font.pixelSize: Ui.fontBody
                         }
                         Chip {
-                            visible: !rr.tight
+                            visible: !rr.live || !rr.tight
                             text: rr.r.trigger === "manual" ? qsTr("run now") : qsTr("scheduled")
                             icon: rr.r.trigger === "manual" ? "play" : "calendar-clock"
                             implicitHeight: 18

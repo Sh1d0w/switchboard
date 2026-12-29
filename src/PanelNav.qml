@@ -103,6 +103,7 @@ Rectangle {
                         Accessible.role: Accessible.PageTab
                         Accessible.name: isGroup ? "" : modelData.name
                         Accessible.selected: on
+                        Accessible.onPressAction: if (!isGroup && !on) nav.picked(modelData.key)
                         width: navCol.width
                         height: !shown ? 0 : !isGroup ? nav.rowHeight : nav.compact ? (index > 0 ? 14 : 0) : index > 0 ? nav.rowHeight : 22
                         onOnChanged: if (on) hl.target = entry
