@@ -67,7 +67,8 @@ Item {
             required property var modelData
             readonly property var r: modelData
             readonly property bool live: r.status === "running" || r.status === "starting"
-            readonly property bool tight: runs.column < (live ? 480 : 380) // (its buttons need the room)
+            readonly property bool tight: runs.column < (live ? 480 : 380) // (its buttons need the room: the trigger goes a line down)
+            readonly property string trigger: r.trigger === "manual" ? qsTr("run now") : qsTr("scheduled")
             width: runs.column + 20
             implicitHeight: 54
             radius: Ui.rowCorner
@@ -87,6 +88,7 @@ Item {
                     RowLayout {
                         spacing: 6
                         Text {
+                            objectName: "automationRunWhen"
                             Layout.fillWidth: rr.tight
                             elide: Text.ElideRight
                             textFormat: Text.PlainText
@@ -95,8 +97,8 @@ Item {
                             font.pixelSize: Ui.fontBody
                         }
                         Chip {
-                            visible: !rr.live || !rr.tight
-                            text: rr.r.trigger === "manual" ? qsTr("run now") : qsTr("scheduled")
+                            visible: !rr.tight
+                            text: rr.trigger
                             icon: rr.r.trigger === "manual" ? "play" : "calendar-clock"
                             implicitHeight: 18
                         }
@@ -104,7 +106,7 @@ Item {
                     Text {
                         Layout.fillWidth: true
                         textFormat: Text.PlainText // a server or agent error
-                        text: runs.statusText(rr.r)
+                        text: runs.statusText(rr.r) + (rr.tight ? "  ·  " + rr.trigger : "")
                         color: runs.tone(rr.r)
                         font.pixelSize: Ui.fontBody
                         elide: Text.ElideRight

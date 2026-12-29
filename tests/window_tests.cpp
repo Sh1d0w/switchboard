@@ -826,6 +826,7 @@ void SwitchboardTests::settingsAndAutomationsKeepTheirMeasure() {
             };
             QTRY_VERIFY(row());
             inside(row(), rect(form).right(), what + ", a run: " + status);
+            QTRY_VERIFY2(!shown(row(), "automationRunWhen")->property("truncated").toBool(), qPrintable(what + ": when a run started is cut off"));
             mw.shot(w, QString("automations-run-%1-%2").arg(status).arg(width));
         }
         automations->property("editorPane").value<QQuickItem *>()->setProperty("tab", "setup");
