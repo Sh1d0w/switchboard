@@ -112,6 +112,7 @@ void SwitchboardTests::windowModalsCloseOnEscape() {
     QVERIFY(moreMenu);
     QMetaObject::invokeMethod(moreMenu, "open");
     QTRY_VERIFY(moreMenu->property("opened").toBool());
+    pointerLightsRows(w, moreMenu);
     pressEscapeOnPopup(w, moreMenu);
     QTRY_VERIFY(!moreMenu->property("visible").toBool());
     QVERIFY(automations->property("visible").toBool()); // (the browser under the menu stays)

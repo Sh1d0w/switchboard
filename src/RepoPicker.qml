@@ -322,7 +322,7 @@ Popup {
                         ScrollBar.vertical: ScrollBar {}
                         // scroll positioning follows the cursor; the row tint reads it directly
                         currentIndex: picker.cursor
-                        delegate: Rectangle {
+                        delegate: PickedRow {
                             required property var modelData
                             objectName: "repoRow"
                             width: ListView.view.width
@@ -332,7 +332,8 @@ Popup {
                             // nobody selected
                             readonly property bool keyboardRow: picker.cursor >= 0 && picker.cursor < picker.repos.length
                                     && picker.repos[picker.cursor].url === modelData.url
-                            color: rHover.hovered || keyboardRow ? Qt.tint(Ui.raised, Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.85)) : "transparent"
+                            lit: keyboardRow
+                            color: keyboardRow || rHover.hovered ? Ui.fillHot : "transparent"
                             Behavior on color { ColorAnimation { duration: Ui.fast } }
                             readonly property bool added: picker.normAddedUrls.indexOf(picker.normUrl(modelData.url)) >= 0
                             Column {
@@ -357,9 +358,9 @@ Popup {
                                         color: Ui.strong
                                         font.pixelSize: Ui.fontBody
                                     }
-                                    Icon { id: lockIcon; anchors.verticalCenter: parent.verticalCenter; visible: !!modelData.private; name: "lock"; size: 14; color: Ui.muted }
+                                    Icon { id: lockIcon; anchors.verticalCenter: parent.verticalCenter; visible: !!modelData.private; name: "lock"; size: 14; color: Ui.mutedOn(keyboardRow || rHover.hovered) }
                                 }
-                                Text { textFormat: Text.PlainText; width: parent.width; text: modelData.description || ""; color: Ui.muted; font.pixelSize: Ui.fontSmall; elide: Text.ElideRight; visible: text !== "" }
+                                Text { textFormat: Text.PlainText; width: parent.width; text: modelData.description || ""; color: Ui.mutedOn(keyboardRow || rHover.hovered); font.pixelSize: Ui.fontSmall; elide: Text.ElideRight; visible: text !== "" }
                             }
                             // the quiet + of a row not added yet
                             Icon {
@@ -368,7 +369,7 @@ Popup {
                                 anchors.verticalCenter: parent.verticalCenter
                                 anchors.right: parent.right
                                 anchors.rightMargin: 16
-                                name: "plus"; size: 16; color: Ui.muted
+                                name: "plus"; size: 16; color: Ui.mutedOn(keyboardRow || rHover.hovered)
                                 Behavior on opacity { NumberAnimation { duration: Ui.fast } }
                             }
                             Icon {
@@ -500,7 +501,7 @@ Popup {
         height: row.usable ? 43 : Math.max(43, rowLine.implicitHeight + 10)
         radius: Ui.rowCorner
         opacity: row.usable ? 1 : 0.55
-        color: row.selected ? Ui.fillHot : aHover.hovered && row.usable ? Qt.tint(Ui.raised, Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.6)) : "transparent"
+        color: row.selected ? Ui.fillHot : aHover.hovered && row.usable ? Ui.lit : "transparent"
         border.color: row.activeFocus ? Ui.accent : "transparent"
         border.width: 1
         Behavior on color { ColorAnimation { duration: Ui.fast } }

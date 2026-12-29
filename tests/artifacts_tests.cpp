@@ -508,6 +508,7 @@ void SwitchboardTests::artifactDownloadsEachKind() {
     auto *menuItem = qvariant_cast<QQuickItem *>(menu->property("contentItem")); // (in the window's overlay)
     QCOMPARE(itemsNamed(menuItem, "downloadFormat").size(), 1);
     QCOMPARE(itemsNamed(menuItem, "downloadSaveAs").size(), 1);
+    pointerLightsRows(&view, menu);
     // while a header button's menu is open the button has no tooltip (it sat on the menu's
     // first item); it has it again once the menu is closed
     auto *downloadButton = itemsNamed(big, "artifactDownload").value(0);
@@ -534,6 +535,7 @@ void SwitchboardTests::artifactDownloadsEachKind() {
         QVERIFY(imageMenu);
         QTRY_VERIFY(imageMenu->property("opened").toBool());
         QCOMPARE(imageButton->property("tip").toString(), QString());
+        pointerLightsRows(&view, imageMenu);
         QMetaObject::invokeMethod(imageMenu, "close");
         QTRY_COMPARE(imageButton->property("tip").toString(), QString("Copy an artboard as an image"));
         QMetaObject::invokeMethod(big, "openImageMenu"); // (and ESC closes it, not the view under it)

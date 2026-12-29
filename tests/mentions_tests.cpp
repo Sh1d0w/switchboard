@@ -410,12 +410,41 @@ void SwitchboardTests::mentionPickerLight() {
 
 // The row the arrows are on stands out in the @, / and # pickers in any theme, also in one whose
 // selection (and accent) is the panel's own colour, and its words read.
-void SwitchboardTests::pickedRowShowsInEveryTheme() {
+// The look's themes, and ones whose selection is the colour of the panel it is on.
+QHash<QString, QByteArray> SwitchboardTests::pickedThemes() {
     const QByteArray raised = QColor("#24283b").lighter(112).name().toLatin1(); // (Ui.raised of the dark palette)
     auto themes = lookThemes();
     themes.insert("selection is the panel", paletteToml("dark").replace("#283457", raised));
     themes.insert("selection and accent are the panel", paletteToml("dark").replace("#283457", raised).replace("#7aa2f7", raised));
     themes.insert("light, selection is the panel", paletteToml("light").replace("#ccd0da", QColor("#dce0e8").lighter(112).name().toLatin1()));
+    return themes;
+}
+
+// The highlight on a row of a menu: an outline that reads on the panel, and words and icons that
+// read on its fill.
+void SwitchboardTests::pickedReads(QQuickItem *mark, QQuickItem *row, const QColor &panel, const QString &where) {
+    const QObject *border = mark->property("border").value<QObject *>();
+    const QColor edge = border->property("color").value<QColor>();
+    QVERIFY2(border->property("width").toInt() >= 2, qPrintable(where));
+    QVERIFY2(contrastOf(over(edge, panel), panel) >= 4.45, qPrintable(QString("%1: the outline %2 on %3").arg(where, edge.name(), panel.name())));
+    QTRY_VERIFY2(mark->property("color").value<QColor>().alpha() > 0, qPrintable(where)); // (some ease to it)
+    std::function<void(QQuickItem *)> read = [&](QQuickItem *i) {
+        for (QQuickItem *c : i->childItems()) {
+            if (!c->isVisible() || (c->inherits("QQuickRectangle") && c->property("color").value<QColor>().alpha() > 0)) // (a chip has a ground of its own: textReadsInEveryTheme)
+                continue;
+            const bool icon = QByteArray(c->metaObject()->className()).startsWith("Icon_");
+            const auto ground = [&] { return over(mark->property("color").value<QColor>(), panel); };
+            if ((icon || c->inherits("QQuickText")) && c->mapToItem(row, QPointF()).y() >= row->height() - mark->height())
+                QTRY_VERIFY2(contrastOf(c->property("color").value<QColor>(), ground()) >= 4.45,
+                             qPrintable(QString("%1: \"%2\" on %3").arg(where, c->property(icon ? "name" : "text").toString(), ground().name())));
+            read(c);
+        }
+    };
+    read(row);
+}
+
+void SwitchboardTests::pickedRowShowsInEveryTheme() {
+    const auto themes = pickedThemes();
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     for (auto it = themes.begin(); it != themes.end(); ++it) {
         QTemporaryDir dir;
@@ -458,29 +487,162 @@ void SwitchboardTests::pickedRowShowsInEveryTheme() {
             // on that row, from edge to edge (a "/" row's heading is above it)
             QTRY_COMPARE(mark->y() + mark->height(), row->y() + row->height());
             QCOMPARE(mark->width(), row->width());
-            const QObject *border = mark->property("border").value<QObject *>();
-            const QColor edge = border->property("color").value<QColor>(), ground = over(mark->property("color").value<QColor>(), panel);
-            QVERIFY2(border->property("width").toInt() >= 2, qPrintable(where));
-            QVERIFY2(contrastOf(over(edge, panel), panel) >= 4.45, qPrintable(QString("%1: the outline %2 on %3").arg(where, edge.name(), panel.name())));
-            std::function<void(QQuickItem *)> read = [&](QQuickItem *i) {
-                for (QQuickItem *c : i->childItems()) {
-                    if (!c->isVisible() || (c->inherits("QQuickRectangle") && c->property("color").value<QColor>().alpha() > 0)) // (a chip has a ground of its own: textReadsInEveryTheme)
-                        continue;
-                    // (the "/" row's words ease to their colour)
-                    const bool icon = QByteArray(c->metaObject()->className()).startsWith("Icon_");
-                    if ((icon || c->inherits("QQuickText")) && c->mapToItem(row, QPointF()).y() >= row->height() - mark->height())
-                        QTRY_VERIFY2(contrastOf(c->property("color").value<QColor>(), ground) >= 4.45,
-                                     qPrintable(QString("%1: \"%2\" on %3").arg(where, c->property(icon ? "name" : "text").toString(), ground.name())));
-                    read(c);
-                }
-            };
-            read(row);
+            pickedReads(mark, row, panel, where);
             if (QTest::currentTestFailed())
                 return;
             h.shot("picked-row-" + QString(it.key()).remove(',').replace(' ', '-') + "-" + name);
         }
         QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
     }
+}
+
+// The rows a menu lights (all: or could), on screen.
+QList<QQuickItem *> SwitchboardTests::litRows(QQuickItem *in, bool all) {
+    QList<QQuickItem *> out;
+    if (!in->isVisible())
+        return out;
+    for (const QMetaObject *m = in->metaObject(); m; m = m->superClass())
+        if (QByteArray(m->className()).startsWith("PickedRow_") && (all || in->property("lit").toBool())) {
+            out << in;
+            break;
+        }
+    for (QQuickItem *c : in->childItems())
+        out << litRows(c, all);
+    return out;
+}
+
+// An open menu of the pointer's alone: the row it is on is the one lit.
+void SwitchboardTests::pointerLightsRows(QQuickWindow *w, QObject *popup) {
+    auto *content = popup->property("contentItem").value<QQuickItem *>();
+    const auto rows = litRows(content, true);
+    QVERIFY(!rows.isEmpty());
+    for (QQuickItem *row : rows) {
+        QVERIFY(settledOn(*w, row));
+        QTest::mouseMove(w, row->mapToScene(QPointF(row->width() / 3, row->height() / 2)).toPoint());
+        QTRY_COMPARE(litRows(content), QList<QQuickItem *>{row});
+        QCOMPARE(row->property("border").value<QObject *>()->property("width").toInt(), 2);
+    }
+}
+
+// The app's other menus light their row as the composer's pickers do: the arrows', one at a time.
+void SwitchboardTests::menuRowsShowInEveryTheme() {
+    MockGitHost host;
+    host.custom = [](const MockGitHost::Req &r, int &, QByteArray &out) {
+        if (r.path == "/connections")
+            out = R"([{"id":"cn_1","kind":"github","name":"Work","account":"acme","ready":true}])";
+        else if (r.path == "/connections/cn_1/repos")
+            out = R"([{"name":"storefront","full_name":"acme/storefront","private":true,"description":"The shop","url":"https://example.com/storefront.git"},
+                      {"name":"payments","full_name":"acme/payments","private":true,"description":"Cards and refunds","url":"https://example.com/payments.git"},
+                      {"name":"docs","full_name":"acme/docs","private":false,"description":"Guides","url":"https://example.com/docs.git"}])";
+        else
+            out = r.path.endsWith("/events") || r.path.endsWith("/todos") || r.path.endsWith("/timers") ? "[]" : "{}";
+        return true;
+    };
+    struct Menu {
+        const char *name, *ready; // ready: open, and the keys go to it
+        int rows;
+    };
+    const Menu menus[] = {{"select", "popup.opened", 3},
+                          {"rowMenu", "menu.opened && menu.activeFocus", 3},
+                          {"zones", "pop.opened && filter.activeFocus", 2},
+                          {"usage", "pop.opened && list.activeFocus", 3},
+                          {"chatOverflow", "menu.opened && menu.activeFocus", 4},
+                          {"repos", "opened && search.activeFocus && repos.length === 3", 3}};
+    const auto themes = pickedThemes();
+    for (auto it = themes.begin(); it != themes.end(); ++it) {
+        QTemporaryDir dir;
+        writeTheme(dir.path(), it.value());
+        Theme theme(dir.path());
+        AppHarness h(host.url(), "dark", 1100, 760);
+        h.view.rootContext()->setContextProperty("theme", &theme);
+        stubMentionModels(h.backend);
+        h.backend.m_projects = {QVariantMap{{"id", "p"}, {"name", "Storefront"}}};
+        h.backend.m_project = {{"id", "p"}, {"name", "Storefront"}};
+        h.backend.m_projectId = "p";
+        h.backend.m_threads.insert("t1", QVariantMap{{"id", "t1"}, {"project_id", "p"}, {"kind", "chat"}, {"status", "running"}, {"title", "Checkout speed"},
+                                                    {"model_id", "pv_w/claude-opus-5-5"}});
+        QVERIFY2(h.load("import QtQuick\nItem {\n"
+                        "  Column { x: 20; y: 20; spacing: 20\n"
+                        "    Select { objectName: \"select\"; width: 240; model: [\"Storefront\", \"Payments\", \"Docs\", \"Search\"]; counts: [3, 1, 12, 4] }\n"
+                        "    RowMenu { objectName: \"rowMenu\"; x: 220; items: [{ key: \"test\", icon: \"refresh-cw\", label: \"Re-test\" }, { key: \"edit\", icon: \"pencil\", label: \"Edit\" },"
+                        " { key: \"delete\", icon: \"trash-2\", label: \"Remove\" }] }\n"
+                        "    ZoneSelect { objectName: \"zones\"; zone: \"Europe/Sofia\" }\n"
+                        "    UsageFilter { objectName: \"usage\"; glyph: \"bot\"; all: \"All models\"; picked: [\"b\"]; options: [{ id: \"a\", name: \"Opus 5.5\", note: \"Work\" }, { id: \"b\", name: \"Haiku 5\", note: \"Personal\" }] }\n"
+                        "  }\n"
+                        "  ChatPane { objectName: \"pane\"; x: 400; width: parent.width - 400; height: parent.height }\n"
+                        "  RepoPicker { objectName: \"repos\" }\n}"),
+                 qPrintable(h.warnings.join("\n")));
+        QObject *pane = h.find("pane");
+        h.backend.selectThread("t1");
+        QTRY_VERIFY(!h.backend.historyLoading());
+        const QColor panel = h.eval(pane, "Ui.raised").value<QColor>();
+        for (const Menu &m : menus) {
+            const QString where = it.key() + ", " + m.name;
+            QObject *menu = h.find(m.name);
+            QVERIFY2(menu, qPrintable(where));
+            if (auto *button = qobject_cast<QQuickItem *>(menu))
+                h.click(button);
+            else
+                QMetaObject::invokeMethod(menu, "open");
+            QTRY_VERIFY2(h.eval(menu, m.ready).toBool(), qPrintable(where));
+            QQuickItem *was = nullptr;
+            for (int i = 0; i < m.rows; ++i) {
+                if (i > 0 || litRows(h.view.contentItem()).isEmpty())
+                    h.key(Qt::Key_Down);
+                QList<QQuickItem *> lit;
+                QTRY_VERIFY2((lit = litRows(h.view.contentItem())).size() == 1, qPrintable(QString("%1: %2 rows lit").arg(where).arg(lit.size())));
+                QQuickItem *mark = lit[0], *row = mark;
+                if (QByteArray(m.name) == "zones") { // (one highlight, sliding to its row)
+                    row = h.eval(menu, "list.currentItem").value<QQuickItem *>();
+                    QVERIFY2(row && row != was, qPrintable(where));
+                    QTRY_COMPARE(mark->y(), row->y());
+                } else {
+                    QVERIFY2(mark != was, qPrintable(where));
+                    if (mark->parentItem()->inherits("QQuickItemDelegate"))
+                        row = mark->parentItem();
+                }
+                was = row;
+                pickedReads(mark, row, panel, where);
+                if (QTest::currentTestFailed())
+                    return;
+            }
+            h.shot("menu-row-" + QString(it.key()).remove(',').replace(' ', '-') + "-" + m.name);
+            h.key(Qt::Key_Escape);
+            QTRY_VERIFY2(litRows(h.view.contentItem()).isEmpty(), qPrintable(where));
+        }
+        QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
+    }
+}
+
+// One row is lit, the last that the keys or the pointer went to; a list that scrolls under a
+// pointer at rest doesn't take it from the keys.
+void SwitchboardTests::menuRowsFollowKeysAndPointer() {
+    AppHarness h("http://127.0.0.1:1");
+    QVERIFY2(h.load("import QtQuick\nItem { UsageFilter { objectName: \"usage\"; x: 20; y: 20; all: \"All models\"; options: Array.from({ length: 30 }, (_, i) => ({ id: \"m\" + i, name: \"Model \" + i })) } }"),
+             qPrintable(h.warnings.join("\n")));
+    auto *filter = qobject_cast<QQuickItem *>(h.find("usage"));
+    h.click(filter);
+    QTRY_VERIFY(h.eval(filter, "pop.opened && list.activeFocus").toBool());
+    const auto lit = [&] { // the lit row's place in the list, -1: none or several
+        const auto rows = litRows(h.view.contentItem());
+        return rows.size() == 1 ? rows[0]->property("index").toInt() : -1;
+    };
+    QTRY_COMPARE(lit(), 0);
+    auto *fifth = h.eval(filter, "list.itemAtIndex(4)").value<QQuickItem *>();
+    QVERIFY(fifth && settledOn(h.view, fifth));
+    QTest::mouseMove(&h.view, fifth->mapToScene(QPointF(fifth->width() / 2, fifth->height() / 2)).toPoint());
+    QTRY_COMPARE(lit(), 4);
+    for (int i = 5; i <= 20; ++i) {
+        h.key(Qt::Key_Down);
+        QTRY_COMPARE(lit(), i);
+    }
+    auto *last = h.eval(filter, "list.currentItem").value<QQuickItem *>();
+    QTRY_VERIFY(h.eval(filter, "list.currentItem.y + list.currentItem.height <= list.contentY + list.height").toBool()); // (scrolled to it)
+    QVERIFY(settledOn(h.view, last));
+    QCOMPARE(lit(), 20);
+    QTest::mouseMove(&h.view, last->mapToScene(QPointF(last->width() / 2, last->height() / 2 - last->height())).toPoint());
+    QTRY_COMPARE(lit(), 19);
+    QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
 }
 
 // In the transcript, a message's @model tokens (its mentions' snapshot) are coloured in

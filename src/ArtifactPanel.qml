@@ -247,14 +247,13 @@ Rectangle {
                                     { brand: false, icon: "copy", label: imageMenu.board ? qsTr("Copy %1 as an image").arg(imageMenu.board.title) : qsTr("Copy the artboard as an image") },
                                     { brand: true, icon: "image", label: qsTr("Copy it with the Switchboard mark") }
                                 ]
-                                Rectangle {
+                                PickedRow {
                                     id: imageItem
                                     required property var modelData
                                     objectName: modelData.brand ? "copyImageBranded" : "copyImagePlain"
                                     width: imageMenu.availableWidth
                                     height: 32
-                                    radius: Ui.rowCorner
-                                    color: iih.hovered ? Ui.selection : "transparent"
+                                    lit: iih.hovered
                                     Accessible.role: Accessible.MenuItem
                                     Accessible.name: modelData.label
                                     Accessible.onPressAction: imageItem.choose()
@@ -270,7 +269,7 @@ Rectangle {
                                         x: 10
                                         width: parent.width - 20
                                         spacing: 10
-                                        Icon { name: imageItem.modelData.icon; size: 14; color: Ui.muted; anchors.verticalCenter: parent.verticalCenter }
+                                        Icon { name: imageItem.modelData.icon; size: 14; color: Ui.mutedOn(imageItem.lit); anchors.verticalCenter: parent.verticalCenter }
                                         Text {
                                             anchors.verticalCenter: parent.verticalCenter
                                             width: parent.width - 24
@@ -315,7 +314,7 @@ Rectangle {
                             spacing: 2
                             Repeater {
                                 model: downloadMenu.formats.length + 1 // the formats, then Save as…
-                                Rectangle {
+                                PickedRow {
                                     id: item
                                     required property int index
                                     readonly property bool saveAs: index === downloadMenu.formats.length
@@ -324,8 +323,7 @@ Rectangle {
                                     objectName: saveAs ? "downloadSaveAs" : "downloadFormat"
                                     width: downloadMenu.availableWidth
                                     height: 32
-                                    radius: Ui.rowCorner
-                                    color: ih.hovered ? Ui.selection : "transparent"
+                                    lit: ih.hovered
                                     Accessible.role: Accessible.MenuItem
                                     Accessible.name: label
                                     Accessible.onPressAction: item.choose()
@@ -348,7 +346,7 @@ Rectangle {
                                         anchors.verticalCenter: parent.verticalCenter
                                         x: 10
                                         spacing: 10
-                                        Icon { name: item.saveAs ? "folder" : "download"; size: 14; color: Ui.muted; anchors.verticalCenter: parent.verticalCenter }
+                                        Icon { name: item.saveAs ? "folder" : "download"; size: 14; color: Ui.mutedOn(item.lit); anchors.verticalCenter: parent.verticalCenter }
                                         Text {
                                             anchors.verticalCenter: parent.verticalCenter
                                             textFormat: Text.PlainText

@@ -119,7 +119,7 @@ Item {
         background: Glass {}
 
         // a row: icon, label, then its detail (a count, the effort), and a trouble glyph. passive: a line of information (WHERE IT RUNS) — no hover, no click.
-        component Row32: Rectangle {
+        component Row32: PickedRow {
             id: row
             property bool shown: true
             property string icon: ""
@@ -139,8 +139,7 @@ Item {
             opacity: dimmed ? 0.45 : 1
             width: menu.availableWidth
             height: 32
-            radius: Ui.rowCorner
-            color: row.current ? Ui.selection : "transparent"
+            lit: row.current
             Behavior on color { ColorAnimation { duration: Ui.fast } }
             HoverHandler {
                 id: rh
@@ -164,7 +163,7 @@ Item {
                     Layout.alignment: Qt.AlignVCenter
                     name: row.icon
                     size: 14
-                    color: row.danger ? Ui.bad : Ui.muted
+                    color: row.danger ? Ui.bad : Ui.mutedOn(row.lit)
                 }
                 Text {
                     Layout.fillWidth: true
@@ -181,7 +180,7 @@ Item {
                     Layout.alignment: Qt.AlignVCenter
                     textFormat: Text.PlainText
                     text: row.detail
-                    color: Ui.muted
+                    color: Ui.mutedOn(row.lit)
                     font.pixelSize: Ui.fontSmall
                     font.family: row.detailMono ? Ui.mono : Qt.application.font.family
                 }

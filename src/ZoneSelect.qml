@@ -83,7 +83,7 @@ Rectangle {
                     pop.close()
                     zs.forceActiveFocus()
                 }
-                highlight: Rectangle { radius: Ui.rowCorner; color: Ui.selection }
+                highlight: PickedRow {}
                 delegate: Item {
                     required property string modelData
                     required property int index
