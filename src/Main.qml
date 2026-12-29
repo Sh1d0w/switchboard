@@ -472,7 +472,7 @@ ApplicationWindow {
         id: page
         anchors.fill: parent
         // (a cover's own MouseArea can't keep taps from the handlers under it: see the RowLayout)
-        enabled: !win.blocked || win.over === "settings"
+        enabled: backend.setupDone && (!win.blocked || win.over === "settings")
         LayoutMirroring.enabled: Qt.application.layoutDirection === Qt.RightToLeft
         LayoutMirroring.childrenInherit: true
 
@@ -854,12 +854,15 @@ ApplicationWindow {
         }
     }
 
+    // The three first screens stand over each other too (VersionBlock, SecurityGate, Welcome):
+    // only the top one is enabled, as with the page under them.
+
     // The server and this app can't work together (versions.md): which to update
-    VersionBlock { id: versionBlock; anchors.fill: parent; z: 900; yielded: win.over === "settings"; onOpenServerSettings: win.openSettings(3) }
+    VersionBlock { id: versionBlock; objectName: "versionBlock"; anchors.fill: parent; z: 900; enabled: backend.setupDone && !securityGate.active; yielded: win.over === "settings"; onOpenServerSettings: win.openSettings(3) }
 
     // Device auth: the pairing gate stands in for the app until this device is paired with the
     // server (claim with the bootstrap secret, or a code from an Owner device)
-    SecurityGate { id: securityGate; objectName: "securityGate"; anchors.fill: parent; z: 950; yielded: win.over === "settings" }
+    SecurityGate { id: securityGate; objectName: "securityGate"; anchors.fill: parent; z: 950; enabled: backend.setupDone; yielded: win.over === "settings" }
 
     // A high-risk change waiting for its confirmation (the bootstrap secret, or a card another
     // Owner device answers): the request behind it waits in the Backend

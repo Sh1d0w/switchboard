@@ -750,8 +750,8 @@ void SwitchboardTests::settingsPageKeyboardAndGuards() {
     QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
 }
 
-// The first screens cover the window: a click on them never presses what they hide, where the
-// "first run" page has a button that opens Settings.
+// The first screens cover the window and each other: a click on them never presses what they
+// hide, be it the "first run" page's button that opens Settings or a lower one's own.
 void SwitchboardTests::firstScreensTakeTheirClicks() {
     const QByteArray addr = qgetenv("SB_ADDR"); // (it would skip the welcome screen)
     qunsetenv("SB_ADDR");
@@ -783,6 +783,18 @@ void SwitchboardTests::firstScreensTakeTheirClicks() {
     QTRY_VERIFY(firstRunButton());
     clickOver(firstRunButton());
     QCOMPARE(w->property("over").toString(), QString());
+
+    // the welcome screen, over the pairing gate's Pair (a server set up here already)
+    auto *gate = w->findChild<QQuickItem *>("securityGate");
+    b.m_securityGate = "pair";
+    emit b.securityChanged();
+    QTRY_VERIFY(gate->isVisible());
+    gate->setProperty("codeText", "ABCD-EFGH"); // (Pair is ready to press)
+    clickOver(itemsNamed(gate, "gateGo").value(0));
+    QVERIFY(!gate->property("busy").toBool());
+    b.m_securityGate = "";
+    emit b.securityChanged();
+
     const auto cards = itemsNamed(welcome, "welcomeOption");
     QCOMPARE(cards.size(), 2);
     clickOver(cards[1]); // (its own clicks still work)
@@ -800,16 +812,34 @@ void SwitchboardTests::firstScreensTakeTheirClicks() {
     emit b.connectedChanged();
     b.m_securityGate = "pair";
     emit b.securityChanged();
-    QTRY_VERIFY(w->findChild<QQuickItem *>("securityGate")->isVisible());
+    QTRY_VERIFY(gate->isVisible());
     QTRY_VERIFY(!welcome->isVisible() && firstRunButton());
     clickOver(firstRunButton());
     QCOMPARE(w->property("over").toString(), QString());
 
+    // the pairing gate, over the version block's "Server settings"
+    auto *version = w->findChild<QQuickItem *>("versionBlock");
+    const QVariantMap server = b.m_server;
+    b.m_server = {{"version", "9.0.0"}, {"api", 99}, {"api_min", 99}};
+    emit b.serverChanged();
+    QTRY_VERIFY(version->isVisible());
+    clickOver(itemsNamed(version, "versionSettings").value(0));
+    QCOMPARE(w->property("over").toString(), QString());
+    b.m_server = server;
+    emit b.serverChanged();
+    QTRY_VERIFY(!version->isVisible());
+
     // paired: the button is there to press
     b.m_securityGate = "";
     emit b.securityChanged();
-    QTRY_VERIFY(!w->findChild<QQuickItem *>("securityGate")->isVisible());
+    QTRY_VERIFY(!gate->isVisible());
     clickOver(firstRunButton());
     QTRY_COMPARE(w->property("over").toString(), QString("settings"));
+
+    // the welcome screen again, over Settings
+    QVERIFY(local.remove());
+    emit b.setupDoneChanged();
+    QTRY_VERIFY(welcome->isVisible());
+    QVERIFY(!w->findChild<QQuickItem *>("settings")->isEnabled());
     QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
 }
