@@ -260,12 +260,10 @@ Item {
                 onCurrentIndexChanged: if (currentIndex >= 0) positionViewAtIndex(currentIndex, ListView.Contain)
                 // the highlight covers the row, never its section's heading
                 highlightFollowsCurrentItem: false
-                highlight: Rectangle {
+                highlight: PickedRow {
                     y: list.currentItem ? list.currentItem.y + list.currentItem.headH : 0
                     width: list.width
                     height: 54
-                    radius: Ui.rowCorner
-                    color: Ui.selection
                     Behavior on y { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
                 }
                 ScrollBar.vertical: ScrollBar { policy: list.contentHeight > list.height ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff }
@@ -336,7 +334,7 @@ Item {
                                     Layout.fillWidth: true
                                     textFormat: Text.PlainText
                                     text: row.modelData.arguments || ""
-                                    color: Ui.muted
+                                    color: Ui.mutedOn(row.current)
                                     font.pixelSize: Ui.fontSmall
                                     font.italic: true
                                     elide: Text.ElideRight

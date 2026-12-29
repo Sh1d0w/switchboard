@@ -408,6 +408,80 @@ void SwitchboardTests::mentionPickerLight() {
     QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
 }
 
+// The row the arrows are on stands out in the @, / and # pickers in any theme, also in one whose
+// selection (and accent) is the panel's own colour, and its words read.
+void SwitchboardTests::pickedRowShowsInEveryTheme() {
+    const QByteArray raised = QColor("#24283b").lighter(112).name().toLatin1(); // (Ui.raised of the dark palette)
+    auto themes = lookThemes();
+    themes.insert("selection is the panel", paletteToml("dark").replace("#283457", raised));
+    themes.insert("selection and accent are the panel", paletteToml("dark").replace("#283457", raised).replace("#7aa2f7", raised));
+    themes.insert("light, selection is the panel", paletteToml("light").replace("#ccd0da", QColor("#dce0e8").lighter(112).name().toLatin1()));
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    for (auto it = themes.begin(); it != themes.end(); ++it) {
+        QTemporaryDir dir;
+        writeTheme(dir.path(), it.value());
+        Theme theme(dir.path());
+        AppHarness h("http://127.0.0.1:1");
+        h.view.rootContext()->setContextProperty("theme", &theme);
+        stubMentionModels(h.backend);
+        h.backend.m_threads.insert("t1", QVariantMap{{"id", "t1"}, {"project_id", "p"}, {"kind", "chat"}, {"status", "idle"}, {"title", "Checkout speed"},
+                                                    {"model_id", "pv_w/claude-opus-5-5"}});
+        h.backend.m_projects = {QVariantMap{{"id", "p"}, {"name", "Storefront"}}}; // (not opened: the skills are the test's, no reply resets the list)
+        h.backend.m_threadId = "t1";
+        h.backend.m_artifacts = {QVariantMap{{"id", "ar_0000000001"}, {"title", "Checkout plan"}, {"kind", "plan"}, {"version", 3}, {"updated", now - 3 * 3600000}},
+                                 QVariantMap{{"id", "ar_0000000002"}, {"title", "Release notes"}, {"kind", "markdown"}, {"version", 1}, {"updated", now - 60000}},
+                                 QVariantMap{{"id", "ar_0000000003"}, {"title", "Login flow"}, {"kind", "mermaid"}, {"version", 2}, {"updated", now - 26 * 3600000}}};
+        QVERIFY2(h.load("Item { ChatPane { objectName: \"pane\"; anchors.fill: parent } }"), qPrintable(h.warnings.join("\n")));
+        QObject *pane = h.find("pane");
+        emit h.backend.threadSelected();
+        emit h.backend.threadChanged();
+        emit h.backend.artifactsChanged();
+        QObject *input = pane->property("composer").value<QObject *>();
+        QMetaObject::invokeMethod(input, "forceActiveFocus");
+        const QColor panel = h.eval(pane, "Ui.raised").value<QColor>();
+        for (const auto &[typed, name] : {std::pair("@", "mentionList"), std::pair("/", "slashList"), std::pair("#", "artifactRefList")}) {
+            const QString where = it.key() + ", " + name;
+            input->setProperty("text", "");
+            h.type(typed);
+            QQuickItem *list = nullptr;
+            QTRY_VERIFY2((list = h.showing(name)) && list->property("count").toInt() > 1, qPrintable(where));
+            if (QByteArray(typed) == "/") {
+                h.eval(h.find("skillPicker"), "skills = [{ name: 'code-review', description: 'Review a change in depth', arguments: 'a branch or a pull request', source: 'project' }]");
+                QTRY_COMPARE(list->property("count").toInt(), 3);
+                h.key(Qt::Key_Down);
+            }
+            const int before = list->property("currentIndex").toInt();
+            h.key(Qt::Key_Down);
+            QCOMPARE(list->property("currentIndex").toInt(), before + 1);
+            QQuickItem *row = list->property("currentItem").value<QQuickItem *>(), *mark = list->property("highlightItem").value<QQuickItem *>();
+            QVERIFY2(row && mark && mark->isVisible(), qPrintable(where));
+            // on that row, from edge to edge (a "/" row's heading is above it)
+            QTRY_COMPARE(mark->y() + mark->height(), row->y() + row->height());
+            QCOMPARE(mark->width(), row->width());
+            const QObject *border = mark->property("border").value<QObject *>();
+            const QColor edge = border->property("color").value<QColor>(), ground = over(mark->property("color").value<QColor>(), panel);
+            QVERIFY2(border->property("width").toInt() >= 2, qPrintable(where));
+            QVERIFY2(contrastOf(over(edge, panel), panel) >= 4.45, qPrintable(QString("%1: the outline %2 on %3").arg(where, edge.name(), panel.name())));
+            std::function<void(QQuickItem *)> read = [&](QQuickItem *i) {
+                for (QQuickItem *c : i->childItems()) {
+                    if (!c->isVisible() || c->inherits("QQuickRectangle")) // (a chip has a ground of its own: textReadsInEveryTheme)
+                        continue;
+                    // (the "/" row's words ease to their colour)
+                    if (c->inherits("QQuickText") && c->mapToItem(row, QPointF()).y() >= row->height() - mark->height())
+                        QTRY_VERIFY2(contrastOf(c->property("color").value<QColor>(), ground) >= 4.45,
+                                     qPrintable(QString("%1: \"%2\" on %3").arg(where, c->property("text").toString(), ground.name())));
+                    read(c);
+                }
+            };
+            read(row);
+            if (QTest::currentTestFailed())
+                return;
+            h.shot("picked-row-" + QString(it.key()).remove(',').replace(' ', '-') + "-" + name);
+        }
+        QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
+    }
+}
+
 // In the transcript, a message's @model tokens (its mentions' snapshot) are coloured in
 // its bubble, a removed model's muted; the text stays plain (markup is shown as typed).
 // A change of effort is a one-line notice.

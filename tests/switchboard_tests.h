@@ -1359,6 +1359,7 @@ private slots:
     void mentionTokensFollowEdits();
     void mentionComposer();
     void mentionPickerLight();
+    void pickedRowShowsInEveryTheme();
     void mentionTranscript();
     void mentionsLive();
     void mentionComposerReview();
