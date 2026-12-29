@@ -446,13 +446,7 @@ Item {
         padding: 6
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
         onAboutToShow: hi = Math.max(0, rows.findIndex(r => r.id === current))
-        // the pointer picks a row when it moves, not when rows move under it
-        property var seen: null
-        function hover(at, p) {
-            if (seen && seen.x === p.x && seen.y === p.y) return
-            seen = Qt.point(p.x, p.y)
-            hi = at
-        }
+        readonly property RowPointer pointer: RowPointer { view: pickRows }
         function pick(i) { if (i >= 0 && i < rows.length) { picked(rows[i].id); close() } }
         enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast } }
         exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Ui.fast } }
@@ -472,6 +466,7 @@ Item {
                 font.pixelSize: Ui.fontSmall
             }
             ListView {
+                id: pickRows
                 width: menu.availableWidth
                 height: Math.min(contentHeight, 360)
                 clip: true
@@ -496,7 +491,7 @@ Item {
                         width: 3; height: 18; radius: width / 2
                         color: Ui.accentInk
                     }
-                    HoverHandler { cursorShape: Qt.PointingHandCursor; onPointChanged: if (hovered) menu.hover(row.index, point.scenePosition) }
+                    HoverHandler { cursorShape: Qt.PointingHandCursor; onPointChanged: if (hovered && menu.pointer.moved(point.scenePosition)) menu.hi = row.index }
                     TapHandler { onTapped: menu.pick(row.index) }
                     RowLayout {
                         anchors.fill: parent

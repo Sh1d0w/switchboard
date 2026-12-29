@@ -90,13 +90,7 @@ B.AbstractButton {
             Keys.onReturnPressed: pick(model[currentIndex])
             Keys.onSpacePressed: pick(model[currentIndex])
             function pick(id) { if (id === "") { f.cleared(); pop.close() } else f.flipped(id) }
-            // the pointer picks a row when it moves, not when rows move under it
-            property var seen: null
-            function hover(at, p) {
-                if (seen && seen.x === p.x && seen.y === p.y) return
-                seen = Qt.point(p.x, p.y)
-                currentIndex = at
-            }
+            readonly property RowPointer pointer: RowPointer { view: list }
             delegate: PickedRow {
                 id: opt
                 required property int index
@@ -131,7 +125,7 @@ B.AbstractButton {
                     color: Ui.mutedOn(opt.lit)
                     font.pixelSize: Ui.fontSmall
                 }
-                HoverHandler { cursorShape: Qt.PointingHandCursor; onPointChanged: if (hovered) list.hover(opt.index, point.scenePosition) }
+                HoverHandler { cursorShape: Qt.PointingHandCursor; onPointChanged: if (hovered && list.pointer.moved(point.scenePosition)) list.currentIndex = opt.index }
                 TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: { list.currentIndex = opt.index; list.pick(opt.modelData) } }
             }
         }

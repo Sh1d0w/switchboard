@@ -107,7 +107,7 @@ Popup {
                 readonly property bool atCursor: model.date.getTime() === cal.cursor.getTime()
                 implicitHeight: 30
                 radius: Ui.rowCorner
-                color: chosen ? Ui.accent : dHover.hovered && !past ? Ui.selection : "transparent"
+                color: chosen ? Ui.accent : dHover.hovered && !past ? Ui.lit : "transparent"
                 border.color: atCursor && !chosen ? Ui.accent : model.today ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.5) : "transparent"
                 opacity: model.month === cal.shownMonth ? (past ? 0.3 : 1) : (past ? 0.15 : 0.45)
                 Behavior on color { ColorAnimation { duration: Ui.fast } }

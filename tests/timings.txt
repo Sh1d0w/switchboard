@@ -349,3 +349,4 @@ workNeedsTheServersFlag 1.4
 workOpensFromTheDashboard 1.1
 workReviewOpensTheRequest 6.1
 workTabListsAndOpens 2.0
+zoneListKeepsClearOfItsField 1.2

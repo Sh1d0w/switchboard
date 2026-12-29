@@ -91,13 +91,7 @@ Rectangle {
                     pop.close()
                     zs.forceActiveFocus()
                 }
-                // the pointer picks a row when it moves, not when rows move under it
-                property var seen: null
-                function hover(at, p) {
-                    if (seen && seen.x === p.x && seen.y === p.y) return
-                    seen = Qt.point(p.x, p.y)
-                    currentIndex = at
-                }
+                readonly property RowPointer pointer: RowPointer { view: list }
                 highlight: PickedRow {}
                 delegate: Item {
                     required property string modelData
@@ -114,7 +108,7 @@ Rectangle {
                         font.pixelSize: Ui.fontBody
                         elide: Text.ElideRight
                     }
-                    HoverHandler { cursorShape: Qt.PointingHandCursor; onPointChanged: if (hovered) list.hover(index, point.scenePosition) }
+                    HoverHandler { cursorShape: Qt.PointingHandCursor; onPointChanged: if (hovered && list.pointer.moved(point.scenePosition)) list.currentIndex = index }
                     TapHandler { onTapped: list.choose(index) }
                 }
             }

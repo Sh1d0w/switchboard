@@ -408,8 +408,6 @@ void SwitchboardTests::mentionPickerLight() {
     QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
 }
 
-// The row the arrows are on stands out in the @, / and # pickers in any theme, also in one whose
-// selection (and accent) is the panel's own colour, and its words read.
 // The look's themes, and ones whose selection is the colour of the panel it is on.
 QHash<QString, QByteArray> SwitchboardTests::pickedThemes() {
     const QByteArray raised = QColor("#24283b").lighter(112).name().toLatin1(); // (Ui.raised of the dark palette)
@@ -443,6 +441,8 @@ void SwitchboardTests::pickedReads(QQuickItem *mark, QQuickItem *row, const QCol
     read(row);
 }
 
+// The row the arrows are on stands out in the @, / and # pickers in any theme, also in one whose
+// selection (and accent) is the panel's own colour, and its words read.
 void SwitchboardTests::pickedRowShowsInEveryTheme() {
     const auto themes = pickedThemes();
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
@@ -645,6 +645,11 @@ void SwitchboardTests::menuRowsFollowKeysAndPointer() {
     QCOMPARE(lit(), 20);
     QTest::mouseMove(&h.view, last->mapToScene(QPointF(last->width() / 2, last->height() / 2 - last->height())).toPoint());
     QTRY_COMPARE(lit(), 19);
+    // the wheel: the row that comes under the pointer
+    const QPointF at = last->mapToScene(QPointF(last->width() / 2, last->height() / 2 - last->height()));
+    QWheelEvent wheel(at, h.view.mapToGlobal(at), {}, QPoint(0, 120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+    QCoreApplication::sendEvent(&h.view, &wheel);
+    QTRY_VERIFY(lit() >= 0 && lit() < 19);
     QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
 }
 
