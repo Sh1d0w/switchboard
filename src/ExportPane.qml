@@ -239,7 +239,7 @@ ColumnLayout {
         Text {
             textFormat: Text.PlainText
             Layout.fillWidth: true
-            text: qsTr("Secret values were masked when the chats were recorded; nothing else is removed from the events.jsonl files. The training dataset is redacted further (secrets, home paths and internal ids). Check the export before you share it.")
+            text: qsTr("Secret values were masked when the chats were recorded; nothing else is removed from the events.jsonl files. The training dataset is redacted further (secrets, home paths and internal ids in the text). Check the export before you share it.")
             color: Ui.muted; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap
         }
     }
