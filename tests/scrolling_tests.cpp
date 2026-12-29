@@ -477,6 +477,12 @@ void SwitchboardTests::pullDetailTallDescriptionScrolls() {
     wheel(120);
     QTRY_VERIFY2(qAbs(pageY() - (over - 120)) <= 1, qPrintable(QString::number(pageY())));
     QCOMPARE(flick->property("contentY").toDouble(), flickY);
+    // the page ends just short of its height (it does at 125% scale): the request still takes over
+    wheel(-1200);
+    QTRY_VERIFY(pageY() >= over - 1);
+    desc->setProperty("pageHeight", desc->height() + pageY() + 0.9);
+    wheel(-120);
+    QTRY_VERIFY(flick->property("contentY").toDouble() > flickY);
 }
 
 // The Overview to its very end, with the pointer still: a swipe that starts over the description
