@@ -308,7 +308,7 @@ Item {
                         Rectangle {
                             implicitWidth: 32; implicitHeight: 32
                             radius: Ui.rowCorner
-                            readonly property color tint: row.armed ? Ui.warn : Ui.accent
+                            readonly property color tint: row.armed ? Ui.warn : Ui.accentInk
                             color: "transparent"
                             Behavior on color { ColorAnimation { duration: Ui.fast } }
                             Icon {
@@ -396,7 +396,7 @@ Item {
         height: 28
         radius: height / 2
         color: Ui.raised
-        readonly property color tint: sp.armed ? Ui.warn : Ui.accent
+        readonly property color tint: sp.armed ? Ui.warn : Ui.accentInk
         border.color: Qt.rgba(tint.r, tint.g, tint.b, 0.45)
         opacity: on ? 1 : 0
         visible: opacity > 0.01

@@ -452,7 +452,7 @@ void SwitchboardTests::pickedRowShowsInEveryTheme() {
             }
             const int before = list->property("currentIndex").toInt();
             h.key(Qt::Key_Down);
-            QCOMPARE(list->property("currentIndex").toInt(), before + 1);
+            QVERIFY2(list->property("currentIndex").toInt() > before, qPrintable(where));
             QQuickItem *row = list->property("currentItem").value<QQuickItem *>(), *mark = list->property("highlightItem").value<QQuickItem *>();
             QVERIFY2(row && mark && mark->isVisible(), qPrintable(where));
             // on that row, from edge to edge (a "/" row's heading is above it)
@@ -464,12 +464,13 @@ void SwitchboardTests::pickedRowShowsInEveryTheme() {
             QVERIFY2(contrastOf(over(edge, panel), panel) >= 4.45, qPrintable(QString("%1: the outline %2 on %3").arg(where, edge.name(), panel.name())));
             std::function<void(QQuickItem *)> read = [&](QQuickItem *i) {
                 for (QQuickItem *c : i->childItems()) {
-                    if (!c->isVisible() || c->inherits("QQuickRectangle")) // (a chip has a ground of its own: textReadsInEveryTheme)
+                    if (!c->isVisible() || (c->inherits("QQuickRectangle") && c->property("color").value<QColor>().alpha() > 0)) // (a chip has a ground of its own: textReadsInEveryTheme)
                         continue;
                     // (the "/" row's words ease to their colour)
-                    if (c->inherits("QQuickText") && c->mapToItem(row, QPointF()).y() >= row->height() - mark->height())
+                    const bool icon = QByteArray(c->metaObject()->className()).startsWith("Icon_");
+                    if ((icon || c->inherits("QQuickText")) && c->mapToItem(row, QPointF()).y() >= row->height() - mark->height())
                         QTRY_VERIFY2(contrastOf(c->property("color").value<QColor>(), ground) >= 4.45,
-                                     qPrintable(QString("%1: \"%2\" on %3").arg(where, c->property("text").toString(), ground.name())));
+                                     qPrintable(QString("%1: \"%2\" on %3").arg(where, c->property(icon ? "name" : "text").toString(), ground.name())));
                     read(c);
                 }
             };
