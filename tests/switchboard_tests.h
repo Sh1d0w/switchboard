@@ -1366,6 +1366,7 @@ private slots:
     void pickedRowShowsInEveryTheme();
     void menuRowsShowInEveryTheme();
     void menuRowsFollowKeysAndPointer();
+    void zoneListKeepsClearOfItsField();
     void mentionTranscript();
     void mentionsLive();
     void mentionComposerReview();
