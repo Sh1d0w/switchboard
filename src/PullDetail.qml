@@ -524,6 +524,7 @@ Item {
                             Layout.fillWidth: true
                             readonly property bool has: !!pd.pv && (pd.pv.description_html || "").trim() !== ""
                             readonly property real overflow: has ? Math.max(0, desc.pageHeight - height) : 0 // (past the cap the page scrolls itself)
+                            readonly property int slack: 2 // (at a fractional scale the page can end over a pixel short of its height)
                             implicitHeight: has ? Math.max(60, Math.min(desc.pageHeight, 4000)) : empty.implicitHeight
                             Text { id: empty; visible: !parent.has; text: qsTr("No description"); color: Ui.muted; font.pixelSize: Ui.fontBody; textFormat: Text.PlainText }
                             SandboxView {
@@ -545,7 +546,7 @@ Item {
                                     onWheel: (e) => {
                                         const dy = -flick.travel(e)
                                         const y = desc.scrollPosition.y, over = descBox.overflow
-                                        if (over > 0 && ((dy > 0 && y < over - 0.5) || (dy < 0 && y > 0.5))) {
+                                        if (over > 0 && ((dy > 0 && y < over - descBox.slack) || (dy < 0 && y > 0.5))) {
                                             flick.cancelFlick()
                                             desc.runJavaScript("window.scrollBy(0," + Math.round(dy) + ")")
                                         } else
@@ -556,7 +557,7 @@ Item {
                         }
                         Text {
                             objectName: "descContinues"
-                            visible: descBox.overflow > 0
+                            visible: descBox.overflow > descBox.slack
                             Layout.fillWidth: true
                             text: qsTr("The description is longer than its box: scroll over it to read the rest.")
                             color: Ui.muted
