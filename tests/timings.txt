@@ -175,6 +175,8 @@ memoryOpensLargeAndScrolls 2.5
 mentionComposer 0.7
 mentionComposerReview 1.4
 mentionPickerLight 0.6
+menuRowsFollowKeysAndPointer 1.9
+menuRowsShowInEveryTheme 24.5
 modalListsAndFormsTakeTheKeyboard 3.5
 modalPagesReachedByTab 14.9
 modalPullRequestByKeyboard 10.5

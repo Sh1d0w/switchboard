@@ -227,11 +227,15 @@ inline int keyPause() { return recording() ? 80 : 2; }
 // on ModalFrame, has children of both files).
 inline QQmlContext *ownContext(QObject *component) {
     const QString file = "/" + QString(component->metaObject()->className()).section("_QMLTYPE_", 0, 0) + ".qml";
-    const auto children = component->findChildren<QObject *>();
-    for (QObject *c : children)
-        if (QQmlContext *context = qmlContext(c); context && context->baseUrl().path().endsWith(file))
-            return context;
-    return qmlContext(children.isEmpty() ? component : children.first());
+    QQmlContext *first = nullptr; // (not every child has one: a Rectangle's border)
+    for (QObject *c : component->findChildren<QObject *>())
+        if (QQmlContext *context = qmlContext(c)) {
+            if (context->baseUrl().path().endsWith(file))
+                return context;
+            if (!first)
+                first = context;
+        }
+    return first ? first : qmlContext(component);
 }
 
 // Same place on two drawn frames in a row (two polls with no frame between prove nothing).

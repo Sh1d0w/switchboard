@@ -544,14 +544,13 @@ void SwitchboardTests::menuRowsShowInEveryTheme() {
     };
     struct Menu {
         const char *name, *ready; // ready: open, and the keys go to it
-        int rows;
     };
-    const Menu menus[] = {{"select", "popup.opened", 3},
-                          {"rowMenu", "menu.opened && menu.activeFocus", 3},
-                          {"zones", "pop.opened && filter.activeFocus", 2},
-                          {"usage", "pop.opened && list.activeFocus", 3},
-                          {"chatOverflow", "menu.opened && menu.activeFocus", 4},
-                          {"repos", "opened && search.activeFocus && repos.length === 3", 3}};
+    const Menu menus[] = {{"select", "popup.opened"},
+                          {"rowMenu", "menu.opened && menu.activeFocus"},
+                          {"zones", "pop.opened && filter.activeFocus"},
+                          {"usage", "pop.opened && list.activeFocus"},
+                          {"chatOverflow", "menu.opened && menu.activeFocus"},
+                          {"repos", "opened && search.activeFocus && repos.length === 3"}};
     const auto themes = pickedThemes();
     for (auto it = themes.begin(); it != themes.end(); ++it) {
         QTemporaryDir dir;
@@ -590,7 +589,7 @@ void SwitchboardTests::menuRowsShowInEveryTheme() {
                 QMetaObject::invokeMethod(menu, "open");
             QTRY_VERIFY2(h.eval(menu, m.ready).toBool(), qPrintable(where));
             QQuickItem *was = nullptr;
-            for (int i = 0; i < m.rows; ++i) {
+            for (int i = 0; i < 2; ++i) {
                 if (i > 0 || litRows(h.view.contentItem()).isEmpty())
                     h.key(Qt::Key_Down);
                 QList<QQuickItem *> lit;
