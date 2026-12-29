@@ -163,18 +163,12 @@ Item {
                     visible: box.preview
                     clip: true
                     contentHeight: rendered.implicitHeight
-                    TextEdit {
+                    MarkdownText {
                         id: rendered
                         width: parent.width
-                        readOnly: true
-                        selectByMouse: true
-                        textFormat: TextEdit.RichText
-                        wrapMode: Text.Wrap
-                        color: Ui.text
-                        font.pixelSize: Ui.fontBody
-                        text: box.preview ? (theme.accent, markdown.revision, markdown.render(area.text.trim() || qsTr("Nothing to preview"), Ui.fontBody)) : ""
+                        md: box.preview ? area.text.trim() || qsTr("Nothing to preview") : ""
+                        keep: false
                         onLinkActivated: (link) => backend.openLink(link)
-                        LinkCursor {}
                     }
                 }
             }

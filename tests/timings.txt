@@ -163,6 +163,7 @@ loopbackScratchServerIsNotAutoClaimed 0.5
 lostStreamSaysNotConnected 7.2
 machineStorage 5.4
 machinesTailscaleVersion 0.1
+markdownComesBackAboveATable 5.7
 markdownTables 4.8
 mcpApprovalCardStates 0.2
 mcpConnectDialog 1.0

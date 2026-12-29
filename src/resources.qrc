@@ -222,6 +222,7 @@
         <file>ImageSaver.qml</file>
         <file>HelpOverlay.qml</file>
         <file>RichMessage.qml</file>
+        <file>MarkdownText.qml</file>
         <file>LinkCursor.qml</file>
         <file>CodeBlock.qml</file>
         <file>TableBlock.qml</file>

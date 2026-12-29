@@ -40,19 +40,12 @@ Item {
             font.italic: true
             elide: Text.ElideRight
         }
-        TextEdit {
+        MarkdownText {
             Layout.fillWidth: true
             leftPadding: 23
-            readOnly: true
-            selectByMouse: true
-            selectionColor: Ui.selection
-            textFormat: TextEdit.RichText
-            wrapMode: Text.Wrap
-            color: Ui.text
-            font.pixelSize: Ui.fontLarge
-            text: (theme.accent, markdown.revision, markdown.render(rr.text, Ui.fontLarge))
+            md: rr.text
+            fontSize: Ui.fontLarge
             onLinkActivated: (link) => backend.openLink(link)
-            LinkCursor {}
         }
     }
 }

@@ -924,6 +924,122 @@ QString SwitchboardTests::tableAnswer() {
            "2. Then run `make -j8` and compare.\n";
 }
 
+// Scrolled past a table and back to the top, the text above it is drawn again, wherever
+// markdown is shown as one text. (Qt draws a TextEdit's `text` of over 10000 characters only
+// where it is in view, and on the way back up it stops at a table.)
+void SwitchboardTests::markdownComesBackAboveATable_data() {
+    QTest::addColumn<QString>("where");
+    for (const char *where : {"work", "artifact", "memory"})
+        QTest::newRow(where) << where;
+}
+
+void SwitchboardTests::markdownComesBackAboveATable() {
+    QFETCH(QString, where);
+    QString doc = "# Checkout report\n\n";
+    auto paragraphs = [&](int n) {
+        for (int i = 1; i <= n; ++i)
+            doc += QString("Finding %1: the cart is read in one query.\n\n").arg(i);
+    };
+    auto table = [&](int rows) {
+        doc += "| Route | Before | After |\n|---|--:|--:|\n";
+        for (int i = 1; i <= rows; ++i)
+            doc += QString("| /cart/%1 | %2 ms | %3 ms |\n").arg(i).arg(900 + i).arg(200 + i);
+        doc += "\n";
+    };
+    paragraphs(6);
+    table(22);
+    paragraphs(8);
+    table(3);
+    paragraphs(40);
+
+    MainWindowHarness mw;
+    QVERIFY(mw.ready);
+    QVERIFY(mw.md->render(doc, 13).size() > 10000);
+    seedWindow(mw.backend, mw.pid);
+    WorkSeed work;
+    QJsonObject coupon = work.cards[0].toObject();
+    coupon["report"] = doc;
+    coupon["asks"] = coupon["pulls"] = coupon["checked_by"] = QJsonArray{};
+    work.cards[0] = coupon;
+    mw.custom = [&](const MockGitHost::Req &r, int &, QByteArray &out) {
+        if (r.method != "GET" || r.path != "/projects/" + mw.pid + "/memory/notes/checkout.md")
+            return false;
+        out = QJsonDocument(QJsonObject{{"content", doc}}).toJson(QJsonDocument::Compact);
+        return true;
+    };
+    work.serve(mw);
+    std::unique_ptr<QQmlApplicationEngine> engine;
+    QQuickWindow *w = mw.open(engine);
+    QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+    QQuickItem *text = nullptr;
+    if (where == "work") {
+        QTRY_VERIFY((text = named(workTab(w), "workReport")));
+    } else if (where == "artifact") {
+        mw.backend.m_artifact = QVariantMap{{"id", "ar_0123456789"}, {"title", "Checkout report"}, {"kind", "markdown"}, {"version", 1}, {"latest", 1}, {"content", doc}};
+        emit mw.backend.artifactChanged();
+        auto *viewer = w->findChild<QObject *>("artifactViewer");
+        QVERIFY(viewer);
+        QMetaObject::invokeMethod(viewer, "open");
+        QTRY_VERIFY(viewer->property("opened").toBool());
+        text = named(viewer->property("panel").value<QQuickItem *>(), "artifactReadText");
+    } else {
+        auto *popup = w->findChild<QObject *>("memoryViewerPopup");
+        QVERIFY(popup);
+        QMetaObject::invokeMethod(popup, "openFile", Q_ARG(QVariant, "notes/checkout.md"));
+        QTRY_VERIFY(popup->property("opened").toBool());
+        QTRY_COMPARE(popup->property("content").toString(), doc);
+        text = named(popup->property("contentItem").value<QQuickItem *>(), "memoryReadText");
+    }
+    QVERIFY(text);
+    QQuickItem *view = text->parentItem();
+    while (view && !view->inherits("QQuickFlickable"))
+        view = view->parentItem();
+    QVERIFY(view);
+    QTRY_VERIFY(view->property("contentHeight").toReal() > 3 * view->height());
+    QVERIFY(still(w, view));
+    // (the text alone: not the scroll bar, which fades)
+    const QRect box = view->mapRectToScene(QRectF(0, 0, view->width() - 24, view->height())).toRect() & QRect(0, 0, w->width(), w->height());
+    auto at = [&](qreal y) {
+        view->setProperty("contentY", y);
+        return w->grabWindow().copy(box);
+    };
+    const QImage top = at(0);
+    mw.shot(w, "above-a-table-" + where);
+    const qreal end = view->property("contentHeight").toReal() - view->height();
+    for (int step : {40, 66, 90, 129}) {
+        for (qreal y = 0; y < end; y += step)
+            at(y);
+        for (qreal y = end; y > 0; y -= step)
+            at(y);
+        const QImage back = at(0);
+        if (back != top)
+            mw.shot(w, "above-a-table-" + where + "-back");
+        QVERIFY2(back == top, qPrintable(QString("%1: scrolled to the end and back in steps of %2, the top isn't as it was").arg(where).arg(step)));
+    }
+    QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+}
+
+// A chat gets a new title: a text that doesn't name it keeps its selection, one that does shows
+// the title.
+void SwitchboardTests::markdownKeepsItsSelection() {
+    QmlHarness h;
+    Markdown md(&h.theme);
+    h.view.rootContext()->setContextProperty("markdown", &md);
+    QVERIFY2(h.load("import QtQuick\nColumn {\n"
+                    " MarkdownText { objectName: \"plain\"; width: 400; keep: false; md: \"Some **finished** text\" }\n"
+                    " MarkdownText { objectName: \"naming\"; width: 400; md: \"See t07cb27175a\" } }"),
+             qPrintable(h.warnings.join("\n")));
+    QObject *plain = h.find("plain"), *naming = h.find("naming");
+    QMetaObject::invokeMethod(plain, "select", Q_ARG(int, 5), Q_ARG(int, 13));
+    QCOMPARE(plain->property("selectedText").toString(), QString("finished"));
+    md.setChatTitles({{"t07cb27175a", "Fix chat follow"}});
+    QCOMPARE(plain->property("selectedText").toString(), QString("finished"));
+    QVERIFY(naming->property("text").toString().contains("Fix chat follow"));
+    plain->setProperty("md", "Another text");
+    QVERIFY(plain->property("text").toString().contains("Another text"));
+    QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+}
+
 // Tables in answers are their own segments (in a list item too, at its depth), sized in
 // C++: aligned as their delimiter row says; as wide as their text when they fit; a wide one
 // keeps its columns readable and scrolls instead of squashing them; selectable as text.
