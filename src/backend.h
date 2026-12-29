@@ -658,7 +658,7 @@ public:
     Q_INVOKABLE void connectChatGptPlan(bool otherAccount, const QJSValue &done);
     Q_INVOKABLE void cancelChatGptPlan();
     // The way back without the listener: the address the browser ended on, pasted.
-    Q_INVOKABLE void pasteChatGptPlan(const QString &address);
+    Q_INVOKABLE QString pasteChatGptPlan(const QString &address); // why it can't be this sign-in's, which goes on
     // "" | "starting" | "browser" | "finishing"
     Q_PROPERTY(QString chatGptStep READ chatGptStep NOTIFY chatGptStepChanged)
     QString chatGptStep() const { return m_gptStep; }

@@ -11,9 +11,10 @@ SettingsCard {
     property var tokens: (n) => String(n)
     property var count: (n) => String(n)
     signal settings()
-    readonly property bool limited: plan.state === "limit"
     readonly property bool lost: plan.state === "reconnect"
-    readonly property color tint: lost ? Ui.bad : limited ? Ui.warn : Ui.ok
+    readonly property bool unconfirmed: !lost && plan.consent === false
+    readonly property bool limited: !unconfirmed && plan.state === "limit"
+    readonly property color tint: lost ? Ui.bad : limited || unconfirmed ? Ui.warn : Ui.ok
     spacing: 12
 
     function clock(ms) {
@@ -32,11 +33,11 @@ SettingsCard {
             elide: Text.ElideRight
             color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold
         }
-        Icon { name: card.lost ? "unplug" : card.limited ? "gauge" : "circle-check"; size: 13; color: card.tint }
+        Icon { name: card.lost ? "unplug" : card.unconfirmed ? "circle-help" : card.limited ? "gauge" : "circle-check"; size: 13; color: card.tint }
         Text {
             objectName: "chatGptUsageState"
             textFormat: Text.PlainText
-            text: card.lost ? qsTr("Sign in again") : card.limited ? qsTr("Usage limit reached") : qsTr("Working")
+            text: card.lost ? qsTr("Sign in again") : card.unconfirmed ? qsTr("Not confirmed") : card.limited ? qsTr("Usage limit reached") : qsTr("Working")
             color: Ui.text; font.pixelSize: Ui.fontSmall
         }
     }
@@ -75,9 +76,9 @@ SettingsCard {
         PrimaryButton {
             objectName: "chatGptUsageAction"
             quiet: true; implicitHeight: 28
-            text: card.lost ? qsTr("Reconnect") : qsTr("Manage usage")
-            trailingIcon: card.lost ? "arrow-right" : "external-link"
-            onClicked: card.lost ? card.settings() : backend.openLink(card.plan.usage_url)
+            text: card.lost ? qsTr("Reconnect") : card.unconfirmed ? qsTr("Confirm in Models") : qsTr("Manage usage")
+            trailingIcon: card.lost || card.unconfirmed ? "arrow-right" : "external-link"
+            onClicked: card.lost || card.unconfirmed ? card.settings() : backend.openLink(card.plan.usage_url)
         }
     }
 }

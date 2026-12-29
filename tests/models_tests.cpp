@@ -654,7 +654,10 @@ void SwitchboardTests::chatGptPlan() {
     QVERIFY(two->readAll().contains("Not connected"));
     QTRY_VERIFY(h.texts().contains("Plus or Pro is needed."));
     h.shot("chatgpt-refused");
+    QTRY_COMPARE(host.count("DELETE", "/chatgpt-plan/auth/s3"), 1); // (a server that still holds it lets go)
     QVERIFY(h.showing("chatGptOther")); // (another account may be the one meant)
+    QMetaObject::invokeMethod(h.showing("chatGptError"), "dismissed");
+    QTRY_VERIFY(!h.showing("chatGptError"));
     // given up on OpenAI's page, which may be stuck on the account before: another one can be used
     start();
     h.click(h.showing("chatGptCancel"));
@@ -665,14 +668,30 @@ void SwitchboardTests::chatGptPlan() {
     QCOMPARE(last("/chatgpt-plan/auth")["other_account"].toBool(), true);
     h.click(h.showing("chatGptCancel"));
     QTRY_COMPARE(h.backend.chatGptStep(), QString());
-    // connected, by the address pasted
+    // the address pasted: a wrong one is said, declines nothing and leaves the sign-in waiting
     start();
-    answerStatus = 201;
     h.click(h.showing("chatGptPaste"));
+    const qsizetype before = host.log.size();
+    for (const auto &[address, why] : {std::pair("http://127.0.0.1:5/callback", "doesn't look like the address"), std::pair("http://127.0.0.1:5/callback?error=access_denied&state=s1", "belongs to another sign-in")}) {
+        h.showing("chatGptAddress")->setProperty("text", address);
+        h.click(h.showing("chatGptFinish"));
+        QTRY_VERIFY(h.showing("chatGptPasteError") && h.showing("chatGptPasteError")->property("text").toString().contains(why));
+        QCOMPARE(h.backend.chatGptStep(), QString("browser"));
+    }
+    h.shot("chatgpt-paste-wrong");
+    QCOMPARE(host.log.size(), before);
+    // the right one connects, and the browser coming back after it is not a second answer
+    answerStatus = 201;
     h.showing("chatGptAddress")->setProperty("text", " http://127.0.0.1:5/callback?code=c&state=s6 ");
+    QVERIFY(!h.showing("chatGptPasteError"));
     h.click(h.showing("chatGptFinish"));
+    QCOMPARE(h.backend.chatGptStep(), QString("finishing"));
+    auto late = back("?code=c&state=s6");
+    QTRY_VERIFY(late->isFinished());
+    QVERIFY(late->error() != QNetworkReply::NoError);
     QTRY_VERIFY(mp->property("chatGpt").toMap().value("id") == "pv_g");
     QCOMPARE(last("/chatgpt-plan/connect"), (QJsonObject{{"state", "s6"}, {"redirect", "http://127.0.0.1:5/callback?code=c&state=s6"}}));
+    QCOMPARE(host.count("POST", "/chatgpt-plan/connect"), 3);
     QCOMPARE(h.backend.chatGptStep(), QString());
     // the user's yes comes first
     QObject *ask = h.find("chatGptConsent");
@@ -699,11 +718,17 @@ void SwitchboardTests::chatGptPlan() {
     start();
     h.click(h.showing("chatGptCancel"));
     QTRY_COMPARE(host.count("DELETE", "/chatgpt-plan/auth/s7"), 1);
+    // this device signed out of the server: the sign-in under way ends too
+    start();
+    h.backend.signOut(QJSValue());
+    QCOMPARE(h.backend.chatGptStep(), QString());
+    QTRY_COMPARE(host.count("DELETE", "/chatgpt-plan/auth/s8"), 1);
     // a page that isn't OpenAI's is never opened
-    const QVariantMap bad{{"url", "https://auth.openai.com.example/x"}, {"state", "s"}};
     m_opened.clear();
-    h.backend.m_gptAuth = new LoopbackAuth(&h.backend);
-    QVERIFY(!h.backend.openChatGptPage(bad));
+    for (const char *bad : {"https://auth.openai.com.example/x", "http://me@127.0.0.1/x"}) {
+        h.backend.m_gptAuth = new LoopbackAuth(&h.backend);
+        QVERIFY(!h.backend.openChatGptPage({{"url", bad}, {"state", "s"}}));
+    }
     QVERIFY(m_opened.isEmpty());
     // its models answer agents only
     h.backend.m_models = {QVariantMap{{"id", "pv_g/gpt-6.2-sol"}, {"provider_id", "pv_g"}, {"name", "gpt-6.2-sol"}, {"caps", QVariantMap{}}}};
@@ -726,6 +751,7 @@ void SwitchboardTests::chatGptPlanStops() {
     ChatModel m;
     m.apply(ev(1, "error", {{"message", "Usage limit reached: your plan has no more room."}, {"kind", "plan_limit"}, {"code", "x"}, {"usage_url", "https://chatgpt.com/settings/usage"}}));
     m.apply(ev(2, "error", {{"message", "Sign in with ChatGPT again."}, {"kind", "plan_reconnect"}}));
+    m.apply(ev(3, "error", {{"message", "Pick another model for this chat."}, {"kind", "plan_refused"}}));
     QCOMPARE(m.items()[0].kind, QString("error"));
     AppHarness h(host.url(), "dark", 760, 700);
     h.view.rootContext()->setContextProperty("rows", &m);
@@ -736,7 +762,7 @@ void SwitchboardTests::chatGptPlanStops() {
     QMetaObject::invokeMethod(h.find("pane"), "load");
     QTRY_VERIFY2(h.texts().contains("9.2M"), qPrintable(h.texts()));
     const QString shown = h.texts();
-    for (const char *t : {"Usage limit reached", "Send a message to carry on.", "Sign in with ChatGPT again.", "412", "Last hit a limit", "OpenAI doesn't tell apps how much of a plan is used"})
+    for (const char *t : {"Usage limit reached", "Send a message to carry on.", "Sign in with ChatGPT again.", "Pick another model for this chat.", "412", "Last hit a limit", "OpenAI doesn't tell apps how much of a plan is used"})
         QVERIFY2(shown.contains(t), qPrintable(QString("no \"%1\" in: %2").arg(t, shown)));
     QVERIFY(!shown.contains("%"));
     h.shot("chatgpt-stops");
@@ -744,13 +770,23 @@ void SwitchboardTests::chatGptPlanStops() {
     QList<QQuickItem *> ways;
     for (QQuickItem *i : itemsNamed(h.view.contentItem(), "planAction"))
         if (i->isVisible()) ways << i;
-    QCOMPARE(ways.size(), 2);
+    QCOMPARE(ways.size(), 2); // (none for the refusal: Settings has no way on)
     h.click(ways[0]);
     QCOMPARE(m_opened, QList<QUrl>{QUrl("https://chatgpt.com/settings/usage")});
     QSignalSpy settings(&h.backend, &Backend::settingsRequested);
     h.click(ways[1]);
     QCOMPARE(settings.count(), 1);
     QCOMPARE(settings[0][0].toInt(), 0);
+    // not confirmed: no chat may use it, so it isn't "Working"
+    plan["consent"] = false;
+    plan["state"] = "ok";
+    QMetaObject::invokeMethod(h.find("pane"), "load");
+    QTRY_COMPARE(h.showing("chatGptUsageState")->property("text").toString(), QString("Not confirmed"));
+    QCOMPARE(h.showing("chatGptUsageAction")->property("text").toString(), QString("Confirm in Models"));
+    QSignalSpy models(h.find("pane"), SIGNAL(showModels()));
+    h.click(h.showing("chatGptUsageAction"));
+    QCOMPARE(models.count(), 1);
+    h.shot("chatgpt-usage-unconfirmed");
 }
 
 // Settings → Models: every provider can be renamed (a taken name is caught before sending,

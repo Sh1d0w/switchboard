@@ -47,6 +47,7 @@ public:
     QString callbackUrl() const;
     void expectState(const QString &state) { m_state = state.toUtf8(); m_path = "/callback"; }
     void holdReply() { m_hold = true; }
+    void pause(); // nothing more is taken, nor timed out, before the next expectState
     void answer(bool ok, const QString &title, const QString &text);
     bool sendOn(const QUrl &page); // false: no browser is waiting for its page
     bool listening() const;

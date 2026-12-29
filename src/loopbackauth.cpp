@@ -147,11 +147,9 @@ void LoopbackAuth::handle(QTcpSocket *s) {
                 out.insert(item.first, item.second);
         out.insert(QStringLiteral("has_iss"), q.hasQueryItem(QStringLiteral("iss")));
         if (m_hold) {
-            m_state.clear(); // one use: nothing more is taken before the next expectState
-            m_path.clear();
+            pause(); // one use
             m_held = s;
             delete s->findChild<QTimer *>(); // (its time was for sending the request)
-            m_timeout.stop();
             emit receivedQuery(out);
             return;
         }
@@ -169,6 +167,12 @@ void LoopbackAuth::handle(QTcpSocket *s) {
     }
     respond(s, 200, tr("OpenRouter is connected"), tr("You can close this tab and go back to Switchboard."));
     emit received(code);
+}
+
+void LoopbackAuth::pause() {
+    m_state.clear();
+    m_path.clear();
+    m_timeout.stop();
 }
 
 void LoopbackAuth::answer(bool ok, const QString &title, const QString &text) {

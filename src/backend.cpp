@@ -1396,6 +1396,7 @@ void Backend::forgetDevice() {
 }
 
 void Backend::signOut(const QJSValue &callback) {
+    cancelChatGptPlan(); // (while the server still knows this device)
     QJSValue fn = callback;
     auto answer = [this, fn](const QString &err, const QString &kind) {
         if (fn.isCallable() && m_engine)
@@ -4914,7 +4915,7 @@ bool Backend::openChatGptPage(const QVariantMap &m) {
     const QUrl page(m.value("url").toString());
     m_gptState = m.value("state").toString();
     const bool standIn = page.scheme() == "http" && page.host() == "127.0.0.1";
-    if (m_gptState.isEmpty() || !(standIn || (page.scheme() == "https" && page.host() == "auth.openai.com" && page.userInfo().isEmpty()))) {
+    if (m_gptState.isEmpty() || !page.userInfo().isEmpty() || !(standIn || (page.scheme() == "https" && page.host() == "auth.openai.com"))) {
         finishChatGpt(tr("The server sent an unexpected sign-in address."), {});
         return false;
     }
@@ -4971,8 +4972,8 @@ void Backend::completeChatGpt(const QString &refusal, const QVariantMap &body) {
             openChatGptPage(data.toMap());
             return;
         }
-        if (err != "cancelled" && err != "denied")
-            m_gptState.clear(); // used up either way
+        if (err.isEmpty())
+            m_gptState.clear(); // (used up; after an error the server may still hold it)
         finishChatGpt(err, data);
         if (err.isEmpty())
             refresh();
@@ -4990,9 +4991,22 @@ void Backend::cancelChatGptPlan() {
         finishChatGpt(QStringLiteral("cancelled"), {});
 }
 
-void Backend::pasteChatGptPlan(const QString &address) {
-    if (m_gptStep == "browser")
-        completeChatGpt(QUrlQuery(QUrl(address.trimmed())).queryItemValue("error"), {{"state", m_gptState}, {"redirect", address.trimmed()}});
+QString Backend::pasteChatGptPlan(const QString &address) {
+    if (m_gptStep != "browser")
+        return {};
+    const QUrl url(address.trimmed());
+    const QUrlQuery query(url), fragment(url.fragment(QUrl::FullyEncoded)); // (the server reads both too)
+    auto value = [&](const QString &key) {
+        const QString v = query.queryItemValue(key, QUrl::FullyDecoded);
+        return v.isEmpty() ? fragment.queryItemValue(key, QUrl::FullyDecoded) : v;
+    };
+    if (value("code").isEmpty() && value("error").isEmpty())
+        return tr("That doesn't look like the address the browser ended on: it has ?code=… in it.");
+    if (value("state") != m_gptState)
+        return tr("That address belongs to another sign-in. Paste the one the browser ended on now.");
+    m_gptAuth->pause(); // (the browser may still come back)
+    completeChatGpt(value("error"), {{"state", m_gptState}, {"redirect", address.trimmed()}});
+    return {};
 }
 
 // ---------- connected tools ----------

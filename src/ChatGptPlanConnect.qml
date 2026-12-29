@@ -15,11 +15,14 @@ ColumnLayout {
     signal signIn(bool other)
     signal confirmAsked()
     signal automationsPicked(bool on)
+    signal errDismissed()
 
     readonly property var plan: provider && provider.chatgpt_plan || ({})
     readonly property string step: backend.chatGptStep
     property bool pasting: false
+    property string pasteErr: ""
     onStepChanged: pasting = false
+    function finish() { if (pasted.text.trim() !== "") pasteErr = backend.pasteChatGptPlan(pasted.text) }
     spacing: 12
 
     Text {
@@ -93,10 +96,20 @@ ColumnLayout {
                     objectName: "chatGptAddress"
                     Layout.fillWidth: true
                     placeholderText: "http://127.0.0.1:…/callback?code=…"
-                    onAccepted: if (text.trim() !== "") backend.pasteChatGptPlan(text)
+                    onAccepted: cgp.finish()
+                    onTextChanged: cgp.pasteErr = ""
                     onVisibleChanged: text = "" // (it holds a sign-in's code)
                 }
-                PrimaryButton { objectName: "chatGptFinish"; text: qsTr("Finish"); enabled: pasted.text.trim() !== ""; onClicked: backend.pasteChatGptPlan(pasted.text) }
+                PrimaryButton { objectName: "chatGptFinish"; text: qsTr("Finish"); enabled: pasted.text.trim() !== ""; onClicked: cgp.finish() }
+            }
+            Text {
+                objectName: "chatGptPasteError"
+                visible: cgp.pasteErr !== "" && cgp.pasting && cgp.step === "browser"
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                text: cgp.pasteErr
+                color: Ui.bad; font.pixelSize: Ui.fontBody
             }
         }
     }
@@ -157,13 +170,10 @@ ColumnLayout {
             onClicked: cgp.signIn(true)
         }
     }
-    Text {
+    ErrorBanner {
         objectName: "chatGptError"
-        visible: cgp.err !== ""
         Layout.fillWidth: true
-        textFormat: Text.PlainText
-        wrapMode: Text.Wrap
         text: cgp.err
-        color: Ui.bad; font.pixelSize: Ui.fontBody
+        onDismissed: cgp.errDismissed()
     }
 }

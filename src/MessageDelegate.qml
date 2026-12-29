@@ -2359,7 +2359,7 @@ Item {
                 }
                 PrimaryButton {
                     objectName: "planAction"
-                    visible: failed.plan !== ""
+                    visible: ["plan_limit", "plan_reconnect", "plan_consent"].includes(failed.plan) // (Settings has no way on for the others)
                     quiet: true
                     implicitHeight: 28
                     text: failed.plan === "plan_limit" ? qsTr("Manage usage") : qsTr("Open Settings")

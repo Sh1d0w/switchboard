@@ -556,6 +556,7 @@ ColumnLayout {
                         saving: pane.planSaving
                         err: pane.chatGptErr
                         onSignIn: (other) => pane.chatGptSignIn(other)
+                        onErrDismissed: pane.chatGptErr = ""
                         onConfirmAsked: planUse.open()
                         onAutomationsPicked: (on) => pane.planConsent({ automations: on })
                     }
@@ -1044,6 +1045,7 @@ ColumnLayout {
                 tried: pane.chatGptTried
                 err: pane.chatGptErr
                 onSignIn: (other) => pane.chatGptSignIn(other)
+                onErrDismissed: pane.chatGptErr = ""
             }
             RowLayout {
                 visible: pane.kind === "chatgpt-plan" && !!pane.chatGpt
