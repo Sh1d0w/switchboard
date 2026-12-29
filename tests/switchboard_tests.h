@@ -938,6 +938,8 @@ private slots:
     void clipboardCopiesExactly();
     void codeBlocksWrapInsteadOfScrolling();
     void markdownTables();
+    void markdownComesBackAboveATable_data();
+    void markdownComesBackAboveATable();
     void transcriptTableShots();
     void transcriptRichTextShots();
     void markdownStylesMergingFragments();

@@ -943,13 +943,15 @@ void SwitchboardTests::artifactTextOnlyWhileShown() {
     QTRY_VERIFY_WITH_TIMEOUT(big->property("canvas").toBool(), 20000);
     QQuickItem *editor = itemsNamed(qobject_cast<QQuickItem *>(big), "artifactEditor").value(0);
     QQuickItem *read = itemsNamed(qobject_cast<QQuickItem *>(big), "artifactReadText").value(0);
-    QVERIFY(editor && read);
+    QQuickItem *source = itemsNamed(qobject_cast<QQuickItem *>(big), "artifactReadSource").value(0);
+    QVERIFY(editor && read && source);
     QCOMPARE(editor->property("text").toString(), QString());
-    QCOMPARE(read->property("text").toString(), QString());
+    QCOMPARE(source->property("text").toString(), QString());
     big->setProperty("showSource", true); // the source: there while it shows
-    QTRY_COMPARE(read->property("text").toString(), canvas);
+    QTRY_COMPARE(source->property("text").toString(), canvas);
+    QCOMPARE(read->property("length").toInt(), 0);
     big->setProperty("showSource", false);
-    QTRY_COMPARE(read->property("text").toString(), QString());
+    QTRY_COMPARE(source->property("text").toString(), QString());
     QMetaObject::invokeMethod(big, "toggleEdit"); // an edit: the editor has it, and lets it go after
     QVERIFY(big->property("editing").toBool());
     QCOMPARE(editor->property("text").toString(), canvas);
@@ -967,8 +969,9 @@ void SwitchboardTests::artifactTextOnlyWhileShown() {
     // canvas's page, not even for a moment while the bindings catch up
     int canvasInRead = 0;
     QAction relay; // (a TextEdit's textChanged, to a lambda: through a slot)
-    QObject::connect(&relay, &QAction::triggered, [&] { if (read->property("text").toString().size() > 20000) ++canvasInRead; });
-    QVERIFY(QObject::connect(read, SIGNAL(textChanged()), &relay, SLOT(trigger())));
+    QObject::connect(&relay, &QAction::triggered, [&] { if (read->property("length").toInt() > 10000 || source->property("length").toInt() > 0) ++canvasInRead; });
+    for (QQuickItem *text : {read, source})
+        QVERIFY(QObject::connect(text, SIGNAL(textChanged()), &relay, SLOT(trigger())));
     mw.backend.openArtifact("ar_canvas", 0, false, true);
     QTRY_COMPARE(big->property("a").toMap().value("id").toString(), QString("ar_canvas"));
     QTRY_VERIFY_WITH_TIMEOUT(big->property("canvas").toBool(), 20000);

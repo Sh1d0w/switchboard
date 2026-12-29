@@ -181,22 +181,16 @@ ModalFrame {
                         color: Qt.rgba(Ui.text.r, Ui.text.g, Ui.text.b, readBar.pressed ? 0.55 : readBar.hovered ? 0.42 : 0.28)
                     }
                 }
-                TextEdit {
+                MarkdownText {
                     id: readText
+                    objectName: "memoryReadText"
                     // (by the view's width, not the parent's: a text that wraps again while ScrollView
                     // sets that one keeps its old height there)
                     width: readView.availableWidth
                     padding: 20
-                    text: (theme.accent, markdown.revision, markdown.render(viewer.content, Ui.fontBody))
-                    textFormat: TextEdit.RichText
-                    color: Ui.text
-                    font.pixelSize: Ui.fontBody
-                    wrapMode: Text.Wrap
-                    readOnly: true
-                    selectByMouse: true
-                    selectionColor: Ui.selection
+                    md: viewer.content
+                    keep: false
                     onLinkActivated: (link) => backend.openLink(link)
-                    LinkCursor {}
                 }
             }
 
