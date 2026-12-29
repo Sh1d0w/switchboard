@@ -11,11 +11,11 @@
     {"api": 5, "since": "1.23.0", "what": "a plan page's answer buttons: a click writes the console line sb-plan {\"t\":\"answer\",\"q\":0,\"a\":1}, which the app sends with POST /artifacts/{id}/answer. A client below 5 gets the page without buttons. Additive"}
   ],
   "clients": {
-    "desktop": {"released_api": 4, "range_since": "1.0.0"},
+    "desktop": {"released_api": 5, "range_since": "1.0.0"},
     "android": {"released_api": 4, "range_since": "1.0.0"}
   },
   "keys": {
     "health": ["api", "api_min", "mode", "ok", "time", "version"],
-    "whoami": ["api", "api_min", "arch", "archived", "chat_usage", "feed", "log", "network", "operator", "operator_files", "operator_global", "pull_preview", "pull_review", "restartable", "security", "updatable", "update_one_confirm", "url", "usage_report", "version", "work", "work_all"]
+    "whoami": ["api", "api_min", "arch", "archived", "chat_usage", "export_training", "feed", "log", "network", "operator", "operator_files", "operator_global", "pull_preview", "pull_review", "restartable", "security", "updatable", "update_one_confirm", "url", "usage_report", "version", "work", "work_all"]
   }
 }
