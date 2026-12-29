@@ -205,8 +205,9 @@ private:
     // chats whose turn failed on their model (error model_unreachable, before its run_finished):
     // they wait for it and carry on by themselves, not finished, until their next turn starts
     QSet<QString> m_modelWaiting;
-    // chats whose wait was given up (Backend::modelWaitEnded): told as failed, until their next turn
-    QHash<QString, QString> m_failed; // chats that stopped on an error told by its cause → what it was
+    // chats told as failed until their next turn, and why: their wait for a model was given up
+    // (Backend::modelWaitEnded), or the ChatGPT plan stopped them
+    QHash<QString, QString> m_failed;
     Shown m_needs, m_done;
     Shown m_machines; // machines' notices, which aren't in Needs you (Ui.machineNotice)
     int m_nextKey = 1, m_testKey = 0;
