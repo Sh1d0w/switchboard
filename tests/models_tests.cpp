@@ -654,6 +654,7 @@ void SwitchboardTests::chatGptPlan() {
     QVERIFY(two->readAll().contains("Not connected"));
     QTRY_VERIFY(h.texts().contains("Plus or Pro is needed."));
     h.shot("chatgpt-refused");
+    QVERIFY(h.showing("chatGptOther")); // (another account may be the one meant)
     // connected, by the address pasted
     start();
     answerStatus = 201;

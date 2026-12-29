@@ -151,7 +151,7 @@ ColumnLayout {
         }
         PrimaryButton {
             objectName: "chatGptOther"
-            visible: !!cgp.provider
+            visible: !!cgp.provider || cgp.err !== "" // (the account OpenAI just refused may not be the one meant)
             text: qsTr("Use a different account"); quiet: true; flat: true; implicitHeight: 28
             onClicked: cgp.signIn(true)
         }
