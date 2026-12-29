@@ -96,6 +96,10 @@ QHash<QString, ModelNames::Name> ModelNames::names(const QVariantList &models, c
     return out;
 }
 
+bool ModelNames::isSubscription(const QString &kind) {
+    return kind == QLatin1String("claude-subscription") || kind == QLatin1String("chatgpt-plan");
+}
+
 QString ModelNames::contextText(int tokens) {
     if (tokens <= 0)
         return {};

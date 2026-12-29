@@ -2330,18 +2330,42 @@ Item {
     Component {
         id: errorC
         Rectangle {
-            implicitHeight: et.implicitHeight + 16
+            id: failed
+            readonly property string plan: msg.meta.plan || "" // the ChatGPT plan stopped the chat, and why
+            readonly property color tint: plan === "plan_limit" ? Ui.warn : Ui.bad
+            implicitHeight: failedCol.implicitHeight + (plan ? 24 : 16)
             radius: Ui.cornerFor(height)
-            color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.08)
-            Text {
-                textFormat: Text.PlainText
-                id: et
-                x: 12; y: 8
+            color: Qt.rgba(tint.r, tint.g, tint.b, 0.08)
+            ColumnLayout {
+                id: failedCol
+                x: 12; y: failed.plan ? 12 : 8
                 width: parent.width - 24
-                text: msg.text
-                color: Ui.bad
-                font.pixelSize: Ui.fontBody
-                wrapMode: Text.Wrap
+                spacing: 8
+                RowLayout {
+                    visible: failed.plan === "plan_limit"
+                    spacing: 8
+                    Icon { name: "gauge"; size: 16; color: failed.tint }
+                    Text { textFormat: Text.PlainText; text: qsTr("Usage limit reached"); color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
+                }
+                Text {
+                    objectName: "errorText"
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    text: failed.plan !== "plan_limit" ? msg.text
+                        : qsTr("Your ChatGPT plan, or the share of it Switchboard may use, has no more room for now. OpenAI doesn't say when that changes. Send a message to carry on.")
+                    color: failed.plan ? Ui.text : Ui.bad
+                    font.pixelSize: Ui.fontBody
+                    wrapMode: Text.Wrap
+                }
+                PrimaryButton {
+                    objectName: "planAction"
+                    visible: failed.plan !== ""
+                    quiet: true
+                    implicitHeight: 28
+                    text: failed.plan === "plan_limit" ? qsTr("Manage usage") : qsTr("Open Settings")
+                    trailingIcon: failed.plan === "plan_limit" ? "external-link" : "arrow-right"
+                    onClicked: failed.plan === "plan_limit" ? backend.openLink(msg.meta.usage_url) : backend.openSettings(0)
+                }
             }
         }
     }

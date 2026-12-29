@@ -555,8 +555,8 @@ Note Notifier::doneNote(const QString &threadId) const {
     if (text.isEmpty())
         text = tr("Waiting for you");
     Note n;
-    if (m_waitFailed.contains(threadId)) { // (its model never answered: it stopped waiting, and failed)
-        text = tr("Its model couldn't be reached");
+    if (m_failed.contains(threadId)) {
+        text = m_failed.value(threadId);
         n.summary = tr("%1 failed").arg(chat.isEmpty() ? tr("A chat") : chat);
     } else {
         n.summary = tr("%1 finished").arg(chat.isEmpty() ? tr("A chat") : chat);
@@ -625,7 +625,7 @@ void Notifier::streamEvent(const QVariantMap &ev) {
         const QString gone = p.value("id").toString();
         m_lastText.remove(gone);
         m_modelWaiting.remove(gone);
-        m_waitFailed.remove(gone);
+        m_failed.remove(gone);
         m_newDone.removeAll(gone);
         if (m_done.ids.removeAll(gone) > 0)
             showDone();
@@ -643,7 +643,7 @@ void Notifier::streamEvent(const QVariantMap &ev) {
     if (type == "run_started") { // working again (a queued message): not finished after all
         m_newDone.removeAll(tid);
         m_modelWaiting.remove(tid);
-        m_waitFailed.remove(tid);
+        m_failed.remove(tid);
         return;
     }
     if (type == "error" && p.value("kind") == "model_unreachable") { // its turn failed on the model: it waits for it, not finished (CHAT-018)
@@ -651,6 +651,8 @@ void Notifier::streamEvent(const QVariantMap &ev) {
         m_newDone.removeAll(tid);
         return;
     }
+    if (type == "error" && p.value("kind").toString().startsWith("plan_")) // the ChatGPT plan stopped it, until the user does something
+        m_failed.insert(tid, p.value("kind") == "plan_limit" ? tr("Your ChatGPT plan reached a usage limit") : p.value("message").toString().simplified().left(240));
     if (type == "run_finished" && m_modelWaiting.contains(tid))
         return; // (the failed turn's end comes after its error)
     if (type != "run_finished" || p.value("compact").toBool())
@@ -680,7 +682,7 @@ void Notifier::modelWaitEnded(const QString &tid) {
     const QVariantMap t = m_backend->threadById(tid);
     if (t.isEmpty() || !t.value("parent_id").toString().isEmpty() || t.value("archived").toBool() || looking(tid))
         return;
-    m_waitFailed.insert(tid);
+    m_failed.insert(tid, tr("Its model couldn't be reached"));
     m_newDone.removeAll(tid);
     m_newDone << tid;
     if (!m_flush.isActive())

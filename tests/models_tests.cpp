@@ -569,6 +569,179 @@ void SwitchboardTests::savedModelsStayChosen() {
     QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
 }
 
+// Settings → Models → OpenAI → ChatGPT plan: the browser's round trip (once more when the server
+// asks), said "connected" only after the exchange; the user's yes, then automations' own; and a
+// refusal, a decline and a pasted address.
+void SwitchboardTests::chatGptPlan() {
+    MockGitHost host;
+    QJsonObject plan{{"account", "sam@example.com"}, {"state", "ok"}, {"state_detail", ""}, {"last_limit_at", 0}, {"consent", false}, {"automations", false},
+                     {"usage_url", "https://chatgpt.com/settings/usage"}};
+    bool there = false;
+    QJsonObject answer;
+    int answerStatus = 0, signIns = 0;
+    auto provider = [&] { return QJsonObject{{"id", "pv_g"}, {"name", "ChatGPT plan"}, {"kind", "chatgpt-plan"}, {"has_key", true}, {"chatgpt_plan", plan}}; };
+    auto page = [&] {
+        const QString s = "s" + QString::number(++signIns);
+        return QJsonObject{{"url", "http://127.0.0.1:4555/auth?state=" + s}, {"state", s}};
+    };
+    host.custom = [&](const MockGitHost::Req &req, int &status, QByteArray &body) {
+        auto say = [&](const QJsonObject &o) { body = QJsonDocument(o).toJson(); return true; };
+        if (req.path == "/whoami") return say({{"version", "1.28.0"}, {"api", 6}, {"api_min", 1}, {"chatgpt_plan", true}});
+        if (req.path == "/providers") { body = QJsonDocument(there ? QJsonArray{provider()} : QJsonArray{}).toJson(); return true; }
+        if (req.path == "/chatgpt-plan/auth") return say(page());
+        if (req.path == "/chatgpt-plan/connect") {
+            status = answerStatus;
+            if (status == 201) there = true;
+            return say(status == 202 ? page() : status == 201 ? QJsonObject{{"provider", provider()}, {"models", QJsonArray{}}} : answer);
+        }
+        if (req.path == "/chatgpt-plan/consent") {
+            if (req.body["use"].toBool()) plan["consent"] = true;
+            if (req.body.contains("automations")) plan["automations"] = req.body["automations"];
+            return say(provider());
+        }
+        return false;
+    };
+    AppHarness h(host.url(), "dark", 900, 900);
+    h.backend.m_server = {{"chatgpt_plan", true}};
+    QVERIFY2(h.load("Rectangle { color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent; Material.background: Ui.raised; Material.foreground: Ui.strong;"
+                    " Flickable { anchors.fill: parent; anchors.margins: 20; contentHeight: mp.implicitHeight; ModelsPane { id: mp; objectName: \"mp\"; active: true; width: parent.width } } }"),
+             qPrintable(h.warnings.join("\n")));
+    QObject *mp = h.find("mp");
+    QMetaObject::invokeMethod(mp, "pickKind", Q_ARG(QVariant, "chatgpt-plan"));
+    QVERIFY(h.texts().contains("Plus and Pro can share their usage"));
+    QVERIFY(!h.showing("addProvider"));
+    QNetworkAccessManager net;
+    net.setProxy(QNetworkProxy::NoProxy);
+    auto last = [&](const QString &path) {
+        for (qsizetype i = host.log.size() - 1; i >= 0; --i)
+            if (host.log[i].path == path) return host.log[i].body;
+        return QJsonObject();
+    };
+    auto start = [&] { // up to the browser: its page opened, the callback named
+        m_opened.clear();
+        h.click(h.showing("chatGptContinue"));
+        QTRY_COMPARE(h.backend.chatGptStep(), QString("browser"));
+        QCOMPARE(m_opened.size(), 1);
+        QCOMPARE(m_opened[0], QUrl("http://127.0.0.1:4555/auth?state=s" + QString::number(signIns)));
+    };
+    auto back = [&](const QString &query) {
+        QNetworkRequest r(QUrl(last("/chatgpt-plan/auth")["callback"].toString() + query));
+        r.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+        return std::unique_ptr<QNetworkReply>(net.get(r));
+    };
+
+    // declined in the browser: nothing to exchange, the server is told
+    start();
+    auto no = back("?error=access_denied&state=s1");
+    QTRY_VERIFY(no->isFinished());
+    QVERIFY(no->readAll().contains("Not connected"));
+    QTRY_VERIFY(h.texts().contains("You didn't allow Switchboard to use your ChatGPT plan"));
+    QTRY_COMPARE(host.count("DELETE", "/chatgpt-plan/auth/s1"), 1);
+    QCOMPARE(host.log.last().query, QString("declined=true"));
+    QCOMPARE(host.count("POST", "/chatgpt-plan/connect"), 0);
+    // not an account that may share its plan: OpenAI's page once more, in the same tab, then why
+    start();
+    answerStatus = 202;
+    auto one = back("?code=c&state=s2&client_id=app_1&iss=https%3A%2F%2Fauth.openai.com");
+    QTRY_VERIFY(one->isFinished());
+    QCOMPARE(one->header(QNetworkRequest::LocationHeader).toString(), QString("http://127.0.0.1:4555/auth?state=s3"));
+    QCOMPARE(last("/chatgpt-plan/connect"), (QJsonObject{{"state", "s2"}, {"code", "c"}, {"client_id", "app_1"}, {"iss", "https://auth.openai.com"}, {"error", QJsonValue::Null}}));
+    QCOMPARE(m_opened.size(), 1);
+    answerStatus = 409;
+    answer = {{"error", "OpenAI didn't allow this account to share its plan. Plus or Pro is needed."}};
+    auto two = back("?code=c&state=s3");
+    QTRY_VERIFY(two->isFinished());
+    QVERIFY(two->readAll().contains("Not connected"));
+    QTRY_VERIFY(h.texts().contains("Plus or Pro is needed."));
+    h.shot("chatgpt-refused");
+    // connected, by the address pasted
+    start();
+    answerStatus = 201;
+    h.click(h.showing("chatGptPaste"));
+    h.showing("chatGptAddress")->setProperty("text", " http://127.0.0.1:5/callback?code=c&state=s4 ");
+    h.click(h.showing("chatGptFinish"));
+    QTRY_VERIFY(mp->property("chatGpt").toMap().value("id") == "pv_g");
+    QCOMPARE(last("/chatgpt-plan/connect"), (QJsonObject{{"state", "s4"}, {"redirect", "http://127.0.0.1:5/callback?code=c&state=s4"}}));
+    QCOMPARE(h.backend.chatGptStep(), QString());
+    // the user's yes comes first
+    QObject *ask = h.find("chatGptConsent");
+    QTRY_VERIFY(ask->property("opened").toBool());
+    h.shot("chatgpt-consent");
+    QCOMPARE(host.count("PUT", "/chatgpt-plan/consent"), 0);
+    QVERIFY(QMetaObject::invokeMethod(ask, "accepted", Q_ARG(bool, false)));
+    QTRY_VERIFY(!ask->property("visible").toBool());
+    QCOMPARE(last("/chatgpt-plan/consent"), (QJsonObject{{"use", true}, {"automations", false}}));
+    QTRY_VERIFY(h.showing("chatGptAutomations"));
+    QVERIFY(h.texts().contains("sam@example.com") && h.texts().contains("connected"));
+    h.click(h.showing("chatGptAutomations"));
+    QTRY_VERIFY(plan["automations"].toBool());
+    QCOMPARE(last("/chatgpt-plan/consent"), (QJsonObject{{"automations", true}}));
+    QTRY_VERIFY(h.showing("chatGptAutomations") && h.showing("chatGptAutomations")->property("checked").toBool());
+    h.shot("chatgpt-card");
+    // OpenAI ended the sign-in
+    plan["state"] = "reconnect";
+    plan["state_detail"] = "OpenAI ended this sign-in. Sign in again.";
+    h.backend.refresh();
+    QTRY_VERIFY(h.texts().contains("OpenAI ended this sign-in."));
+    QVERIFY(h.texts().contains("sign in again"));
+    h.shot("chatgpt-reconnect");
+    start();
+    h.click(h.showing("chatGptCancel"));
+    QTRY_COMPARE(host.count("DELETE", "/chatgpt-plan/auth/s5"), 1);
+    // a page that isn't OpenAI's is never opened
+    const QVariantMap bad{{"url", "https://auth.openai.com.example/x"}, {"state", "s"}};
+    m_opened.clear();
+    h.backend.m_gptAuth = new LoopbackAuth(&h.backend);
+    QVERIFY(!h.backend.openChatGptPage(bad));
+    QVERIFY(m_opened.isEmpty());
+    // its models answer agents only
+    h.backend.m_models = {QVariantMap{{"id", "pv_g/gpt-6.2-sol"}, {"provider_id", "pv_g"}, {"name", "gpt-6.2-sol"}, {"caps", QVariantMap{}}}};
+    QCOMPARE(h.backend.ownCallModels().size(), 0);
+}
+
+// The ChatGPT plan stopped a chat: its row says so with the way on, and the notification that it
+// failed, not finished; Settings → Usage shows what is known, and no share or reset time.
+void SwitchboardTests::chatGptPlanStops() {
+    MockGitHost host;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    QJsonObject plan{{"provider_id", "pv_g"}, {"name", "ChatGPT plan"}, {"account", "sam@example.com"}, {"state", "limit"}, {"state_detail", ""}, {"last_limit_at", now - 3600000},
+                     {"consent", true}, {"automations", false}, {"usage_url", "https://chatgpt.com/settings/usage"}, {"requests", 412}, {"tokens", 9183345}};
+    host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &body) {
+        if (r.path != "/usage/report") return false;
+        body = QJsonDocument(QJsonObject{{"days", 7}, {"bucket", "day"}, {"now", now}, {"buckets", QJsonArray{}}, {"rows", QJsonArray{}}, {"today", QJsonArray{}}, {"plans", QJsonArray{}},
+                                         {"previous", QJsonObject{{"complete", false}, {"rows", QJsonArray{}}}}, {"chatgpt_plan", plan}}).toJson();
+        return true;
+    };
+    ChatModel m;
+    m.apply(ev(1, "error", {{"message", "Usage limit reached: your plan has no more room."}, {"kind", "plan_limit"}, {"code", "x"}, {"usage_url", "https://chatgpt.com/settings/usage"}}));
+    m.apply(ev(2, "error", {{"message", "Sign in with ChatGPT again."}, {"kind", "plan_reconnect"}}));
+    QCOMPARE(m.items()[0].kind, QString("error"));
+    AppHarness h(host.url(), "dark", 760, 700);
+    h.view.rootContext()->setContextProperty("rows", &m);
+    h.backend.m_server = {{"usage_report", true}, {"chatgpt_plan", true}};
+    QVERIFY2(h.load("Rectangle { color: Ui.bg; Column { x: 20; y: 20; width: parent.width - 40; spacing: 12;"
+                    " Repeater { model: rows; MessageDelegate { width: parent.width } }"
+                    " UsagePane { objectName: \"pane\"; width: parent.width } } }"), qPrintable(h.warnings.join("\n")));
+    QMetaObject::invokeMethod(h.find("pane"), "load");
+    QTRY_VERIFY2(h.texts().contains("9.2M"), qPrintable(h.texts()));
+    const QString shown = h.texts();
+    for (const char *t : {"Usage limit reached", "Send a message to carry on.", "Sign in with ChatGPT again.", "412", "Last hit a limit", "OpenAI doesn't tell apps how much of a plan is used"})
+        QVERIFY2(shown.contains(t), qPrintable(QString("no \"%1\" in: %2").arg(t, shown)));
+    QVERIFY(!shown.contains("%"));
+    h.shot("chatgpt-stops");
+    m_opened.clear();
+    QList<QQuickItem *> ways;
+    for (QQuickItem *i : itemsNamed(h.view.contentItem(), "planAction"))
+        if (i->isVisible()) ways << i;
+    QCOMPARE(ways.size(), 2);
+    h.click(ways[0]);
+    QCOMPARE(m_opened, QList<QUrl>{QUrl("https://chatgpt.com/settings/usage")});
+    QSignalSpy settings(&h.backend, &Backend::settingsRequested);
+    h.click(ways[1]);
+    QCOMPARE(settings.count(), 1);
+    QCOMPARE(settings[0][0].toInt(), 0);
+}
+
 // Settings → Models: every provider can be renamed (a taken name is caught before sending,
 // the server's refusal shown under the field); OpenRouter's card has its service tier.
 void SwitchboardTests::providerRenameAndTier() {

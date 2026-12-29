@@ -25,8 +25,40 @@ ColumnLayout {
         // token, for Claude Code (switchboard-core: docs/site/how-to/claude-subscription.md)
         { id: "claude-subscription", name: qsTr("Claude subscription"), icon: "sparkles", under: "anthropic",
           hint: qsTr("Your Claude Pro or Max plan, for agents only, through the official Claude Code. Run claude setup-token in a terminal and paste the token it prints: it's valid for a year and stays on the server."),
-          url: "" }
-    ]
+          url: "" },
+        // OpenAI's second way in: signing in with ChatGPT (switchboard-core: docs/site/how-to/chatgpt-plan.md)
+        { id: "chatgpt-plan", name: qsTr("ChatGPT plan"), icon: "bot", under: "openai", hint: "", url: "" }
+    ].filter(k => k.id !== "chatgpt-plan" || backend.chatGptPlanSupported)
+    // a kind with a guided setup of its own instead of the form
+    readonly property bool guided: kind === "openrouter" || kind === "chatgpt-plan"
+    readonly property var chatGpt: backend.providers.find(p => p.kind === "chatgpt-plan") || null
+    function chatGptState(p) {
+        const c = p.chatgpt_plan || {}
+        return c.state === "reconnect" ? { text: qsTr("sign in again"), icon: "unplug", tint: Ui.bad }
+             : !c.consent ? { text: qsTr("not confirmed"), icon: "circle-help", tint: Ui.warn }
+             : c.state === "limit" ? { text: qsTr("limit reached"), icon: "gauge", tint: Ui.warn } : { text: qsTr("connected"), icon: "circle-check", tint: Ui.ok }
+    }
+    property string chatGptErr: ""
+    function chatGptSignIn(other) {
+        chatGptErr = ""
+        backend.connectChatGptPlan(other, (e, r) => {
+            pane.chatGptErr = e === "cancelled" ? "" : e ? plainErr(e) : r.warning || ""
+            if (e) return
+            setOpen(r.provider.id, true)
+            // (the page closed meanwhile: its card asks instead)
+            if (pane.active && !(r.provider.chatgpt_plan || {}).consent) planUse.open()
+        })
+    }
+    property bool planSaving: false
+    function planConsent(body, done) {
+        planSaving = true
+        backend.request("PUT", "/chatgpt-plan/consent", body, (e) => {
+            planSaving = false
+            pane.err = e ? plainErr(e) : ""
+            backend.refresh()
+            if (!e && done) done()
+        })
+    }
     readonly property var kindInfo: kinds.find(k => k.id === kind)
     function kindOf(id) { return kinds.find(k => k.id === id) || kinds[0] }
     // a Claude subscription's token: when it runs out (ms, 0: never), and how near that is
@@ -246,7 +278,7 @@ ColumnLayout {
     property var showOlder: ({}) // the providers whose older models are unfolded
     // Add provider (in the title row): the page scrolls to the form at its end (Settings does)
     signal addRequested()
-    onAddRequested: if (pane.kind !== "openrouter") pname.forceActiveFocus()
+    onAddRequested: if (!pane.guided) pname.forceActiveFocus()
 
     property var memSearch: ({})
     property bool memBusy: false
@@ -292,6 +324,7 @@ ColumnLayout {
                 required property var modelData
                 readonly property var info: pane.kindOf(modelData.kind)
                 readonly property var models: (backend.models, backend.providers, backend.accountModels(card.modelData.id))
+                readonly property var gpt: modelData.chatgpt_plan || null
                 padding: 0
                 spacing: 0
 
@@ -308,8 +341,9 @@ ColumnLayout {
                                  + (!pane.tokenEnd(card.modelData) ? ""
                                  : pane.tokenState(card.modelData) === "expired" ? " · " + qsTr("token expired on %1: run claude setup-token, then Replace token").arg(pane.dateOf(pane.tokenEnd(card.modelData)))
                                  : pane.tokenState(card.modelData) === "soon" ? " · " + qsTr("token valid until %1: run claude setup-token, then Replace token").arg(pane.dateOf(pane.tokenEnd(card.modelData))) : "")
+                              : card.gpt ? [card.gpt.account, count].filter(x => x).join(" · ")
                               : qsTr("API key"))
-                              + (card.modelData.kind === "claude-subscription" ? "" : " · " + count)
+                              + (card.modelData.kind === "claude-subscription" || card.gpt ? "" : " · " + count)
                     leadingWidth: 56
                     leading: Item { // the chevron and the tile: either shows or hides the models
                         id: disclose
@@ -349,6 +383,7 @@ ColumnLayout {
                     badges: [
                         Chip {
                             objectName: "providerKeyChip"
+                            visible: !card.gpt
                             readonly property string tok: pane.tokenState(card.modelData)
                             icon: tok === "expired" || tok === "soon" ? "calendar-clock" : card.modelData.has_key ? "key-round" : ""
                             text: tok === "expired" ? qsTr("token expired")
@@ -359,6 +394,12 @@ ColumnLayout {
                             tip: tok === "expired" ? qsTr("Agents on it stopped working")
                                 : tok === "soon" ? qsTr("Agents on it stop working when it runs out")
                                 : pane.tokenEnd(card.modelData) ? qsTr("Token valid until %1").arg(pane.dateOf(pane.tokenEnd(card.modelData))) : ""
+                        },
+                        Chip {
+                            objectName: "chatGptState"
+                            visible: !!card.gpt
+                            readonly property var state_: pane.chatGptState(card.modelData)
+                            icon: state_.icon; text: state_.text; tint: state_.tint
                         }
                     ]
                     readonly property bool narrow: width < 640 // (the name needs the room)
@@ -397,7 +438,16 @@ ColumnLayout {
                         },
                         IconButton { objectName: "renameProvider"; icon: "pencil"; tip: qsTr("Rename"); active: provRow.editing; onClicked: provRow.editing ? pane.closeRename() : pane.startRename(card.modelData) },
                         IconButton { icon: "refresh-cw"; tip: qsTr("Refresh models"); onClicked: backend.request("POST", "/providers/" + card.modelData.id + "/refresh", null, () => backend.refresh()) },
-                        IconButton { icon: "trash-2"; tip: qsTr("Remove"); hoverTint: Ui.bad; onClicked: backend.requestConfirmed("DELETE", "/providers/" + card.modelData.id, null, qsTr("Remove this provider"), () => backend.refresh()) }
+                        IconButton {
+                            objectName: "removeProvider"
+                            icon: card.gpt ? "unplug" : "trash-2"
+                            tip: card.gpt ? qsTr("Disconnect") : qsTr("Remove")
+                            hoverTint: Ui.bad
+                            onClicked: backend.requestConfirmed("DELETE", "/providers/" + card.modelData.id, null, card.gpt ? qsTr("Disconnect your ChatGPT plan") : qsTr("Remove this provider"), (e, r) => {
+                                pane.err = e && e !== "cancelled" ? pane.plainErr(e) : (r && r.warning) || ""
+                                backend.refresh()
+                            })
+                        }
                     ]
 
                     // rename in place
@@ -496,6 +546,18 @@ ColumnLayout {
                         }
                     }
 
+                    ChatGptPlanConnect {
+                        visible: !!card.gpt
+                        Layout.fillWidth: true
+                        Layout.leftMargin: 70 // (under the name)
+                        provider: card.gpt ? card.modelData : null
+                        saving: pane.planSaving
+                        err: pane.chatGptErr
+                        onSignIn: (other) => pane.chatGptSignIn(other)
+                        onConfirmAsked: planUse.open()
+                        onAutomationsPicked: (on) => pane.planConsent({ automations: on })
+                    }
+
                     // OpenRouter: the service tier its requests ask for
                     RowLayout {
                         id: tierRow
@@ -543,7 +605,7 @@ ColumnLayout {
                         required property var modelData
                         readonly property int ctx: pane.modelCtx(modelData)
                         readonly property string fail: pane.failure(modelData)
-                        readonly property bool sub: card.modelData.kind === "claude-subscription" // (answers agents only: no test)
+                        readonly property bool sub: Ui.isSubscription(card.modelData.kind) // (answers agents only: no test)
                         readonly property bool busy: pane.testing === modelData.id || modelData.testing === true
                         // what it lacks the test for: a test on it shows inline; a passed one goes to the menu
                         readonly property bool needsTest: !sub && (fail !== "" || !modelData.tested)
@@ -724,7 +786,7 @@ ColumnLayout {
                     Layout.leftMargin: 86
                     Layout.bottomMargin: 14
                     textFormat: Text.PlainText
-                    text: card.modelData.kind === "openrouter" ? qsTr("No models chosen yet.") : qsTr("No models found yet: refresh once the server is up.")
+                    text: card.modelData.kind === "openrouter" ? qsTr("No models chosen yet.") : card.gpt ? qsTr("No models yet: refresh to ask OpenAI again.") : qsTr("No models found yet: refresh once the server is up.")
                     color: Ui.muted
                     font.pixelSize: Ui.fontBody
                 }
@@ -872,8 +934,23 @@ ColumnLayout {
                 }
                 Item { Layout.fillWidth: true }
             }
+            RowLayout { // OpenAI: an API key, or a ChatGPT plan
+                visible: backend.chatGptPlanSupported && (pane.kind === "openai" || pane.kindInfo.under === "openai")
+                Layout.fillWidth: true
+                spacing: 10
+                Text { textFormat: Text.PlainText; text: qsTr("Connect with"); color: Ui.muted; font.pixelSize: Ui.fontBody }
+                Segmented {
+                    objectName: "openaiHow"
+                    Layout.preferredWidth: 320
+                    small: true
+                    options: [{ key: "openai", label: qsTr("API key") }, { key: "chatgpt-plan", label: qsTr("ChatGPT plan") }]
+                    current: pane.kind
+                    onPicked: (k) => pane.pickKind(k)
+                }
+                Item { Layout.fillWidth: true }
+            }
             RowLayout {
-                visible: pane.kind !== "openrouter"
+                visible: !pane.guided
                 Layout.fillWidth: true
                 spacing: 8
                 Icon { name: pane.kindInfo.icon; size: 14; color: Ui.muted; Layout.alignment: Qt.AlignTop; Layout.topMargin: 1 }
@@ -889,7 +966,7 @@ ColumnLayout {
                 }
             }
             GridLayout {
-                visible: pane.kind !== "openrouter"
+                visible: !pane.guided
                 Layout.fillWidth: true
                 columns: 2
                 columnSpacing: 10
@@ -918,7 +995,7 @@ ColumnLayout {
                 id: newKeyProblem
                 objectName: "newProviderKeyProblem"
                 readonly property string problem: pane.keyProblem(pane.kind, pane.kind === "openai-compatible" ? pkeyOpt.text : pkey.text)
-                visible: pane.kind !== "openrouter" && problem !== ""
+                visible: !pane.guided && problem !== ""
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
                 text: problem
@@ -927,7 +1004,7 @@ ColumnLayout {
                 wrapMode: Text.Wrap
             }
             RowLayout {
-                visible: pane.kind !== "openrouter"
+                visible: !pane.guided
                 Layout.fillWidth: true
                 Item { Layout.fillWidth: true }
                 PrimaryButton {
@@ -958,6 +1035,25 @@ ColumnLayout {
                     }
                 }
             }
+            ChatGptPlanConnect {
+                objectName: "chatGptConnect"
+                visible: pane.kind === "chatgpt-plan" && !pane.chatGpt
+                Layout.fillWidth: true
+                err: pane.chatGptErr
+                onSignIn: (other) => pane.chatGptSignIn(other)
+            }
+            RowLayout {
+                visible: pane.kind === "chatgpt-plan" && !!pane.chatGpt
+                spacing: 8
+                Icon { name: "info"; size: 14; color: Ui.muted; Layout.alignment: Qt.AlignTop; Layout.topMargin: 1 }
+                Text {
+                    textFormat: Text.PlainText
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    text: qsTr("Your ChatGPT plan is in the list of providers above. A server has one ChatGPT account at a time.")
+                    color: Ui.muted; font.pixelSize: Ui.fontBody
+                }
+            }
             OpenRouterConnect {
                 objectName: "openRouterConnect"
                 visible: pane.kind === "openrouter"
@@ -969,4 +1065,10 @@ ColumnLayout {
 
     ErrorBanner { text: pane.err; onDismissed: pane.err = "" }
     OpenRouterModels { id: orModels; objectName: "orModels" }
+    ChatGptPlanConsent {
+        id: planUse
+        objectName: "chatGptConsent"
+        saving: pane.planSaving
+        onAccepted: (automations) => pane.planConsent({ use: true, automations: automations }, () => planUse.close())
+    }
 }

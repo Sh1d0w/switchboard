@@ -653,6 +653,18 @@ public:
     Q_PROPERTY(QString openRouterStep READ openRouterStep NOTIFY openRouterStepChanged)
     QString openRouterStep() const { return m_orStep; }
 
+    // Signs in with ChatGPT in the browser, to run agents on the user's plan; the server
+    // exchanges the code and keeps the tokens. done(error, {provider, models, warning}).
+    Q_INVOKABLE void connectChatGptPlan(bool otherAccount, const QJSValue &done);
+    Q_INVOKABLE void cancelChatGptPlan();
+    // The way back without the listener: the address the browser ended on, pasted.
+    Q_INVOKABLE void pasteChatGptPlan(const QString &address);
+    // "" | "starting" | "browser" | "finishing"
+    Q_PROPERTY(QString chatGptStep READ chatGptStep NOTIFY chatGptStepChanged)
+    QString chatGptStep() const { return m_gptStep; }
+    Q_PROPERTY(bool chatGptPlanSupported READ chatGptPlanSupported NOTIFY serverChanged)
+    bool chatGptPlanSupported() const;
+
     // Connected tools (remote MCP servers), as GET /mcp/servers lists them (never a secret).
     Q_PROPERTY(QVariantList mcpServers READ mcpServers NOTIFY mcpServersChanged)
     QVariantList mcpServers() const { return m_mcpServers; }
@@ -1088,6 +1100,7 @@ signals:
     void connectionsChanged();
     void backupChanged();
     void openRouterStepChanged();
+    void chatGptStepChanged();
     void mcpServersChanged();
     void settingsRequested(int tab);
     void archivedRequested(const QString &projectId);
@@ -1503,6 +1516,13 @@ private:
     QPointer<LoopbackAuth> m_orAuth; // the OpenRouter sign-in under way, if any
     QString m_orStep;
     QVariantList m_mcpServers;
+    QPointer<LoopbackAuth> m_gptAuth; // the ChatGPT sign-in under way, if any
+    QString m_gptStep, m_gptState;
+    QJSValue m_gptDone;
+    void setGptStep(const QString &s) { if (s != m_gptStep) { m_gptStep = s; emit chatGptStepChanged(); } }
+    bool openChatGptPage(const QVariantMap &answer);
+    void completeChatGpt(const QString &refusal, const QVariantMap &body);
+    void finishChatGpt(const QString &err, const QVariant &data);
     QPointer<LoopbackAuth> m_mcpAuth; // the connected-tool sign-in under way, if any
     QString m_mcpStep, m_mcpState, m_mcpUrl;
     QJSValue m_mcpDone;

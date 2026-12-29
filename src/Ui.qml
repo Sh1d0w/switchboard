@@ -459,8 +459,10 @@ QtObject {
 
     // A model provider's kind as an icon (Settings → Models, the mention picker).
     function providerIcon(kind) {
-        return ({ anthropic: "sparkles", "claude-subscription": "sparkles", openai: "bot", google: "shapes", openrouter: "route" })[kind] || "server"
+        return ({ anthropic: "sparkles", "claude-subscription": "sparkles", openai: "bot", "chatgpt-plan": "bot", google: "shapes", openrouter: "route" })[kind] || "server"
     }
+    // (modelnames.h, isSubscription)
+    function isSubscription(kind) { return kind === "claude-subscription" || kind === "chatgpt-plan" }
     // Reasoning effort levels, lowest first (a model's caps.efforts is a subset), and their names.
     readonly property var effortLevels: ["minimal", "low", "medium", "high", "xhigh", "max"]
     function effortName(level) {
@@ -475,11 +477,11 @@ QtObject {
     function effortDefaultHint(projectLevel) {
         return projectLevel ? qsTr("project's: %1").arg(effortName(projectLevel)) : qsTr("the model's own")
     }
-    // Models Operator can run on: they passed the tool-call test. A Claude subscription's
+    // Models Operator can run on: they passed the tool-call test. A subscription's
     // only run inside an agent's container.
     readonly property var operatorModels: backend.models.filter(m => m.tested && !m.untested
         && (m.caps || {}).tools !== false && !/embed/i.test(m.name)
-        && (backend.providers.find(p => p.id === m.provider_id) || {}).kind !== "claude-subscription")
+        && !isSubscription((backend.providers.find(p => p.id === m.provider_id) || {}).kind))
     // what a model's provider is, and where ("Anthropic · api.anthropic.com")
     function providerOf(modelId) {
         const m = backend.models.find(x => x.id === modelId)

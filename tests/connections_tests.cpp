@@ -162,6 +162,44 @@ void SwitchboardTests::loopbackAuthMcp() {
     QVERIFY(!got2.first().first().toMap().value("has_iss").toBool());
 }
 
+// The browser held until the server has answered (signing in with ChatGPT): nothing else is
+// taken meanwhile, it is sent on to a second page and comes back to the same address.
+void SwitchboardTests::loopbackAuthHeld() {
+    QNetworkAccessManager net;
+    net.setProxy(QNetworkProxy::NoProxy);
+    LoopbackAuth a;
+    QSignalSpy got(&a, &LoopbackAuth::receivedQuery), failed(&a, &LoopbackAuth::failed);
+    a.holdReply();
+    QVERIFY(a.listen(10000));
+    auto get = [&](const QString &query) {
+        QNetworkRequest r(QUrl(a.callbackUrl() + query));
+        r.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+        return std::unique_ptr<QNetworkReply>(net.get(r));
+    };
+    auto status = [](QNetworkReply *r) { return r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt(); };
+    QVERIFY(!a.sendOn(QUrl("https://auth.openai.com/1"))); // no browser yet
+    a.expectState("one");
+    auto first = get("?code=c1&state=one");
+    QTRY_COMPARE(got.count(), 1);
+    QCOMPARE(got[0][0].toMap().value("code").toString(), QString("c1"));
+    QVERIFY(!first->isFinished());
+    auto replay = get("?code=c1&state=one");
+    QTRY_VERIFY(replay->isFinished());
+    QCOMPARE(status(replay.get()), 404);
+    a.expectState("two");
+    QVERIFY(a.sendOn(QUrl("https://auth.openai.com/authorize?state=two")));
+    QTRY_VERIFY(first->isFinished());
+    QCOMPARE(status(first.get()), 302);
+    QCOMPARE(first->header(QNetworkRequest::LocationHeader).toUrl(), QUrl("https://auth.openai.com/authorize?state=two"));
+    auto second = get("?code=c2&state=two");
+    QTRY_COMPARE(got.count(), 2);
+    a.answer(false, "Not connected", "Plus or Pro is needed <b>");
+    QTRY_VERIFY(second->isFinished());
+    QCOMPARE(status(second.get()), 400);
+    QVERIFY(second->readAll().contains("Plus or Pro is needed &lt;b&gt;"));
+    QCOMPARE(failed.count(), 0);
+}
+
 // The transcript's words for connected tools: "Using Jira" and the tool's name; the
 // call line in the debug view, and in the tidy view when an automation ran it unasked.
 void SwitchboardTests::mcpInTheTranscript() {

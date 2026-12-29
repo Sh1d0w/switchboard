@@ -24,6 +24,10 @@ QString shortName(const QVariantMap &model);
 // Every model's name, by id. Two of one account that read the same show their ids instead.
 QHash<QString, Name> names(const QVariantList &models, const QVariantList &providers);
 
+// Whether a provider of this kind is the user's subscription: its models answer agents only,
+// never Switchboard's own calls, and have no price.
+bool isSubscription(const QString &kind);
+
 // Below 1M in thousands ("400k"), else in millions ("1M", "1.5M"); "" when unknown.
 QString contextText(int tokens);
 
