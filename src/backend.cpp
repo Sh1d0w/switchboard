@@ -4995,7 +4995,10 @@ QString Backend::pasteChatGptPlan(const QString &address) {
     if (m_gptStep != "browser")
         return {};
     const QUrl url(address.trimmed());
-    const QUrlQuery query(url), fragment(url.fragment(QUrl::FullyEncoded)); // (the server reads both too)
+    QString rest = url.fragment(QUrl::FullyEncoded);
+    if (rest.startsWith('?'))
+        rest.remove(0, 1);
+    const QUrlQuery query(url), fragment(rest); // (the server reads both too)
     auto value = [&](const QString &key) {
         const QString v = query.queryItemValue(key, QUrl::FullyDecoded);
         return v.isEmpty() ? fragment.queryItemValue(key, QUrl::FullyDecoded) : v;
