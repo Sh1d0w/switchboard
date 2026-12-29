@@ -200,7 +200,7 @@ ColumnLayout {
                     visible: col.signIn
                     spacing: 8
                     Item { Layout.fillWidth: true }
-                    PrimaryButton { text: qsTr("Dismiss"); quiet: true; onClicked: backend.answer(modelData.id, "dismiss") }
+                    AnswerButton { text: qsTr("Dismiss"); quiet: true; itemId: modelData.id; answer: "dismiss" }
                     PrimaryButton { text: qsTr("Sign in"); icon: "log-in"; onClicked: view.openItem(modelData, col.req) }
                 }
                 readonly property bool staged: modelData.kind === "approval" && !!col.req && (col.req.action === "push_branch" || col.req.action === "open_pull_request") && !!col.req.commit
@@ -276,10 +276,11 @@ ColumnLayout {
                     visible: col.auto
                     spacing: 8
                     Item { Layout.fillWidth: true }
-                    PrimaryButton {
+                    AnswerButton {
                         text: col.notice ? qsTr("Dismiss") : qsTr("Decline")
                         quiet: true
-                        onClicked: backend.answer(modelData.id, col.notice ? "dismiss" : "deny")
+                        itemId: modelData.id
+                        answer: col.notice ? "dismiss" : "deny"
                     }
                     PrimaryButton {
                         visible: !col.notice
@@ -297,8 +298,8 @@ ColumnLayout {
                     visible: modelData.kind === "approval" && !(col.req && (col.req.action || "").startsWith("skill_")) && !col.auto && !col.mcp && !col.boot
                     spacing: 8
                     Item { Layout.fillWidth: true }
-                    PrimaryButton { text: qsTr("Deny"); quiet: true; onClicked: backend.answer(modelData.id, "deny") }
-                    PrimaryButton { visible: !(col.req && col.req.action === "workflow_save"); text: qsTr("Approve"); onClicked: backend.answer(modelData.id, "approve") }
+                    AnswerButton { text: qsTr("Deny"); quiet: true; itemId: modelData.id; answer: "deny" }
+                    AnswerButton { visible: !(col.req && col.req.action === "workflow_save"); text: qsTr("Approve"); itemId: modelData.id; answer: "approve" }
                 }
                 Text {
                     visible: col.boot
@@ -320,7 +321,7 @@ ColumnLayout {
                     visible: col.boot
                     spacing: 8
                     Item { Layout.fillWidth: true }
-                    PrimaryButton { text: qsTr("Decline"); quiet: true; onClicked: backend.answer(modelData.id, "deny") }
+                    AnswerButton { text: qsTr("Decline"); quiet: true; itemId: modelData.id; answer: "deny" }
                     PrimaryButton { // the diff is read in the chat's card before approving
                         text: qsTr("Open in chat")
                         onClicked: { backend.selectProject(modelData.project_id); backend.selectThread(modelData.thread_id) }
@@ -357,7 +358,7 @@ ColumnLayout {
                     spacing: 8
                     Item { Layout.fillWidth: true }
                     // (answered with anything: nothing goes to a chat; the server also takes it back when the cause goes)
-                    PrimaryButton { objectName: "inboxResourceDismiss"; text: qsTr("Dismiss"); quiet: true; onClicked: backend.answer(modelData.id, "dismiss") }
+                    AnswerButton { objectName: "inboxResourceDismiss"; text: qsTr("Dismiss"); quiet: true; itemId: modelData.id; answer: "dismiss" }
                     PrimaryButton { objectName: "inboxResourceOpen"; text: qsTr("Open"); icon: "container"; onClicked: view.openItem(modelData, col.req) }
                 }
                 AskCard {

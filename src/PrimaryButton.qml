@@ -17,8 +17,8 @@ Rectangle {
     implicitWidth: content.implicitWidth + 30
     implicitHeight: 34
     radius: height / 2
-    opacity: enabled || !quiet ? 1 : 0.45
-    readonly property bool off: !enabled && !quiet
+    opacity: enabled || !quiet || busy ? 1 : 0.45
+    readonly property bool off: !enabled && !quiet && !busy // (busy: its spinner is on its own fill)
     color: off ? Ui.fill : quiet ? (hover.hovered ? Ui.fillHot : flat ? "transparent" : Ui.fill)
                  : (press.pressed ? Ui.stepped(tone, ink, 1.15) : hover.hovered ? Ui.stepped(tone, ink, 1.08) : tone)
     scale: press.pressed ? 0.97 : 1

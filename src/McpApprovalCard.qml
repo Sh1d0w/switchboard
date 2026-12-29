@@ -159,15 +159,16 @@ Rectangle {
             visible: card.pending
             Layout.fillWidth: true
             spacing: 8
-            PrimaryButton {
+            AnswerButton {
                 text: qsTr("Approve and always allow this tool")
                 quiet: true
                 flat: true
-                onClicked: backend.approveAlways(card.meta.id)
+                itemId: card.meta.id || ""
+                answer: "always"
             }
             Item { Layout.fillWidth: true }
-            PrimaryButton { text: qsTr("Decline"); quiet: true; onClicked: backend.answer(card.meta.id, "deny") }
-            PrimaryButton { text: qsTr("Approve"); tone: card.destructive ? Ui.bad : Ui.accent; onClicked: backend.answer(card.meta.id, "approve") }
+            AnswerButton { text: qsTr("Decline"); quiet: true; itemId: card.meta.id || ""; answer: "deny" }
+            AnswerButton { text: qsTr("Approve"); tone: card.destructive ? Ui.bad : Ui.accent; itemId: card.meta.id || ""; answer: "approve" }
         }
 
         // how it ended

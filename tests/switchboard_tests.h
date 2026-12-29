@@ -1258,6 +1258,7 @@ private slots:
     void dashboardServerCard();
     void dashboardShowsEachProjectsWork();
     void dashboardNeedsYou();
+    void answersSettleTheirCards();
     void dashboardFirstReadAndFailures();
     void workAllFollowsTheEvents();
     void workAllKeepsItsOrder();

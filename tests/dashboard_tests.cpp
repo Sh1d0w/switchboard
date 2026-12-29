@@ -272,14 +272,20 @@ void SwitchboardTests::dashboardShowsEachProjectsWork() {
     QCOMPARE(needs->property("markId").toString(), QString("ib_p"));
     QCOMPARE(mw.host.count("POST", "/inbox/ib_p/answer"), 0);
     QTRY_VERIFY(textsIn(needs).contains("sb/release-notes"));
-    QTRY_VERIFY(itemsNamed(needs, "inboxStagedDiff").value(1)->isVisible()); // (the change itself, without another click)
+    QTRY_COMPARE(itemsNamed(needs, "inboxStagedDiff").size(), 1); // (the answered question is gone)
+    QTRY_VERIFY(itemsNamed(needs, "inboxStagedDiff").first()->isVisible()); // (the change itself, without another click)
     mw.shot(w, "dashboard-needs-approval");
     page->setProperty("mode", "all");
 
     // ---- "Something else…" writes the answer here
-    QQuickItem *other = nullptr;
-    for (QQuickItem *p : itemsNamed(page, "workAnswer")) if (p->isVisible() && p->property("text").toString() == QString::fromUtf8("Something else…")) other = p;
-    QVERIFY(other);
+    const auto inWords = [&]() -> QQuickItem * {
+        for (QQuickItem *p : itemsNamed(page, "workAnswer")) if (p->isVisible() && p->property("text").toString() == QString::fromUtf8("Something else…")) return p;
+        return nullptr;
+    };
+    QVERIFY(!inWords()); // (answered above)
+    b.loadWorkAll(); // (this server still has it: its word, read after the answer)
+    QTRY_VERIFY(inWords());
+    QQuickItem *other = inWords();
     QTest::mouseClick(w, Qt::LeftButton, {}, middleOf(other));
     QTRY_VERIFY(!itemsNamed(page, "workAskWhole").isEmpty());
     for (const char c : QByteArray("trim")) QTest::keyClick(w, c); // (the field has the keyboard)
@@ -372,6 +378,128 @@ void SwitchboardTests::dashboardNeedsYou() {
     emit b.inboxChanged();
     QMetaObject::invokeMethod(page, "openNeeds", Q_ARG(QVariant, ""));
     QTRY_VERIFY(textsIn(needs).contains("Nothing is waiting for you."));
+    QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+}
+
+// An answer shows on its card from the click, goes once, and the server's word settles it: the
+// card doesn't wait for the inbox's next read, and a read sent before doesn't bring it back. A
+// refused one gives the card back.
+void SwitchboardTests::answersSettleTheirCards() {
+    MainWindowHarness mw;
+    QVERIFY(mw.ready);
+    seedWindow(mw.backend, mw.pid);
+    DashSeed seed;
+    seed.apply(mw);
+    Backend &b = mw.backend;
+    QVariantList open = b.m_inbox; // the server's
+    int refuse = 0;
+    mw.custom = [&, before = mw.custom](const MockGitHost::Req &r, int &status, QByteArray &body) {
+        if (r.path == "/inbox") {
+            body = QJsonDocument(QJsonArray::fromVariantList(open)).toJson();
+        } else if (r.path.startsWith("/inbox/") && r.path.endsWith("/answer")) {
+            const QString id = r.path.section('/', 2, 2);
+            status = refuse ? refuse : 200;
+            body = refuse ? R"({"error":"the database is locked"})" : R"({"ok":true})";
+            if (!refuse)
+                open.removeIf([&](const QVariant &i) { return i.toMap().value("id") == id; });
+        } else {
+            return before(r, status, body);
+        }
+        return true;
+    };
+    std::unique_ptr<QQmlApplicationEngine> engine;
+    QQuickWindow *w = mw.open(engine);
+    QVERIFY(w);
+    QQuickItem *page = w->findChild<QQuickItem *>("dashboardPage"), *needs = w->findChild<QQuickItem *>("needsYou");
+    QMetaObject::invokeMethod(w, "openNeeds", Q_ARG(QVariant, "ib_p"));
+    QTRY_VERIFY(needs->isVisible());
+    const auto card = [&](const QString &id) -> QQuickItem * {
+        for (QQuickItem *c : itemsNamed(needs, "inboxCard"))
+            if (c->property("modelData").toMap().value("id") == id) return c;
+        return nullptr;
+    };
+    const auto button = [&](const QString &id, const QString &answer) -> QQuickItem * {
+        QQuickItem *found = nullptr;
+        std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
+            if (i->isVisible() && i->property("answer").toString() == answer && i->property("itemId").toString() == id) found = i;
+            for (QQuickItem *k : i->childItems()) walk(k);
+        };
+        if (QQuickItem *c = card(id)) walk(c);
+        return found;
+    };
+    const QString post = "/inbox/ib_p/answer";
+    QTRY_VERIFY(button("ib_p", "approve"));
+    QTRY_VERIFY(b.m_workAll.value("projects").toList().size() > 0);
+    QTRY_VERIFY(!b.m_loads["/inbox"].busy);
+    QTRY_VERIFY(!b.m_workAllLoading);
+    mw.host.held = [](const MockGitHost::Req &r) { return r.path.startsWith("/inbox") || r.path == "/work"; };
+
+    b.loadInbox(); // (on its way before the answer: it still has the item)
+    b.loadWorkAll();
+    QTRY_COMPARE(mw.host.holding("GET", "/inbox"), 1);
+    QTRY_COMPARE(mw.host.holding("GET", "/work"), 1);
+    QMetaObject::invokeMethod(button("ib_p", "approve"), "clicked");
+    QVERIFY(button("ib_p", "approve")->property("busy").toBool()); // at once
+    QVERIFY(!button("ib_p", "deny")->isEnabled());
+    b.answer("ib_p", "approve");
+    b.answer("ib_p", "deny");
+    QTRY_COMPARE(mw.host.holding("POST", post), 1);
+    QVERIFY(button("ib_p", "approve")->property("busy").toBool());
+    mw.host.release("POST", post);
+    QTRY_VERIFY(!card("ib_p")); // (both reads still out)
+    QVERIFY(card("ib_q"));
+    QVERIFY(b.answering().isEmpty());
+    const auto asks = [&] { return QJsonDocument::fromVariant(b.workAll()).toJson().contains("\"ib_p\""); };
+    QVERIFY(!asks());
+    QCOMPARE(mw.host.count("POST", post), 1);
+
+    QSignalSpy read(&b, &Backend::inboxChanged), work(&b, &Backend::workAllChanged);
+    mw.host.release("GET", "/inbox");
+    mw.host.release("GET", "/work");
+    QTRY_VERIFY(read.count() > 0 && work.count() > 0);
+    QVERIFY(!card("ib_p"));
+    QVERIFY(!asks());
+    mw.host.held = nullptr;
+    for (const char *path : {"/inbox", "/work"}) mw.host.release("GET", path);
+    QTRY_VERIFY(!b.m_loads["/inbox"].busy);
+    QCOMPARE(itemsNamed(needs, "inboxCard").size(), 1);
+
+    // refused: said, and answerable again
+    refuse = 500;
+    QSignalSpy toasts(&b, &Backend::toast);
+    b.answer("ib_q", "Ignore case");
+    QCOMPARE(b.answering().value("ib_q").toString(), QString("Ignore case"));
+    QTRY_COMPARE(toasts.count(), 1);
+    QCOMPARE(toasts[0][0].toString(), QString("Not answered: the database is locked"));
+    QVERIFY(b.answering().isEmpty());
+    QVERIFY(card("ib_q"));
+    refuse = 0;
+    b.answer("ib_q", "Ignore case");
+    QTRY_VERIFY(!card("ib_q"));
+    QCOMPARE(mw.host.count("POST", "/inbox/ib_q/answer"), 2);
+
+    // answered elsewhere: the event settles it
+    b.m_inbox = {QVariantMap{{"id", "ib_e"}, {"kind", "question"}, {"project_id", mw.pid}, {"thread_id", "h1"}, {"body", "And in emails?"}}};
+    emit b.inboxChanged();
+    QTRY_VERIFY(card("ib_e"));
+    mw.host.held = [](const MockGitHost::Req &r) { return r.path == "/inbox"; };
+    b.handleEvent(streamEvent(70, "answer", "h1", {{"id", "ib_e"}, {"text", "Yes"}}));
+    QTRY_VERIFY(!card("ib_e"));
+
+    // the event came, the request failed: it was answered, nothing to say
+    b.m_inbox = {QVariantMap{{"id", "ib_l"}, {"kind", "question"}, {"project_id", mw.pid}, {"thread_id", "h1"}, {"body", "And in names?"}}};
+    emit b.inboxChanged();
+    QTRY_VERIFY(card("ib_l"));
+    mw.host.held = [](const MockGitHost::Req &r) { return r.path.startsWith("/inbox"); };
+    refuse = 500;
+    b.answer("ib_l", "Yes");
+    QTRY_COMPARE(mw.host.holding("POST", "/inbox/ib_l/answer"), 1);
+    b.handleEvent(streamEvent(71, "answer", "h1", {{"id", "ib_l"}, {"text", "Yes"}}));
+    QTRY_VERIFY(!card("ib_l"));
+    mw.host.release("POST", "/inbox/ib_l/answer");
+    QTRY_VERIFY(b.answering().isEmpty());
+    QCOMPARE(toasts.count(), 1); // (the refusal's, above)
+    QVERIFY(page->isVisible());
     QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
 }
 

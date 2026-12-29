@@ -3121,6 +3121,7 @@ void Backend::loadInbox() {
     loadShared("/inbox", [this](const QString &err, const QVariant &data) {
         if (err.isEmpty()) {
             m_inbox = data.toList();
+            m_inbox.removeIf([this, sentAt = m_loads["/inbox"].sentAt](const QVariant &i) { return settledSince(i.toMap().value("id").toString(), sentAt); });
             emit inboxChanged();
         }
     });
@@ -3155,12 +3156,14 @@ void Backend::loadWork() {
     }
     m_workLoading = true;
     const QString chat = m_workChat;
-    call("GET", "/projects/" + m_projectId + "/work?chat=" + chat, {}, [this, chat](const QString &err, const QVariant &data) {
+    call("GET", "/projects/" + m_projectId + "/work?chat=" + chat, {}, [this, chat, sentAt = m_changes](const QString &err, const QVariant &data) {
         m_workLoading = false;
         if (chat == m_workChat) {
             m_workError = err; // (what was read before stays on screen)
-            if (err.isEmpty())
+            if (err.isEmpty()) {
                 m_workView = data.toMap();
+                dropSettled(m_workView, "cards", sentAt);
+            }
             emit workChanged();
         }
         if (m_workAgain || chat != m_workChat) {
@@ -5004,11 +5007,7 @@ void Backend::pasteMcp(const QString &address) {
 }
 
 void Backend::approveAlways(const QString &inboxId) {
-    call("POST", "/inbox/" + inboxId + "/answer", QVariantMap{{"text", "approve"}, {"always", true}}, [this](const QString &err, const QVariant &) {
-        if (!err.isEmpty() && err != "version conflict" && err != "not found")
-            emit toast(err);
-        loadInbox();
-    });
+    sendAnswer(inboxId, "always", {{"text", "approve"}, {"always", true}});
 }
 
 void Backend::stop(bool tree) {
@@ -5052,14 +5051,57 @@ void Backend::setModel(const QString &modelId, const QVariant &effort) {
 void Backend::setEffort(const QString &effort) { setModel(QString(), effort); }
 
 void Backend::answer(const QString &inboxId, const QString &text) {
-    call("POST", "/inbox/" + inboxId + "/answer", QVariantMap{{"text", text}}, [this, inboxId](const QString &err, const QVariant &) {
-        // answered already (on another device, or twice) or gone: the list says so
-        if (!err.isEmpty() && err != "version conflict" && err != "not found")
-            emit toast(err);
-        else
+    sendAnswer(inboxId, text, {{"text", text}});
+}
+
+// One answer at a time per item; the server's word settles it, or gives the card back.
+void Backend::sendAnswer(const QString &inboxId, const QString &shown, const QVariantMap &body) {
+    if (inboxId.isEmpty() || m_answering.contains(inboxId))
+        return;
+    m_answering.insert(inboxId, shown);
+    emit answeringChanged();
+    call("POST", "/inbox/" + inboxId + "/answer", body, [this, inboxId, sentAt = m_changes](const QString &err, const QVariant &) {
+        // answered already (on another device, or twice) or gone: settled as well; so is one the
+        // stream settled meanwhile, whatever became of this request
+        if (!err.isEmpty() && err != "version conflict" && err != "not found" && !settledSince(inboxId, sentAt)) {
+            emit toast(tr("Not answered: %1").arg(err));
+        } else {
             m_drafts.remove(inboxId);
+            inboxSettled(inboxId);
+        }
+        m_answering.remove(inboxId); // (after the card is settled: its buttons don't come back for a moment)
+        emit answeringChanged();
         loadInbox();
     });
+}
+
+// It waits no more: off every list now, not when they're next read.
+void Backend::inboxSettled(const QString &inboxId) {
+    if (inboxId.isEmpty())
+        return;
+    m_settled.insert(inboxId, ++m_changes);
+    if (m_inbox.removeIf([&](const QVariant &i) { return i.toMap().value("id") == inboxId; }) > 0)
+        emit inboxChanged();
+    const quint64 before = m_changes - 1;
+    if (QVariantMap next = m_workView; !next.isEmpty()) {
+        dropSettled(next, "cards", before);
+        if (next != m_workView) {
+            m_workView = next;
+            emit workChanged();
+        }
+    }
+    QVariantMap all = m_workAll;
+    QVariantList projects = all.value("projects").toList();
+    for (QVariant &v : projects) {
+        QVariantMap p = v.toMap();
+        dropSettled(p, "rows", before);
+        v = p;
+    }
+    if (all.isEmpty() || projects == all.value("projects").toList())
+        return;
+    all["projects"] = projects;
+    m_workAll = all;
+    emit workAllChanged();
 }
 
 void Backend::openArtifact(const QString &id, int version, bool fromLink, bool user) {
@@ -6309,6 +6351,8 @@ void Backend::handleEvent(const QVariantMap &ev) {
         return;
     }
     if (type == "mcp_auth" || type == "inbox_resolved") {
+        if (type == "inbox_resolved")
+            inboxSettled(p.value("id").toString());
         loadInbox();
         readWorkSoon();
         workAllMoved();
@@ -6552,6 +6596,8 @@ void Backend::handleEvent(const QVariantMap &ev) {
     } else if (type == "build") {
         loadProject();
     } else if (type == "question" || type == "answer" || type == "approval" || type == "approval_resolved" || type == "automation_notice" || type == "resource_notice") {
+        if (type == "answer" || type == "approval_resolved")
+            inboxSettled(p.value("id").toString());
         loadInbox();
         if (type == "resource_notice")
             workAllMoved();

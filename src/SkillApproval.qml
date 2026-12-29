@@ -315,13 +315,14 @@ Rectangle {
                 color: Ui.muted; font.pixelSize: Ui.fontSmall
                 wrapMode: Text.Wrap
             }
-            PrimaryButton { text: qsTr("Decline"); quiet: true; onClicked: backend.answer(card.meta.id, "deny") }
-            PrimaryButton { // approving what was read: all of it
+            AnswerButton { text: qsTr("Decline"); quiet: true; itemId: card.meta.id || ""; answer: "deny" }
+            AnswerButton { // approving what was read: all of it
                 objectName: "skillApprove"
                 text: card.action === "skill_import" ? qsTr("Install skill") : card.action === "skill_delete" ? qsTr("Delete skill") : qsTr("Save skill")
                 tone: card.action === "skill_delete" ? Ui.bad : Ui.accent
-                enabled: card.read
-                onClicked: backend.answer(card.meta.id, "approve")
+                ready: card.read
+                itemId: card.meta.id || ""
+                answer: "approve"
             }
         }
         Row {
