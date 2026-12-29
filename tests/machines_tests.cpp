@@ -36,6 +36,46 @@ void SwitchboardTests::machinesTailscaleVersion() {
     QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
 }
 
+// A machine that runs another build than the server's says what it runs and what happens next,
+// with the server's reason whole when it can't update itself, or not yet.
+void SwitchboardTests::machinesOutdated() {
+    HostSetup hostSetup;
+    QmlHarness h(940, 620);
+    h.view.rootContext()->setContextProperty("hostSetup", &hostSetup);
+    auto machine = [](const char *id, const char *name, QVariantMap outdated) {
+        QVariantMap m{{"id", id}, {"name", name}, {"online", false}, {"state", "active"}, {"running", 0}, {"capacity", 2}, {"labels", QVariantList{name}},
+                      {"info", QVariantMap{{"hostname", name}, {"cpus", 6}, {"memory_mb", 14336}}}};
+        if (!outdated.isEmpty()) m["outdated"] = outdated;
+        return m;
+    };
+    const QString dev = "the server runs a development build (1.26.0-dev.4+g1a2b3c4), so there is no release for arm64 to download";
+    const QString down = "the server couldn't download release 1.26.0 for arm64: downloading from github.com: no answer for 1m0s";
+    h.backend.m_machines = {
+        QVariantMap{{"id", "local"}, {"name", "This machine"}, {"online", true}, {"state", "active"}, {"running", 1}, {"capacity", 4}, {"labels", QVariantList{}},
+                    {"info", QVariantMap{{"cpus", 16}, {"memory_mb", 65536}}}},
+        machine("m_1", "macbook", {{"build", "1.25.0"}, {"arch", "arm64"}, {"self_update", true}}),
+        machine("m_2", "mac-mini", {{"build", "1.25.0"}, {"arch", "arm64"}, {"self_update", true}, {"reason", down}}),
+        machine("m_3", "mac-studio", {{"build", "1.25.0"}, {"arch", "arm64"}, {"self_update", false}, {"reason", dev}}),
+        machine("m_4", "mac-lab", {{"build", "1.24.0"}, {"arch", "arm64"}, {"self_update", false}}),
+    };
+    QVERIFY2(h.load("import QtQuick\nimport QtQuick.Controls.Material\nRectangle { color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent;"
+                    " Material.background: Ui.raised; Material.foreground: Ui.strong; MachinesPane { objectName: \"pane\"; anchors.fill: parent } }"),
+             qPrintable(h.warnings.join("\n")));
+    h.shot("machines-outdated");
+    QSet<int> edges; // the chats column lines up, long reasons or not
+    for (QQuickItem *t : itemsNamed(h.view.rootObject(), "machineChats")) edges << qRound(t->mapToScene(QPointF(t->width(), 0)).x());
+    QCOMPARE(edges.size(), 1);
+    const QStringList lines = h.texts().split('\n');
+    QVERIFY(lines.contains("runs 1.25.0: updating itself to the server's"));
+    QVERIFY(lines.contains("runs 1.25.0, waiting for its update: " + down));
+    QVERIFY(lines.contains("runs 1.25.0 on arm64: update it by hand (" + dev + ")"));
+    QVERIFY(lines.contains("runs 1.24.0 on arm64: update it by hand")); // (an older server says no reason)
+    QCOMPARE(lines.count("updating itself"), 1);
+    QCOMPARE(lines.count("outdated"), 3);
+    QVERIFY(!h.texts().contains("swbctl setup machine")); // (it refuses arm64)
+    QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+}
+
 // docs pictures: Settings -> Machines with three machines, and one machine's Usage tab
 void SwitchboardTests::docMachineShots() {
     HostSetup hostSetup;

@@ -15,7 +15,7 @@ ColumnLayout {
     property string subtitle: ""
     property bool mono: false            // the subtitle is an address, a path
     property color subtitleColor: Ui.muted
-    property bool subtitleWraps: false   // the subtitle is a sentence to read whole (up to three lines)
+    property bool subtitleWraps: false   // the subtitle is a sentence to read whole (up to six lines)
     property bool divider: false         // a line above: the rows after the first
     property bool header: false          // column names, small and muted
     property bool compact: false         // one 40 px line: the subtitle follows the title
@@ -107,6 +107,7 @@ ColumnLayout {
             Text {
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
+                Layout.preferredWidth: lr.subtitleWraps ? 1 : -1 // (a long one would squeeze the columns out of line)
                 visible: text !== "" && !lr.compact
                 text: lr.subtitle
                 color: lr.subtitleColor
@@ -114,7 +115,7 @@ ColumnLayout {
                 font.family: lr.mono ? Ui.mono : Qt.application.font.family
                 elide: lr.mono ? Text.ElideMiddle : Text.ElideRight
                 wrapMode: lr.subtitleWraps ? Text.WordWrap : Text.NoWrap
-                maximumLineCount: lr.subtitleWraps ? 3 : 1
+                maximumLineCount: lr.subtitleWraps ? 6 : 1
             }
         }
         RowLayout {

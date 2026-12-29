@@ -169,6 +169,10 @@ Rectangle {
     property var loads: ({}) // machine id -> how many readings in a row were too high
     readonly property var machineLines: backend.machines.map(m => {
         const name = m.id === "local" ? qsTr("The server") : m.name || m.id
+        const o = m.outdated
+        if (o) return { id: m.id, bad: !o.self_update || !!o.reason, tip: [o.self_update ? "" : qsTr("Update it by hand"), o.reason || ""].filter(s => s).join(": "),
+                        text: !o.self_update ? qsTr("%1 is outdated").arg(name)
+                            : o.reason ? qsTr("%1 is waiting for its update").arg(name) : qsTr("%1 is updating itself").arg(name) }
         if (!m.online) return { id: m.id, bad: true, text: qsTr("%1 is offline").arg(name), tip: m.last_seen ? qsTr("Last seen %1 ago").arg(schedule.ago(m.last_seen, Date.now())) : "" }
         if (m.disk && m.disk.low) return { id: m.id, text: qsTr("%1 is low on disk").arg(name), tip: qsTr("%1 free; new chats start on other machines").arg(Ui.fileSize(m.disk.free || 0)) }
         if ((loads[m.id] || 0) >= 2) return { id: m.id, text: qsTr("%1 is overloaded").arg(name), tip: qsTr("Its processor or memory is over 90% used") }

@@ -80,11 +80,15 @@ ColumnLayout {
     readonly property int runsW: 72
     function stateTint(m) { return m.outdated ? Ui.warn : !m.online ? Ui.bad : m.state === "draining" ? Ui.warn : Ui.ok }
     // a machine that runs another build than the server's (it was told to update itself): what it
-    // runs, and whether it updates on its own (another CPU: someone updates it by hand)
+    // runs, whether it updates on its own, and the server's reason when it can't, or not yet
     function outdatedText(m) {
         const o = m.outdated
-        return o.self_update ? qsTr("runs %1: updating itself to the server's").arg(o.build || "?")
-                             : qsTr("runs %1 on %2: update it by hand (swbctl setup machine)").arg(o.build || "?").arg(o.arch || "?")
+        if (!o.self_update) {
+            const byHand = qsTr("runs %1 on %2: update it by hand").arg(o.build || "?").arg(o.arch || "?")
+            return o.reason ? byHand + " (" + o.reason + ")" : byHand
+        }
+        return o.reason ? qsTr("runs %1, waiting for its update: %2").arg(o.build || "?").arg(o.reason)
+                        : qsTr("runs %1: updating itself to the server's").arg(o.build || "?")
     }
     function subtitle(m) {
         const parts = [m.outdated ? outdatedText(m) : detail(m)]
@@ -123,6 +127,7 @@ ColumnLayout {
                     divider: true
                     title: m.id === "local" ? qsTr("Control Plane") : m.name
                     subtitle: pane.subtitle(m)
+                    subtitleWraps: !!(m.outdated && m.outdated.reason)
                     leadingWidth: 34
                     RowLayout { // what agents run there beside their chats (opens its Resources)
                         objectName: "machineResLine"
@@ -192,7 +197,7 @@ ColumnLayout {
                     badges: [
                         Chip {
                             visible: !!row.m.outdated || !row.m.online || row.m.state === "draining"
-                            text: row.m.outdated ? (row.m.outdated.self_update ? qsTr("updating itself") : qsTr("outdated"))
+                            text: row.m.outdated ? (row.m.outdated.self_update && !row.m.outdated.reason ? qsTr("updating itself") : qsTr("outdated"))
                                 : !row.m.online ? qsTr("offline") : row.m.removing ? qsTr("removing when idle") : qsTr("no new chats")
                             tint: row.m.outdated ? Ui.warn : !row.m.online ? Ui.bad : Ui.warn
                         },
