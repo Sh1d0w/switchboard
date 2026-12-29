@@ -749,3 +749,67 @@ void SwitchboardTests::settingsPageKeyboardAndGuards() {
     emit b.securityChanged();
     QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
 }
+
+// The first screens cover the window: a click on them never presses what they hide, where the
+// "first run" page has a button that opens Settings.
+void SwitchboardTests::firstScreensTakeTheirClicks() {
+    const QByteArray addr = qgetenv("SB_ADDR"); // (it would skip the welcome screen)
+    qunsetenv("SB_ADDR");
+    const auto restore = qScopeGuard([&] { if (!addr.isNull()) qputenv("SB_ADDR", addr); });
+    MainWindowHarness mw;
+    QVERIFY(mw.ready);
+    QVERIFY(QFile::remove(mw.config.path() + "/switchboard/local")); // (a new user)
+    std::unique_ptr<QQmlApplicationEngine> engine;
+    QQuickWindow *w = mw.open(engine, true);
+    QVERIFY(w);
+    Backend &b = mw.backend;
+    auto *firstRun = w->findChild<QQuickItem *>("firstRun");
+    QVERIFY(firstRun);
+    const auto firstRunButton = [&]() -> QQuickItem * {
+        for (QQuickItem *i : itemsNamed(firstRun, "firstRunButton"))
+            if (i->isVisible())
+                return i;
+        return nullptr;
+    };
+    const auto clickOver = [&](QQuickItem *i) {
+        QVERIFY(settledOn(*w, i, 2000));
+        QTest::mouseClick(w, Qt::LeftButton, {}, i->mapToScene(QPointF(i->width() / 2, i->height() / 2)).toPoint());
+    };
+
+    // the welcome screen, over "Connect to a server…"
+    QVERIFY(!b.setupDone());
+    auto *welcome = w->findChild<QQuickItem *>("welcome");
+    QVERIFY(welcome && welcome->isVisible());
+    QTRY_VERIFY(firstRunButton());
+    clickOver(firstRunButton());
+    QCOMPARE(w->property("over").toString(), QString());
+    const auto cards = itemsNamed(welcome, "welcomeOption");
+    QCOMPARE(cards.size(), 2);
+    clickOver(cards[1]); // (its own clicks still work)
+    QCOMPARE(welcome->property("choice").toString(), QString("here"));
+    QCOMPARE(w->property("over").toString(), QString());
+    QTest::keyClick(w, Qt::Key_Comma, Qt::ControlModifier);
+    QCOMPARE(w->property("over").toString(), QString());
+
+    // the pairing gate, over "Add a model provider"
+    QFile local(mw.config.path() + "/switchboard/local");
+    QVERIFY(local.open(QIODevice::WriteOnly));
+    local.close();
+    emit b.setupDoneChanged();
+    b.m_connected = true;
+    emit b.connectedChanged();
+    b.m_securityGate = "pair";
+    emit b.securityChanged();
+    QTRY_VERIFY(w->findChild<QQuickItem *>("securityGate")->isVisible());
+    QTRY_VERIFY(!welcome->isVisible() && firstRunButton());
+    clickOver(firstRunButton());
+    QCOMPARE(w->property("over").toString(), QString());
+
+    // paired: the button is there to press
+    b.m_securityGate = "";
+    emit b.securityChanged();
+    QTRY_VERIFY(!w->findChild<QQuickItem *>("securityGate")->isVisible());
+    clickOver(firstRunButton());
+    QTRY_COMPARE(w->property("over").toString(), QString("settings"));
+    QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+}

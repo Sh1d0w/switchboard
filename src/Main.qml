@@ -384,7 +384,7 @@ ApplicationWindow {
     Shortcut { sequence: Ui.keys.automations; context: Qt.ApplicationShortcut; enabled: win.keysFree; onActivated: win.over === "automations" ? automations.pressEscape() : automations.open() }
     Shortcut { sequence: Ui.keys.machines; context: Qt.ApplicationShortcut; enabled: win.keysFree && backend.ownerSurface; onActivated: win.openSettings(4) }
     // (Settings stays reachable while the window is blocked: the server's address is there)
-    Shortcut { sequence: Ui.keys.settings; context: Qt.ApplicationShortcut; enabled: !win.popupShown || win.blocked; onActivated: win.openSettings(0) }
+    Shortcut { sequence: Ui.keys.settings; context: Qt.ApplicationShortcut; enabled: backend.setupDone && (!win.popupShown || win.blocked); onActivated: win.openSettings(0) }
     Shortcut {
         sequence: Ui.keys.switcher
         context: Qt.ApplicationShortcut
@@ -405,10 +405,11 @@ ApplicationWindow {
         onActivated: help.toggle()
         onActivatedAmbiguously: help.toggle()
     }
-    // the server and this app can't work together (VersionBlock covers the window), or this
-    // device isn't paired yet (the gate covers it): the shortcuts to what's under are off
-    // (quitting and Settings stay)
-    readonly property bool blocked: versionBlock.active || securityGate.active
+    // where the control plane runs isn't chosen yet (Welcome covers the window), the server and
+    // this app can't work together (VersionBlock does), or this device isn't paired yet (the
+    // gate does): the shortcuts to what's under are off (quitting stays, and Settings after
+    // Welcome)
+    readonly property bool blocked: !backend.setupDone || versionBlock.active || securityGate.active
     // a dialog with its own Ctrl+S is open: the editors behind it leave the key alone
     readonly property bool saveKeyTaken: (automations.opened && Ui.modals === 0) || projectDlg.opened || memoryViewer.opened
     // The window's popups, in one place: the dialogs over it, and the dock's views (opened
@@ -470,6 +471,8 @@ ApplicationWindow {
     Item {
         id: page
         anchors.fill: parent
+        // (a cover's own MouseArea can't keep taps from the handlers under it: see the RowLayout)
+        enabled: !win.blocked || win.over === "settings"
         LayoutMirroring.enabled: Qt.application.layoutDirection === Qt.RightToLeft
         LayoutMirroring.childrenInherit: true
 
@@ -684,6 +687,7 @@ ApplicationWindow {
                 }
                 Spinner { anchors.horizontalCenter: parent.horizontalCenter; running: !backend.connected; size: 18 }
                 PrimaryButton {
+                    objectName: "firstRunButton"
                     anchors.horizontalCenter: parent.horizontalCenter
                     visible: !backend.connected
                     quiet: true
@@ -691,6 +695,7 @@ ApplicationWindow {
                     onClicked: win.openSettings(3)
                 }
                 PrimaryButton {
+                    objectName: "firstRunButton"
                     anchors.horizontalCenter: parent.horizontalCenter
                     visible: backend.connected
                     text: win.needsProvider ? qsTr("Add a model provider") : qsTr("Create a project")
@@ -864,6 +869,7 @@ ApplicationWindow {
 
     // First launch: choose where the control plane runs; nothing else until that's done.
     Welcome {
+        objectName: "welcome"
         anchors.fill: parent
         visible: !backend.setupDone
         z: 1000
