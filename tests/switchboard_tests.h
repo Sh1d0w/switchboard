@@ -953,6 +953,7 @@ private slots:
     void helpOverlayFitsWindow();
     void windowShortcutsAndPalettes();
     void settingsAndAutomationsArePages();
+    void settingsAndAutomationsKeepTheirMeasure();
     void settingsPageKeyboardAndGuards();
     void firstScreensTakeTheirClicks();
     void windowMarksAreTheAppIcon();
@@ -1445,6 +1446,7 @@ private slots:
     void tipSitsOverItsItem();
     void oneTipAtATime();
     void tipByKeyboard();
+    void tipBesideItsItem();
     void tipTextsAreShort();
     // operator_tests.cpp
     void operatorTranscriptRows();

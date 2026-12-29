@@ -162,88 +162,66 @@ FocusScope {
         // ===== the sections =====
         PanelNav {
             id: nav
+            objectName: "settingsSections"
             Layout.fillHeight: true
             Layout.preferredWidth: implicitWidth
-            Behavior on Layout.preferredWidth { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
             sections: dlg.sections
             current: dlg.tab
             onPicked: (k) => dlg.loadTab(k)
-            footer: ColumnLayout {
-                spacing: 4
-                Text {
-                    visible: dlg.escArmed
-                    Layout.leftMargin: 10
-                    Layout.fillWidth: true
-                    textFormat: Text.PlainText
-                    wrapMode: Text.Wrap
-                    text: qsTr("A pairing code is showing. Press Esc again to leave without it.")
-                    color: Ui.warn
-                    font.pixelSize: Ui.fontSmall
-                }
-                Text {
-                    visible: dlg.blockedHint
-                    Layout.leftMargin: 10
-                    Layout.fillWidth: true
-                    textFormat: Text.PlainText
-                    wrapMode: Text.Wrap
-                    text: qsTr("This device isn't paired. Esc goes back to pairing.")
-                    color: Ui.warn
-                    font.pixelSize: Ui.fontSmall
-                }
-                Text { // this app's version, out of the way
-                    Layout.leftMargin: 10
-                    textFormat: Text.PlainText
-                    text: qsTr("Switchboard %1").arg(backend.appVersion)
-                    color: Ui.muted
-                    font.pixelSize: Ui.fontSmall
-                    elide: Text.ElideRight
-                    Layout.fillWidth: true
-                }
+            pageTitle: qsTr("Settings")
+            compact: dlg.width < 760 // (the cards need the room)
+            footer: Text { // this app's version, out of the way
+                Layout.leftMargin: 12
+                textFormat: Text.PlainText
+                text: qsTr("Switchboard %1").arg(backend.appVersion)
+                color: Ui.muted
+                font.pixelSize: Ui.fontSmall
+                elide: Text.ElideRight
+                Layout.fillWidth: true
             }
         }
 
         // ===== the open section =====
-        // (on a wide window the column keeps the 746 px measure, left-aligned)
         ColumnLayout {
+            id: section
+            readonly property int edge: Ui.pageEdge(width)
             Layout.fillWidth: true
             Layout.minimumWidth: 0 // (a narrow window compresses the panes, it doesn't overflow)
-            Layout.maximumWidth: 746
             Layout.fillHeight: true
             spacing: 0
 
-            RowLayout { // its name, and what it's for in a line under it
-                Layout.fillWidth: true
-                Layout.leftMargin: 20
-                Layout.rightMargin: 20
+            Text { // its name, and what it's for in a line under it
+                objectName: "settingsSection"
+                Layout.leftMargin: section.edge
                 Layout.topMargin: 20
-                spacing: 8
-                Text {
-                    objectName: "settingsSection"
-                    textFormat: Text.PlainText
-                    text: dlg.current.name
-                    color: Ui.strong
-                    font.pixelSize: Ui.fontLarge
-                    font.weight: Font.DemiBold
-                }
-                Item { Layout.fillWidth: true }
+                textFormat: Text.PlainText
+                text: dlg.current.name
+                color: Ui.strong
+                font.pixelSize: Ui.fontTitle
+                font.weight: Font.DemiBold
             }
             Text {
                 objectName: "settingsBlurb"
                 Layout.fillWidth: true
-                Layout.leftMargin: 20
-                Layout.rightMargin: 20
+                Layout.maximumWidth: Ui.pageColumn
+                Layout.leftMargin: section.edge
+                Layout.rightMargin: section.edge
                 Layout.topMargin: 4
                 visible: text !== ""
                 textFormat: Text.PlainText
-                elide: Text.ElideRight
-                text: dlg.current.blurb || ""
-                color: Ui.muted
+                wrapMode: Text.Wrap
+                // (in the blurb's place, so the page under it doesn't move)
+                readonly property string hint: dlg.escArmed ? qsTr("A pairing code is showing. Press Esc again to leave without it.")
+                    : dlg.blockedHint ? qsTr("This device isn't paired. Esc goes back to pairing.") : ""
+                text: hint || dlg.current.blurb || ""
+                color: hint !== "" ? Ui.warn : Ui.muted
                 font.pixelSize: Ui.fontBody
             }
 
             Item {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+                Layout.topMargin: 8
 
                 PanelPage {
                     id: modelsPage

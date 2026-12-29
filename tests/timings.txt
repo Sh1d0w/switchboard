@@ -7,6 +7,7 @@ androidMachineLimit 0.3
 androidMachineView 0.9
 androidProjectSection 1.0
 androidSettingsCard 2.5
+answersSettleTheirCards 1.0
 appOpensOnTheDashboard 1.3
 approvalModalShowsHowARemoteEndEnded 3.2
 approvalRequestsFromOtherDevices 0.2
@@ -114,7 +115,6 @@ damagedPostersShowTheFallback 0.2
 dashboardFeedColumn 3.6
 dashboardFirstReadAndFailures 1.6
 dashboardNeedsYou 1.0
-answersSettleTheirCards 1.0
 dashboardServerCard 1.7
 dashboardShowsEachProjectsWork 2.7
 dashboardUsageFollowsTheChats 9.5
@@ -202,13 +202,13 @@ notifySettingsPane 0.7
 oneTipAtATime 4.6
 operatorConversationsAndStates 3.5
 operatorFilesInTheWindow 2.0
-operatorUnsentConversationGoesAtTheNextStart 0.1
 operatorOverEveryProject 4.5
 operatorPageInTheWindow 6.7
 operatorReplayAndRetry 4.2
 operatorSettingsAndEntryPoints 3.6
 operatorStreamFollowsTheServer 2.3
 operatorTranscriptTakesItsOwnEvents 1.6
+operatorUnsentConversationGoesAtTheNextStart 0.1
 overflowMenuAndHeaderLevels 3.1
 overflowMenuRowsAndKeys 2.3
 overviewPanelEmpty 0.7
@@ -281,6 +281,7 @@ savedModelsStayChosen 0.2
 sendNowWaitsForCommand 0.5
 sendVideoNotesPosts 0.2
 serverWorkStops 0.2
+settingsAndAutomationsKeepTheirMeasure 42.5
 settingsCloseButtonCloses 0.5
 sharedLoadSeesAChange 1.0
 sidebarAndChatPaneLoad 0.9
@@ -300,6 +301,7 @@ swbctlDownloads 1.9
 swbctlRunReadsProtocol 3.8
 textReadsInEveryTheme 0.2
 timersChipListsAndCancels 0.9
+tipBesideItsItem 0.8
 tipByKeyboard 2.0
 tipFollowsTheTheme 1.4
 tipKeepsItsWrittenLines 0.7

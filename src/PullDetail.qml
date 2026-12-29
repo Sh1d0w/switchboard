@@ -523,8 +523,8 @@ Item {
                             id: descBox
                             Layout.fillWidth: true
                             readonly property bool has: !!pd.pv && (pd.pv.description_html || "").trim() !== ""
-                            readonly property real overflow: has ? Math.max(0, desc.contentsSize.height - height) : 0 // (past the cap the page scrolls itself)
-                            implicitHeight: has ? Math.max(60, Math.min(desc.contentsSize.height, 4000)) : empty.implicitHeight
+                            readonly property real overflow: has ? Math.max(0, desc.pageHeight - height) : 0 // (past the cap the page scrolls itself)
+                            implicitHeight: has ? Math.max(60, Math.min(desc.pageHeight, 4000)) : empty.implicitHeight
                             Text { id: empty; visible: !parent.has; text: qsTr("No description"); color: Ui.muted; font.pixelSize: Ui.fontBody; textFormat: Text.PlainText }
                             SandboxView {
                                 id: desc

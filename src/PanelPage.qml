@@ -3,7 +3,8 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 // One section's page in a sectioned panel (Settings, Project settings): its own scroll, and
-// a soft entrance when it's opened. Every page stays made while the panel is (what's typed
+// a soft entrance when it's opened. In a wide pane its column stops at Ui.pageColumn, and the
+// scrollbar stays at the pane's edge. Every page stays made while the panel is (what's typed
 // in one survives a visit to another); only the current one shows.
 //   PanelPage { current: dlg.tab === 0; ModelsPane { Layout.fillWidth: true } }
 ScrollView {
@@ -18,6 +19,7 @@ ScrollView {
     contentWidth: availableWidth
     contentHeight: col.implicitHeight + 34
     ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+    ScrollBar.vertical.width: 6
     onCurrentChanged: if (current) { scrollToTop(); enter.restart() }
     transform: Translate { id: shift }
     ParallelAnimation {
@@ -27,9 +29,10 @@ ScrollView {
     }
     ColumnLayout {
         id: col
-        x: 20
+        objectName: "panelColumn"
+        x: Ui.pageEdge(page.width)
         y: 14
-        width: page.availableWidth - 40
+        width: Math.min(Ui.pageColumn, page.availableWidth - 2 * x)
         spacing: 24
     }
 }

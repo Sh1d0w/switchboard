@@ -10,6 +10,8 @@ ColumnLayout {
     id: sp
     spacing: 12
 
+    readonly property bool narrow: width < 460 // (the seven presets don't fit side by side)
+
     // ---- what it holds ----
     property string preset: "daily"
     property int hour: 9
@@ -108,9 +110,19 @@ ColumnLayout {
         }
     }
 
-    // ---- preset: a segmented control with a sliding highlight ----
+    // ---- preset: a segmented control with a sliding highlight, or a list in a narrow form ----
+    Select {
+        objectName: "schedulePresets"
+        visible: sp.narrow
+        Layout.fillWidth: true
+        Accessible.name: qsTr("How often")
+        model: sp.presets.map(p => p.label)
+        currentIndex: seg.current
+        onActivated: (i) => sp.choose(sp.presets[i].key)
+    }
     Rectangle {
         id: seg
+        visible: !sp.narrow
         Layout.fillWidth: true
         implicitHeight: 34
         radius: height / 2
@@ -168,6 +180,7 @@ ColumnLayout {
         clip: true
         ColumnLayout {
             id: controls
+            objectName: "scheduleControls"
             width: parent.width
             spacing: 10
             // re-appears softly when the preset changes
@@ -248,30 +261,43 @@ ColumnLayout {
                 TimeField { hour: sp.hour; minute: sp.minute; onEdited: (h, m) => sp.edit(() => { sp.hour = h; sp.minute = m }) }
             }
 
-            // Weekly: days and a time
-            RowLayout {
+            // Weekly: days and a time (under them in a narrow form)
+            Flow {
                 visible: sp.preset === "weekly"
+                Layout.fillWidth: true
                 spacing: 10
-                DayChips { days: sp.days; onEdited: (d) => sp.edit(() => sp.days = d) }
-                Text { textFormat: Text.PlainText; text: qsTr("at"); color: Ui.text; font.pixelSize: Ui.fontBody; Layout.leftMargin: 4 }
-                TimeField { hour: sp.hour; minute: sp.minute; onEdited: (h, m) => sp.edit(() => { sp.hour = h; sp.minute = m }) }
+                DayChips { height: 34; topPadding: 2; days: sp.days; onEdited: (d) => sp.edit(() => sp.days = d) }
+                RowLayout {
+                    spacing: 10
+                    Text { textFormat: Text.PlainText; text: qsTr("at"); color: Ui.text; font.pixelSize: Ui.fontBody }
+                    TimeField { hour: sp.hour; minute: sp.minute; onEdited: (h, m) => sp.edit(() => { sp.hour = h; sp.minute = m }) }
+                }
             }
 
             // Monthly: a day of the month and a time
             ColumnLayout {
                 visible: sp.preset === "monthly"
+                Layout.fillWidth: true
                 spacing: 6
-                RowLayout {
+                Flow {
+                    Layout.fillWidth: true
                     spacing: 10
-                    Text { textFormat: Text.PlainText; text: qsTr("On day"); color: Ui.text; font.pixelSize: Ui.fontBody }
-                    Select {
-                        Layout.preferredWidth: 72
-                        model: Array.from({ length: 31 }, (_, i) => String(i + 1))
-                        currentIndex: sp.dom - 1
-                        onActivated: (i) => sp.edit(() => sp.dom = i + 1)
+                    RowLayout {
+                        spacing: 10
+                        Text { textFormat: Text.PlainText; text: qsTr("On day"); color: Ui.text; font.pixelSize: Ui.fontBody }
+                        Select {
+                            Layout.preferredWidth: 72
+                            model: Array.from({ length: 31 }, (_, i) => String(i + 1))
+                            currentIndex: sp.dom - 1
+                            onActivated: (i) => sp.edit(() => sp.dom = i + 1)
+                        }
+                        Text { textFormat: Text.PlainText; text: qsTr("of each month"); color: Ui.text; font.pixelSize: Ui.fontBody }
                     }
-                    Text { textFormat: Text.PlainText; text: qsTr("of each month, at"); color: Ui.text; font.pixelSize: Ui.fontBody }
-                    TimeField { hour: sp.hour; minute: sp.minute; onEdited: (h, m) => sp.edit(() => { sp.hour = h; sp.minute = m }) }
+                    RowLayout {
+                        spacing: 10
+                        Text { textFormat: Text.PlainText; text: qsTr("at"); color: Ui.text; font.pixelSize: Ui.fontBody }
+                        TimeField { hour: sp.hour; minute: sp.minute; onEdited: (h, m) => sp.edit(() => { sp.hour = h; sp.minute = m }) }
+                    }
                 }
                 Text {
                     visible: sp.dom > 28

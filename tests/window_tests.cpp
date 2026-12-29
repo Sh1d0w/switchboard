@@ -665,6 +665,193 @@ void SwitchboardTests::settingsAndAutomationsArePages() {
     QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
 }
 
+// At any window width both pages keep one left-aligned column, never wider than the app's measure,
+// with everything in it inside its edges and the scroll view reaching the window's edge.
+void SwitchboardTests::settingsAndAutomationsKeepTheirMeasure() {
+    MainWindowHarness mw;
+    QVERIFY(mw.ready);
+    seedModals(mw);
+    QByteArray runs = "[]";
+    mw.custom = [&runs, seeded = mw.custom](const MockGitHost::Req &r, int &status, QByteArray &out) {
+        if (r.path.section('?', 0, 0).endsWith("/runs")) {
+            out = runs;
+            return true;
+        }
+        if (r.path == "/whoami") {
+            out = R"({"version":"1.1.0","api":2,"api_min":1,"arch":"amd64","operator":true,"security":{"mode":"grace","claimed":true}})";
+            return true;
+        }
+        return seeded(r, status, out);
+    };
+    Backend &b = mw.backend;
+    // (every section shows: Operator, Security, Docker & devices)
+    b.m_server.insert("operator", true);
+    b.m_security = {{"mode", "grace"}, {"claimed", true}};
+    DeviceToken::Record device; // (unpaired, the app's calls stop at the gate)
+    device.token = "sbd_me";
+    device.deviceId = "dev_me";
+    device.scope = "owner";
+    b.m_device = device;
+    for (QVariant &m : b.m_machines) {
+        QVariantMap with = m.toMap();
+        with["capability"] = QVariantMap{{"docker", QVariantMap{{"tier", "vm"}}}};
+        m = with;
+    }
+    const auto machines = b.m_machines;
+    std::unique_ptr<QQmlApplicationEngine> engine;
+    QQuickWindow *w = mw.open(engine);
+    QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+    auto *settings = w->findChild<QQuickItem *>("settings");
+    auto *automations = w->findChild<QQuickItem *>("automations");
+    QVERIFY(settings && automations);
+    const auto rect = [](QQuickItem *i) { return i->mapRectToScene(QRectF(0, 0, i->width(), i->height())); };
+    const auto shown = [](QQuickItem *in, const char *name) -> QQuickItem * {
+        for (QQuickItem *i : itemsNamed(in, name))
+            if (i->isVisible())
+                return i;
+        return nullptr;
+    };
+    QStringList wrong;
+    // the words and controls that reach past the column's right edge
+    std::function<void(QQuickItem *, qreal, const QString &)> inside = [&](QQuickItem *item, qreal right, const QString &what) {
+        for (QQuickItem *c : item->childItems()) {
+            if (!c->isVisible() || c->opacity() == 0)
+                continue;
+            const QString text = c->property("text").toString();
+            const bool time = c->property("minutesOnly").isValid(); // (a TimeField)
+            if ((time || !text.isEmpty()) && rect(c).right() > right + 1)
+                wrong << QString("%1: \"%2\" ends at %3, its column at %4").arg(what, text.left(40)).arg(rect(c).right()).arg(right);
+            if (!c->clip())
+                inside(c, right, what);
+        }
+    };
+    const auto column = [&](QQuickItem *col, qreal paneLeft, const QString &what) {
+        const QRectF r = rect(col);
+        const qreal gap = r.left() - paneLeft;
+        if (gap < 20 || gap > 32)
+            wrong << QString("%1: its column starts %2 px into the pane").arg(what).arg(gap);
+        if (r.width() > 760)
+            wrong << QString("%1: %2 px wide").arg(what).arg(r.width());
+        if (r.right() > w->width() - 20)
+            wrong << QString("%1: its column ends at %2 of %3").arg(what).arg(r.right()).arg(w->width());
+        QQuickItem *flick = col;
+        while (flick && !flick->inherits("QQuickFlickable"))
+            flick = flick->parentItem();
+        if (!flick || qAbs(rect(flick).right() - w->width()) > 1)
+            wrong << what + ": its scroll view doesn't reach the window's edge";
+        inside(col, r.right(), what);
+    };
+
+    for (const int width : {900, 1280, 1600}) {
+        w->resize(width, 800);
+        for (const int tab : {0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 4}) {
+            QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, tab));
+            QTRY_COMPARE(w->property("over").toString(), QString("settings"));
+            b.m_machines = machines; // (the page asked the server for them)
+            emit b.machinesChanged();
+            QVERIFY(still(w, settings));
+            const QString what = QString("Settings %1 at %2").arg(tab).arg(width);
+            QQuickItem *col = shown(settings, "panelColumn"), *nav = shown(settings, "settingsSections"), *title = shown(settings, "settingsSection");
+            QVERIFY2(col && nav && title, qPrintable(what));
+            QCOMPARE(nav->property("compact").toBool(), width == 900);
+            const auto entries = itemsNamed(nav, "panelNavEntry");
+            const auto open = std::find_if(entries.begin(), entries.end(), [](QQuickItem *e) { return e->property("on").toBool(); });
+            QVERIFY2(open != entries.end(), qPrintable(what + ": not in the list"));
+            if (width == 900 && tab == 4) { // (the icon alone: its name in a tooltip)
+                QTest::mouseMove(w, rect(*open).center().toPoint());
+                QTRY_VERIFY(engine->findChild<QObject *>("tip") && engine->findChild<QObject *>("tip")->property("opened").toBool());
+                QCOMPARE(engine->findChild<QObject *>("tip")->property("text").toString(), title->property("text").toString());
+                QTest::mouseMove(w, QPoint(width - 40, 400));
+                QTRY_VERIFY(!engine->findChild<QObject *>("tip")->property("visible").toBool());
+            }
+            column(col, rect(nav).right(), what);
+            if (qAbs(rect(title).left() - rect(col).left()) > 1)
+                wrong << what + ": its title and its column don't line up";
+        }
+        mw.shot(w, QString("settings-page-%1").arg(width));
+        QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, 13));
+        QVERIFY(still(w, settings));
+        QQuickItem *list = shown(settings, "archiveList"), *title = shown(settings, "settingsSection"), *find = shown(settings, "archiveFind");
+        QVERIFY(list && title && find);
+        if (qAbs(rect(list).right() - w->width()) > 1 || qAbs(rect(find).left() - rect(title).left()) > 1)
+            wrong << QString("Archived chats at %1: out of line").arg(width);
+
+        QMetaObject::invokeMethod(settings, "close");
+        QMetaObject::invokeMethod(automations, "open");
+        QTRY_COMPARE(w->property("over").toString(), QString("automations"));
+        QTRY_VERIFY(shown(automations, "automationForm"));
+        QMetaObject::invokeMethod(automations, "setField", Q_ARG(QVariant, QString("name")), Q_ARG(QVariant, QString("Changed name")));
+        QTRY_VERIFY(automations->property("dirty").toBool());
+        QVERIFY(still(w, automations));
+        const QString what = QString("Automations at %1").arg(width);
+        QQuickItem *form = shown(automations, "automationForm"), *save = shown(automations, "automationSave");
+        QVERIFY2(form && save, qPrintable(what));
+        column(form, rect(automations->property("editorPane").value<QQuickItem *>()).left(), what);
+        if (qAbs(rect(save).right() - rect(form).right()) > 1)
+            wrong << what + ": Save doesn't end where the form does";
+        mw.shot(w, QString("automations-page-%1").arg(width));
+        QStringList whens; // (a narrow row says when it runs next in place of its timetable)
+        for (QQuickItem *i : itemsNamed(automations, "automationWhen"))
+            whens << i->property("text").toString();
+        QCOMPARE(whens.contains("Paused"), width == 900);
+        QQuickItem *presets = itemsNamed(automations, "schedulePresets").first();
+        QCOMPARE(presets->isVisible(), width == 900);
+        int index = 0;
+        QQuickItem *controls = shown(automations, "scheduleControls"); // (clipped, so looked at on their own)
+        QVERIFY(controls);
+        for (const char *preset : {"once", "hourly", "daily", "weekdays", "weekly", "monthly", "cron"}) {
+            QMetaObject::invokeMethod(presets->parentItem(), "choose", Q_ARG(QVariant, QString(preset)));
+            QCOMPARE(presets->property("currentIndex").toInt(), index++);
+            QVERIFY(still(w, automations));
+            inside(controls, rect(form).right(), what + ", " + preset);
+            if (!qstrcmp(preset, "weekly"))
+                mw.shot(w, QString("automations-weekly-%1").arg(width));
+        }
+        const QRectF pane = rect(automations->property("editorPane").value<QQuickItem *>());
+        automations->property("editorPane").value<QQuickItem *>()->setProperty("tab", "runs");
+        runs = "[]";
+        emit b.automationEvent("au_1", "run");
+        QTRY_VERIFY(shown(automations, "automationRunsEmpty"));
+        QVERIFY(still(w, automations));
+        const QRectF empty = rect(shown(automations, "automationRunsEmpty"));
+        if (empty.left() < pane.left() + 20 || empty.right() > w->width() - 20)
+            wrong << what + ": the empty Runs tab has no margin";
+        mw.shot(w, QString("automations-runs-%1").arg(width));
+        for (const char *status : {"running", "done"}) {
+            runs = QByteArray(R"([{"id":"ru_%1","status":"%1","trigger":"schedule","thread_id":"h1","thread_gone":false,"started":1798632000000}])").replace("%1", status);
+            emit b.automationEvent("au_1", "run");
+            const auto row = [&] {
+                QQuickItem *r = shown(automations, "automationRun");
+                return r && r->opacity() == 1 && r->property("live").toBool() == !qstrcmp(status, "running") ? r : nullptr;
+            };
+            QTRY_VERIFY(row());
+            inside(row(), rect(form).right(), what + ", a run: " + status);
+            QTRY_VERIFY2(!shown(row(), "automationRunWhen")->property("truncated").toBool(), qPrintable(what + ": when a run started is cut off"));
+            mw.shot(w, QString("automations-run-%1-%2").arg(status).arg(width));
+        }
+        automations->property("editorPane").value<QQuickItem *>()->setProperty("tab", "setup");
+        automations->setProperty("escArmed", true); // (its longest words, at the widths between too)
+        const int beside = width - int(automations->width());
+        for (const int footer : {width, width + 100, width + 164, beside + 960}) { // (960: the footer's words move)
+            w->resize(footer, 800);
+            for (const bool conflict : {false, true}) {
+                automations->setProperty("conflict", conflict);
+                automations->setProperty("saveError", conflict ? QString("Changed elsewhere since you opened it: reload or overwrite") : QString());
+                QVERIFY(still(w, automations));
+                if (shown(automations, "automationState")->property("truncated").toBool())
+                    wrong << QString("Automations at %1: the footer's words are cut off").arg(footer);
+            }
+        }
+        automations->setProperty("conflict", false);
+        automations->setProperty("saveError", QString());
+        QMetaObject::invokeMethod(automations, "discard");
+        QMetaObject::invokeMethod(automations, "close");
+        QTRY_COMPARE(w->property("over").toString(), QString());
+    }
+    QVERIFY2(wrong.isEmpty(), qPrintable(wrong.join("\n")));
+    QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+}
+
 // Settings as a page: Esc inside an in-place editor closes the editor, not the page;
 // Tab shows the focus ring and a click clears it; a live pairing code asks once before
 // leaving; over a blocked window the gate yields to Settings and Esc returns to it.
@@ -726,8 +913,13 @@ void SwitchboardTests::settingsPageKeyboardAndGuards() {
     QTRY_VERIFY(settings->property("held").toBool());
     QMetaObject::invokeMethod(settings, "focusRail"); // (the rail, not a field that swallows Esc)
     QTRY_VERIFY(w->property("focusInPage").toBool());
+    auto *blurb = settings->findChild<QQuickItem *>("settingsBlurb");
+    QVERIFY(still(w, w->contentItem()));
+    const qreal blurbHeight = blurb->height();
     QTest::keyClick(w, Qt::Key_Escape);
     QTRY_VERIFY(settings->property("escArmed").toBool());
+    QVERIFY(blurb->property("text").toString().startsWith("A pairing code is showing"));
+    QCOMPARE(blurb->height(), blurbHeight); // (the page under it stays where it is)
     QCOMPARE(w->property("over").toString(), QString("settings"));
     QTest::keyClick(w, Qt::Key_Escape);
     QTRY_COMPARE(w->property("over").toString(), QString(""));

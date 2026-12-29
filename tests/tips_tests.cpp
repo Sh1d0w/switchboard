@@ -152,6 +152,23 @@ void SwitchboardTests::oneTipAtATime() {
     QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
 }
 
+// In a column of icons it opens to the right of its item, over none of the others; the next one goes above again.
+void SwitchboardTests::tipBesideItsItem() {
+    QmlHarness h(400, 200);
+    QVERIFY2(h.load("import QtQuick\nimport Switchboard\nItem {"
+                    " Item { objectName: \"icon\"; x: 20; y: 80; width: 36; height: 30; HoverHandler { id: a } Tip.shown: a.hovered; Tip.text: \"Machines\"; Tip.beside: true }"
+                    " Item { objectName: \"plain\"; x: 200; y: 80; width: 36; height: 30; HoverHandler { id: b } Tip.shown: b.hovered; Tip.text: \"Other\" } }"),
+             qPrintable(h.warnings.join("\n")));
+    QTest::mouseMove(&h.view, middleOf(h.find("icon")));
+    QTRY_COMPARE(tipSays(h), QString("Machines"));
+    const QRectF box = tipRect(tipPopup(h));
+    QCOMPARE(box.left(), 20.0 + 36 + 6);
+    QVERIFY(qAbs(box.center().y() - 95) <= 1);
+    QTest::mouseMove(&h.view, middleOf(h.find("plain")));
+    QTRY_COMPARE(tipSays(h), QString("Other"));
+    QVERIFY(tipRect(tipPopup(h)).bottom() <= 80);
+}
+
 // Tab shows a control's tooltip and Esc closes it; a help note opens the same way, below its
 // icon, and Enter opens its page of the docs. A disabled button says why.
 void SwitchboardTests::tipByKeyboard() {

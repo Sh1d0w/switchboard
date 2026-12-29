@@ -8,6 +8,8 @@ import QtQuick.Layouts
 Item {
     id: runs
     property string automationId: ""
+    required property int edge
+    required property int column
     property real now: Date.now()
     property bool active: false // the tab shows: load, and follow changes
     property var items: []
@@ -45,10 +47,11 @@ Item {
     ListView {
         id: list
         anchors.fill: parent
+        anchors.leftMargin: runs.edge - 10 // (a row's own inset: its content lines up with the title)
         clip: true
         model: KeyedModel { key: "id"; rows: runs.items } // (keyed: only a new run animates in)
         boundsBehavior: Flickable.StopAtBounds
-        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; width: 6 }
         spacing: 2
         add: Transition {
             NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.normal }
@@ -64,16 +67,19 @@ Item {
             required property var modelData
             readonly property var r: modelData
             readonly property bool live: r.status === "running" || r.status === "starting"
-            width: list.width
+            readonly property bool tight: runs.column < (live ? 480 : 380) // (its buttons need the room: the trigger goes a line down)
+            readonly property string trigger: r.trigger === "manual" ? qsTr("run now") : qsTr("scheduled")
+            width: runs.column + 20
             implicitHeight: 54
             radius: Ui.rowCorner
             color: rHover.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
             Behavior on color { ColorAnimation { duration: Ui.fast } }
             HoverHandler { id: rHover }
+            objectName: "automationRun"
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: 10
-                anchors.rightMargin: 8
+                anchors.rightMargin: 10
                 spacing: 10
                 StatusLamp { status: rr.live ? "running" : rr.r.status === "done" ? "done" : rr.r.status === "skipped" ? "stopped" : "error" }
                 ColumnLayout {
@@ -82,13 +88,17 @@ Item {
                     RowLayout {
                         spacing: 6
                         Text {
+                            objectName: "automationRunWhen"
+                            Layout.fillWidth: rr.tight
+                            elide: Text.ElideRight
                             textFormat: Text.PlainText
                             text: schedule.when(rr.r.started || 0)
                             color: Ui.strong
                             font.pixelSize: Ui.fontBody
                         }
                         Chip {
-                            text: rr.r.trigger === "manual" ? qsTr("run now") : qsTr("scheduled")
+                            visible: !rr.tight
+                            text: rr.trigger
                             icon: rr.r.trigger === "manual" ? "play" : "calendar-clock"
                             implicitHeight: 18
                         }
@@ -96,7 +106,7 @@ Item {
                     Text {
                         Layout.fillWidth: true
                         textFormat: Text.PlainText // a server or agent error
-                        text: runs.statusText(rr.r)
+                        text: runs.statusText(rr.r) + (rr.tight ? "  ·  " + rr.trigger : "")
                         color: runs.tone(rr.r)
                         font.pixelSize: Ui.fontBody
                         elide: Text.ElideRight
@@ -120,7 +130,7 @@ Item {
                 PrimaryButton {
                     visible: !!rr.r.thread_id && !rr.r.thread_gone
                     text: qsTr("Open chat")
-                    trailingIcon: "chevron-right"
+                    trailingIcon: rr.tight ? "" : "chevron-right"
                     quiet: true; flat: true
                     implicitHeight: 28
                     onClicked: runs.openChat(rr.r.thread_id)
@@ -129,13 +139,18 @@ Item {
         }
     }
     Column { // nothing yet
-        anchors.centerIn: parent
+        objectName: "automationRunsEmpty"
+        anchors.verticalCenter: parent.verticalCenter
+        x: runs.edge + (runs.column - width) / 2
         spacing: 8
         visible: !runs.loading && runs.items.length === 0
         Icon { anchors.horizontalCenter: parent.horizontalCenter; name: runs.error ? "circle-alert" : "history"; size: 30; color: runs.error ? Ui.bad : Ui.muted }
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
             textFormat: Text.PlainText
+            width: Math.min(implicitWidth, runs.column)
+            wrapMode: Text.Wrap
+            horizontalAlignment: Text.AlignHCenter
             text: runs.error ? runs.error : qsTr("No runs yet")
             color: runs.error ? Ui.bad : Ui.strong
             font.pixelSize: Ui.fontBody
@@ -145,6 +160,9 @@ Item {
             visible: !runs.error
             anchors.horizontalCenter: parent.horizontalCenter
             textFormat: Text.PlainText
+            width: Math.min(implicitWidth, runs.column)
+            wrapMode: Text.Wrap
+            horizontalAlignment: Text.AlignHCenter
             text: qsTr("Each run shows here with its chat. Run now (Ctrl+Enter) to try it.")
             color: Ui.muted
             font.pixelSize: Ui.fontBody

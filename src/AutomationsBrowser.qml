@@ -63,6 +63,7 @@ FocusScope {
     property bool conflict: false      // the save found it changed elsewhere: reload or overwrite
     property bool saving: false
     property bool escArmed: false      // Esc once more discards and closes
+    readonly property bool narrow: width < 960 // (no room for the count, nor for words beside the buttons under the form)
     readonly property Item editorPane: editor // (for the screenshot harness)
     property real now: Date.now()
     readonly property string query: search.text.trim().toLowerCase()
@@ -437,28 +438,27 @@ FocusScope {
         // header: title, count, filter, search, New
         RowLayout {
             Layout.fillWidth: true
-            Layout.preferredHeight: 56
-            Layout.leftMargin: 20
-            Layout.rightMargin: 12
+            Layout.preferredHeight: Ui.pageBar
+            Layout.leftMargin: Ui.pageMargin
+            Layout.rightMargin: Ui.pageMargin
             spacing: 8
             Text {
                 textFormat: Text.PlainText
                 text: qsTr("Automations")
                 color: Ui.strong
-                font.pixelSize: Ui.fontLarge
-                font.weight: Font.Bold
+                font.pixelSize: Ui.fontHead
+                font.weight: Font.DemiBold
             }
             Text {
-                visible: text !== "" && br.width >= 700
-                Layout.fillWidth: true
-                Layout.maximumWidth: implicitWidth + 1
+                visible: !br.narrow
+                Layout.leftMargin: 8
                 textFormat: Text.PlainText
                 text: br.hasAny ? qsTr("%1 on  ·  %2 in all").arg(backend.automations.filter(a => a.enabled).length).arg(backend.automations.length)
                                 : qsTr("Recurring work, on a timetable")
                 color: Ui.muted
                 font.pixelSize: Ui.fontBody
-                elide: Text.ElideRight
             }
+            Item { Layout.fillWidth: true }
             Select {
                 id: projectBox
                 Layout.preferredWidth: 190
@@ -504,8 +504,9 @@ FocusScope {
         // the one-time note for schedules made before this screen
         Rectangle {
             Layout.fillWidth: true
-            Layout.leftMargin: 20
-            Layout.rightMargin: 20
+            Layout.maximumWidth: Ui.pageColumn
+            Layout.leftMargin: Ui.pageMargin
+            Layout.rightMargin: Ui.pageMargin
             Layout.topMargin: br.showHint ? 12 : 0
             Layout.bottomMargin: br.showHint ? 12 : 0
             Layout.preferredHeight: br.showHint ? 36 : 0
@@ -587,17 +588,20 @@ FocusScope {
 
                 // ---- the list ----
                 Item {
-                    Layout.preferredWidth: 320
+                    id: listPane
+                    Layout.preferredWidth: Math.max(240, Math.min(320, Math.round(br.width * 0.36)))
                     Layout.fillHeight: true
                     ListView {
                         id: list
                         anchors.fill: parent
-                        anchors.margins: 8
+                        anchors.leftMargin: 12
+                        anchors.topMargin: 8
+                        anchors.bottomMargin: 8
                         clip: true
                         model: rows
                         currentIndex: -1
                         boundsBehavior: Flickable.StopAtBounds
-                        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; width: 6 }
                         Keys.onUpPressed: br.step(-1)
                         Keys.onDownPressed: br.step(1)
                         Keys.onSpacePressed: br.toggleRow(currentIndex)
@@ -632,12 +636,12 @@ FocusScope {
                             // (one Tab stop: the current row, else the first; the arrows go on from it)
                             activeFocusOnTab: activeFocus || !header && (list.currentIndex < 0 ? index < 2 : ListView.isCurrentItem)
                             onActiveFocusChanged: if (activeFocus && list.currentIndex < 0) list.currentIndex = index
-                            width: list.width
+                            width: list.width - 12 // (the scrollbar runs beside the rows)
                             implicitHeight: header ? groupText.implicitHeight : 52
                             Text {
                                 id: groupText
                                 visible: item.header
-                                width: list.width
+                                width: item.width
                                 leftPadding: 12
                                 topPadding: 10
                                 bottomPadding: 4
@@ -665,7 +669,7 @@ FocusScope {
                     Rectangle {
                         visible: br.isNew
                         anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
-                        anchors.margins: 8
+                        anchors.leftMargin: 12; anchors.rightMargin: 12; anchors.bottomMargin: 8
                         height: 44
                         radius: Ui.rowCorner
                         color: Ui.selection
@@ -744,6 +748,10 @@ FocusScope {
         ModalFooter {
             shown: br.dirty
             lined: true
+            // its buttons end where the form does; its words start there too, given the room
+            readonly property int formX: listPane.width + 1 + editor.edge
+            insetLeft: br.narrow ? Ui.pageMargin : formX
+            insetRight: Math.max(editor.edge, width - formX - editor.column)
             side: RowLayout {
         id: state
         readonly property bool failed: br.saveError !== ""

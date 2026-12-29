@@ -431,7 +431,7 @@ void SwitchboardTests::pullDetailTallDescriptionScrolls() {
     QMetaObject::invokeMethod(pd, "load", Q_ARG(QVariant, false));
     auto desc = qobject_cast<QQuickItem *>(h.find("pullDescription"));
     QVERIFY(desc);
-    QTRY_VERIFY_WITH_TIMEOUT(desc->property("contentsSize").toSizeF().height() > 8000, 20000);
+    QTRY_VERIFY_WITH_TIMEOUT(desc->property("pageHeight").toDouble() > 8000, 20000);
     QTRY_COMPARE(desc->height(), 4000.0);
     QTRY_VERIFY_WITH_TIMEOUT(!desc->property("covered").toBool(), 5000);
     QQuickItem *flick = desc;
@@ -458,7 +458,7 @@ void SwitchboardTests::pullDetailTallDescriptionScrolls() {
     QVERIFY(hint && hint->isVisible());
     h.shot("pull-detail-tall-description");
     // to the page's end, then the request moves
-    const double over = desc->property("contentsSize").toSizeF().height() - desc->height();
+    const double over = desc->property("pageHeight").toDouble() - desc->height();
     for (int i = 0; i < 200 && pageY() < over - 1; ++i) {
         wheel(-1200);
         QTest::qWait(20);

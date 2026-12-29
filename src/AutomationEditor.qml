@@ -3,12 +3,14 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import Switchboard
 
-// The right pane of the Automations popup: one automation's header (switch, Run now, more)
+// The right pane of the Automations page: one automation's header (switch, Run now, more)
 // and its two tabs, Setup (what runs, when, what happens) and Runs. It edits the browser's
 // draft; saving and the rest are the browser's (AutomationsBrowser.qml).
 Item {
     id: ed
     required property var br
+    readonly property int edge: Ui.pageEdge(width)
+    readonly property int column: Math.min(Ui.pageColumn, width - 2 * edge)
     readonly property var d: br.draft || ({})
     // its project's agents get connected tools (the 'Ask' switch is shown then): a server on for
     // it (its own, switched on there, or on everywhere) and network access
@@ -63,8 +65,8 @@ Item {
         // ---- header ----
         RowLayout {
             Layout.fillWidth: true
-            Layout.leftMargin: 20
-            Layout.rightMargin: 16
+            Layout.leftMargin: ed.edge
+            Layout.maximumWidth: ed.column
             Layout.topMargin: 16
             spacing: 10
             ColumnLayout {
@@ -214,7 +216,9 @@ Item {
 
         // ---- tabs ----
         Row {
-            Layout.leftMargin: 18
+            id: tabs
+            readonly property int pad: 11 // beside a label
+            Layout.leftMargin: ed.edge - pad // (the first label lines up with the title)
             Layout.topMargin: 12
             spacing: 2
             visible: !br.isNew
@@ -223,7 +227,7 @@ Item {
                 Item {
                     required property var modelData
                     readonly property bool on: ed.tab === modelData.key
-                    width: tabRow.implicitWidth + 22
+                    width: tabRow.implicitWidth + 2 * tabs.pad
                     height: 32
                     Row {
                         id: tabRow
@@ -270,7 +274,10 @@ Item {
             AutomationRuns {
                 id: runs
                 anchors.fill: parent
-                anchors.margins: 12
+                anchors.topMargin: 12
+                anchors.bottomMargin: 12
+                edge: ed.edge
+                column: ed.column
                 automationId: br.isNew ? "" : br.selectedId
                 active: !br.isNew && br.selectedId !== ""
                 opacity: ed.tab === "runs" ? 1 : 0
@@ -283,14 +290,16 @@ Item {
                 id: setupScroll
                 anchors.fill: parent
                 contentWidth: availableWidth
+                ScrollBar.vertical.width: 6
                 clip: true
                 opacity: ed.tab === "setup" || br.isNew ? 1 : 0
                 visible: opacity > 0
                 Behavior on opacity { NumberAnimation { duration: Ui.normal } }
                 ColumnLayout {
                     id: form
-                    x: 20
-                    width: setupScroll.availableWidth - 40
+                    objectName: "automationForm"
+                    x: ed.edge
+                    width: ed.column
                     spacing: 10
 
                     Item { implicitHeight: 6 }
@@ -399,6 +408,7 @@ Item {
                     GridLayout {
                         Layout.fillWidth: true
                         columns: 2
+                        uniformCellWidths: true
                         columnSpacing: 14
                         rowSpacing: 4
                         FieldLabel { text: qsTr("Project") }
@@ -498,6 +508,7 @@ Item {
                                 required property var modelData
                                 readonly property bool on: (ed.d.mode || "helper") === modelData.key
                                 Layout.fillWidth: true
+                                Layout.fillHeight: true
                                 Layout.preferredWidth: 1
                                 implicitHeight: rc.implicitHeight + 22
                                 radius: Ui.rowCorner
@@ -545,6 +556,7 @@ Item {
                     GridLayout {
                         Layout.fillWidth: true
                         columns: 2
+                        uniformCellWidths: true
                         columnSpacing: 14
                         rowSpacing: 4
                         FieldLabel { text: qsTr("Tell me") }

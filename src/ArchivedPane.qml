@@ -11,6 +11,8 @@ Item {
     id: pane
     property bool active: false
     signal opened() // a chat was opened to read: Settings makes room
+    readonly property int edge: Ui.pageEdge(width)
+    readonly property int column: Math.min(Ui.pageColumn, width - 2 * edge)
     property string err: ""
     property string readErr: ""
 
@@ -210,8 +212,8 @@ Item {
         spacing: 0
 
         SettingsCard {
-            Layout.leftMargin: 20
-            Layout.rightMargin: 20
+            Layout.leftMargin: pane.edge
+            Layout.maximumWidth: pane.column
             Layout.topMargin: 14
             padding: 0
             spacing: 0
@@ -257,12 +259,12 @@ Item {
                 ]
             }
         }
-        ErrorBanner { Layout.leftMargin: 20; Layout.rightMargin: 20; Layout.topMargin: 12; text: pane.err || pane.readErr; onDismissed: pane.err = pane.readErr = "" }
+        ErrorBanner { Layout.leftMargin: pane.edge; Layout.maximumWidth: pane.column; Layout.topMargin: 12; text: pane.err || pane.readErr; onDismissed: pane.err = pane.readErr = "" }
 
         RowLayout {
             Layout.fillWidth: true
-            Layout.leftMargin: 20
-            Layout.rightMargin: 20
+            Layout.leftMargin: pane.edge
+            Layout.maximumWidth: pane.column
             Layout.topMargin: 14
             Layout.bottomMargin: 6
             spacing: 8
@@ -301,11 +303,10 @@ Item {
                 id: list
                 objectName: "archiveList"
                 anchors.fill: parent
-                anchors.leftMargin: 10
-                anchors.rightMargin: 10
+                anchors.leftMargin: pane.edge - 10 // (a row's own inset: its content lines up with the card)
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
-                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; width: 6 }
                 model: KeyedModel { key: "key"; rows: pane.rows }
                 delegate: Item {
                     id: row
@@ -317,7 +318,7 @@ Item {
                     readonly property bool some: !head && !on && modelData.ids.some(id => pane.picked[id])
                     readonly property var mine: head ? [] : pane.chats.filter(c => modelData.ids.includes(c.id))
                     objectName: head ? "archiveHead" : "archiveRow"
-                    width: list.width
+                    width: pane.column + 20
                     height: head ? (index > 0 ? 44 : 36) : 54
                     function toggle() { pane.pick(modelData.ids, !on) }
                     function look() {
@@ -459,8 +460,9 @@ Item {
                 }
             }
             ColumnLayout { // nothing to list
-                anchors.centerIn: parent
-                width: parent.width - 80
+                anchors.verticalCenter: parent.verticalCenter
+                x: pane.edge + (pane.column - width) / 2
+                width: pane.column - 40
                 visible: pane.got && pane.rows.length === 0
                 EmptyState {
                     icon: "archive"
@@ -484,8 +486,8 @@ Item {
             Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Ui.line }
             RowLayout {
                 Layout.fillWidth: true
-                Layout.leftMargin: 20
-                Layout.rightMargin: 20
+                Layout.leftMargin: pane.edge
+                Layout.maximumWidth: pane.column
                 Layout.topMargin: 12
                 Layout.bottomMargin: 12
                 spacing: 10

@@ -2,17 +2,18 @@ import QtQuick
 import QtQuick.Templates as T
 
 // The one tooltip on screen (tip.cpp shows it for every Tip): above its item, or below it when
-// there's no room. As a help note (InfoTip.qml): wider, below its icon, with a link.
+// there's no room, or to its right (beside). As a help note (InfoTip.qml): wider, below its icon, with a link.
 T.ToolTip {
     id: tip
     objectName: "tip"
     property string keys: ""
     property string link: ""
     property bool note: false
+    property bool beside: false
     readonly property int textMax: (note ? 300 : 280) - 2 * horizontalPadding
 
-    x: parent ? Math.round((parent.width - width) / 2) : 0
-    y: note && parent ? parent.height + 6 : -height - 6
+    x: !parent ? 0 : beside ? parent.width + 6 : Math.round((parent.width - width) / 2)
+    y: beside && parent ? Math.round((parent.height - height) / 2) : note && parent ? parent.height + 6 : -height - 6
     // (the cap is in the implicit size: a width set here would be lost with the next text)
     implicitWidth: contentItem.implicitWidth + 2 * horizontalPadding
     implicitHeight: contentItem.implicitHeight + 2 * verticalPadding
