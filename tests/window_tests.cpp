@@ -841,5 +841,7 @@ void SwitchboardTests::firstScreensTakeTheirClicks() {
     emit b.setupDoneChanged();
     QTRY_VERIFY(welcome->isVisible());
     QVERIFY(!w->findChild<QQuickItem *>("settings")->isEnabled());
+    QTest::keyClick(w, Qt::Key_Escape);
+    QCOMPARE(w->property("over").toString(), QString("settings"));
     QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
 }

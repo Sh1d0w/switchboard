@@ -714,14 +714,19 @@ void SwitchboardTests::sidebarSaysWhatsWrongWhileItLasts() {
     QQuickItem *ring = nullptr;
     QTRY_VERIFY((ring = itemsNamed(side, "operatorAtWork").value(0)) && ring->isVisible());
 
-    // not connected: that alone (the rest is from before). The server is really gone: any answer
-    // still on its way would say connected again
-    const quint16 port = mw.host.server.serverPort();
-    mw.host.server.close();
-    b.loadMachines();
+    // not connected: that alone (the rest is from before). The server drops every connection,
+    // open or new: any answer would say connected again
+    const auto drop = [&] {
+        for (QTcpSocket *s : mw.host.server.findChildren<QTcpSocket *>())
+            s->abort();
+    };
+    const auto down = QObject::connect(&mw.host.server, &QTcpServer::newConnection, &mw.host.server, drop);
+    drop();
+    b.startStream();
     QTRY_VERIFY(!b.connected() && lines().contains("Not connected, trying again") && !lines().contains("nas is offline"));
     QVERIFY(!w->findChild<QObject *>("firstRun")->property("visible").toBool()); // (what was open stays readable)
-    QVERIFY(mw.host.server.listen(QHostAddress::LocalHost, port));
+    QObject::disconnect(down);
+    b.refresh();
     QTRY_VERIFY(b.connected() && !lines().contains("Not connected, trying again"));
     QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
 }

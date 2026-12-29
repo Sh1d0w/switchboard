@@ -426,7 +426,7 @@ ApplicationWindow {
         sequence: "Esc"
         context: Qt.ApplicationShortcut
         // (not while the picture's save dialog is up: Esc is that dialog's, the viewer under it stays)
-        enabled: (!win.blocked || win.over !== "") && !win.focusInPage && !win.popupOpen && !chat.skillListOpen && !imageSaver.visible && (lightbox.visible || docViewer.shown || win.artifactOpen || !win.onProject || win.view === "work" && workPage.canBack || win.sidebarPeek)
+        enabled: backend.setupDone && (!win.blocked || win.over !== "") && !win.focusInPage && !win.popupOpen && !chat.skillListOpen && !imageSaver.visible && (lightbox.visible || docViewer.shown || win.artifactOpen || !win.onProject || win.view === "work" && workPage.canBack || win.sidebarPeek)
         onActivated: win.over === "automations" ? automations.pressEscape() : win.over === "settings" ? settings.pressEscape() : lightbox.visible ? lightbox.hide() : docViewer.shown ? docViewer.back() : win.sidebarPeek ? win.sidebarPeek = false : win.artifactOpen ? backend.closeArtifact() : win.view === "work" ? workPage.back() : win.leavePage()
     }
 
