@@ -1347,6 +1347,7 @@ private slots:
     void projectOpensOnItsKnownMainChat();
     // machines_tests.cpp
     void machinesTailscaleVersion();
+    void machinesOutdated();
     void docMachineShots();
     void machineStorage();
     // scrolling_tests.cpp

@@ -671,7 +671,10 @@ void SwitchboardTests::sidebarSaysWhatsWrongWhileItLasts() {
     QVERIFY(!textsIn(side).contains("connected"));
     const QVariantMap disk{{"low", true}, {"free", 2000000000.0}};
     const QVariantList machines{QVariantMap{{"id", "local"}, {"name", ""}, {"online", true}, {"running", 4}, {"capacity", 4}}, QVariantMap{{"id", "m1"}, {"name", "nas"}, {"online", false}},
-                                QVariantMap{{"id", "m2"}, {"name", "studio"}, {"online", true}, {"disk", disk}}, QVariantMap{{"id", "m3"}, {"name", "lab"}, {"online", true}, {"capacity", 0}, {"running", 9}}};
+                                QVariantMap{{"id", "m2"}, {"name", "studio"}, {"online", true}, {"disk", disk}}, QVariantMap{{"id", "m3"}, {"name", "lab"}, {"online", true}, {"capacity", 0}, {"running", 9}},
+                                QVariantMap{{"id", "m4"}, {"name", "macbook"}, {"online", false}, {"outdated", QVariantMap{{"build", "1.25.0"}, {"arch", "arm64"}, {"self_update", true}}}},
+                                QVariantMap{{"id", "m5"}, {"name", "mini"}, {"online", false}, {"outdated", QVariantMap{{"build", "1.25.0"}, {"arch", "arm64"}, {"self_update", true}, {"reason", "no answer"}}}},
+                                QVariantMap{{"id", "m6"}, {"name", "pro"}, {"online", false}, {"outdated", QVariantMap{{"build", "1.25.0"}, {"arch", "arm64"}, {"self_update", false}}}}};
     const QVariantMap backup{{"warning", "The last backup failed: access denied"}, {"settings", QVariantMap{{"enabled", true}}}};
     double cpu = 97;
     mw.custom = [&](const MockGitHost::Req &r, int &, QByteArray &body) {
@@ -686,7 +689,8 @@ void SwitchboardTests::sidebarSaysWhatsWrongWhileItLasts() {
         QTRY_VERIFY(!b.m_loads.value(path).busy); // (a read from the start, answered without them)
     b.loadMachines();
     b.loadBackup();
-    QTRY_COMPARE(lines(), QStringList({"The server is full", "nas is offline", "studio is low on disk", "Backups need attention"}));
+    QTRY_COMPARE(lines(), QStringList({"The server is full", "nas is offline", "studio is low on disk", "macbook is updating itself", "mini is waiting for its update",
+                                       "pro is outdated: update it by hand", "Backups need attention"}));
     // overloaded: two readings in a row, and gone with a calm one
     const auto loadOf = [&] { return side->property("loads").value<QJSValue>().property("m3").toInt(); };
     QMetaObject::invokeMethod(side, "readLoads");

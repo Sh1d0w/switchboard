@@ -162,6 +162,7 @@ loopbackAuth 0.2
 loopbackScratchServerIsNotAutoClaimed 0.5
 lostStreamSaysNotConnected 7.2
 machineStorage 5.4
+machinesOutdated 0.1
 machinesTailscaleVersion 0.1
 markdownComesBackAboveATable 5.7
 markdownTables 4.8
