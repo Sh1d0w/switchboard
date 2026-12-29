@@ -343,9 +343,9 @@ void SwitchboardTests::exportPane() {
         QTRY_VERIFY(h.texts().contains("gone  0"));
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
-    // an older server (no export_training): the pane promises only the raw zip
-    {
-        AppHarness h(host.url(), "dark", 1100, 860);
+    // an older server (no export_training): nothing promises a training dataset
+    for (const QString look : {"dark", "light"}) {
+        AppHarness h(host.url(), look, 1100, 860);
         h.view.rootContext()->setContextProperty("hostSetup", &hostSetup);
         h.backend.m_projects = {QVariantMap{{"id", "p1"}, {"name", "Switchboard"}}};
         QVERIFY2(h.load("Rectangle { color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent; Material.background: Ui.raised;"
@@ -358,7 +358,7 @@ void SwitchboardTests::exportPane() {
         QVERIFY(pane);
         QTRY_COMPARE_WITH_TIMEOUT(pane->property("loaded").toBool(), true, 5000);
         QVERIFY(h.texts().contains("events.jsonl per chat"));
-        QVERIFY(!h.texts().contains("training/train.jsonl"));
+        QVERIFY2(!h.texts().contains("training"), qPrintable(h.texts()));
         QVERIFY(h.texts().contains("nothing else is removed."));
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
