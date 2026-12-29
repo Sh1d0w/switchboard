@@ -12,19 +12,21 @@ Item {
     property bool shown: true
     property bool lined: true // (a small modal has no line)
     property int below: 13
+    property int insetLeft: 20 // (a page's: in line with its columns)
+    property int insetRight: 20
     Layout.fillWidth: true
     implicitHeight: !shown ? 0 : lined ? 60 : 34 + 20 + below
     visible: implicitHeight > 0
     Rectangle { visible: foot.lined; width: parent.width; height: 1; color: Ui.line }
     RowLayout {
         id: mainRow
-        anchors { right: parent.right; rightMargin: 20; bottom: parent.bottom; bottomMargin: foot.below }
+        anchors { right: parent.right; rightMargin: foot.insetRight; bottom: parent.bottom; bottomMargin: foot.below }
         height: 34
         spacing: 8
     }
     RowLayout {
         id: sideRow
-        anchors { left: parent.left; leftMargin: 20; right: mainRow.left; rightMargin: 12; bottom: mainRow.bottom }
+        anchors { left: parent.left; leftMargin: foot.insetLeft; right: mainRow.left; rightMargin: 12; bottom: mainRow.bottom }
         height: 34
         spacing: 8
     }

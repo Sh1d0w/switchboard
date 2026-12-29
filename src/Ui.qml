@@ -65,6 +65,12 @@ QtObject {
     readonly property int fontHead: 22
     readonly property string mono: "monospace"
 
+    // ---- pages in the main area ----
+    readonly property int pageMargin: 24
+    readonly property int pageBar: 64     // the title's row
+    readonly property int pageColumn: 760 // the widest a column of text or fields gets (the chat's too)
+    function pageEdge(width) { return width < 800 ? 20 : 32 } // beside a column in a pane this wide
+
     // ---- modals (ModalFrame.qml) ----
     readonly property int modalMargin: 24
     readonly property int modalHeight: 720

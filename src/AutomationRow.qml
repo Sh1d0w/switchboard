@@ -17,6 +17,11 @@ Item {
     signal runNow()
     implicitHeight: 52
 
+    readonly property bool narrow: width < 260 // (the name keeps its line; when it runs next takes the timetable's)
+    readonly property string nextWords: running ? qsTr("Running now")
+        : !a.enabled ? qsTr("Paused")
+        : a.next && a.next.length ? schedule.nextText(a.next[0], now)
+        : qsTr("Not scheduled")
     readonly property var last: a.last || null
     readonly property bool running: (a.running_thread || "") !== ""
     readonly property bool agentMade: (a.created_by || "user") !== "user"
@@ -105,10 +110,8 @@ Item {
                 Text {
                     objectName: "automationNext"
                     textFormat: Text.PlainText
-                    text: row.running ? qsTr("Running now")
-                        : !row.a.enabled ? qsTr("Paused")
-                        : row.a.next && row.a.next.length ? schedule.nextText(row.a.next[0], row.now)
-                        : qsTr("Not scheduled")
+                    visible: !row.narrow
+                    text: row.nextWords
                     color: row.running ? Ui.accentInk : Ui.mutedOn(row.selected)
                     font.pixelSize: Ui.fontSmall
                     font.weight: row.running ? Font.DemiBold : Font.Normal
@@ -120,8 +123,8 @@ Item {
                 Text {
                     Layout.fillWidth: true
                     textFormat: Text.PlainText
-                    text: row.a.once_at > 0 || row.a.cron ? schedule.describe(row.a.cron || "", row.a.once_at || 0, row.a.tz || backend.serverTz) : (row.a.describe || "")
-                    color: Ui.mutedOn(row.selected)
+                    text: row.narrow ? row.nextWords : row.a.once_at > 0 || row.a.cron ? schedule.describe(row.a.cron || "", row.a.once_at || 0, row.a.tz || backend.serverTz) : (row.a.describe || "")
+                    color: row.narrow && row.running ? Ui.accentInk : Ui.mutedOn(row.selected)
                     font.pixelSize: Ui.fontSmall
                     elide: Text.ElideRight
                 }

@@ -109,8 +109,19 @@ ColumnLayout {
     }
 
     // ---- preset: a segmented control with a sliding highlight ----
+    readonly property bool narrow: width < 460 // (the seven of them don't fit side by side)
+    Select {
+        objectName: "schedulePresets"
+        visible: sp.narrow
+        Layout.fillWidth: true
+        Accessible.name: qsTr("How often")
+        model: sp.presets.map(p => p.label)
+        currentIndex: seg.current
+        onActivated: (i) => sp.choose(sp.presets[i].key)
+    }
     Rectangle {
         id: seg
+        visible: !sp.narrow
         Layout.fillWidth: true
         implicitHeight: 34
         radius: height / 2

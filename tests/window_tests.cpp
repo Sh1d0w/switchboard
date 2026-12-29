@@ -665,6 +665,104 @@ void SwitchboardTests::settingsAndAutomationsArePages() {
     QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
 }
 
+// At any window width both pages keep one left-aligned column, never wider than the app's measure,
+// with everything in it inside its edges and the scroll view reaching the window's edge.
+void SwitchboardTests::settingsAndAutomationsKeepTheirMeasure() {
+    MainWindowHarness mw;
+    QVERIFY(mw.ready);
+    seedModals(mw);
+    Backend &b = mw.backend;
+    b.m_server.insert("operator", true);
+    const auto machines = b.m_machines;
+    std::unique_ptr<QQmlApplicationEngine> engine;
+    QQuickWindow *w = mw.open(engine);
+    QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+    auto *settings = w->findChild<QQuickItem *>("settings");
+    auto *automations = w->findChild<QQuickItem *>("automations");
+    QVERIFY(settings && automations);
+    const auto rect = [](QQuickItem *i) { return i->mapRectToScene(QRectF(0, 0, i->width(), i->height())); };
+    const auto shown = [](QQuickItem *in, const char *name) -> QQuickItem * {
+        for (QQuickItem *i : itemsNamed(in, name))
+            if (i->isVisible())
+                return i;
+        return nullptr;
+    };
+    QStringList wrong;
+    // the words and controls that reach past the column's right edge
+    std::function<void(QQuickItem *, qreal, const QString &)> inside = [&](QQuickItem *item, qreal right, const QString &what) {
+        for (QQuickItem *c : item->childItems()) {
+            if (!c->isVisible() || c->opacity() == 0)
+                continue;
+            const QString text = c->property("text").toString();
+            if (!text.isEmpty() && rect(c).right() > right + 1)
+                wrong << QString("%1: \"%2\" ends at %3, its column at %4").arg(what, text.left(40)).arg(rect(c).right()).arg(right);
+            if (!c->clip())
+                inside(c, right, what);
+        }
+    };
+    const auto column = [&](QQuickItem *col, qreal paneLeft, const QString &what) {
+        const QRectF r = rect(col);
+        const qreal gap = r.left() - paneLeft;
+        if (gap < 20 || gap > 32)
+            wrong << QString("%1: its column starts %2 px into the pane").arg(what).arg(gap);
+        if (r.width() > 760)
+            wrong << QString("%1: %2 px wide").arg(what).arg(r.width());
+        if (r.right() > w->width() - 20)
+            wrong << QString("%1: its column ends at %2 of %3").arg(what).arg(r.right()).arg(w->width());
+        QQuickItem *flick = col;
+        while (flick && !flick->inherits("QQuickFlickable"))
+            flick = flick->parentItem();
+        if (!flick || qAbs(rect(flick).right() - w->width()) > 1)
+            wrong << what + ": its scroll view doesn't reach the window's edge";
+        inside(col, r.right(), what);
+    };
+
+    for (const int width : {900, 1280, 1600, 1920}) {
+        w->resize(width, 800);
+        for (const int tab : {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}) {
+            QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, tab));
+            QTRY_COMPARE(w->property("over").toString(), QString("settings"));
+            b.m_machines = machines; // (the page asked the server for them)
+            emit b.machinesChanged();
+            QVERIFY(still(w, settings));
+            const QString what = QString("Settings %1 at %2").arg(tab).arg(width);
+            QQuickItem *col = shown(settings, "panelColumn"), *nav = shown(settings, "settingsSections"), *title = shown(settings, "settingsSection");
+            QVERIFY2(col && nav && title, qPrintable(what));
+            QCOMPARE(nav->property("compact").toBool(), width == 900);
+            column(col, rect(nav).right(), what);
+            if (qAbs(rect(title).left() - rect(col).left()) > 1)
+                wrong << what + ": its title and its column don't line up";
+        }
+        mw.shot(w, QString("settings-page-%1").arg(width));
+        QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, 13));
+        QVERIFY(still(w, settings));
+        QQuickItem *list = shown(settings, "archiveList"), *title = shown(settings, "settingsSection"), *find = shown(settings, "archiveFind");
+        QVERIFY(list && title && find);
+        if (qAbs(rect(list).right() - w->width()) > 1 || qAbs(rect(find).left() - rect(title).left()) > 1)
+            wrong << QString("Archived chats at %1: out of line").arg(width);
+
+        QMetaObject::invokeMethod(settings, "close");
+        QMetaObject::invokeMethod(automations, "open");
+        QTRY_COMPARE(w->property("over").toString(), QString("automations"));
+        QTRY_VERIFY(shown(automations, "automationForm"));
+        QMetaObject::invokeMethod(automations, "setField", Q_ARG(QVariant, QString("name")), Q_ARG(QVariant, QString("Changed name")));
+        QTRY_VERIFY(automations->property("dirty").toBool());
+        QVERIFY(still(w, automations));
+        const QString what = QString("Automations at %1").arg(width);
+        QQuickItem *form = shown(automations, "automationForm"), *save = shown(automations, "automationSave");
+        QVERIFY2(form && save, qPrintable(what));
+        column(form, rect(automations->property("editorPane").value<QQuickItem *>()).left(), what);
+        if (qAbs(rect(save).right() - rect(form).right()) > 1)
+            wrong << what + ": Save doesn't end where the form does";
+        mw.shot(w, QString("automations-page-%1").arg(width));
+        QMetaObject::invokeMethod(automations, "discard");
+        QMetaObject::invokeMethod(automations, "close");
+        QTRY_COMPARE(w->property("over").toString(), QString());
+    }
+    QVERIFY2(wrong.isEmpty(), qPrintable(wrong.join("\n")));
+    QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+}
+
 // Settings as a page: Esc inside an in-place editor closes the editor, not the page;
 // Tab shows the focus ring and a click clears it; a live pairing code asks once before
 // leaving; over a blocked window the gate yields to Settings and Esc returns to it.

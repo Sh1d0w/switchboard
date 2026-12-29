@@ -946,6 +946,7 @@ private slots:
     void helpOverlayFitsWindow();
     void windowShortcutsAndPalettes();
     void settingsAndAutomationsArePages();
+    void settingsAndAutomationsKeepTheirMeasure();
     void settingsPageKeyboardAndGuards();
     void firstScreensTakeTheirClicks();
     void windowMarksAreTheAppIcon();

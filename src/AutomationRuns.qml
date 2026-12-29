@@ -8,6 +8,8 @@ import QtQuick.Layouts
 Item {
     id: runs
     property string automationId: ""
+    property int edge: 20
+    property int column: Ui.pageColumn
     property real now: Date.now()
     property bool active: false // the tab shows: load, and follow changes
     property var items: []
@@ -45,10 +47,11 @@ Item {
     ListView {
         id: list
         anchors.fill: parent
+        anchors.leftMargin: runs.edge - 10 // (a row's own inset: its content lines up with the title)
         clip: true
         model: KeyedModel { key: "id"; rows: runs.items } // (keyed: only a new run animates in)
         boundsBehavior: Flickable.StopAtBounds
-        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; width: 6 }
         spacing: 2
         add: Transition {
             NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.normal }
@@ -64,7 +67,7 @@ Item {
             required property var modelData
             readonly property var r: modelData
             readonly property bool live: r.status === "running" || r.status === "starting"
-            width: list.width
+            width: runs.column + 20
             implicitHeight: 54
             radius: Ui.rowCorner
             color: rHover.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
@@ -129,7 +132,8 @@ Item {
         }
     }
     Column { // nothing yet
-        anchors.centerIn: parent
+        anchors.verticalCenter: parent.verticalCenter
+        x: runs.edge + (runs.column - width) / 2
         spacing: 8
         visible: !runs.loading && runs.items.length === 0
         Icon { anchors.horizontalCenter: parent.horizontalCenter; name: runs.error ? "circle-alert" : "history"; size: 30; color: runs.error ? Ui.bad : Ui.muted }
