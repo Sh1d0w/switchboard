@@ -77,7 +77,7 @@ FocusScope {
         { key: 4, icon: "cpu", name: qsTr("Machines"), visible: backend.ownerSurface, blurb: qsTr("The computers chats run on.") },
         { key: 10, icon: "container", name: qsTr("Docker & devices"), visible: backend.resourcesSupported && backend.ownerSurface, blurb: qsTr("What machines set up ahead for agents, and the room it takes on each.") },
         { key: 6, icon: "cloud-upload", name: qsTr("Backups"), visible: backend.ownerSurface, blurb: qsTr("Encrypted backups of everything on this server, to storage you own.") },
-        { key: 2, icon: "gauge", name: qsTr("Usage"), blurb: qsTr("Tokens and cost by account, model and project, and how much of a Claude plan is used.") },
+        { key: 2, icon: "gauge", name: qsTr("Usage"), blurb: qsTr("Tokens and cost by account, model and project, and what is known of your plans' limits.") },
         { key: 8, icon: "download", name: qsTr("Export"), visible: backend.ownerSurface, blurb: backend.exportTrainingSupported
             ? qsTr("Chats as JSON Lines in a zip, to look into what a model did — and a training dataset from the same chats.")
             : qsTr("Chats as JSON Lines in a zip, to look into what a model did.") }

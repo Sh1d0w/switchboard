@@ -11,6 +11,7 @@ ColumnLayout {
     property bool saving: false
     // (the page's: a provider's card is made anew whenever the list reloads)
     property string err: ""
+    property bool tried: false
     signal signIn(bool other)
     signal confirmAsked()
     signal automationsPicked(bool on)
@@ -151,7 +152,7 @@ ColumnLayout {
         }
         PrimaryButton {
             objectName: "chatGptOther"
-            visible: !!cgp.provider || cgp.err !== "" // (the account OpenAI just refused may not be the one meant)
+            visible: !!cgp.provider || cgp.tried // (OpenAI's page may have been stuck on, or refused, an account that isn't the one meant)
             text: qsTr("Use a different account"); quiet: true; flat: true; implicitHeight: 28
             onClicked: cgp.signIn(true)
         }

@@ -655,14 +655,24 @@ void SwitchboardTests::chatGptPlan() {
     QTRY_VERIFY(h.texts().contains("Plus or Pro is needed."));
     h.shot("chatgpt-refused");
     QVERIFY(h.showing("chatGptOther")); // (another account may be the one meant)
+    // given up on OpenAI's page, which may be stuck on the account before: another one can be used
+    start();
+    h.click(h.showing("chatGptCancel"));
+    QTRY_VERIFY(h.showing("chatGptOther"));
+    QVERIFY(!h.showing("chatGptError"));
+    h.click(h.showing("chatGptOther"));
+    QTRY_COMPARE(h.backend.chatGptStep(), QString("browser"));
+    QCOMPARE(last("/chatgpt-plan/auth")["other_account"].toBool(), true);
+    h.click(h.showing("chatGptCancel"));
+    QTRY_COMPARE(h.backend.chatGptStep(), QString());
     // connected, by the address pasted
     start();
     answerStatus = 201;
     h.click(h.showing("chatGptPaste"));
-    h.showing("chatGptAddress")->setProperty("text", " http://127.0.0.1:5/callback?code=c&state=s4 ");
+    h.showing("chatGptAddress")->setProperty("text", " http://127.0.0.1:5/callback?code=c&state=s6 ");
     h.click(h.showing("chatGptFinish"));
     QTRY_VERIFY(mp->property("chatGpt").toMap().value("id") == "pv_g");
-    QCOMPARE(last("/chatgpt-plan/connect"), (QJsonObject{{"state", "s4"}, {"redirect", "http://127.0.0.1:5/callback?code=c&state=s4"}}));
+    QCOMPARE(last("/chatgpt-plan/connect"), (QJsonObject{{"state", "s6"}, {"redirect", "http://127.0.0.1:5/callback?code=c&state=s6"}}));
     QCOMPARE(h.backend.chatGptStep(), QString());
     // the user's yes comes first
     QObject *ask = h.find("chatGptConsent");
@@ -688,7 +698,7 @@ void SwitchboardTests::chatGptPlan() {
     h.shot("chatgpt-reconnect");
     start();
     h.click(h.showing("chatGptCancel"));
-    QTRY_COMPARE(host.count("DELETE", "/chatgpt-plan/auth/s5"), 1);
+    QTRY_COMPARE(host.count("DELETE", "/chatgpt-plan/auth/s7"), 1);
     // a page that isn't OpenAI's is never opened
     const QVariantMap bad{{"url", "https://auth.openai.com.example/x"}, {"state", "s"}};
     m_opened.clear();

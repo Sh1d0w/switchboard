@@ -39,8 +39,10 @@ ColumnLayout {
              : c.state === "limit" ? { text: qsTr("limit reached"), icon: "gauge", tint: Ui.warn } : { text: qsTr("connected"), icon: "circle-check", tint: Ui.ok }
     }
     property string chatGptErr: ""
+    property bool chatGptTried: false // a sign-in was started here
     function chatGptSignIn(other) {
         chatGptErr = ""
+        chatGptTried = true
         backend.connectChatGptPlan(other, (e, r) => {
             pane.chatGptErr = e === "cancelled" ? "" : e ? plainErr(e) : r.warning || ""
             if (e) return
@@ -1039,6 +1041,7 @@ ColumnLayout {
                 objectName: "chatGptConnect"
                 visible: pane.kind === "chatgpt-plan" && !pane.chatGpt
                 Layout.fillWidth: true
+                tried: pane.chatGptTried
                 err: pane.chatGptErr
                 onSignIn: (other) => pane.chatGptSignIn(other)
             }
