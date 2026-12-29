@@ -49,6 +49,7 @@ Rectangle {
         width: Math.max(zs.width, 300)
         height: 320
         padding: 6
+        margins: 8 // (kept inside the window)
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
         onOpened: { filter.text = ""; filter.forceActiveFocus(); list.currentIndex = Math.max(0, list.model.indexOf(zs.zone)) ; list.positionViewAtIndex(list.currentIndex, ListView.Center) }
         enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast } }
