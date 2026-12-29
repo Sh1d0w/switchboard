@@ -706,15 +706,6 @@ void SwitchboardTests::sidebarSaysWhatsWrongWhileItLasts() {
         QMetaObject::invokeMethod(settings, "close");
         QTRY_VERIFY(!settings->property("visible").toBool());
     }
-    // not connected: that alone (the rest is from before)
-    b.m_connected = false;
-    emit b.connectedChanged();
-    QTRY_VERIFY(lines().contains("Not connected, trying again"));
-    QTRY_VERIFY(!lines().contains("nas is offline"));
-    QVERIFY(!w->findChild<QObject *>("firstRun")->property("visible").toBool()); // (what was open stays readable)
-    b.m_connected = true;
-    emit b.connectedChanged();
-    QTRY_VERIFY(!lines().contains("Not connected, trying again"));
 
     b.m_server.insert("operator", true);
     b.m_opConvs = {{"op1", QVariantMap{{"id", "op1"}, {"title", "Operator"}, {"running", true}}}};
@@ -722,6 +713,16 @@ void SwitchboardTests::sidebarSaysWhatsWrongWhileItLasts() {
     emit b.operatorConversationsChanged();
     QQuickItem *ring = nullptr;
     QTRY_VERIFY((ring = itemsNamed(side, "operatorAtWork").value(0)) && ring->isVisible());
+
+    // not connected: that alone (the rest is from before). The server is really gone: any answer
+    // still on its way would say connected again
+    const quint16 port = mw.host.server.serverPort();
+    mw.host.server.close();
+    b.loadMachines();
+    QTRY_VERIFY(!b.connected() && lines().contains("Not connected, trying again") && !lines().contains("nas is offline"));
+    QVERIFY(!w->findChild<QObject *>("firstRun")->property("visible").toBool()); // (what was open stays readable)
+    QVERIFY(mw.host.server.listen(QHostAddress::LocalHost, port));
+    QTRY_VERIFY(b.connected() && !lines().contains("Not connected, trying again"));
     QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
 }
 
