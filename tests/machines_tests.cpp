@@ -62,6 +62,9 @@ void SwitchboardTests::machinesOutdated() {
                     " Material.background: Ui.raised; Material.foreground: Ui.strong; MachinesPane { objectName: \"pane\"; anchors.fill: parent } }"),
              qPrintable(h.warnings.join("\n")));
     h.shot("machines-outdated");
+    QSet<int> edges; // the chats column lines up, long reasons or not
+    for (QQuickItem *t : itemsNamed(h.view.rootObject(), "machineChats")) edges << qRound(t->mapToScene(QPointF(t->width(), 0)).x());
+    QCOMPARE(edges.size(), 1);
     const QStringList lines = h.texts().split('\n');
     QVERIFY(lines.contains("runs 1.25.0: updating itself to the server's"));
     QVERIFY(lines.contains("runs 1.25.0, waiting for its update: " + down));

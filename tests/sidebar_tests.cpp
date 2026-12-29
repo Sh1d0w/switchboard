@@ -690,7 +690,7 @@ void SwitchboardTests::sidebarSaysWhatsWrongWhileItLasts() {
     b.loadMachines();
     b.loadBackup();
     QTRY_COMPARE(lines(), QStringList({"The server is full", "nas is offline", "studio is low on disk", "macbook is updating itself", "mini is waiting for its update",
-                                       "pro is outdated: update it by hand", "Backups need attention"}));
+                                       "pro is outdated", "Backups need attention"}));
     // overloaded: two readings in a row, and gone with a calm one
     const auto loadOf = [&] { return side->property("loads").value<QJSValue>().property("m3").toInt(); };
     QMetaObject::invokeMethod(side, "readLoads");

@@ -107,6 +107,7 @@ ColumnLayout {
             Text {
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
+                Layout.preferredWidth: lr.subtitleWraps ? 1 : -1 // (a long one would squeeze the columns out of line)
                 visible: text !== "" && !lr.compact
                 text: lr.subtitle
                 color: lr.subtitleColor
