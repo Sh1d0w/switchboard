@@ -170,7 +170,7 @@ and backups are encrypted, restorable, and yours.
 - **Web search.** Through your server, under your project's rules.
 - **Archived chats.** Every project's on one page (Settings → Archived chats): find, open,
   restore or delete them, and choose how long they are kept.
-- **Export.** Chats, usage and cost as JSON Lines in a zip, whenever you want them (Settings → Export).
+- **Export.** Chats, usage and cost as JSON Lines in a zip, whenever you want them (Settings → Export) — and, from a server with the feature, a training-ready dataset (`training/train.jsonl`, `eval.jsonl`, `stats.json`) built from the same chats.
 - **Looks like your desktop.** The app follows your Omarchy theme as it changes, F1 lists every
   shortcut, and every modal closes on Esc.
 
