@@ -757,7 +757,15 @@ void SwitchboardTests::settingsAndAutomationsKeepTheirMeasure() {
             const auto entries = itemsNamed(nav, "panelNavEntry");
             const auto open = std::find_if(entries.begin(), entries.end(), [](QQuickItem *e) { return e->property("on").toBool(); });
             QVERIFY2(open != entries.end(), qPrintable(what + ": not in the list"));
-            if (width == 900 && tab == 4) { // (the icon alone: its name in a tooltip)
+            if (width == 900 && tab == 4) { // (a screen reader's press opens a section)
+                const auto other = std::find_if(entries.begin(), entries.end(), [](QQuickItem *e) { return !e->property("on").toBool() && !e->property("isGroup").toBool() && e->isVisible(); });
+                QVERIFY(other != entries.end());
+                QAccessible::queryAccessibleInterface(*other)->actionInterface()->doAction(QAccessibleActionInterface::pressAction());
+                QVERIFY((*other)->property("on").toBool());
+                QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, tab));
+                QVERIFY((*open)->property("on").toBool());
+                QVERIFY(still(w, settings));
+                // the icon alone: its name in a tooltip
                 QTest::mouseMove(w, rect(*open).center().toPoint());
                 QTRY_VERIFY(engine->findChild<QObject *>("tip") && engine->findChild<QObject *>("tip")->property("opened").toBool());
                 QCOMPARE(engine->findChild<QObject *>("tip")->property("text").toString(), title->property("text").toString());
@@ -817,8 +825,9 @@ void SwitchboardTests::settingsAndAutomationsKeepTheirMeasure() {
         if (empty.left() < pane.left() + 20 || empty.right() > w->width() - 20)
             wrong << what + ": the empty Runs tab has no margin";
         mw.shot(w, QString("automations-runs-%1").arg(width));
-        for (const char *status : {"running", "done"}) {
-            runs = QByteArray(R"([{"id":"ru_%1","status":"%1","trigger":"schedule","thread_id":"h1","thread_gone":false,"started":1798632000000}])").replace("%1", status);
+        for (const char *status : {"running", "done", "error"}) {
+            runs = QByteArray(R"([{"id":"ru_%1","status":"%1","trigger":"schedule","thread_id":"h1","thread_gone":false,"started":1767096000000,"error":"%2"}])")
+                       .replace("%1", status).replace("%2", QByteArray("the chat's model is not available ").repeated(5)); // (2025: another year, the longest time there is)
             emit b.automationEvent("au_1", "run");
             const auto row = [&] {
                 QQuickItem *r = shown(automations, "automationRun");
@@ -827,6 +836,10 @@ void SwitchboardTests::settingsAndAutomationsKeepTheirMeasure() {
             QTRY_VERIFY(row());
             inside(row(), rect(form).right(), what + ", a run: " + status);
             QTRY_VERIFY2(!shown(row(), "automationRunWhen")->property("truncated").toBool(), qPrintable(what + ": when a run started is cut off"));
+            if (QQuickItem *trigger = shown(row(), "automationRunTrigger"))
+                inside(trigger, rect(form).right(), what + ", what started a run: " + status);
+            else
+                QVERIFY2(width != 900, qPrintable(what + ": what started a run isn't said"));
             mw.shot(w, QString("automations-run-%1-%2").arg(status).arg(width));
         }
         automations->property("editorPane").value<QQuickItem *>()->setProperty("tab", "setup");

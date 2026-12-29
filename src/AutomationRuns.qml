@@ -67,7 +67,7 @@ Item {
             required property var modelData
             readonly property var r: modelData
             readonly property bool live: r.status === "running" || r.status === "starting"
-            readonly property bool tight: runs.column < (live ? 480 : 380) // (its buttons need the room: the trigger goes a line down)
+            readonly property bool tight: runs.column < (live ? 520 : 420) // (its buttons need the room: the trigger goes a line down)
             readonly property string trigger: r.trigger === "manual" ? qsTr("run now") : qsTr("scheduled")
             width: runs.column + 20
             implicitHeight: 54
@@ -103,19 +103,32 @@ Item {
                             implicitHeight: 18
                         }
                     }
-                    Text {
-                        Layout.fillWidth: true
-                        textFormat: Text.PlainText // a server or agent error
-                        text: runs.statusText(rr.r) + (rr.tight ? "  ·  " + rr.trigger : "")
-                        color: runs.tone(rr.r)
-                        font.pixelSize: Ui.fontBody
-                        elide: Text.ElideRight
+                    RowLayout {
+                        spacing: 6
+                        Text {
+                            objectName: "automationRunStatus"
+                            Layout.fillWidth: true
+                            Layout.maximumWidth: rr.tight ? Math.ceil(implicitWidth) : -1
+                            textFormat: Text.PlainText // a server or agent error
+                            text: runs.statusText(rr.r)
+                            color: runs.tone(rr.r)
+                            font.pixelSize: Ui.fontBody
+                            elide: Text.ElideRight
+                        }
+                        Text {
+                            objectName: "automationRunTrigger"
+                            visible: rr.tight
+                            textFormat: Text.PlainText
+                            text: "·  " + rr.trigger
+                            color: Ui.muted
+                            font.pixelSize: Ui.fontBody
+                        }
                     }
                 }
                 PrimaryButton {
                     visible: rr.live && rr.r.thread_id !== ""
                     text: qsTr("Stop")
-                    icon: "square"
+                    icon: rr.tight ? "" : "square"
                     quiet: true; flat: true
                     implicitHeight: 28
                     onClicked: backend.request("POST", "/threads/" + rr.r.thread_id + "/stop", null, (err) => { if (err) backend.toast(err) })
@@ -129,7 +142,8 @@ Item {
                 }
                 PrimaryButton {
                     visible: !!rr.r.thread_id && !rr.r.thread_gone
-                    text: qsTr("Open chat")
+                    text: rr.tight ? qsTr("Open") : qsTr("Open chat")
+                    Accessible.name: qsTr("Open chat")
                     trailingIcon: rr.tight ? "" : "chevron-right"
                     quiet: true; flat: true
                     implicitHeight: 28
