@@ -483,6 +483,8 @@ void SwitchboardTests::pullDetailTallDescriptionScrolls() {
     desc->setProperty("pageHeight", desc->height() + pageY() + 1.5);
     wheel(-120);
     QTRY_VERIFY(flick->property("contentY").toDouble() > flickY);
+    desc->setProperty("pageHeight", desc->height() + 1.5); // (nothing to scroll to: nothing said)
+    QVERIFY(!hint->isVisible());
 }
 
 // The Overview to its very end, with the pointer still: a swipe that starts over the description

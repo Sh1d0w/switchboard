@@ -760,7 +760,9 @@ void SwitchboardTests::settingsAndAutomationsKeepTheirMeasure() {
             if (width == 900 && tab == 4) { // (a screen reader's press opens a section)
                 const auto other = std::find_if(entries.begin(), entries.end(), [](QQuickItem *e) { return !e->property("on").toBool() && !e->property("isGroup").toBool() && e->isVisible(); });
                 QVERIFY(other != entries.end());
-                QAccessible::queryAccessibleInterface(*other)->actionInterface()->doAction(QAccessibleActionInterface::pressAction());
+                QAccessibleInterface *ax = QAccessible::queryAccessibleInterface(*other);
+                QVERIFY(ax && ax->actionInterface());
+                ax->actionInterface()->doAction(QAccessibleActionInterface::pressAction());
                 QVERIFY((*other)->property("on").toBool());
                 QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, tab));
                 QVERIFY((*open)->property("on").toBool());
@@ -827,7 +829,7 @@ void SwitchboardTests::settingsAndAutomationsKeepTheirMeasure() {
         mw.shot(w, QString("automations-runs-%1").arg(width));
         for (const char *status : {"running", "done", "error"}) {
             runs = QByteArray(R"([{"id":"ru_%1","status":"%1","trigger":"schedule","thread_id":"h1","thread_gone":false,"started":1767096000000,"error":"%2"}])")
-                       .replace("%1", status).replace("%2", QByteArray("the chat's model is not available ").repeated(5)); // (2025: another year, the longest time there is)
+                       .replace("%1", status).replace("%2", QByteArray("the chat's model is not available ").repeated(5)); // (2025: always another year)
             emit b.automationEvent("au_1", "run");
             const auto row = [&] {
                 QQuickItem *r = shown(automations, "automationRun");
