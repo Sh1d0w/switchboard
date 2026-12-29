@@ -27,7 +27,7 @@ class QQuickTextDocument;
 // items (one selectable text per table, columns sized here, scrolling sideways when wide). The transcript fills its text
 // items with fill() and fillCode(): the rendered text is kept as a document and copied into
 // the item's own, so a row made again as it scrolls back into view parses nothing (no HTML
-// is written or read).
+// is written or read). A text shown whole (MarkdownText) is filled the same way.
 class Markdown : public QObject {
     Q_OBJECT
     // Bumped after a theme change has refreshed the colours and dropped the caches. QML that

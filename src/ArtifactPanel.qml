@@ -531,12 +531,14 @@ Rectangle {
                 // (worked out from the artifact itself, never from readView.visible or previewable:
                 // a binding can run before those caught up with a new artifact, and a design
                 // canvas's whole page landed here for a moment, laid out for seconds)
-                function kept(md) {
+                function kept(asRich) {
                     const k = panel.a.kind
                     const page = k === "html" || k === "mermaid" || (k === "plan" && !!panel.a.page)
-                    if (panel.a.id === undefined || !panel.visible || md !== (k === "markdown" || k === "plan"))
+                    if (panel.a.id === undefined || !panel.visible || asRich !== (k === "markdown" || k === "plan"))
                         return ""
-                    return (panel.editing ? md && (!page || panel.showSource) : (!page || panel.showSource)) ? panel.a.content || "" : ""
+                    if ((page && !panel.showSource) || (panel.editing && !asRich))
+                        return ""
+                    return panel.a.content || ""
                 }
                 MarkdownText {
                     objectName: "artifactReadText"

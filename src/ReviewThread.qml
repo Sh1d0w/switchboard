@@ -228,7 +228,7 @@ Item {
                         }
                         MarkdownText {
                             Layout.fillWidth: true
-                            md: modelData.body
+                            md: modelData.body || ""
                             onLinkActivated: (link) => backend.openLink(link)
                         }
                     }

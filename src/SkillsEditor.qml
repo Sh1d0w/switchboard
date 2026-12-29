@@ -434,7 +434,7 @@ Item {
                         width: parent.width
                         padding: 20
                         topPadding: 6
-                        md: se.open ? se.open.body : ""
+                        md: se.open ? se.open.body || "" : ""
                         keep: false
                         onLinkActivated: (link) => backend.openLink(link)
                     }
