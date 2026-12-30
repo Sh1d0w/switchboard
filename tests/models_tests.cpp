@@ -586,7 +586,7 @@ void SwitchboardTests::chatGptPlan() {
     };
     host.custom = [&](const MockGitHost::Req &req, int &status, QByteArray &body) {
         auto say = [&](const QJsonObject &o) { body = QJsonDocument(o).toJson(); return true; };
-        if (req.path == "/whoami") return say({{"version", "1.28.0"}, {"api", 6}, {"api_min", 1}, {"chatgpt_plan", true}});
+        if (req.path == "/whoami") return say({{"version", "1.26.0"}, {"api", 6}, {"api_min", 1}, {"chatgpt_plan", true}});
         if (req.path == "/providers") { body = QJsonDocument(there ? QJsonArray{provider()} : QJsonArray{}).toJson(); return true; }
         if (req.path == "/chatgpt-plan/auth") return say(page());
         if (req.path == "/chatgpt-plan/connect") {
