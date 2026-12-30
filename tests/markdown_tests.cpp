@@ -1040,9 +1040,9 @@ void SwitchboardTests::markdownKeepsItsSelection() {
     QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
 }
 
-// A long text scrolled down stays there: when it's clicked, when the window gets the focus back
-// after the arrows moved it, and when an agent saves a new version. (The focus coming back
-// counted as a control Tab had come to, and scrolled the text to its top.)
+// A long text scrolled down stays there: when it's clicked, when it gets the focus back after the
+// arrows moved it, and when an agent saves a new version. (The focus coming back counted as a
+// control Tab had come to, and scrolled the text to its top.)
 void SwitchboardTests::longTextKeepsItsPlace_data() {
     QTest::addColumn<bool>("artifact");
     QTest::newRow("artifact") << true;
@@ -1112,6 +1112,14 @@ void SwitchboardTests::longTextKeepsItsPlace() {
     QCOMPARE(settled(), place);
 
     if (artifact) {
+        // (the chat under it takes the focus and the modal takes it back)
+        QQuickItem *composer = named(w->contentItem(), "composerInput");
+        QVERIFY(composer);
+        composer->forceActiveFocus();
+        QVERIFY(w->activeFocusItem() != text);
+        QTRY_COMPARE(w->activeFocusItem(), text);
+        QCOMPARE(settled(), place);
+
         saved["version"] = 2;
         saved["content"] = doc + "## Added since\n\nThe agent's last words.\n";
         mw.backend.handleEvent({{"type", "artifact"}, {"project_id", mw.pid}, {"payload", QVariantMap{{"id", "ar_0123456789"}, {"by", "t1"}}}});
