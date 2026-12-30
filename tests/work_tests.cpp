@@ -949,12 +949,13 @@ void SwitchboardTests::askOperatorNamesTheChat() {
     QCOMPARE(box->property("text").toString(), about + "h");
 
     // ---- a click anywhere on its line takes the keyboard back
-    for (const double at : {0.1, 0.5, 0.9}) {
-        w->findChild<QQuickItem *>("operatorMenu")->forceActiveFocus();
-        QVERIFY(!input->hasActiveFocus());
-        QTest::mouseClick(w, Qt::LeftButton, {}, input->mapToScene(QPointF(input->width() / 2, input->height() * at)).toPoint());
-        QVERIFY2(input->hasActiveFocus(), qPrintable(QString("clicked at %1 of its height").arg(at)));
-    }
+    for (const double x : {4.0, input->width() / 2, input->width() - 4})
+        for (const double at : {0.1, 0.5, 0.9}) {
+            w->findChild<QQuickItem *>("operatorMenu")->forceActiveFocus();
+            QVERIFY(!input->hasActiveFocus());
+            QTest::mouseClick(w, Qt::LeftButton, {}, input->mapToScene(QPointF(x, input->height() * at)).toPoint());
+            QVERIFY2(input->hasActiveFocus(), qPrintable(QString("clicked at %1 px, %2 of its height").arg(x).arg(at)));
+        }
 
     // ---- in a narrow window the menu lies over an empty chat's suggestions: they don't get its click
     w->setMinimumWidth(600);
