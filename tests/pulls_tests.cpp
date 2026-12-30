@@ -399,6 +399,7 @@ void SwitchboardTests::pullRequestCardShowsItsStatus() {
         static QPointingDevice *touch = QTest::createTouchDevice();
         QTest::mouseMove(&h.view, QPoint(2, 2)); // (the mouse rests elsewhere)
         QTest::qWait(1700);                      // ("Copied" is over)
+        h.view.rootObject()->setProperty("agent", "");
         QGuiApplication::clipboard()->clear();
         for (const char *name : {"gitCardCopyLink", "gitCardBy"}) {
             QQuickItem *it = itemsNamed(h.view.contentItem(), name).value(0);
@@ -411,6 +412,7 @@ void SwitchboardTests::pullRequestCardShowsItsStatus() {
             QCOMPARE(m_opened.size(), opened);
         }
         QTRY_COMPARE(QGuiApplication::clipboard()->text(), QString("https://example.invalid/pr/42"));
+        QTRY_COMPARE(h.view.rootObject()->property("agent").toString(), QString("th_a"));
     }
     auto *card = itemsNamed(h.view.contentItem(), "gitCard").value(0);
     QVERIFY(card);
