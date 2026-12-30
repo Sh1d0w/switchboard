@@ -2025,6 +2025,9 @@ void SwitchboardTests::openQuestionNeverLooksClosed() {
     b.answer("ib_1", "SQLite");
     QTRY_COMPARE(goneAsItSettled, QList<bool>{false}); // (its answer event is still to come)
     QTRY_VERIFY(b.inboxGone("ib_1"));
+    b.resync(); // (the stream was away: the list from before may miss a question)
+    QVERIFY(!b.inboxGone("ib_2"));
+    QTRY_VERIFY(b.inboxGone("ib_2"));
 }
 
 // An agent's bootstrap script: the diff (or the whole script), the build secrets it can

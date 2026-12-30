@@ -6296,6 +6296,7 @@ void Backend::openStream() {
 // say. A delete or a closed question from before this server stored them, and the projects
 // (the open one, deleted meanwhile, gives way to another).
 void Backend::resync() {
+    m_inboxKnown = false; // (a question asked while the stream was away isn't in it, and isn't closed)
     loadThreads({});
     loadInbox();
     loadFeed(m_feedProject); // (a feed event missed while the stream was away isn't replayed)
