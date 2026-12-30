@@ -42,6 +42,7 @@ blockedLoopbackThenDown 2.3
 blockedMeshIp 2.3
 blockedPlainName 2.2
 bootstrapApprovalCardStates 0.3
+browserClickOnPageAndLog 1.4
 browserControlRules 1.3
 browserMachineViews 0.5
 browserNotOnThisServer 0.5
@@ -256,6 +257,7 @@ questionPreviewsNameTheArtifact 1.1
 queuedBubbleSendNow 0.3
 quittingWaitsForLateRuns 0.3
 reconnectResyncsChats 0.5
+reducedMotionFollowsTheDesktop 0.2
 registryLogins 4.5
 repoBranchField 0.2
 repoPickerCornerCloseHover 1.1

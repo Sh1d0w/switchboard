@@ -771,7 +771,7 @@ Window {
             Text { // a browser's memory: "412 MB of 2.0 GB"
                 id: memText
                 objectName: "deviceViewerMemory"
-                visible: viewer.browser && text !== ""
+                visible: viewer.browser && text !== "" && !(viewer.inControl && viewer.width < 760) // (the hint needs the room)
                 textFormat: Text.PlainText
                 text: viewer.browser ? viewer.memoryLine() : ""
                 color: Ui.muted
