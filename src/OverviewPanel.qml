@@ -429,7 +429,7 @@ FocusScope {
                         readonly property string title: pending ? r.role : (backend.chatTitle(r.id) || qsTr("Agent"))
                         readonly property string detail: {
                             if (pending) return (r.task || "").trim().split("\n")[0]
-                            if (h.current) return h.current
+                            if (h.current) return (backend.models, backend.providers, backend.withModelNames(h.current))
                             if (h.stage) return h.stage + (h.subject ? " · " + h.subject : "")
                             if (r.st === "needs") return qsTr("Waiting for you")
                             if (shownState === "starting") return Ui.startLabel(t.start)

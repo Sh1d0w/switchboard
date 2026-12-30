@@ -1050,7 +1050,7 @@ Item {
             readonly property string model: msg.meta.model ? backend.modelLabel(msg.meta.model) : ""
             readonly property string meta: {
                 if (busy) {
-                    const step = info.current || ((info.stage || "") + (info.subject ? " " + info.subject : ""))
+                    const step = msg.named(info.current || "") || ((info.stage || "") + (info.subject ? " " + info.subject : ""))
                     return (info.total > 0 ? qsTr("%1/%2").arg(info.done).arg(info.total) : "") + (info.total > 0 && step ? " · " : "") + step
                 }
                 if (finished) return (msg.status === "done" ? qsTr("done") : qsTr("reported")) + (model ? " · " + model : "")
@@ -1200,7 +1200,7 @@ Item {
                         width: parent.width - 20
                         textFormat: Text.PlainText
                         text: cc.phase === "handover" ? qsTr("Waiting for this chat to hand it over")
-                                                      : qsTr("Started on Switchboard's record of this chat: %1").arg(msg.meta.why || qsTr("no handover"))
+                                                      : qsTr("Started on Switchboard's record of this chat: %1").arg(msg.named(msg.meta.why || "") || qsTr("no handover"))
                         color: Ui.muted
                         font.pixelSize: Ui.fontSmall
                         wrapMode: Text.Wrap
