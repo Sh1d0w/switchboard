@@ -38,7 +38,7 @@ Item {
     // a request's checks, or what else stands in its way
     function pullStand(pr) {
         return pr.conflict ? qsTr("Conflicts") : pr.changes_requested ? qsTr("Changes requested")
-             : ({ passing: qsTr("Checks passing"), failing: qsTr("Checks failing"), pending: qsTr("Checks running") })[pr.checks] || ""
+             : ({ passing: qsTr("Checks passing"), failing: qsTr("Checks failing"), pending: qsTr("Checks running") })[pr.checks]
     }
     signal back()
     signal openChat()
