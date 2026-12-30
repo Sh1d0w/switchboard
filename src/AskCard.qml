@@ -34,6 +34,7 @@ ColumnLayout {
     readonly property string sending: backend.answering[itemId] || "" // the answer on its way (one per question)
     readonly property bool sent: sending !== ""
     readonly property bool open: pending && !sent
+    readonly property bool asking: !closed && answer === "" // drawn with its controls, which take clicks only while open
 
     function write() { // the answer in one's own words, or the first option where that's ruled out
         if (otherAllowed) { writing = true; free.forceActiveFocus() }
@@ -105,12 +106,12 @@ ColumnLayout {
             id: opt
             required property var modelData
             readonly property bool onItsWay: card.kind === "choice" && card.sending === modelData.label
-            readonly property bool isChosen: card.pending ? card.picked.indexOf(modelData.label) >= 0 || onItsWay : card.chosen.indexOf(modelData.label) >= 0
+            readonly property bool isChosen: card.asking ? card.picked.indexOf(modelData.label) >= 0 || onItsWay : card.chosen.indexOf(modelData.label) >= 0
             Layout.fillWidth: true
             implicitHeight: optRow.implicitHeight + 18
             radius: Ui.rowCorner
             color: isChosen || (optHover.hovered && card.open) ? Ui.fillHot : Ui.fill
-            opacity: card.open || isChosen || (!card.sent && card.answer === "") ? 1 : 0.45
+            opacity: card.open || isChosen || (!card.sent && card.asking) ? 1 : 0.45
             Behavior on color { ColorAnimation { duration: Ui.fast } }
             // keyboard: Tab to an option, Space or Enter to pick it
             activeFocusOnTab: card.open
@@ -191,8 +192,8 @@ ColumnLayout {
 
     // ---- the actions: yes / no, send what's ticked, or answer in one's own words ----
     RowLayout {
-        visible: card.pending && (card.kind === "confirm" || card.kind === "multi" || (card.otherAllowed && !card.writing))
-        enabled: !card.sent
+        visible: card.asking && (card.kind === "confirm" || card.kind === "multi" || (card.otherAllowed && !card.writing))
+        enabled: card.open
         spacing: 8
         PrimaryButton { visible: card.kind === "confirm"; text: qsTr("Yes"); busy: card.sending === "Yes"; onClicked: card.send("Yes") }
         PrimaryButton { visible: card.kind === "confirm"; text: qsTr("No"); quiet: true; busy: card.sending === "No"; onClicked: card.send("No") }
@@ -208,7 +209,7 @@ ColumnLayout {
             Layout.leftMargin: card.kind === "choice" ? 0 : 6
             visible: card.otherAllowed && !card.writing
             text: qsTr("Something else…")
-            opacity: card.open ? 1 : 0.45
+            opacity: card.sent ? 0.45 : 1
             color: otherHover.hovered || activeFocus ? Ui.strong : Ui.link
             font.pixelSize: Ui.fontBody
             font.underline: activeFocus
@@ -225,8 +226,8 @@ ColumnLayout {
     }
     RowLayout {
         Layout.fillWidth: true
-        visible: card.pending && card.writing
-        enabled: !card.sent
+        visible: card.asking && card.writing
+        enabled: card.open
         spacing: 8
         Field {
             id: free

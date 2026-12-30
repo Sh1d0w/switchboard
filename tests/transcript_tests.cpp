@@ -2017,9 +2017,13 @@ void SwitchboardTests::openQuestionNeverLooksClosed() {
     b.handleEvent(ev(1, "question", {{"id", "ib_1"}, {"text", "Which?"}}));
     QVERIFY(!b.inboxGone("ib_1"));
     QTRY_VERIFY(b.inboxGone("ib_1"));
+    QList<bool> goneAsItSettled;
+    connect(&b, &Backend::answeringChanged, &b, [&] {
+        if (!b.m_answering.contains("ib_1"))
+            goneAsItSettled << b.inboxGone("ib_1");
+    });
     b.answer("ib_1", "SQLite");
-    QTRY_VERIFY(!b.m_answering.contains("ib_1"));
-    QVERIFY(!b.inboxGone("ib_1")); // (its answer event is still to come)
+    QTRY_COMPARE(goneAsItSettled, QList<bool>{false}); // (its answer event is still to come)
     QTRY_VERIFY(b.inboxGone("ib_1"));
 }
 

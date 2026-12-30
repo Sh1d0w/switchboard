@@ -929,13 +929,13 @@ public:
     // Small UI preferences kept on this computer (the app's QSettings file), e.g. "layout/sidebarOpen".
     Q_INVOKABLE QVariant pref(const QString &key, const QVariant &fallback = {}) const;
     Q_INVOKABLE void setPref(const QString &key, const QVariant &value);
-    // what the user has picked or typed on a question so far (kept while its card is rebuilt)
     // The server's list says this one waits no more. (Not known yet: before the first list, and
     // from a question or an answer until a list asked for after it. A card isn't closed then.)
     Q_INVOKABLE bool inboxGone(const QString &inboxId) const {
         return m_inboxKnown && !m_unlisted.contains(inboxId)
             && std::none_of(m_inbox.cbegin(), m_inbox.cend(), [&](const QVariant &i) { return i.toMap().value("id") == inboxId; });
     }
+    // what the user has picked or typed on a question so far (kept while its card is rebuilt)
     Q_INVOKABLE QVariantMap askDraft(const QString &inboxId) const { return m_drafts.value(inboxId); }
     Q_INVOKABLE void setAskDraft(const QString &inboxId, const QVariantMap &draft) { m_drafts.insert(inboxId, draft); }
     Q_INVOKABLE void loadMachines();
