@@ -69,6 +69,7 @@ public:
     static Action parse(const QByteArray &payload, bool *ok);
     static QString clean(const QString &s, int max);
     void append(const QList<Action> &list);
+    int takeSeq() { return ++m_seq; } // for an action named before it's appended
     void clear();
     int count() const { return int(m_rows.size()); }
     const Action &at(int i) const { return m_rows.at(i); }
@@ -96,8 +97,8 @@ class DeviceScreen : public QQuickPaintedItem {
     // take control of a browser's page (BrowserControl): while it's this app's, the picture takes
     // the pointer, wheel, keys and text; otherwise nothing here is sent anywhere
     Q_PROPERTY(QObject *control READ control CONSTANT)
-    // the last click on the page shown ({x, y, t}: the frame's pixels, the server's ms), while its
-    // frame is the newest: {} once the page changes or a frame comes 5 s after it
+    // the last click on the page shown ({x, y, t, by, seq}: the frame's pixels, the server's ms, its
+    // row in `actions`): {} once the page changes, or 5 s after it (by the frames' clock, or this one's)
     Q_PROPERTY(QVariantMap lastClick READ lastClick NOTIFY lastClickChanged)
     Q_PROPERTY(bool active READ active WRITE setActive NOTIFY activeChanged)
     // idle (not watching), connecting, live, reconnecting, ended (E: `message` is its reason),
@@ -117,6 +118,7 @@ class DeviceScreen : public QQuickPaintedItem {
     // where the picture is (or will be) drawn in the item: for the frame drawn around it
     Q_PROPERTY(QRectF picture READ picture NOTIFY pictureChanged)
     Q_PROPERTY(qreal radius READ radius WRITE setRadius NOTIFY pictureChanged)
+    Q_PROPERTY(bool squareTop MEMBER m_squareTop NOTIFY pictureChanged) // (under a bar: only the lower corners are round)
 
 public:
     explicit DeviceScreen(QQuickItem *parent = nullptr);
@@ -159,7 +161,8 @@ public:
     // maxFrameSide (the largest device shape is 1200x1920; a turned one 2400 wide).
     static constexpr int maxFrameSide = 4096;
     static QImage decodeFrame(const QByteArray &jpeg);
-    static constexpr qint64 clickShownMs = 5000; // a click's ring, while the newest frame is this close after it
+    static constexpr qint64 clickShownMs = 5000; // a click's marker, while the newest frame is this close after it
+    int clickHoldMs = int(clickShownMs);          // and at most this long here: a still page sends no frames (tests change it)
 
     // (tests) the retry delays, ms: 1000, 2000, 4000
     QList<int> retryDelays{1000, 2000, 4000};
@@ -209,6 +212,7 @@ private:
     bool handleKey(QKeyEvent *e, bool down);
 
     BrowserControl m_control;
+    bool m_controlled = false; // (as controlChanged() last saw it)
     int m_clickCount = 1; // (a double click's down and up carry 2)
 
     QPointer<Backend> m_backend;
@@ -216,6 +220,7 @@ private:
     QString m_kind = QStringLiteral("android");
     ScreenActions m_actions;
     QVariantMap m_click;
+    QTimer m_clickGone;
     qint64 m_frameAt = 0;     // the newest frame's capture time (the server's clock)
     bool m_active = false;
     QString m_state = "idle";
@@ -226,6 +231,7 @@ private:
     int m_frames = 0;
     qint64 m_lastFrameAt = 0;
     qreal m_radius = 10;
+    bool m_squareTop = false;
 
     QNetworkReply *m_reply = nullptr;
     int m_gen = 0;            // the request's; an answer of an older one is dropped

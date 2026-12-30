@@ -1160,6 +1160,8 @@ private slots:
     void browserWatchInTheWindow();
     void browserControlRules();
     void browserTakeControlWindow();
+    void browserClickOnPageAndLog();
+    void reducedMotionFollowsTheDesktop();
     void browserEgressBlocked();
     void browserReachesAServer();
     // resources_tests.cpp

@@ -12,6 +12,9 @@
         <file>ProgressLine.qml</file>
         <file>ResourceRow.qml</file>
         <file>DeviceViewer.qml</file>
+        <file>BrowserActions.qml</file>
+        <file>ClickMarker.qml</file>
+        <file>HoverRing.qml</file>
         <file>ResourcesList.qml</file>
         <file>ResourceChip.qml</file>
         <file>ResourceCard.qml</file>

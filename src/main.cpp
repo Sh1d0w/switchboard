@@ -28,6 +28,7 @@
 #include "markdown.h"
 #include "keyedmodel.h"
 #include "mentions.h"
+#include "motion.h"
 #include "netguard.h"
 #include "notifier.h"
 #include "prefs.h"
@@ -81,6 +82,8 @@ int main(int argc, char *argv[]) {
     app.installTranslator(&translator);
 
     Theme theme;
+    MotionPreference motion(QDBusConnection::sessionBus());
+    QObject::connect(&motion, &MotionPreference::changed, &theme, &Theme::setReducedMotion);
 
     // This machine's server, unless the user connected the app to another one
     // (Backend::connectTo saves that choice).

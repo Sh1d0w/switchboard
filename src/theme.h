@@ -30,6 +30,7 @@ class Theme : public QObject {
     Q_PROPERTY(QString yellow READ yellow NOTIFY changed)
     Q_PROPERTY(QString cyan READ cyan NOTIFY changed)
     Q_PROPERTY(QString magenta READ magenta NOTIFY changed)
+    Q_PROPERTY(bool reducedMotion READ reducedMotion NOTIFY reducedMotionChanged) // the desktop's (MotionPreference)
 
 public:
     explicit Theme(const QString &currentDirectory = {}, QObject *parent = nullptr, const QString &hyprctl = {});
@@ -41,6 +42,8 @@ public:
     bool blurs() const { return m_blur; }
     bool translucent() const { return m_translucent; }
     void setTranslucent(bool on);
+    bool reducedMotion() const { return m_reducedMotion; }
+    void setReducedMotion(bool on);
     QString background() const { return color("background", "#1a1b26"); }
     QString surface() const { return color("lighter_background", "#24283b"); }
     QString sunken() const { return color("dark_background", "#13141c"); }
@@ -62,6 +65,7 @@ public:
 
 signals:
     void changed();
+    void reducedMotionChanged();
 
 private:
     QString color(const QString &key, const QString &fallback) const { return m_palette.value(key, fallback); }
@@ -76,6 +80,7 @@ private:
     QString m_hyprctl;
     bool m_blur = false;
     bool m_translucent = true;
+    bool m_reducedMotion = false;
     QProcess m_blurProcess;
     QTimer m_blurPoll, m_blurTimeout;
 };

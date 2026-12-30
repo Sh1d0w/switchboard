@@ -108,7 +108,8 @@ void ScreenActions::append(const QList<Action> &list) {
     beginInsertRows({}, int(m_rows.size()), int(m_rows.size() + take) - 1);
     for (qsizetype i = list.size() - take; i < list.size(); ++i) {
         Action a = list[i];
-        a.seq = ++m_seq;
+        if (a.seq == 0)
+            a.seq = takeSeq();
         m_rows.append(a);
     }
     endInsertRows();
@@ -174,6 +175,8 @@ DeviceScreen::DeviceScreen(QQuickItem *parent) : QQuickPaintedItem(parent) {
         m_backend->postBrowser(m_threadId, route, body, answer);
     });
     connect(&m_control, &BrowserControl::changed, this, &DeviceScreen::controlChanged);
+    m_clickGone.setSingleShot(true);
+    connect(&m_clickGone, &QTimer::timeout, this, [this] { setClick({}); });
     m_wait.setSingleShot(true);
     m_wait.setInterval(200);
     connect(&m_wait, &QTimer::timeout, this, [this] {
@@ -248,6 +251,10 @@ void DeviceScreen::setClick(const QVariantMap &c) {
     if (c == m_click)
         return;
     m_click = c;
+    if (c.isEmpty())
+        m_clickGone.stop();
+    else
+        m_clickGone.start(clickHoldMs);
     emit lastClickChanged();
 }
 
@@ -404,12 +411,13 @@ void DeviceScreen::takeRecords(const QList<ScreenRecords::Record> &recs) {
             break;
         case 'A': {
             bool ok = false;
-            const ScreenActions::Action a = ScreenActions::parse(rec.payload, &ok);
+            ScreenActions::Action a = ScreenActions::parse(rec.payload, &ok);
             if (!ok)
                 break; // (not an object: skipped)
+            a.seq = m_actions.takeSeq();
             acts << a;
             if (a.kind == "click" && a.hasPoint() && !(m_frameAt > 0 && m_frameAt - a.t > clickShownMs))
-                setClick({{"x", a.x}, {"y", a.y}, {"t", double(a.t)}, {"by", a.by}});
+                setClick({{"x", a.x}, {"y", a.y}, {"t", double(a.t)}, {"by", a.by}, {"seq", a.seq}});
             break;
         }
         case 'K':
@@ -598,7 +606,10 @@ void DeviceScreen::paint(QPainter *p) {
     p->setRenderHint(QPainter::SmoothPixmapTransform);
     p->setRenderHint(QPainter::Antialiasing);
     QPainterPath clip;
+    clip.setFillRule(Qt::WindingFill);
     clip.addRoundedRect(r, m_radius, m_radius);
+    if (m_squareTop)
+        clip.addRect(QRectF(r.topLeft(), QSizeF(r.width(), r.height() / 2)));
     p->setClipPath(clip);
     p->drawImage(r, m_image);
 }
@@ -611,8 +622,10 @@ void DeviceScreen::controlChanged() {
     setAcceptHoverEvents(on);
     setFlag(ItemAcceptsInputMethod, on);
     setActiveFocusOnTab(on);
-    if (on && !hasActiveFocus())
+    // (only as it's taken: a record comes every 5 s, and the keyboard may be in the address field)
+    if (on && !m_controlled)
         forceActiveFocus(Qt::OtherFocusReason);
+    m_controlled = on;
 }
 
 QPointF DeviceScreen::framePoint(QPointF at) const {
