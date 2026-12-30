@@ -551,6 +551,7 @@ Window {
                         border.color: Ui.line
                     }
                     Rectangle { // in control: the picture takes the pointer and the keys
+                        z: 1
                         objectName: "browserControlOutline"
                         visible: viewer.inControl && dev.picture.width > 0
                         x: dev.picture.x
@@ -655,7 +656,8 @@ Window {
                             RowLayout {
                                 visible: viewer.inControl
                                 Layout.alignment: Qt.AlignRight
-                                spacing: 8
+                                Layout.topMargin: 4
+                                spacing: 12
                                 PrimaryButton {
                                     id: dlgCancel
                                     objectName: "browserDialogCancel"
