@@ -434,6 +434,7 @@ void SwitchboardTests::documentViewerOpensFromTheChat() {
     QQuickItem *input = itemsNamed(composer, "canvasComposerInput").value(0);
     QTRY_VERIFY(input->hasActiveFocus());
     itemsNamed(composer, "canvasComposerSend").value(0)->forceActiveFocus();
+    QVERIFY(!input->hasActiveFocus());
     QTest::mouseClick(w, Qt::LeftButton, {}, input->mapToScene(QPointF(input->width() - 4, input->height() / 2)).toPoint());
     QVERIFY(input->hasActiveFocus()); // (clicked at its right edge)
     mw.type(w, "hm");

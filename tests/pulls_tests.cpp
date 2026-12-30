@@ -373,7 +373,7 @@ void SwitchboardTests::pullRequestCardShowsItsStatus() {
                                            {"kind", "pull_request"}, {"base", "main"}, {"branch", "sb/fix-login"}, {"draft", true}, {"from", "th_a"}});
     e.insert("thread_id", "th_main");
     h.backend.m_chat.apply(e);
-    QVERIFY(h.load("import QtQuick\nListView { width: 760; height: 400; model: backend.chat; delegate: MessageDelegate { columnWidth: 720 } }"));
+    QVERIFY(h.load("import QtQuick\nListView { id: list; property string agent; width: 760; height: 400; model: backend.chat; delegate: MessageDelegate { columnWidth: 720; onOpenThread: (id) => list.agent = id } }"));
     QTRY_VERIFY(h.texts().contains("#42")); // one line: #42 Fix login · by … · Draft
     QVERIFY(h.texts().contains("Fix login"));
     QVERIFY(h.texts().contains("by Fix login"));
@@ -393,7 +393,7 @@ void SwitchboardTests::pullRequestCardShowsItsStatus() {
     QTest::qWait(100);
     QCOMPARE(m_opened.size(), opened);
     h.click(itemsNamed(h.view.contentItem(), "gitCardBy").value(0));
-    QTest::qWait(100);
+    QTRY_COMPARE(h.view.rootObject()->property("agent").toString(), QString("th_a"));
     QCOMPARE(m_opened.size(), opened);
     { // a finger hovers nothing: its tap on Copy link, or on "by", still isn't the card's
         static QPointingDevice *touch = QTest::createTouchDevice();

@@ -48,6 +48,7 @@ Rectangle {
                 wrapMode: Text.Wrap; maximumLineCount: 3; elide: Text.ElideRight
             }
             Text {
+                objectName: "workAskNote"
                 visible: text !== ""
                 Layout.fillWidth: true
                 textFormat: Text.PlainText
@@ -55,7 +56,10 @@ Rectangle {
                 color: noteHover.hovered ? Ui.strong : Ui.muted; font.pixelSize: Ui.fontBody
                 elide: Text.ElideRight
                 HoverHandler { id: noteHover; cursorShape: Qt.PointingHandCursor }
-                TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: wa.noteTapped() }
+                Item { // (a Text takes the press back from a handler of its own)
+                    anchors.fill: parent
+                    TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: wa.noteTapped() }
+                }
             }
         }
         Flow {

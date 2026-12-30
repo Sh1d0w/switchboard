@@ -1382,6 +1382,7 @@ private slots:
     void hexColorRules();
     void hexColorMarkdown();
     void hexColorComposer();
+    void pickersKeepTheirClicks();
     void hexColorTranscript();
     // artifactrefs_tests.cpp
     void artifactRefRules();

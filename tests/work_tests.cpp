@@ -357,6 +357,20 @@ void SwitchboardTests::workBesideTheChat() {
     QTRY_VERIFY(w->findChild<QQuickItem *>("needsYou")->isVisible());
     QTest::keyClick(w, Qt::Key_Escape);
     QTRY_COMPARE(w->property("view").toString(), QString("work"));
+
+    // ---- who asks, under a question beside the chat, opens that agent's row
+    winDo(w, "win.pickTab('chat')");
+    b.m_inbox << QVariantMap{{"id", "ib_again"}, {"kind", "question"}, {"project_id", mw.pid}, {"thread_id", "h1"}, {"body", "And upper case?"}, {"created", work.now}};
+    emit b.inboxChanged();
+    auto who = [&]() -> QQuickItem * {
+        for (QQuickItem *a : rowsNamed(side, "workAsk"))
+            if (textsIn(a).contains("And upper case?")) return named(a, "workAskNote");
+        return nullptr;
+    };
+    QTRY_VERIFY(who() && who()->isVisible());
+    tap(w, who());
+    QTRY_COMPARE(w->property("view").toString(), QString("work"));
+    QTRY_COMPARE(named(page, "workDetailTitle")->property("text").toString(), QString("Fix the coupon field on Safari")); // (h1's)
     QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
 }
 

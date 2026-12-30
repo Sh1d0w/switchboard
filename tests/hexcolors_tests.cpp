@@ -453,3 +453,37 @@ void SwitchboardTests::hexColorTranscript() {
         QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
     }
 }
+
+// The colour picker and the calendar are open over the page: a click in them is theirs alone.
+void SwitchboardTests::pickersKeepTheirClicks() {
+    QmlHarness h(500, 640);
+    h.view.engine()->addImageProvider("swatch", new SwatchProvider);
+    h.backend.setPref("colorPicker/recent", QStringList{"#2b2d3a", "#ff8800"});
+    QVERIFY(h.load("import QtQuick\nimport Switchboard\nItem { width: 500; height: 640;"
+                   " Item { objectName: \"under\"; property int taps: 0; anchors.fill: parent; TapHandler { onTapped: parent.taps++ } }"
+                   " ColorPicker { x: 20; y: 20 }"
+                   " CalendarPopup { objectName: \"calendar\"; x: 20; y: 20; year: 2026; month: 6; day: 10; allowPast: true } }"));
+    QObject *under = h.find("under"), *colors = h.find("colorPicker"), *calendar = h.find("calendar");
+
+    QMetaObject::invokeMethod(colors, "openWith", Q_ARG(QVariant, QString("#2b2d3a")));
+    QTRY_VERIFY(colors->property("opened").toBool());
+    QTRY_COMPARE(itemsNamed(h.view.contentItem(), "recentColor").size(), 2);
+    QQuickItem *orange = itemsNamed(h.view.contentItem(), "recentColor").value(1);
+    h.click(orange);
+    QTRY_COMPARE(colors->property("value").toString(), QString("#ff8800"));
+    QCOMPARE(under->property("taps").toInt(), 0);
+    QSignalSpy picked(colors, SIGNAL(picked(QString)));
+    QTest::mouseDClick(&h.view, Qt::LeftButton, {}, orange->mapToScene(QPointF(12, 12)).toPoint());
+    QTRY_COMPARE(picked.size(), 1);
+    QCOMPARE(picked[0][0].toString(), QString("#ff8800"));
+    QCOMPARE(under->property("taps").toInt(), 0);
+    QTRY_VERIFY(!colors->property("visible").toBool());
+
+    QMetaObject::invokeMethod(calendar, "open");
+    QTRY_VERIFY(calendar->property("opened").toBool());
+    QSignalSpy day(calendar, SIGNAL(picked(int,int,int)));
+    h.click(itemsNamed(h.view.contentItem(), "calendarDay").value(17));
+    QTRY_COMPARE(day.size(), 1);
+    QCOMPARE(under->property("taps").toInt(), 0);
+    QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+}
