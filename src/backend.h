@@ -1398,6 +1398,7 @@ private:
     QVariantMap m_answering;
     QHash<QString, quint64> m_settled; // inbox id -> m_changes when it was answered: a list asked for before still has it
     bool m_inboxKnown = false;
+    quint64 m_inboxStale = 0; // m_changes when the stream came back: a list asked for before isn't the inbox now (resync)
     QHash<QString, quint64> m_unlisted; // inbox id -> m_changes when it was asked or answered here (inboxGone)
     QHash<QString, QVariantMap> m_drafts; // inbox id -> a question's unsent answer
     ThreadModel m_threadModel;

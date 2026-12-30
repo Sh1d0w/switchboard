@@ -3122,7 +3122,7 @@ void Backend::loadInbox() {
     loadShared("/inbox", [this](const QString &err, const QVariant &data) {
         if (err.isEmpty()) {
             m_inbox = data.toList();
-            m_inboxKnown = true;
+            m_inboxKnown = m_inboxKnown || m_loads["/inbox"].sentAt >= m_inboxStale;
             m_unlisted.removeIf([sentAt = m_loads["/inbox"].sentAt](const auto &i) { return i.value() <= sentAt; });
             m_inbox.removeIf([this, sentAt = m_loads["/inbox"].sentAt](const QVariant &i) { return settledSince(i.toMap().value("id").toString(), sentAt); });
             emit inboxChanged();
@@ -6296,6 +6296,7 @@ void Backend::openStream() {
 // say. A delete or a closed question from before this server stored them, and the projects
 // (the open one, deleted meanwhile, gives way to another).
 void Backend::resync() {
+    m_inboxStale = ++m_changes;
     m_inboxKnown = false; // (a question asked while the stream was away isn't in it, and isn't closed)
     loadThreads({});
     loadInbox();

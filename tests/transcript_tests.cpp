@@ -2028,6 +2028,11 @@ void SwitchboardTests::openQuestionNeverLooksClosed() {
     b.resync(); // (the stream was away: the list from before may miss a question)
     QVERIFY(!b.inboxGone("ib_2"));
     QTRY_VERIFY(b.inboxGone("ib_2"));
+    QList<bool> goneAsItLoaded;
+    connect(&b, &Backend::inboxChanged, &b, [&] { goneAsItLoaded << b.inboxGone("ib_3"); });
+    b.loadInbox(); // (under way as the stream comes back: its list is from before)
+    b.resync();
+    QTRY_COMPARE(goneAsItLoaded, (QList<bool>{false, true}));
 }
 
 // An agent's bootstrap script: the diff (or the whole script), the build secrets it can
