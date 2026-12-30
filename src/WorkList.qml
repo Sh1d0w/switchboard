@@ -54,12 +54,12 @@ FocusScope {
     readonly property Item focused: visible ? Window.activeFocusItem : null
     property Item lastFocused: null // (the focus back on it scrolls nothing)
     onFocusedChanged: {
-        if (!focused) return
+        if (!focused) { if (!visible) lastFocused = null; return }
         const all = rows(), at = all.indexOf(rowOf(focused))
         if (at >= 0) {
             place = { id: all[at].rowId, at: at }
             if (focused !== lastFocused) Ui.bringIn(flick, all[at])
-        } else if (!Ui.focusAway(focused) && focused.activeFocusOnTab) place = null // (it went to another control)
+        } else if (!Ui.focusAway(wl, focused) && focused.activeFocusOnTab) place = null // (it went to another control)
         else { Qt.callLater(keepPlace); return }
         lastFocused = focused
     }

@@ -97,13 +97,14 @@ QtObject {
         return false
     }
     // whether the focus is only away (in a dialog, a menu or on the window itself) and comes back
-    function focusAway(focused) { return !focused || focused === focused.Window.contentItem || within(focused.Overlay.overlay, focused) }
-    // Scrolls `view` to the control Tab came to; one that fills the view already stays as it is
+    function focusAway(view, focused) { return !focused || focused === view.Window.contentItem || within(view.Overlay.overlay, focused) }
+    // Scrolls `view` to the control Tab came to; a tall one that shows in half of it already stays as it is
     function bringIn(view, item) {
         const y = item.mapToItem(view.contentItem, 0, 0).y, end = y + item.height
         const top = view.contentY, bottom = top + view.height, low = view.originY || 0
-        if (y <= top && end >= bottom) return
-        const to = item.height + 16 > view.height || y - 8 < top ? y - 8 : end + 8 > bottom ? end + 8 - view.height : top
+        const tall = item.height + 16 > view.height
+        if (tall && Math.min(end, bottom) - Math.max(y, top) >= view.height / 2) return
+        const to = tall || y - 8 < top ? y - 8 : end + 8 > bottom ? end + 8 - view.height : top
         view.contentY = Math.max(low, Math.min(to, low + Math.max(0, view.contentHeight - view.height)))
     }
 

@@ -1005,7 +1005,7 @@ void SwitchboardTests::markdownComesBackAboveATable() {
     };
     const QImage top = at(0);
     mw.shot(w, "above-a-table-" + where);
-    const qreal end = view->property("contentHeight").toReal() - view->height();
+    const qreal end = std::floor(view->property("contentHeight").toReal() - view->height());
     for (int step : {40, 66, 90, 129}) {
         for (qreal y = 0; y < end; y += step)
             at(y);
@@ -1126,6 +1126,13 @@ void SwitchboardTests::longTextKeepsItsPlace() {
         text->forceActiveFocus(Qt::BacktabFocusReason); // (back from another control: it fills the view already)
         QCOMPARE(w->activeFocusItem(), text);
         QCOMPARE(settled(), place);
+        const qreal end = std::floor(view->property("contentHeight").toReal() - view->height());
+        view->setProperty("contentY", end);
+        QTest::keyClick(w, Qt::Key_Tab);
+        QVERIFY(w->activeFocusItem() != text);
+        text->forceActiveFocus(Qt::BacktabFocusReason);
+        QCOMPARE(settled(), end);
+        view->setProperty("contentY", place);
 
         saved["version"] = 2;
         saved["content"] = doc + "## Added since\n\nThe agent's last words.\n";

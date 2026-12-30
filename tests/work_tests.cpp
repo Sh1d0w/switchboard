@@ -1035,6 +1035,21 @@ void SwitchboardTests::workListKeepsItsPlace() {
     QTest::keyClick(w, Qt::Key_Down);
     QVERIFY(w->activeFocusItem() != row);
     QVERIFY(settled() < place / 2);
+
+    // (narrow, a card takes the list's place: back from it, its row is in view)
+    w->resize(1000, 800);
+    QVERIFY(still(w, view));
+    row = w->activeFocusItem();
+    const QString id = keyRow(row);
+    QTest::keyClick(w, Qt::Key_Return);
+    QTRY_VERIFY(!view->isVisible());
+    view->setProperty("contentY", view->property("contentHeight").toReal() - view->height());
+    QTest::keyClick(w, Qt::Key_Escape);
+    QTRY_VERIFY(view->isVisible());
+    QTRY_COMPARE(keyRow(w->activeFocusItem()), id);
+    QVERIFY(still(w, view));
+    const qreal y = w->activeFocusItem()->mapToItem(view, QPointF()).y();
+    QVERIFY2(y >= 0 && y < view->height(), qPrintable(QString::number(y)));
     QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
 }
 

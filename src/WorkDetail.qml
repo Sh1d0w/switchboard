@@ -115,7 +115,7 @@ Item {
         readonly property Item focused: wd.visible ? Window.activeFocusItem : null
         property Item lastFocused: null // (a click, or the focus back from a dialog or another window, scrolls nothing)
         onFocusedChanged: {
-            if (Ui.focusAway(focused)) return
+            if (Ui.focusAway(flick, focused)) return
             if (Ui.keyFocus && focused !== lastFocused && Ui.within(body, focused)) Qt.callLater(bringIn)
             lastFocused = focused
         }
