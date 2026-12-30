@@ -1516,5 +1516,6 @@ private slots:
     void workReviewOpensTheRequest();
     void workOpensFromTheDashboard();
     void askOperatorNamesTheChat();
+    void workListKeepsItsPlace();
     void workNeedsTheServersFlag();
 };

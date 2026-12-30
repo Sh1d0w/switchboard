@@ -115,16 +115,11 @@ Item {
         readonly property Item focused: wd.visible ? Window.activeFocusItem : null
         property Item lastFocused: null // (a click, or the focus back from a dialog or another window, scrolls nothing)
         onFocusedChanged: {
-            if (!focused || focused === Window.contentItem || Ui.within(Overlay.overlay, focused)) return
+            if (Ui.focusAway(focused)) return
             if (Ui.keyFocus && focused !== lastFocused && Ui.within(body, focused)) Qt.callLater(bringIn)
             lastFocused = focused
         }
-        function bringIn() {
-            if (!focused || !Ui.within(body, focused)) return
-            const y = focused.mapToItem(contentItem, 0, 0).y
-            if (y - 8 < contentY || focused.height > height) contentY = Math.max(0, y - 8)
-            else if (y + focused.height + 8 > contentY + height) contentY = Math.min(contentHeight - height, y + focused.height + 8 - height)
-        }
+        function bringIn() { if (focused && Ui.within(body, focused)) Ui.bringIn(flick, focused) }
         ColumnLayout {
             id: body
             readonly property int edge: wd.width < 640 ? 20 : 32

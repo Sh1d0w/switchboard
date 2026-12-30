@@ -1102,6 +1102,7 @@ void SwitchboardTests::longTextKeepsItsPlace() {
     QVERIFY(still(w, view));
     view->setProperty("contentY", place);
     QWindow other;
+    other.resize(100, 100);
     other.show();
     other.requestActivate();
     QVERIFY(QTest::qWaitForWindowActive(&other));
@@ -1118,6 +1119,12 @@ void SwitchboardTests::longTextKeepsItsPlace() {
         composer->forceActiveFocus();
         QVERIFY(w->activeFocusItem() != text);
         QTRY_COMPARE(w->activeFocusItem(), text);
+        QCOMPARE(settled(), place);
+
+        QTest::keyClick(w, Qt::Key_Tab);
+        QVERIFY(w->activeFocusItem() != text);
+        text->forceActiveFocus(Qt::BacktabFocusReason); // (back from another control: it fills the view already)
+        QCOMPARE(w->activeFocusItem(), text);
         QCOMPARE(settled(), place);
 
         saved["version"] = 2;

@@ -52,12 +52,16 @@ FocusScope {
     // ---- the keyboard: Up and Down go from row to row (Tab to what is in one)
     property var place: null // {id, at}: the row it is in; one that goes or moves leaves its place
     readonly property Item focused: visible ? Window.activeFocusItem : null
+    property Item lastFocused: null // (the focus back on it scrolls nothing)
     onFocusedChanged: {
         if (!focused) return
         const all = rows(), at = all.indexOf(rowOf(focused))
-        if (at >= 0) { place = { id: all[at].rowId, at: at }; reveal(all[at]) }
-        else if (focused.activeFocusOnTab) place = null // (it went to another control)
-        else Qt.callLater(keepPlace)
+        if (at >= 0) {
+            place = { id: all[at].rowId, at: at }
+            if (focused !== lastFocused) Ui.bringIn(flick, all[at])
+        } else if (!Ui.focusAway(focused) && focused.activeFocusOnTab) place = null // (it went to another control)
+        else { Qt.callLater(keepPlace); return }
+        lastFocused = focused
     }
     onCardsChanged: Qt.callLater(keepPlace)
     function rowOf(item) { for (let p = item; p && p !== wl; p = p.parent) if (p.rowKey && p.rowId !== undefined) return p; return null }
@@ -78,11 +82,6 @@ FocusScope {
         const to = !forward && row && focused !== row.rowKey ? row : all[at + (forward ? 1 : -1)]
         e.accepted = at >= 0 && !!to
         if (e.accepted) to.rowKey.forceActiveFocus(forward ? Qt.TabFocusReason : Qt.BacktabFocusReason)
-    }
-    function reveal(row) {
-        const y = row.mapToItem(flick.contentItem, 0, 0).y
-        if (y < flick.contentY) flick.contentY = Math.max(0, y - 8)
-        else if (y + row.height > flick.contentY + flick.height) flick.contentY = Math.max(0, Math.min(flick.contentHeight - flick.height, y + row.height + 8 - flick.height))
     }
     function dropped() { // the keyboard is on nothing here: not on a control, nor in what is over the list (the picture viewer)
         for (let p = wl; p; p = p.parent) if (p === focused) return true
