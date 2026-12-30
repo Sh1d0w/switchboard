@@ -1839,6 +1839,8 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
     } else if (type == "error") {
         it.kind = "error";
         it.text = text("message");
+        if (text("kind").startsWith("plan_")) // the ChatGPT plan stopped the chat
+            it.meta = {{"plan", text("kind")}, {"usage_url", text("usage_url")}};
     } else if (type == "mcp_call") { // a connected tool's call: in the debug view, and always when an automation ran it unasked
         const bool unasked = text("policy") == "automation";
         if (m_tidy && !unasked)

@@ -146,6 +146,13 @@ void LoopbackAuth::handle(QTcpSocket *s) {
             if (!out.contains(item.first)) // (the first of a repeated parameter)
                 out.insert(item.first, item.second);
         out.insert(QStringLiteral("has_iss"), q.hasQueryItem(QStringLiteral("iss")));
+        if (m_hold) {
+            pause(); // one use
+            m_held = s;
+            delete s->findChild<QTimer *>(); // (its time was for sending the request)
+            emit receivedQuery(out);
+            return;
+        }
         finish(); // one use
         respond(s, 200, tr("Back to Switchboard"), tr("You can close this tab: Switchboard finishes the sign-in."));
         emit receivedQuery(out);
@@ -160,6 +167,29 @@ void LoopbackAuth::handle(QTcpSocket *s) {
     }
     respond(s, 200, tr("OpenRouter is connected"), tr("You can close this tab and go back to Switchboard."));
     emit received(code);
+}
+
+void LoopbackAuth::pause() {
+    m_state.clear();
+    m_path.clear();
+    m_timeout.stop();
+}
+
+void LoopbackAuth::answer(bool ok, const QString &title, const QString &text) {
+    if (m_held)
+        respond(m_held, ok ? 200 : 400, title, text);
+    m_held = nullptr;
+}
+
+bool LoopbackAuth::sendOn(const QUrl &page) {
+    m_timeout.start();
+    if (!m_held || m_held->state() != QAbstractSocket::ConnectedState)
+        return false;
+    m_held->write("HTTP/1.1 302 Found\r\nLocation: " + page.toEncoded() + "\r\nCache-Control: no-store\r\n"
+                  "Referrer-Policy: no-referrer\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+    m_held->disconnectFromHost(); // (once it's written)
+    m_held = nullptr;
+    return true;
 }
 
 void LoopbackAuth::respond(QTcpSocket *s, int status, const QString &title, const QString &text) {

@@ -48,7 +48,8 @@ Rectangle {
             readonly property string modelId: modelChip.t.model_id || modelChip.project.default_model || ""
             readonly property var parts: (backend.models, backend.providers, backend.modelParts(modelId))
             name: modelId === "" ? modelChip.noModel : parts.name
-            account: parts.shared ? parts.account : ""
+            readonly property var provider: backend.providers.find(p => p.id === backend.modelInfo(modelId).provider_id)
+            account: provider && provider.kind === "chatgpt-plan" ? qsTr("Using ChatGPT plan") : parts.shared ? parts.account : ""
         }
         Row { // the effort in effect
             id: effortRow

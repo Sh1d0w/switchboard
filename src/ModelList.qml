@@ -316,6 +316,7 @@ ColumnLayout {
                 Text {
                     textFormat: Text.PlainText
                     text: header.account.kind === "claude-subscription" ? qsTr("subscription")
+                          : header.account.kind === "chatgpt-plan" ? qsTr("Using ChatGPT plan")
                           : ["anthropic", "openai", "google"].includes(header.account.kind) ? qsTr("API key") : ""
                     color: Ui.muted
                     font.pixelSize: Ui.fontSmall

@@ -28,6 +28,7 @@ bool kindLess(const QVariantMap &a, const QVariantMap &b) {
 bool Backend::feedSupported() const { return m_server.value("feed").toBool(); }
 bool Backend::workSupported() const { return m_server.value("work").toBool(); }
 bool Backend::usageReportSupported() const { return m_server.value("usage_report").toBool(); }
+bool Backend::chatGptPlanSupported() const { return m_server.value("chatgpt_plan").toBool(); }
 bool Backend::chatUsageSupported() const { return m_server.value("chat_usage").toBool(); }
 bool Backend::pullPreviewSupported() const { return m_server.value("pull_preview").toBool(); }
 bool Backend::pullReviewSupported() const { return m_server.value("pull_review").toBool(); }

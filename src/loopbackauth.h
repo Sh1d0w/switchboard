@@ -2,12 +2,14 @@
 
 #include <QByteArray>
 #include <QObject>
+#include <QPointer>
 #include <QString>
+#include <QTcpSocket>
 #include <QTimer>
+#include <QUrl>
 #include <QVariantMap>
 
 class QTcpServer;
-class QTcpSocket;
 
 // The browser's way back from a sign-in page (OAuth with a loopback redirect, RFC 8252):
 // a one-shot HTTP listener on this computer's loopback addresses only (127.0.0.1, and ::1
@@ -20,6 +22,10 @@ class QTcpSocket;
 // else a random one), and match the sign-in by its state parameter (expectState): the
 // whole query (code, state, iss, error…) is handed over, for the server to check the
 // issuer before anything in it is acted on.
+//
+// Signing in with ChatGPT is matched the same way, but the browser waits for its page
+// (holdReply) until the server has answered: it ends in answer(), or in sendOn() when the
+// sign-in goes through its page once more, and then it comes back here.
 class LoopbackAuth : public QObject {
     Q_OBJECT
 public:
@@ -40,6 +46,10 @@ public:
     // known, or with another state, get a 404).
     QString callbackUrl() const;
     void expectState(const QString &state) { m_state = state.toUtf8(); m_path = "/callback"; }
+    void holdReply() { m_hold = true; }
+    void pause(); // nothing more is taken, nor timed out, before the next expectState
+    void answer(bool ok, const QString &title, const QString &text);
+    bool sendOn(const QUrl &page); // false: no browser is waiting for its page
     bool listening() const;
     // Stops listening without a result (the user gave up); emits failed("cancelled").
     void cancel();
@@ -63,5 +73,7 @@ private:
     QTimer m_timeout;
     QByteArray m_path;
     QByteArray m_state; // MCP mode when set
+    bool m_hold = false;
+    QPointer<QTcpSocket> m_held; // the browser, waiting for its page
     bool m_done = false;
 };

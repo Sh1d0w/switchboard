@@ -426,11 +426,18 @@ void SwitchboardTests::notifyAgentFinished() {
     QVERIFY(sink.shown.last().second.body.endsWith("Its model couldn't be reached"));
     QTest::qWait(60);
     QCOMPARE(sink.shown.size(), shown + 3);
+    // the ChatGPT plan stopped it: it failed, and why
+    emit b.eventReceived(streamEvent(42, "run_started", "th_s"));
+    emit b.eventReceived(streamEvent(43, "error", "th_s", {{"kind", "plan_limit"}, {"message", "Usage limit reached: …"}}));
+    emit b.eventReceived(streamEvent(44, "run_finished", "th_s", {{"stop_reason", "error"}}));
+    QTRY_COMPARE(sink.shown.size(), shown + 4);
+    QCOMPARE(sink.shown.last().second.summary, QString("Search ideas failed"));
+    QVERIFY(sink.shown.last().second.body.endsWith("Your ChatGPT plan reached a usage limit"));
     waiting.insert("archived", true);
     b.m_threads.insert("th_s", waiting);
     emit b.modelWaitEnded("th_s");
     QTest::qWait(60);
-    QCOMPARE(sink.shown.size(), shown + 3);
+    QCOMPARE(sink.shown.size(), shown + 4);
 }
 
 // A chat woken for its model whose turn failed again, as the server says it: status running,

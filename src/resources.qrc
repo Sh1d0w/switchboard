@@ -141,6 +141,9 @@
         <file>ConnectionsPane.qml</file>
         <file>UsagePane.qml</file>
         <file>UsagePlanCard.qml</file>
+        <file>UsageChatGptCard.qml</file>
+        <file>ChatGptPlanConnect.qml</file>
+        <file>ChatGptPlanConsent.qml</file>
         <file>UsageProjects.qml</file>
         <file>UsageList.qml</file>
         <file>UsageFilter.qml</file>

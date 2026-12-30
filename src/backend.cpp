@@ -1396,6 +1396,7 @@ void Backend::forgetDevice() {
 }
 
 void Backend::signOut(const QJSValue &callback) {
+    cancelChatGptPlan(); // (while the server still knows this device)
     QJSValue fn = callback;
     auto answer = [this, fn](const QString &err, const QString &kind) {
         if (fn.isCallable() && m_engine)
@@ -4887,6 +4888,130 @@ void Backend::cancelOpenRouter() {
         m_orAuth->cancel(); // ends it through its own finish: callback, server state, listener
 }
 
+// ---------- the ChatGPT plan ----------
+
+void Backend::finishChatGpt(const QString &err, const QVariant &data) {
+    if (!err.isEmpty() && !m_gptState.isEmpty())
+        call("DELETE", "/chatgpt-plan/auth/" + QString::fromUtf8(QUrl::toPercentEncoding(m_gptState)), {});
+    m_gptState.clear();
+    if (LoopbackAuth *auth = m_gptAuth) {
+        m_gptAuth = nullptr;
+        auth->answer(err.isEmpty(), err.isEmpty() ? tr("ChatGPT is connected") : tr("Not connected"),
+                     err.isEmpty() ? tr("You can close this tab and go back to Switchboard.") : tr("You can close this tab: Switchboard says what happened."));
+        auth->disconnect(this);
+        auth->cancel();
+        QTimer::singleShot(5000, auth, &QObject::deleteLater); // (its last page is on its way)
+    }
+    setGptStep("");
+    QJSValue cb = m_gptDone;
+    m_gptDone = QJSValue();
+    if (cb.isCallable() && m_engine)
+        cb.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err), m_engine->toScriptValue(data)});
+}
+
+// Sends the browser to a sign-in page the server named: OpenAI's own only (or this computer,
+// a stand-in for development).
+bool Backend::openChatGptPage(const QVariantMap &m) {
+    const QUrl page(m.value("url").toString());
+    m_gptState = m.value("state").toString();
+    const bool standIn = page.scheme() == "http" && page.host() == "127.0.0.1";
+    if (m_gptState.isEmpty() || !page.userInfo().isEmpty() || !(standIn || (page.scheme() == "https" && page.host() == "auth.openai.com"))) {
+        finishChatGpt(tr("The server sent an unexpected sign-in address."), {});
+        return false;
+    }
+    m_gptAuth->expectState(m_gptState);
+    if (!m_gptAuth->sendOn(page) && !QDesktopServices::openUrl(page))
+        emit toast(tr("Couldn't open the browser."));
+    setGptStep("browser");
+    return true;
+}
+
+void Backend::connectChatGptPlan(bool otherAccount, const QJSValue &done) {
+    cancelChatGptPlan();
+    auto *auth = new LoopbackAuth(this);
+    auth->holdReply();
+    m_gptAuth = auth;
+    m_gptDone = done;
+    connect(auth, &LoopbackAuth::failed, this, [this](const QString &why) { finishChatGpt(why, {}); });
+    connect(auth, &LoopbackAuth::receivedQuery, this, [this](const QVariantMap &q) {
+        completeChatGpt(q.value("error").toString(),
+                        {{"state", q.value("state")}, {"code", q.value("code")}, {"client_id", q.value("client_id")}, {"iss", q.value("iss")}, {"error", q.value("error")}});
+    });
+    if (!auth->listen(10 * 60 * 1000)) {
+        finishChatGpt(tr("Couldn't open a local port for the browser to come back to."), {});
+        return;
+    }
+    setGptStep("starting");
+    call("POST", "/chatgpt-plan/auth", QVariantMap{{"callback", auth->callbackUrl()}, {"other_account", otherAccount}},
+         [this, auth = QPointer(auth)](const QString &err, const QVariant &data) {
+        if (!auth || m_gptAuth != auth) { // given up meanwhile: the server forgets it too
+            if (const QString state = data.toMap().value("state").toString(); !state.isEmpty())
+                call("DELETE", "/chatgpt-plan/auth/" + QString::fromUtf8(QUrl::toPercentEncoding(state)), {});
+            return;
+        }
+        if (!err.isEmpty())
+            finishChatGpt(err, {});
+        else
+            openChatGptPage(data.toMap());
+    });
+}
+
+// What the browser came back with, handed to the server, which does the exchange.
+void Backend::completeChatGpt(const QString &refusal, const QVariantMap &body) {
+    if (refusal == "access_denied") { // (nothing to exchange, so nothing to confirm)
+        call("DELETE", "/chatgpt-plan/auth/" + QString::fromUtf8(QUrl::toPercentEncoding(m_gptState)) + "?declined=true", {});
+        m_gptState.clear();
+        finishChatGpt(tr("You didn't allow Switchboard to use your ChatGPT plan, so nothing was connected."), {});
+        return;
+    }
+    setGptStep("finishing");
+    auto answered = [this, auth = m_gptAuth](int status, const QString &err, const QVariant &data) {
+        if (!auth || m_gptAuth != auth)
+            return;
+        if (err.isEmpty() && status == 202) { // OpenAI wants its page passed once more
+            openChatGptPage(data.toMap());
+            return;
+        }
+        if (err.isEmpty())
+            m_gptState.clear(); // (used up; after an error the server may still hold it)
+        finishChatGpt(err, data);
+        if (err.isEmpty())
+            refresh();
+    };
+    callKeyed("POST", "/chatgpt-plan/connect", body, "confirm_required",
+              [this, answered](int status, const QString &err, const QVariant &data, const QByteArray &sent) {
+                  if (status == 409 && err == "confirm_required")
+                      return holdConfirmed(m_base, dialBase(), "POST", "/chatgpt-plan/connect", tr("Connect your ChatGPT plan"), sent, "application/json", answered);
+                  answered(status, err, data);
+              });
+}
+
+void Backend::cancelChatGptPlan() {
+    if (m_gptAuth)
+        finishChatGpt(QStringLiteral("cancelled"), {});
+}
+
+QString Backend::pasteChatGptPlan(const QString &address) {
+    if (m_gptStep != "browser")
+        return {};
+    const QUrl url(address.trimmed());
+    QString rest = url.fragment(QUrl::FullyEncoded);
+    if (rest.startsWith('?'))
+        rest.remove(0, 1);
+    const QUrlQuery query(url), fragment(rest); // (the server reads both too)
+    auto value = [&](const QString &key) {
+        const QString v = query.queryItemValue(key, QUrl::FullyDecoded);
+        return v.isEmpty() ? fragment.queryItemValue(key, QUrl::FullyDecoded) : v;
+    };
+    if (value("state").isEmpty() || (value("code").isEmpty() && value("error").isEmpty()))
+        return tr("That isn't the whole address the browser ended on: it has code=… and state=… in it.");
+    if (value("state") != m_gptState)
+        return tr("That address belongs to another sign-in. Paste the one the browser ended on now.");
+    m_gptAuth->pause(); // (the browser may still come back)
+    completeChatGpt(value("error"), {{"state", m_gptState}, {"redirect", address.trimmed()}});
+    return {};
+}
+
 // ---------- connected tools ----------
 
 void Backend::loadMcpServers() {
@@ -6016,7 +6141,7 @@ QVariantMap Backend::modelInfo(const QString &modelId) const {
 QVariantList Backend::ownCallModels() const {
     QSet<QString> subscriptions;
     for (const auto &p : m_providers)
-        if (p.toMap().value("kind").toString() == QLatin1String("claude-subscription"))
+        if (ModelNames::isSubscription(p.toMap().value("kind").toString()))
             subscriptions.insert(p.toMap().value("id").toString());
     QVariantList out;
     for (const auto &m : m_models)

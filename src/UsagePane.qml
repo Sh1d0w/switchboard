@@ -4,7 +4,7 @@ import QtQuick.Layouts
 import "usage.js" as Usage
 
 // Settings → Usage: what the models used over a period, for every account and model or the
-// picked ones, and how much of a Claude plan is left. One unfiltered report feeds the whole
+// picked ones, and what is known of the plans' limits. One unfiltered report feeds the whole
 // page (usage.js filters it). An older server's page has the totals and splits only.
 ColumnLayout {
     id: pane
@@ -54,7 +54,7 @@ ColumnLayout {
     // ---- names, colours, figures ----
     function modelName(id) { return backend.modelParts(id).name }
     function provider(id) { return backend.providers.find(p => p.id === id) }
-    function isPlan(id) { const p = provider(id); return !!p && p.kind === "claude-subscription" }
+    function isPlan(id) { const p = provider(id); return !!p && Ui.isSubscription(p.kind) }
     function accountName(id) { return (provider(id) || { name: qsTr("Removed account") }).name }
     function accountKind(id) { const p = provider(id); return !p ? "" : isPlan(id) ? qsTr("Subscription") : p.has_key ? qsTr("API key") : qsTr("No key") }
     function projectName(row) { return row.operator ? qsTr("Operator") : (backend.projects.find(p => p.id === row.id) || { name: qsTr("Removed project") }).name }
@@ -226,6 +226,17 @@ ColumnLayout {
             modelFilter: pane.models.length > 0
             tokens: pane.tokens
         }
+    }
+
+    UsageChatGptCard {
+        objectName: "chatGptUsage"
+        visible: !!pane.report && !!pane.report.chatgpt_plan && (pane.accounts.length === 0 || pane.accounts.includes(plan.provider_id))
+        plan: pane.report && pane.report.chatgpt_plan || ({})
+        now: pane.now
+        period: pane.span === 1 ? qsTr("today") : pane.span === 365 ? qsTr("in the last 12 months") : qsTr("in the last %1 days").arg(pane.span)
+        tokens: pane.tokens
+        count: pane.count
+        onSettings: pane.showModels()
     }
 
     // ---- over time ----

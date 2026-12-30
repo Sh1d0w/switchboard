@@ -1235,6 +1235,8 @@ private slots:
     void modelsReloadWithoutRefresh();
     void savedModelsStayChosen();
     void providerRenameAndTier();
+    void chatGptPlan();
+    void chatGptPlanStops();
     void claudeSubscriptionProvider();
     void untestedModelLabels();
     void pickerKeepsItsModel();
@@ -1325,6 +1327,7 @@ private slots:
     // connections_tests.cpp
     void loopbackAuth();
     void loopbackAuthMcp();
+    void loopbackAuthHeld();
     void mcpInTheTranscript();
     void mcpConnectionsRows();
     void mcpToolsSheet();
