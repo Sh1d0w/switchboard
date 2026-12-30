@@ -373,7 +373,7 @@ void SwitchboardTests::pullRequestCardShowsItsStatus() {
                                            {"kind", "pull_request"}, {"base", "main"}, {"branch", "sb/fix-login"}, {"draft", true}, {"from", "th_a"}});
     e.insert("thread_id", "th_main");
     h.backend.m_chat.apply(e);
-    QVERIFY(h.load("import QtQuick\nListView { width: 760; height: 400; model: backend.chat; delegate: MessageDelegate { columnWidth: 720 } }"));
+    QVERIFY(h.load("import QtQuick\nListView { id: list; property string agent; width: 760; height: 400; model: backend.chat; delegate: MessageDelegate { columnWidth: 720; onOpenThread: (id) => list.agent = id } }"));
     QTRY_VERIFY(h.texts().contains("#42")); // one line: #42 Fix login · by … · Draft
     QVERIFY(h.texts().contains("Fix login"));
     QVERIFY(h.texts().contains("by Fix login"));
@@ -393,12 +393,13 @@ void SwitchboardTests::pullRequestCardShowsItsStatus() {
     QTest::qWait(100);
     QCOMPARE(m_opened.size(), opened);
     h.click(itemsNamed(h.view.contentItem(), "gitCardBy").value(0));
-    QTest::qWait(100);
+    QTRY_COMPARE(h.view.rootObject()->property("agent").toString(), QString("th_a"));
     QCOMPARE(m_opened.size(), opened);
     { // a finger hovers nothing: its tap on Copy link, or on "by", still isn't the card's
         static QPointingDevice *touch = QTest::createTouchDevice();
         QTest::mouseMove(&h.view, QPoint(2, 2)); // (the mouse rests elsewhere)
         QTest::qWait(1700);                      // ("Copied" is over)
+        h.view.rootObject()->setProperty("agent", "");
         QGuiApplication::clipboard()->clear();
         for (const char *name : {"gitCardCopyLink", "gitCardBy"}) {
             QQuickItem *it = itemsNamed(h.view.contentItem(), name).value(0);
@@ -411,6 +412,7 @@ void SwitchboardTests::pullRequestCardShowsItsStatus() {
             QCOMPARE(m_opened.size(), opened);
         }
         QTRY_COMPARE(QGuiApplication::clipboard()->text(), QString("https://example.invalid/pr/42"));
+        QTRY_COMPARE(h.view.rootObject()->property("agent").toString(), QString("th_a"));
     }
     auto *card = itemsNamed(h.view.contentItem(), "gitCard").value(0);
     QVERIFY(card);

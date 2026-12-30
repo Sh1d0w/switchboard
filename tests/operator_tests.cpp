@@ -1042,8 +1042,18 @@ void SwitchboardTests::operatorOverEveryProject() {
     tapItem(w, itemsNamed(w->contentItem(), "operatorUnfollow").value(1));
     QTRY_COMPARE(op.count(mw.host, "DELETE", "/operator/conversations/op_all/following/t2"), 1);
     QTRY_VERIFY(named(page, "operatorFollowingText")->property("text").toString().startsWith("Following 1 chat")); // (no translator here: "1 chats")
+    QVERIFY(page->isVisible()); // (the button's click isn't the row's)
     pressEscapeOnPopup(w, list);
     QTRY_VERIFY(!list->property("visible").toBool());
+    // a click on one opens it, with the keyboard in its message box
+    tapItem(w, line);
+    QTRY_VERIFY(list->property("opened").toBool());
+    tapItem(w, itemsNamed(w->contentItem(), "operatorFollowed").value(0));
+    QTRY_COMPARE(w->property("view").toString(), QString("chat"));
+    QTRY_VERIFY(!list->property("visible").toBool());
+    QTRY_VERIFY(w->findChild<QQuickItem *>("composerInput")->hasActiveFocus());
+    QTest::keyClick(w, Qt::Key_O, Qt::ControlModifier);
+    QTRY_VERIFY(page->isVisible());
     c = op.convs["op_all"];
     c["following_paused"] = true;
     c["updated"] = 500;

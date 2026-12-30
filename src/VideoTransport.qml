@@ -176,7 +176,7 @@ Rectangle {
                             }
                             Icon { visible: tb.stage.player.playbackRate === sp.modelData; anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter; name: "check"; size: 13; color: Ui.accentInk }
                             HoverHandler { id: spHover; cursorShape: Qt.PointingHandCursor }
-                            TapHandler { onTapped: { tb.viewer.setSpeed(sp.modelData); speedMenu.close() } }
+                            TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: { tb.viewer.setSpeed(sp.modelData); speedMenu.close() } }
                         }
                     }
                 }

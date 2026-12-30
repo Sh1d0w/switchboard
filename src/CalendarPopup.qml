@@ -101,6 +101,7 @@ Popup {
             spacing: 2
             delegate: Rectangle {
                 id: dayCell
+                objectName: "calendarDay"
                 required property var model
                 readonly property bool past: !cal.allowPast && model.date < cal.today
                 readonly property bool chosen: model.date.getFullYear() === cal.year && model.date.getMonth() === cal.month - 1 && model.date.getDate() === cal.day
@@ -120,7 +121,7 @@ Popup {
                     font.weight: dayCell.chosen ? Font.DemiBold : Font.Normal
                 }
                 HoverHandler { id: dHover; cursorShape: dayCell.past ? Qt.ArrowCursor : Qt.PointingHandCursor }
-                TapHandler { enabled: !dayCell.past; onTapped: cal.pick(dayCell.model.date) }
+                TapHandler { enabled: !dayCell.past; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: cal.pick(dayCell.model.date) }
             }
         }
     }

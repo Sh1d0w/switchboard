@@ -284,6 +284,7 @@ Popup {
                         }
                         HoverHandler { id: tileHover; cursorShape: Qt.PointingHandCursor }
                         TapHandler {
+                            gesturePolicy: TapHandler.ReleaseWithinBounds
                             onTapped: { cp.setColor(tile.modelData); field.text = tile.modelData }
                             onDoubleTapped: { field.text = tile.modelData; cp.accept() }
                         }

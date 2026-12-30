@@ -829,6 +829,7 @@ Rectangle {
                         ]
                         delegate: Rectangle {
                             required property string modelData
+                            objectName: "chatSuggestion"
                             width: sugg.implicitWidth + 26
                             height: 34
                             radius: height / 2

@@ -2286,7 +2286,10 @@ Item {
                     color: byHover.hovered ? Ui.link : Ui.muted
                     font.pixelSize: Ui.fontSmall
                     HoverHandler { id: byHover; cursorShape: Qt.PointingHandCursor }
-                    TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: msg.openThread(gitCard.from) }
+                    Item { // (a Text takes the press back from a handler of its own)
+                        anchors.fill: parent
+                        TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: msg.openThread(gitCard.from) }
+                    }
                     Accessible.role: Accessible.Link
                     Accessible.name: text
                     Accessible.onPressAction: msg.openThread(gitCard.from)

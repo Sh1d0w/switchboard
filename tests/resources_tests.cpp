@@ -1503,6 +1503,7 @@ void SwitchboardTests::resourcesListEdges() {
     h.backend.m_threadId = "co";
     h.backend.setEngine(h.view.engine());
     QVERIFY(h.load("import QtQuick\nimport Switchboard\nRectangle { width: 720; height: 640; color: Ui.bg;"
+                   " Item { objectName: \"under\"; property int taps: 0; anchors.fill: parent; TapHandler { onTapped: parent.taps++ } }"
                    " ResourceChip { anchors.right: parent.right; anchors.rightMargin: 20; y: 20; tree: true } }"));
     h.backend.loadMachines();
     QTRY_VERIFY(h.backend.resourcesSupported());
@@ -1555,5 +1556,16 @@ void SwitchboardTests::resourcesListEdges() {
     QTRY_COMPARE(all->property("text").toString(), QString("Stop all"));
     QTest::qWait(100);
     QCOMPARE(host.count("POST", "/threads/t3/resources/docker/stop"), 0);
+
+    // an agent's name opens its chat, and the click ends there
+    QQuickItem *name = nullptr;
+    for (QQuickItem *t : shown("resourcesGroup"))
+        if (t->property("text").toString() == "Agent t2")
+            name = t;
+    QVERIFY(name);
+    const int taps = h.find("under")->property("taps").toInt();
+    h.click(name);
+    QTRY_COMPARE(h.backend.threadId(), QString("t2"));
+    QCOMPARE(h.find("under")->property("taps").toInt(), taps);
     QVERIFY2(h.warnings.filter("Resource").isEmpty() && h.warnings.filter("Res.qml").isEmpty(), qPrintable(h.warnings.join("\n")));
 }
