@@ -357,6 +357,20 @@ void SwitchboardTests::workBesideTheChat() {
     QTRY_VERIFY(w->findChild<QQuickItem *>("needsYou")->isVisible());
     QTest::keyClick(w, Qt::Key_Escape);
     QTRY_COMPARE(w->property("view").toString(), QString("work"));
+
+    // ---- who asks, under a question beside the chat, opens that agent's row
+    winDo(w, "win.pickTab('chat')");
+    b.m_inbox << QVariantMap{{"id", "ib_again"}, {"kind", "question"}, {"project_id", mw.pid}, {"thread_id", "h1"}, {"body", "And upper case?"}, {"created", work.now}};
+    emit b.inboxChanged();
+    auto who = [&]() -> QQuickItem * {
+        for (QQuickItem *a : rowsNamed(side, "workAsk"))
+            if (textsIn(a).contains("And upper case?")) return named(a, "workAskNote");
+        return nullptr;
+    };
+    QTRY_VERIFY(who() && who()->isVisible());
+    tap(w, who());
+    QTRY_COMPARE(w->property("view").toString(), QString("work"));
+    QTRY_COMPARE(named(page, "workDetailTitle")->property("text").toString(), QString("Fix the coupon field on Safari")); // (h1's)
     QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
 }
 
@@ -913,6 +927,97 @@ void SwitchboardTests::askOperatorNamesTheChat() {
     QTRY_COMPARE(w->property("view").toString(), QString("operator"));
     QTRY_VERIFY(!menu->property("menuOpen").toBool());
     QTRY_VERIFY(box->property("activeFocus").toBool());
+
+    // ---- from the chat's own menu, and from Ctrl+P: the same
+    auto *input = qobject_cast<QQuickItem *>(box);
+    const QString about = QString("About “Fix the login form” in %1: ").arg(project);
+    auto openChat = [&] {
+        box->setProperty("text", "");
+        b.selectThread("h1");
+        QTRY_COMPARE(w->property("view").toString(), QString("chat"));
+        QTRY_VERIFY(w->findChild<QQuickItem *>("composerInput")->hasActiveFocus());
+    };
+    openChat();
+    QObject *overflow = w->findChild<QObject *>("overflowMenu");
+    tap(w, w->findChild<QQuickItem *>("chatOverflow"));
+    QTRY_VERIFY(overflow->property("opened").toBool());
+    tap(w, named(w->contentItem(), "ovOperator"));
+    QTRY_COMPARE(w->property("view").toString(), QString("operator"));
+    QTRY_VERIFY(!overflow->property("visible").toBool());
+    QTRY_VERIFY(input->hasActiveFocus());
+    QTest::keyClick(w, Qt::Key_H);
+    QCOMPARE(box->property("text").toString(), about + "h");
+    mw.shot(w, "operator-asked-from-chat");
+
+    openChat();
+    QObject *actions = w->findChild<QObject *>("projectActions");
+    QTest::keyClick(w, Qt::Key_P, Qt::ControlModifier);
+    QTRY_VERIFY(actions->property("opened").toBool());
+    for (const char c : QByteArray("operator"))
+        QTest::keyClick(w, c);
+    QTest::keyClick(w, Qt::Key_Return);
+    QTRY_COMPARE(w->property("view").toString(), QString("operator"));
+    QTRY_VERIFY(!actions->property("visible").toBool());
+    QTRY_VERIFY(input->hasActiveFocus());
+    QTest::keyClick(w, Qt::Key_H);
+    QCOMPARE(box->property("text").toString(), about + "h");
+
+    // ---- a click anywhere on its line takes the keyboard back
+    for (const double x : {4.0, input->width() / 2, input->width() - 4})
+        for (const double at : {0.1, 0.5, 0.9}) {
+            w->findChild<QQuickItem *>("operatorMenu")->forceActiveFocus();
+            QVERIFY(!input->hasActiveFocus());
+            QTest::mouseClick(w, Qt::LeftButton, {}, input->mapToScene(QPointF(x, input->height() * at)).toPoint());
+            QVERIFY2(input->hasActiveFocus(), qPrintable(QString("clicked at %1 px, %2 of its height").arg(x).arg(at)));
+        }
+
+    // ---- its scroll bar is there once the text needs it
+    QQuickItem *view = input->parentItem();
+    while (view && !view->inherits("QQuickScrollView"))
+        view = view->parentItem();
+    QVERIFY(view);
+    auto *bar = qvariant_cast<QQuickItem *>(QQmlProperty(view, "ScrollBar.vertical", qmlContext(view)).read());
+    QVERIFY(bar);
+    QVERIFY(!bar->isVisible());
+    box->setProperty("text", QStringList(30, "one more line").join('\n'));
+    QTRY_VERIFY(bar->isVisible() && bar->property("size").toDouble() < 1);
+    box->setProperty("text", "");
+    QTRY_VERIFY(!bar->isVisible());
+
+    // ---- in a narrow window the menu lies over an empty chat's suggestions: they don't get its click
+    w->setMinimumWidth(600);
+    box->setProperty("text", "");
+    b.selectThread("main");
+    QTRY_COMPARE(w->property("view").toString(), QString("chat"));
+    QTRY_VERIFY(!b.historyLoading());
+    auto *chat = w->findChild<QQuickItem *>("composerInput");
+    chat->setProperty("text", "");
+    QQuickItem *row = nullptr;
+    QPointF both;
+    auto *more = w->findChild<QQuickItem *>("chatOverflow");
+    for (int height = 860; both.isNull() && height >= 560; height -= 20) {
+        w->resize(700, height);
+        QTRY_COMPARE(w->size(), QSize(700, height));
+        QTRY_VERIFY(more->mapToScene(QPointF(more->width(), 0)).x() <= 700);
+        tap(w, more);
+        QTRY_VERIFY(overflow->property("opened").toBool());
+        row = named(w->contentItem(), "ovOperator");
+        const QRectF at = row->mapRectToScene(row->boundingRect()).adjusted(4, 4, -4, -4);
+        for (QQuickItem *chip : itemsNamed(w->contentItem(), "chatSuggestion"))
+            if (const QRectF r = chip->mapRectToScene(chip->boundingRect()).adjusted(4, 4, -4, -4) & at; chip->isVisible() && !r.isEmpty())
+                both = r.center();
+        if (both.isNull()) {
+            QTest::keyClick(w, Qt::Key_Escape);
+            QTRY_VERIFY(!overflow->property("visible").toBool());
+        }
+    }
+    QVERIFY(!both.isNull());
+    QTest::mouseClick(w, Qt::LeftButton, {}, both.toPoint());
+    QTRY_COMPARE(w->property("view").toString(), QString("operator"));
+    QTRY_VERIFY(input->hasActiveFocus());
+    QCOMPARE(chat->property("text").toString(), QString());
+    QTest::keyClick(w, Qt::Key_H);
+    QCOMPARE(box->property("text").toString(), QString("About %1's coordinator: h").arg(project));
 
     // ---- only conversations of before, which take no messages: a new one
     b.openOperatorConversation("op_legacy");

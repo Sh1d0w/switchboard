@@ -170,6 +170,9 @@ Item {
             anchors.leftMargin: 16
             anchors.rightMargin: 16
             anchors.topMargin: 8
+            // (bars with nothing to scroll are unseen, but would take the clicks on the text under them)
+            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+            ScrollBar.vertical.policy: contentHeight > availableHeight ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff
             TextArea {
                 id: field
                 objectName: box.inputName

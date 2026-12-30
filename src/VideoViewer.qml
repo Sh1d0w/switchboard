@@ -1120,6 +1120,7 @@ Popup {
                                         anchors.fill: parent
                                         anchors.margins: 2
                                         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                                        ScrollBar.vertical.policy: contentHeight > availableHeight ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff // (unseen, it would take the clicks at the right edge)
                                         TextArea {
                                             id: field
                                             objectName: "videoNoteField"

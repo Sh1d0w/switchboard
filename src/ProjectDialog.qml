@@ -759,6 +759,8 @@ ModalFrame {
                                         id: logScroll
                                         anchors.fill: parent
                                         anchors.margins: 8
+                                        ScrollBar.horizontal.policy: ScrollBar.AlwaysOff // (unseen, it would take the clicks on the last line)
+                                        ScrollBar.vertical.policy: contentHeight > availableHeight ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff
                                         TextArea {
                                             text: dlg.opened && dlg.logOpen ? backend.buildLog : ""
                                             readOnly: true

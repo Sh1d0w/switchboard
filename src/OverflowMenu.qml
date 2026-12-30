@@ -87,6 +87,13 @@ Item {
         const next = i < 0 ? (by > 0 ? 0 : rows.length - 1) : Math.max(0, Math.min(rows.length - 1, i + by))
         currentName = rows[next].objectName
     }
+    // (a row picked: closed at once, as RowMenu; fading, it would take the keyboard back from what opens)
+    property bool leaving: false
+    function leave() {
+        leaving = true
+        menu.close()
+        leaving = false
+    }
     function activateCurrent() {
         const r = navRows().find(r => r.objectName === currentName)
         if (r) r.activated()
@@ -115,7 +122,8 @@ Item {
             NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast }
             NumberAnimation { property: "scale"; from: 0.95; to: 1; duration: Ui.normal; easing.type: Easing.OutCubic }
         }
-        exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Ui.fast } }
+        exit: btn.leaving ? null : fade
+        readonly property Transition fade: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Ui.fast } }
         background: Glass {}
 
         // a row: icon, label, then its detail (a count, the effort), and a trouble glyph. passive: a line of information (WHERE IT RUNS) — no hover, no click.
@@ -146,7 +154,11 @@ Item {
                 cursorShape: row.passive || row.dimmed ? Qt.ArrowCursor : Qt.PointingHandCursor
                 onHoveredChanged: if (hovered && !row.passive && !row.dimmed) btn.currentName = row.objectName
             }
-            TapHandler { enabled: !row.passive && !row.dimmed; onTapped: row.activated() }
+            TapHandler {
+                enabled: !row.passive && !row.dimmed
+                gesturePolicy: TapHandler.ReleaseWithinBounds // (else what is under the menu gets the click too)
+                onTapped: row.activated()
+            }
             Tip.shown: rh.hovered
             Tip.text: row.tip
             Accessible.role: row.passive ? Accessible.StaticText : Accessible.MenuItem
@@ -235,7 +247,7 @@ Item {
                 detail: btn.pullCount > 0 ? String(btn.pullCount) : ""
                 trouble: btn.pullTrouble
                 troubleTint: btn.pullTroubleTint
-                onActivated: { menu.close(); btn.inspectView("pulls") }
+                onActivated: { btn.leave(); btn.inspectView("pulls") }
             }
             Row32 {
                 id: artifactsRow
@@ -243,21 +255,21 @@ Item {
                 icon: "layers"
                 label: qsTr("Artifacts")
                 detail: btn.artifactCount > 0 ? String(btn.artifactCount) : ""
-                onActivated: { menu.close(); btn.inspectView("artifacts") }
+                onActivated: { btn.leave(); btn.inspectView("artifacts") }
             }
             Row32 {
                 id: memoryRow
                 objectName: "ovMemory"
                 icon: "book-open"
                 label: qsTr("Memory")
-                onActivated: { menu.close(); btn.inspectView("memory") }
+                onActivated: { btn.leave(); btn.inspectView("memory") }
             }
             Row32 {
                 id: skillsRow
                 objectName: "ovSkills"
                 icon: "wand-sparkles"
                 label: qsTr("Skills")
-                onActivated: { menu.close(); btn.inspectView("skills") }
+                onActivated: { btn.leave(); btn.inspectView("skills") }
             }
             Row32 {
                 id: toolsRow
@@ -267,7 +279,7 @@ Item {
                 detail: btn.toolsServers.length > 0 ? String(btn.toolsServers.length) : ""
                 trouble: btn.toolTrouble
                 troubleTint: btn.toolTroubleTint
-                onActivated: { menu.close(); backend.openProjectSettings(backend.projectId, "network") }
+                onActivated: { btn.leave(); backend.openProjectSettings(backend.projectId, "network") }
             }
 
             Sep { visible: btn.chatShown }
@@ -280,7 +292,7 @@ Item {
                 icon: "check-check"
                 label: qsTr("Mark all work seen")
                 shown: btn.newWork
-                onActivated: { menu.close(); btn.markAllSeen() }
+                onActivated: { btn.leave(); btn.markAllSeen() }
             }
             Row32 {
                 id: projectRow
@@ -288,7 +300,7 @@ Item {
                 icon: "settings"
                 label: qsTr("Project settings…")
                 shown: btn.projectShown
-                onActivated: { menu.close(); btn.editProject() }
+                onActivated: { btn.leave(); btn.editProject() }
             }
             Row32 {
                 id: archivedRow
@@ -296,7 +308,7 @@ Item {
                 icon: "archive"
                 label: qsTr("Archived chats")
                 shown: btn.projectShown
-                onActivated: { menu.close(); backend.openArchived(backend.projectId) }
+                onActivated: { btn.leave(); backend.openArchived(backend.projectId) }
             }
             Row32 {
                 id: operatorRow
@@ -305,7 +317,7 @@ Item {
                 label: qsTr("Ask Operator about this chat")
                 tip: backend.operatorGlobal ? qsTr("Names this chat in your message to Operator") : qsTr("Starts a new conversation about this chat")
                 shown: btn.operatorShown
-                onActivated: { menu.close(); btn.askOperator() }
+                onActivated: { btn.leave(); btn.askOperator() }
             }
             Row32 {
                 objectName: "ovContext"
@@ -322,7 +334,7 @@ Item {
                 label: qsTr("Timers")
                 detail: String(backend.timers.length)
                 shown: btn.timersShown
-                onActivated: { menu.close(); timersList.open() }
+                onActivated: { btn.leave(); timersList.open() }
             }
             Row32 {
                 id: resourcesRow
@@ -343,7 +355,7 @@ Item {
                 shown: btn.resourcesShown
                 dimmed: !btn.resourcesDetail
                 tip: !dimmed ? "" : qsTr("Nothing runs yet. Agents start what they need.")
-                onActivated: { menu.close(); resourcesList.open() }
+                onActivated: { btn.leave(); resourcesList.open() }
             }
             Row32 {
                 id: stopRow
@@ -355,7 +367,7 @@ Item {
                 tip: btn.consult ? qsTr("Ends this consult agent") : ""
                 danger: true
                 shown: btn.stopShown
-                onActivated: { menu.close(); btn.stopChat() }
+                onActivated: { btn.leave(); btn.stopChat() }
             }
             Row32 {
                 id: markDoneRow
@@ -364,7 +376,7 @@ Item {
                 label: qsTr("Mark done")
                 tip: qsTr("Frees its container; the chat stays")
                 shown: btn.markDoneShown
-                onActivated: { menu.close(); btn.markChatDone() }
+                onActivated: { btn.leave(); btn.markChatDone() }
             }
             Row32 {
                 id: endRow
@@ -373,7 +385,7 @@ Item {
                 label: qsTr("End")
                 tip: qsTr("Frees its container; the chat stays, read-only")
                 shown: btn.endShown
-                onActivated: { menu.close(); btn.endChatConsult() }
+                onActivated: { btn.leave(); btn.endChatConsult() }
             }
             Row32 {
                 id: restoreRow
@@ -381,7 +393,7 @@ Item {
                 icon: "archive-restore"
                 label: qsTr("Restore from the archive")
                 shown: btn.restoreShown
-                onActivated: { menu.close(); backend.archiveThread(btn.t.id, false) }
+                onActivated: { btn.leave(); backend.archiveThread(btn.t.id, false) }
             }
             Row32 { // the first click asks, the second deletes
                 id: deleteRow
@@ -394,7 +406,7 @@ Item {
                 onActivated: {
                     if (!btn.deleteArmed) { btn.deleteArmed = true; btn.deleteArmedAt = Date.now(); return }
                     if (Date.now() - btn.deleteArmedAt < 500) return
-                    menu.close()
+                    btn.leave()
                     backend.deleteThread(btn.t.id)
                 }
             }

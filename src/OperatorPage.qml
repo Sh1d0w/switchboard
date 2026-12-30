@@ -492,7 +492,7 @@ Item {
                         color: Ui.accentInk
                     }
                     HoverHandler { cursorShape: Qt.PointingHandCursor; onPointChanged: if (hovered && menu.pointer.moved(point.scenePosition)) menu.hi = row.index }
-                    TapHandler { onTapped: menu.pick(row.index) }
+                    TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: menu.pick(row.index) }
                     RowLayout {
                         anchors.fill: parent
                         anchors.leftMargin: 10; anchors.rightMargin: 6

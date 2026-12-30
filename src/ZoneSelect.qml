@@ -109,7 +109,7 @@ Rectangle {
                         elide: Text.ElideRight
                     }
                     HoverHandler { cursorShape: Qt.PointingHandCursor; onPointChanged: if (hovered && list.pointer.moved(point.scenePosition)) list.currentIndex = index }
-                    TapHandler { onTapped: list.choose(index) }
+                    TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: list.choose(index) }
                 }
             }
         }

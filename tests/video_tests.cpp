@@ -950,8 +950,9 @@ void SwitchboardTests::videoViewerNotes() {
     // typing a note: k, f, m are letters, not shortcuts; Esc still works
     auto *field = qobject_cast<QQuickItem *>(h.find("videoNoteField"));
     QVERIFY(field);
-    field->forceActiveFocus();
-    QTRY_VERIFY(field->hasActiveFocus());
+    QVERIFY(!field->hasActiveFocus());
+    QTest::mouseClick(&h.view, Qt::LeftButton, {}, field->mapToScene(QPointF(field->width() - 4, field->height() / 2)).toPoint());
+    QTRY_VERIFY(field->hasActiveFocus()); // (clicked at its right edge)
     h.type("kfm");
     QCOMPARE(field->property("text").toString(), QString("kfm"));
     QVERIFY(!vv->property("fullscreen").toBool());
