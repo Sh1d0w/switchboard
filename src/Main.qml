@@ -432,8 +432,8 @@ ApplicationWindow {
 
     Connections {
         target: backend
-        function onToast(message) { toast.show(message) }
-        function onMessageFailed(text, error) { toast.show(qsTr("Not sent: %1").arg(error)) }
+        function onToast(message) { toast.show(backend.withModelNames(message)) }
+        function onMessageFailed(text, error) { toast.show(qsTr("Not sent: %1").arg(backend.withModelNames(error))) }
         function onThreadSelected() {
             // (a draft waits for its own chat alone: any other chat opening drops it)
             const draft = win.pendingDraft && win.pendingDraft.thread === backend.threadId ? win.pendingDraft : null

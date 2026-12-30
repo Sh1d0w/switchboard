@@ -1526,6 +1526,7 @@ private slots:
     void workChecksMoveWhileUnderWay();
     void workDetailLeadsWithReview();
     void workDetailNamesModels();
+    void chatNamesModels();
     void workReviewOpensTheRequest();
     void workOpensFromTheDashboard();
     void askOperatorNamesTheChat();
