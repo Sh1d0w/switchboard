@@ -1088,6 +1088,76 @@ void SwitchboardTests::workChecksMoveWhileUnderWay() {
     QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
 }
 
+// The list scrolled away from the row the keyboard is on stays there when the focus comes back,
+// from another window or a dialog; the arrows bring their row into view.
+void SwitchboardTests::workListKeepsItsPlace() {
+    MainWindowHarness mw;
+    QVERIFY(mw.ready);
+    seedWindow(mw.backend, mw.pid);
+    WorkSeed s;
+    for (int i = 0; i < 40; ++i)
+        s.cards << s.card(qPrintable(QString("n%1").arg(i)), "Tidy the cart", "new", "report", "Tidied", 20, 30 + i);
+    s.serve(mw);
+    std::unique_ptr<QQmlApplicationEngine> engine;
+    QQuickWindow *w = mw.open(engine);
+    QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+    w->resize(1440, 900);
+    auto *view = named(workTab(w), "workListScroll");
+    QVERIFY(view);
+    QTRY_VERIFY(view->property("contentHeight").toReal() > 2 * view->height());
+    QVERIFY(QTest::qWaitForWindowActive(w));
+    QVERIFY(still(w, view));
+    named(workTab(w), "workList")->forceActiveFocus();
+    QTest::keyClick(w, Qt::Key_Down);
+    QTest::keyClick(w, Qt::Key_Down);
+    QQuickItem *row = w->activeFocusItem();
+    QVERIFY(keyRow(row) != "nothing");
+    QVERIFY(still(w, view));
+    const qreal place = view->property("contentHeight").toReal() - view->height();
+    auto settled = [&] { return still(w, view) ? view->property("contentY").toReal() : -1; };
+
+    view->setProperty("contentY", place);
+    QWindow other;
+    other.resize(100, 100);
+    other.show();
+    other.requestActivate();
+    QVERIFY(QTest::qWaitForWindowActive(&other));
+    QTRY_VERIFY(!w->activeFocusItem());
+    w->requestActivate();
+    QVERIFY(QTest::qWaitForWindowActive(w));
+    QTRY_COMPARE(w->activeFocusItem(), row);
+    QCOMPARE(settled(), place);
+
+    auto *dialog = w->findChild<QObject *>("projectDlg");
+    QVERIFY(QMetaObject::invokeMethod(dialog, "openFor", Q_ARG(QVariant, true)));
+    QTRY_VERIFY(dialog->property("opened").toBool() && w->activeFocusItem() != row);
+    QTest::keyClick(w, Qt::Key_Tab);
+    QTest::keyClick(w, Qt::Key_Escape);
+    QTRY_VERIFY(!dialog->property("visible").toBool());
+    QTRY_COMPARE(w->activeFocusItem(), row);
+    QCOMPARE(settled(), place);
+
+    QTest::keyClick(w, Qt::Key_Down);
+    QVERIFY(w->activeFocusItem() != row);
+    QVERIFY(settled() < place / 2);
+
+    // (narrow, a card takes the list's place: back from it, its row is in view)
+    w->resize(1000, 800);
+    QVERIFY(still(w, view));
+    row = w->activeFocusItem();
+    const QString id = keyRow(row);
+    QTest::keyClick(w, Qt::Key_Return);
+    QTRY_VERIFY(!view->isVisible());
+    view->setProperty("contentY", view->property("contentHeight").toReal() - view->height());
+    QTest::keyClick(w, Qt::Key_Escape);
+    QTRY_VERIFY(view->isVisible());
+    QTRY_COMPARE(keyRow(w->activeFocusItem()), id);
+    QVERIFY(still(w, view));
+    const qreal y = w->activeFocusItem()->mapToItem(view, QPointF()).y();
+    QVERIFY2(y >= 0 && y < view->height(), qPrintable(QString::number(y)));
+    QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+}
+
 // A server without Work cards is asked for none: no tabs, and the Overview beside the chat.
 void SwitchboardTests::workNeedsTheServersFlag() {
     MainWindowHarness mw;
