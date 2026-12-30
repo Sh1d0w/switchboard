@@ -325,13 +325,12 @@ Item {
                         Layout.preferredHeight: Math.round(Math.min(380, wide / (wd.slim ? 1.6 : 1440 / 700)))
                         Layout.alignment: Qt.AlignTop
                         media: wd.proofNow
-                        whole: true
                         radius: Ui.rowCorner
                         onTapped: wd.openMedia(wd.proofAt)
                         Rectangle {
                             visible: large.drawn
                             anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 10
-                            width: 30; height: 30; radius: 15
+                            width: 30; height: 30; radius: width / 2
                             color: Qt.rgba(0, 0, 0, 0.55)
                             Icon { anchors.centerIn: parent; name: "maximize-2"; size: 14; color: "white" }
                         }
@@ -363,7 +362,7 @@ Item {
                                     anchors.fill: parent
                                     anchors.margins: 8
                                     spacing: 12
-                                    WorkPic { Layout.preferredWidth: wd.slim ? 63 : 80; Layout.preferredHeight: wd.slim ? 40 : 50; interactive: false; whole: true; media: choice.modelData }
+                                    WorkPic { Layout.preferredWidth: wd.slim ? 63 : 80; Layout.preferredHeight: wd.slim ? 40 : 50; interactive: false; media: choice.modelData }
                                     ColumnLayout {
                                         Layout.fillWidth: true
                                         spacing: 2

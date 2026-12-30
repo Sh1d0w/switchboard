@@ -6208,7 +6208,7 @@ QString Backend::modelFriendly(const QString &modelId) const {
 }
 
 QString Backend::withModelNames(const QString &text) const {
-    static const QRegularExpression ids(QStringLiteral(R"(\bpv_\w+(?:/[\w.:/@+-]*\w)?)"));
+    static const QRegularExpression ids(QStringLiteral(R"(\bpv_[0-9a-f]{10}\b(?:/[\w.:/@+-]*\w)?)"));
     QString out;
     qsizetype from = 0;
     for (auto it = ids.globalMatch(text); it.hasNext();) {

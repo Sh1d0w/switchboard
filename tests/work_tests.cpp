@@ -1128,7 +1128,8 @@ void SwitchboardTests::workDetailLeadsWithReview() {
 
     // ---- the picture is whole; one picked stays through a refresh with newer proof before it
     auto *large = named(detail, "workPic");
-    QCOMPARE(large->property("whole").toBool(), true);
+    auto fits = [](const QObject *o) { return o->property("fillMode").isValid() && o->property("fillMode").toInt() == 1; }; // (PreserveAspectFit)
+    QVERIFY(std::any_of(large->childItems().begin(), large->childItems().end(), fits));
     auto shown = [&] { return large->property("media").toMap()["caption"].toString(); };
     QCOMPARE(shown(), QString("Autumn landing page"));
     QCOMPARE(rowsNamed(detail, "workProofChoice").size(), 3);

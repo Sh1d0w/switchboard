@@ -12,6 +12,7 @@ Item {
     property alias fillMode: img.fillMode
     property real radius: Ui.cardCorner
     property int decodeWidth: Math.max(64, Math.round(width * 2)) // sharp on HiDPI, small in memory
+    property int decodeHeight: 0 // (a long picture's limit; 0: none)
     // height / width of the picture itself, once known
     readonly property real aspect: img.implicitWidth > 0 ? img.implicitHeight / img.implicitWidth : 0
     // the picture's size as decoded (its shape; scaled down to decodeWidth)
@@ -23,6 +24,7 @@ Item {
         anchors.fill: parent
         fillMode: Image.PreserveAspectCrop
         sourceSize.width: ri.decodeWidth
+        sourceSize.height: ri.decodeHeight
         asynchronous: true
         smooth: true
         visible: ri.software
