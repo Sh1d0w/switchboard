@@ -1053,10 +1053,13 @@ void SwitchboardTests::dashboardFeedShare() {
         QCOMPARE(page->width() - right(feed), 24.0);
         QVERIFY2(qAbs(card->width() / feed->width() - 1.5) < 0.01, qPrintable(QString("%1 : %2").arg(card->width()).arg(feed->width())));
     }
-    w->resize(w->minimumWidth(), w->minimumHeight());
-    QTRY_VERIFY(!page->property("feedBeside").toBool());
-    QTRY_COMPARE(feed->width(), dashCard(w, "Storefront")->width());
-    QCOMPARE(left(feed), 24.0);
-    QCOMPARE(page->width() - right(feed), 24.0);
+    for (const int width : {959, w->minimumWidth() - around}) {
+        w->resize(width + around, w->minimumHeight());
+        QTRY_COMPARE(int(page->width()), width);
+        QVERIFY(!page->property("feedBeside").toBool());
+        QTRY_COMPARE(feed->width(), dashCard(w, "Storefront")->width());
+        QCOMPARE(left(feed), 24.0);
+        QCOMPARE(page->width() - right(feed), 24.0);
+    }
     QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
 }
