@@ -117,12 +117,12 @@ Item {
     Flickable {
         id: flick
         objectName: "workDetailScroll"
-        anchors.left: parent.left; anchors.right: parent.right; anchors.top: head.bottom; anchors.bottom: parent.bottom
+        anchors.left: parent.left; anchors.right: parent.right; anchors.top: head.bottom; anchors.topMargin: 8; anchors.bottom: parent.bottom
         enabled: !menu.menuOpen // (a tap in the menu would also reach what is under it)
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         contentWidth: width
-        contentHeight: body.implicitHeight + 32
+        contentHeight: body.implicitHeight + 28
         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; width: 6 }
         readonly property Item focused: wd.visible ? Window.activeFocusItem : null
         property Item lastFocused: null // (a click, or the focus back from a dialog or another window, scrolls nothing)
@@ -135,7 +135,7 @@ Item {
         ColumnLayout {
             id: body
             readonly property int edge: wd.slim ? 20 : 32
-            x: edge; y: 8
+            x: edge
             width: Math.min(880, flick.width - 2 * edge)
             spacing: 24
             ColumnLayout {
@@ -152,7 +152,7 @@ Item {
                 }
                 Flow {
                     Layout.fillWidth: true
-                    spacing: 18
+                    spacing: wd.slim ? 12 : 18
                     Fact { objectName: "workDetailWho"; icon: "bot"; text: [wd.who, (backend.models, backend.providers, backend.modelFriendly(wd.card.model_id || ""))].filter(x => x).join(" · ") }
                     Fact { icon: "clock"; text: wd.card.started ? qsTr("Started %1").arg(Ui.moment(wd.card.started, wd.now)) : "" }
                     Fact { icon: "list-checks"; text: wd.card.steps ? qsTr("%1 of %2 steps").arg(wd.card.steps.done).arg(wd.card.steps.total) : "" }
@@ -248,7 +248,7 @@ Item {
                                         }
                                     }
                                     Tag { visible: !prBox.modelData.ready; text: prBox.look.text; tone: prBox.modelData.state === "open" ? Ui.muted : prBox.look.tint }
-                                    PrimaryButton { objectName: "workDetailReview"; visible: prBox.modelData.ready === true; Layout.preferredHeight: 32; text: qsTr("Review and merge"); onClicked: wd.openPull(prBox.modelData) }
+                                    PrimaryButton { objectName: "workDetailReview"; visible: prBox.modelData.ready === true; Layout.preferredHeight: 32; text: body.width < 480 ? qsTr("Review") : qsTr("Review and merge"); Accessible.name: qsTr("Review and merge"); onClicked: wd.openPull(prBox.modelData) }
                                 }
                             }
                         }
@@ -264,7 +264,7 @@ Item {
                                 id: checkFlow
                                 anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
                                 anchors.leftMargin: 14; anchors.rightMargin: 14
-                                spacing: 22
+                                spacing: wd.slim ? 12 : 22
                                 Words { visible: review.pulls; height: 24; verticalAlignment: Text.AlignVCenter; text: qsTr("Agent checks"); font.weight: Font.Medium }
                                 Repeater {
                                     model: wd.card.checked_by
@@ -367,7 +367,7 @@ Item {
                                     ColumnLayout {
                                         Layout.fillWidth: true
                                         spacing: 2
-                                        Text { id: choiceName; Layout.fillWidth: true; textFormat: Text.PlainText; text: choice.modelData.caption || choice.modelData.name || ""; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.Medium; elide: Text.ElideRight }
+                                        Text { id: choiceName; Layout.fillWidth: true; textFormat: Text.PlainText; text: choice.modelData.caption || choice.modelData.name || ""; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.Medium; wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight }
                                         Words { Layout.fillWidth: true; text: wd.proofSize(choice.modelData); elide: Text.ElideRight }
                                     }
                                 }

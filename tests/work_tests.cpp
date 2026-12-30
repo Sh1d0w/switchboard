@@ -1185,8 +1185,7 @@ void SwitchboardTests::workDetailNamesModels() {
         work.cards[0] = c;
         b.loadWork();
         if (!QTest::qWaitFor([&] { return b.work().value("cards").toList().value(0).toMap().value("model_id") == id; })) return QString("not read");
-        QQuickItem *detail = named(page, "workDetail");
-        return detail ? textsIn(detail) : QString("no piece");
+        return named(page, "workDetail") ? textsIn(page) : QString("no piece"); // (its row in the list too)
     };
     QTRY_VERIFY(named(page, "workDetail"));
     QTRY_VERIFY(!b.m_workLoading);
