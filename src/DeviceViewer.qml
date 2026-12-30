@@ -49,7 +49,7 @@ Window {
         const m = String(u || "").match(/^([a-z][a-z0-9+.-]*:\/\/[^\/?#]*)(.*)$/i)
         return m ? [m[1], m[2]] : [String(u || ""), ""]
     }
-    readonly property bool narrow: width < 760 // (the foot in control: short words, no memory)
+    readonly property bool narrow: width < 850 // (the foot in control: short words, no memory)
     function controlHint() {
         const left = ctl.idleLeft
         if (left > 0 && left <= 30)
@@ -184,7 +184,7 @@ Window {
                 Rectangle { visible: dev.state === "live"; z: -1; anchors.centerIn: parent; width: 14; height: 14; radius: width / 2; color: Qt.alpha(Ui.accentInk, 0.2) }
             }
             Text {
-                objectName: "deviceViewerState"
+                objectName: "browserViewerState"
                 visible: viewer.browser
                 Layout.leftMargin: -4
                 textFormat: Text.PlainText
@@ -232,7 +232,6 @@ Window {
                         : viewer.ctl.other ? qsTr("Another viewer is in control") : qsTr("Take control")
                     busy: viewer.handing
                     busyLabel: true
-                    still: Ui.still
                     enabled: !viewer.ctl.other && viewer.ctl.state === "off" && dev.state === "live"
                     activeFocusOnTab: true
                     Tip.shown: pointed && enabled
@@ -606,11 +605,12 @@ Window {
                         height: dlgCol.implicitHeight + 40
                         // (M comes again for a new count or title: only another dialog starts anew)
                         readonly property string asked: visible ? d.type + "\n" + d.text : ""
-                        property double askedAt: 0
+                        property bool settling: false
                         // (a key typed as it popped up isn't an answer)
-                        readonly property int settleMs: 500
-                        function pressed(e, button) { if (!e.isAutoRepeat && Date.now() - askedAt >= settleMs) button.clicked() }
-                        onAskedChanged: { dlgAnswer.text = ""; askedAt = Date.now(); Qt.callLater(viewer.dialogFocus) } // (later: once its parts show)
+                        property int settleMs: 500
+                        Timer { id: settle; interval: pageDialog.settleMs; onTriggered: pageDialog.settling = false }
+                        function pressed(e, button) { if (!e.isAutoRepeat && !settling) button.clicked() }
+                        onAskedChanged: { dlgAnswer.text = ""; settling = true; settle.restart(); Qt.callLater(viewer.dialogFocus) } // (later: once its parts show)
                         Keys.onEscapePressed: (e) => pressed(e, dlgCancel.visible ? dlgCancel : dlgOk)
                         Rectangle { anchors.fill: parent; radius: Ui.cardCorner; color: Ui.raised; border.color: Ui.line }
                         MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons } // (a click on it never reaches the page under it)
@@ -634,7 +634,7 @@ Window {
                                 Layout.fillWidth: true
                                 textFormat: Text.PlainText
                                 wrapMode: Text.Wrap
-                                text: pageDialog.d ? String(pageDialog.d.text || "") : ""
+                                text: !pageDialog.d ? "" : String(pageDialog.d.text || "") || (pageDialog.d.type === "beforeunload" ? qsTr("Leave this page? What you entered may be lost.") : "")
                                 color: Ui.strong
                                 font.pixelSize: Ui.fontLarge
                                 font.weight: Font.DemiBold
@@ -646,7 +646,7 @@ Window {
                                 Layout.fillWidth: true
                                 KeyNavigation.tab: dlgCancel
                                 KeyNavigation.backtab: dlgOk
-                                onAccepted: if (Date.now() - pageDialog.askedAt >= pageDialog.settleMs) dlgOk.clicked()
+                                onAccepted: if (!pageDialog.settling) dlgOk.clicked()
                             }
                             Text {
                                 visible: !viewer.inControl
@@ -694,7 +694,6 @@ Window {
                         size: 22
                         visible: !dev.hasFrame && (dev.state === "connecting" || dev.state === "reconnecting" || dev.state === "live")
                         running: visible
-                        still: Ui.still
                     }
                     // nothing to show: why, and what can be done
                     ColumnLayout {
@@ -823,7 +822,6 @@ Window {
                 icon: armed ? "" : "square"
                 confirmText: viewer.browser ? qsTr("Stop? Its profile stays") : qsTr("Stop? The app's state stays")
                 busy: viewer.stopping
-                still: Ui.still
                 enabled: !viewer.stopping
                 activeFocusOnTab: true
                 onConfirmed: viewer.stopDevice()

@@ -14,7 +14,7 @@ Rectangle {
     property color tone: Ui.accent // the fill of an emphasised button (Ui.bad: destructive)
     property bool busy: false
     property bool busyLabel: false
-    property bool still: false // (the arc doesn't turn)
+    onBusyChanged: waited.over = false
     readonly property bool hovered: hover.hovered
     readonly property bool pointed: hover.hovered || b.activeFocus && Ui.showsFocus // (for tooltips on it: keyboard focus shows them too)
     signal clicked()
@@ -27,7 +27,7 @@ Rectangle {
                  : (press.pressed ? Ui.stepped(tone, ink, 1.15) : hover.hovered ? Ui.stepped(tone, ink, 1.08) : tone)
     scale: press.pressed ? 0.97 : 1
     Behavior on color { ColorAnimation { duration: Ui.fast } }
-    Behavior on scale { NumberAnimation { duration: Ui.fast; easing.type: Easing.OutCubic } }
+    Behavior on scale { enabled: !Ui.still; NumberAnimation { duration: Ui.fast; easing.type: Easing.OutCubic } }
     readonly property color ink: b.off ? Qt.alpha(Ui.text, 0.45) : b.quiet && b.tone !== Ui.accent ? b.tone : b.quiet ? (b.flat && !hover.hovered ? Ui.text : Ui.strong) : b.tone === Ui.accent ? Ui.accentText : Ui.bg
     Row {
         id: content
@@ -40,7 +40,7 @@ Rectangle {
             width: 16; height: 16
             anchors.verticalCenter: parent.verticalCenter
             Icon { visible: !arc.running; name: b.icon; size: 16; color: b.ink }
-            Spinner { id: arc; objectName: "busyArc"; anchors.centerIn: parent; running: b.busy && b.busyLabel && waited.over; still: b.still; size: 14; tint: b.ink }
+            Spinner { id: arc; objectName: "busyArc"; anchors.centerIn: parent; running: b.busy && b.busyLabel && waited.over; size: 14; tint: b.ink }
         }
         Text {
             textFormat: Text.PlainText
@@ -57,10 +57,9 @@ Rectangle {
         property bool over: false
         interval: 200
         running: b.busy && b.busyLabel
-        onRunningChanged: if (running) over = false
         onTriggered: over = true
     }
-    Spinner { anchors.centerIn: parent; running: b.busy && !b.busyLabel; still: b.still; size: 14; tint: b.quiet ? Ui.accentInk : Ui.accentText }
+    Spinner { anchors.centerIn: parent; running: b.busy && !b.busyLabel; size: 14; tint: b.quiet ? Ui.accentInk : Ui.accentText }
     HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
     // ReleaseWithinBounds takes the tap (an exclusive grab), so handlers under the button,
     // in a row around it or behind a popup, don't act on it too

@@ -21,7 +21,7 @@ Item {
         width: 10; height: 10; radius: height / 2
         color: lamp.tint
         opacity: 0
-        visible: !lamp.still && (lamp.status === "running" || lamp.status === "starting")
+        visible: !lamp.still && !Ui.still && (lamp.status === "running" || lamp.status === "starting")
         SequentialAnimation on scale {
             running: halo.visible
             loops: Animation.Infinite

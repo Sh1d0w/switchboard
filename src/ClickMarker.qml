@@ -37,7 +37,7 @@ Item {
         opacity: marker.mine || Ui.still ? 1 : 0
         radius: height / 2
         color: marker.mine ? Qt.alpha(marker.tone, 0.2) : "transparent"
-        border.color: Qt.rgba(0.08, 0.09, 0.15, 0.55) // (dark edges: the tone alone is lost on a light page)
+        border.color: Qt.alpha(Ui.pageInk, 0.55) // (dark edges: the tone alone is lost on a light page)
         border.width: 4
         Rectangle { anchors.fill: parent; anchors.margins: 1; radius: height / 2; color: "transparent"; border.color: marker.tone; border.width: 2 }
         Rectangle { visible: marker.mine; anchors.centerIn: parent; width: 6; height: 6; radius: width / 2; color: marker.tone }
@@ -64,15 +64,15 @@ Item {
             width: 32; height: 36
             preferredRendererType: Shape.CurveRenderer
             ShapePath {
-                strokeColor: "white"; strokeWidth: 4.4; joinStyle: ShapePath.RoundJoin; fillColor: "white"
+                strokeColor: Ui.pageHalo; strokeWidth: 4.4; joinStyle: ShapePath.RoundJoin; fillColor: Ui.pageHalo
                 PathSvg { path: "M2 2Q1 1 1.3 4L6.1 30Q6.6 33 8.6 31L15 22 26 21Q29 20 26 18Z" }
             }
             ShapePath {
-                strokeColor: "#101321"; strokeWidth: 2.2; joinStyle: ShapePath.RoundJoin; fillColor: marker.tone
+                strokeColor: Ui.pageInk; strokeWidth: 2.2; joinStyle: ShapePath.RoundJoin; fillColor: marker.tone
                 PathSvg { path: "M2 2Q1 1 1.3 4L6.1 30Q6.6 33 8.6 31L15 22 26 21Q29 20 26 18Z" }
             }
             ShapePath {
-                strokeWidth: -1; fillColor: "#101321"
+                strokeWidth: -1; fillColor: Ui.pageInk
                 PathSvg { path: "M7 11 19 19 13 19 9 24Z" }
             }
         }

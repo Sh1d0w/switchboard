@@ -4,6 +4,7 @@
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
+#include <QDBusServiceWatcher>
 #include <QMap>
 #include <QVariantMap>
 
@@ -13,15 +14,22 @@ static const QString Iface = QStringLiteral("org.freedesktop.portal.Settings");
 static const QString Group = QStringLiteral("org.freedesktop.appearance");
 static const QString Key = QStringLiteral("reduced-motion");
 
-MotionPreference::MotionPreference(const QDBusConnection &connection, QObject *parent) : QObject(parent) {
-    QDBusConnection bus = connection;
-    if (!bus.isConnected())
+MotionPreference::MotionPreference(const QDBusConnection &connection, QObject *parent) : QObject(parent), m_bus(connection) {
+    if (!m_bus.isConnected())
         return;
-    bus.connect(Service, Path, Iface, "SettingChanged", this, SLOT(settingChanged(QString, QString, QDBusVariant)));
+    m_bus.connect(Service, Path, Iface, "SettingChanged", this, SLOT(settingChanged(QString, QString, QDBusVariant)));
+    // (an app started at login can be there before the portal)
+    auto *owner = new QDBusServiceWatcher(Service, m_bus, QDBusServiceWatcher::WatchForRegistration, this);
+    connect(owner, &QDBusServiceWatcher::serviceRegistered, this, &MotionPreference::read);
+    read();
+}
+
+void MotionPreference::read() {
+    m_told = false;
     // (ReadAll: in every version of the portal, and no error for a key it doesn't have)
     QDBusMessage m = QDBusMessage::createMethodCall(Service, Path, Iface, "ReadAll");
     m << QStringList{Group};
-    auto *w = new QDBusPendingCallWatcher(bus.asyncCall(m, 5000), this);
+    auto *w = new QDBusPendingCallWatcher(m_bus.asyncCall(m), this);
     connect(w, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
         w->deleteLater();
         const QDBusMessage r = w->reply();

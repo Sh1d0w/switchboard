@@ -242,7 +242,7 @@ void SwitchboardTests::browserViewerWindow() {
     QTRY_COMPARE(srv.open(), 1);
     QCOMPARE(w->title(), QString("Browser · Checkout flow tests"));
     QCOMPARE(shown("deviceViewerWhat"), QString("Chrome 159 · Desktop · 1280×800 · on gmktec"));
-    QTRY_COMPARE(shown("deviceViewerState"), QString("Live"));
+    QTRY_COMPARE(shown("browserViewerState"), QString("Live"));
     QVERIFY(itemsNamed(w->contentItem(), "browserViewOnly").value(0)->isVisible());
     QCOMPARE(shown("deviceViewerViewersText"), QString("2 watching"));
     QCOMPARE(shown("browserUrlHost") + shown("browserUrl"), QString("http://localhost:3000/checkout"));
@@ -294,7 +294,7 @@ void SwitchboardTests::browserViewerWindow() {
     // the browser stops while watched: its reason, said as the browser's
     ScreenServer::send(srv.last(), screenRecord('E', R"({"reason":"not used for 5 minutes","by":"idle"})"));
     QTRY_COMPARE(shown("deviceViewerNoticeText"), QString("The browser stopped: not used for 5 minutes."));
-    QCOMPARE(shown("deviceViewerState"), QString("Ended"));
+    QCOMPARE(shown("browserViewerState"), QString("Ended"));
     // a machine that can't cast the page yet: its reason in place of the page
     srv.onOpen = [](QTcpSocket *s) { ScreenServer::send(s, screenRecord('E', R"({"reason":"the browser's live view isn't available on this machine yet","by":"error"})")); };
     QVERIFY(QMetaObject::invokeMethod(dev, "restart"));
@@ -1442,7 +1442,7 @@ void SwitchboardTests::browserTakeControlWindow() {
     ScreenServer::send(srv.last(), controlRec(true, true, 300));
     QVERIFY(item("browserControlOutline"));
     QCOMPARE(shown("browserControlNote"), QString("What you type goes to this page and to this chat's agent."));
-    QCOMPARE(shown("deviceViewerState"), QString("Live"));
+    QCOMPARE(shown("browserViewerState"), QString("Live"));
     QCOMPARE(shown("browserControlHint"), QString("Hands back after 5 min without input"));
     QCOMPARE(shown("browserActionsMode"), QString("You're in control"));
     QVERIFY(item("browserGo") && item("browserBack") && item("browserForward") && item("browserReload"));
@@ -1563,14 +1563,14 @@ void SwitchboardTests::browserTakeControlWindow() {
     QTRY_VERIFY(!item("browserDialog"));
     dev->forceActiveFocus();
     // a page's dialog: its words as text, answered
+    auto *asks = w->findChild<QQuickItem *>("browserDialog");
+    asks->setProperty("settleMs", 600000);
     ScreenServer::send(srv.last(), meta(1, QJsonObject{{"type", "confirm"}, {"text", "<b>Leave</b> this page?"}}));
     QTRY_VERIFY(item("browserDialog"));
     QCOMPARE(shown("browserDialogText"), QString("<b>Leave</b> this page?"));
     // by the keyboard: on OK, Tab to Cancel and round; a key as it pops up isn't an answer
     QTRY_VERIFY(item("browserDialogOk")->hasActiveFocus());
-    auto *asks = item("browserDialog");
     before = int(acts().size());
-    asks->setProperty("askedAt", double(QDateTime::currentMSecsSinceEpoch() + 600000));
     QTest::keyClick(w, Qt::Key_Return);
     QTest::keyClick(w, Qt::Key_Tab);
     QVERIFY(item("browserDialogCancel")->hasActiveFocus());
@@ -1579,7 +1579,7 @@ void SwitchboardTests::browserTakeControlWindow() {
         w->grabWindow().save(qEnvironmentVariable("SB_SHOTS") + "/browser-dialog.png");
     }
     QCOMPARE(int(acts().size()), before);
-    asks->setProperty("askedAt", 0);
+    asks->setProperty("settling", false);
     QTest::keyClick(w, Qt::Key_Return);
     QTRY_COMPARE(int(acts().size()), before + 1);
     QCOMPARE(lastOf(acts()), (QJsonObject{{"type", "dialog"}, {"accept", false}}));
@@ -1592,6 +1592,12 @@ void SwitchboardTests::browserTakeControlWindow() {
     click(item("browserDialogOk"));
     QTRY_COMPARE(int(acts().size()), before + 1);
     QCOMPARE(lastOf(acts()), (QJsonObject{{"type", "dialog"}, {"accept", true}}));
+    ScreenServer::send(srv.last(), meta(1));
+    QTRY_VERIFY(!item("browserDialog"));
+    // leaving a page: Chrome gives no words for it
+    ScreenServer::send(srv.last(), meta(1, QJsonObject{{"type", "beforeunload"}, {"text", ""}}));
+    QTRY_VERIFY(item("browserDialog"));
+    QCOMPARE(shown("browserDialogText"), QString("Leave this page? What you entered may be lost."));
     ScreenServer::send(srv.last(), meta(1));
     QTRY_VERIFY(!item("browserDialog"));
     // 429: its words, still in control
@@ -1790,7 +1796,8 @@ void SwitchboardTests::browserClickOnPageAndLog() {
     ScreenServer::send(srv.last(), browserAction({{"t", now}, {"kind", "shot"}}));
     QTRY_COMPARE(rows().size(), 3);
     QCOMPARE(lit(), QString("clicked 'Italy'"));
-    QVERIFY(rows().last()->property("newest").toBool() || rows().first()->property("newest").toBool());
+    for (QQuickItem *r : rows())
+        QCOMPARE(r->property("newest").toBool(), r->property("kind").toString() == "shot");
     // the same place again is another click; near the right edge the name turns inwards
     click("clicked 'Italy'", 200, 300);
     QTRY_COMPARE(landings.size(), 4);
@@ -1807,6 +1814,8 @@ void SwitchboardTests::browserClickOnPageAndLog() {
     // another viewer's click: a ring, no name
     click("clicked 'Book'", 640, 500, "user");
     QTRY_COMPARE(lit(), QString("clicked 'Book'"));
+    QTRY_VERIFY(!marker->property("named").toBool()); // (landed)
+    QCOMPARE(landings.size(), 6);
     QVERIFY(marker->isVisible() && !marker->property("named").toBool() && !itemsNamed(marker, "clickMarkerTip").value(0)->isVisible());
     // another page: gone from both
     ScreenServer::send(srv.last(), browserMeta("http://localhost:3000/booked", "Booked", 2, 1, 1280, 800, 2));
@@ -1839,9 +1848,10 @@ void SwitchboardTests::reducedMotionFollowsTheDesktop() {
     portal.all = {{group, {{"color-scheme", 1u}}}};
     QVERIFY(svc.registerObject("/org/freedesktop/portal/desktop", &portal, QDBusConnection::ExportAllSlots | QDBusConnection::ExportAllSignals));
     QVERIFY(svc.registerService("org.freedesktop.portal.Desktop"));
+    QTRY_COMPARE(portal.reads, 1); // (`none` hears the portal start)
     MotionPreference unset(app);
     QTRY_VERIFY(settled(unset));
-    QCOMPARE(portal.reads, 1);
+    QCOMPARE(portal.reads, 2);
     QVERIFY(!unset.reduced());
     portal.all[group]["reduced-motion"] = 1u;
     MotionPreference on(app);
@@ -1851,6 +1861,10 @@ void SwitchboardTests::reducedMotionFollowsTheDesktop() {
     emit portal.SettingChanged(group, "contrast", QDBusVariant(0u));
     emit portal.SettingChanged(group, "reduced-motion", QDBusVariant(0u));
     QTRY_VERIFY(!theme.reducedMotion());
+    // a portal that starts after the app
+    QVERIFY(!none.reduced());
+    QVERIFY(svc.unregisterService("org.freedesktop.portal.Desktop") && svc.registerService("org.freedesktop.portal.Desktop"));
+    QTRY_VERIFY(none.reduced());
 }
 
 void SwitchboardTests::browserEgressBlocked() {

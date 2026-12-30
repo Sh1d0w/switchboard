@@ -107,10 +107,7 @@ void ScreenActions::append(const QList<Action> &list) {
     }
     beginInsertRows({}, int(m_rows.size()), int(m_rows.size() + take) - 1);
     for (qsizetype i = list.size() - take; i < list.size(); ++i) {
-        Action a = list[i];
-        if (a.seq == 0)
-            a.seq = takeSeq();
-        m_rows.append(a);
+        m_rows.append(list[i]);
     }
     endInsertRows();
     emit countChanged();
@@ -247,14 +244,14 @@ void DeviceScreen::setKind(const QString &k) {
     setThreadId(id);
 }
 
-void DeviceScreen::setClick(const QVariantMap &c) {
+void DeviceScreen::setClick(const QVariantMap &c, qint64 age) {
     if (c == m_click)
         return;
     m_click = c;
     if (c.isEmpty())
         m_clickGone.stop();
     else
-        m_clickGone.start(clickHoldMs);
+        m_clickGone.start(int(clickHoldMs - age));
     emit lastClickChanged();
 }
 
@@ -418,10 +415,10 @@ void DeviceScreen::takeRecords(const QList<ScreenRecords::Record> &recs) {
             a.seq = m_actions.takeSeq();
             acts << a;
             // (a backlog's old click isn't news, even where a still page's frame is as old)
-            const bool old = m_gotFrame ? m_frameAt - a.t > clickShownMs
-                                        : QDateTime::currentMSecsSinceEpoch() + (m_backend ? m_backend->clockOffset() : 0) - a.t > clickHoldMs;
+            const qint64 age = m_gotFrame ? 0 : qMax(qint64(0), QDateTime::currentMSecsSinceEpoch() + (m_backend ? m_backend->clockOffset() : 0) - a.t);
+            const bool old = m_gotFrame ? m_frameAt - a.t > clickShownMs : age > clickHoldMs;
             if (a.kind == "click" && a.hasPoint() && !old)
-                setClick({{"x", a.x}, {"y", a.y}, {"t", double(a.t)}, {"by", a.by}, {"seq", a.seq}});
+                setClick({{"x", a.x}, {"y", a.y}, {"t", double(a.t)}, {"by", a.by}, {"seq", a.seq}}, age);
             break;
         }
         case 'K':

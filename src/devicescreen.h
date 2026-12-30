@@ -162,7 +162,7 @@ public:
     static constexpr int maxFrameSide = 4096;
     static QImage decodeFrame(const QByteArray &jpeg);
     static constexpr qint64 clickShownMs = 5000; // a click's marker, while the newest frame is this close after it
-    int clickHoldMs = int(clickShownMs);          // and at most this long here: a still page sends no frames (tests change it)
+    int clickHoldMs = int(clickShownMs);          // and at most this long by this clock: a still page sends no frames, a backlog comes before one (tests change it)
 
     // (tests) the retry delays, ms: 1000, 2000, 4000
     QList<int> retryDelays{1000, 2000, 4000};
@@ -206,7 +206,7 @@ private:
     void endControl(const QString &why);
     void setState(const QString &s, const QString &message = {}, int status = 0, const QString &by = {});
     static QString words(int status, const QString &serverError, const QString &kind = QStringLiteral("android"));
-    void setClick(const QVariantMap &c);
+    void setClick(const QVariantMap &c, qint64 age = 0);
     void controlChanged();
     QPointF framePoint(QPointF at) const; // the item's point in the frame's pixels
     bool handleKey(QKeyEvent *e, bool down);

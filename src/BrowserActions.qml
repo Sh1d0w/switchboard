@@ -94,6 +94,8 @@ Rectangle {
                 color: lit || newest ? Qt.tint(Ui.surface, Qt.alpha(tone, 0.13)) : hover.hovered ? Qt.tint(Ui.surface, Ui.lit) : Ui.surface
                 Behavior on color { enabled: !Ui.still; ColorAnimation { duration: Ui.fast } }
                 HoverHandler { id: hover }
+                Accessible.role: Accessible.ListItem
+                Accessible.name: lit ? qsTr("%1, marked on the page").arg(line.text) : line.text
                 Tip.shown: hover.hovered && line.truncated
                 Tip.text: line.text
 
