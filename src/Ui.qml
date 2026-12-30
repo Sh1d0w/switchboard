@@ -123,6 +123,10 @@ QtObject {
     function glassPace(ms) { slowGlass = ms > 40 ? slowGlass + 1 : 0 }
     readonly property color sidebarGlass: Qt.alpha(sidebar, theme.blur ? 0.8 : 1)
 
+    // marks drawn on someone else's page, light or dark (any theme: the page doesn't follow it)
+    readonly property color pageInk: "#101321"
+    readonly property color pageHalo: "white"
+    readonly property bool still: theme.reducedMotion // the desktop asks for reduced motion
     readonly property int fast: 120
     readonly property int normal: 200
     // Qt 6.9+ draws shadows with RectangularShadow; older Qt (agents' Debian 13 containers

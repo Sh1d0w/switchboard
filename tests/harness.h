@@ -74,6 +74,7 @@
 #include <QDesktopServices>
 #include "scrolling.h"
 #include <QTimeZone>
+#include "motion.h"
 #include "theme.h"
 #include "appfont.h"
 #include "threadmodel.h"
@@ -168,6 +169,21 @@ signals:
     void ActionInvoked(uint id, const QString &action);
     void ActivationToken(uint id, const QString &token);
     void NotificationClosed(uint id, uint reason);
+};
+
+// The settings portal, as far as MotionPreference asks it.
+using PortalSettings = QMap<QString, QVariantMap>;
+Q_DECLARE_METATYPE(PortalSettings)
+class FakeSettingsPortal : public QObject {
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.freedesktop.portal.Settings")
+public:
+    PortalSettings all;
+    int reads = 0;
+public slots:
+    PortalSettings ReadAll(const QStringList &) { ++reads; return all; }
+signals:
+    void SettingChanged(const QString &group, const QString &key, const QDBusVariant &value);
 };
 
 // A message bus for one test: dbus-daemon with an address of its own. The address alone is not

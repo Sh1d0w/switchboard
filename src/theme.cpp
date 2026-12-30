@@ -64,6 +64,13 @@ void Theme::setTranslucent(bool on) {
     emit changed();
 }
 
+void Theme::setReducedMotion(bool on) {
+    if (on == m_reducedMotion)
+        return;
+    m_reducedMotion = on;
+    emit reducedMotionChanged();
+}
+
 void Theme::refreshBlur() {
     if (m_hyprctl.isEmpty() || m_blurProcess.state() != QProcess::NotRunning)
         return;
