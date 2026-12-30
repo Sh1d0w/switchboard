@@ -1860,6 +1860,7 @@ Item {
             Rectangle {
                 id: qbox
                 readonly property bool pending: msg.status === "pending" && backend.inbox.some(i => i.id === msg.meta.id)
+                readonly property bool closed: msg.status === "closed" || (msg.status === "pending" && (backend.inbox, backend.inboxGone(msg.meta.id || "")))
                 width: parent.width
                 height: qcol.implicitHeight + 26
                 radius: Ui.cardCorner
@@ -1871,13 +1872,16 @@ Item {
                     x: 16; y: 13
                     width: parent.width - 32
                     spacing: 8
-                    Text { textFormat: Text.PlainText; text: qsTr("The agent asks"); color: Ui.muted; font.pixelSize: Ui.fontBody }
+                    Text { textFormat: Text.PlainText; text: qbox.closed || msg.status === "answered" ? qsTr("The agent asked") : qsTr("The agent asks"); color: Ui.muted; font.pixelSize: Ui.fontBody }
                     AskCard {
                         Layout.fillWidth: true
                         itemId: msg.meta.id || ""
                         question: msg.text
                         ask: msg.meta.ask || ({ kind: "text", options: [], allow_other: true })
                         pending: qbox.pending
+                        closed: qbox.closed
+                        closedBy: msg.meta.closed ? msg.meta.closed.by || "" : ""
+                        closedWhy: msg.meta.closed ? msg.meta.closed.reason || "" : ""
                         answer: msg.meta.answer || ""
                         viaOperator: msg.meta.via === "operator"
                         onLinkActivated: (link) => backend.openLink(link)

@@ -1051,6 +1051,8 @@ private slots:
     void runningCommandOnOpen();
     void sendNowWaitsForCommand();
     void answerShowsOnItsQuestion();
+    void closedQuestionLooksClosed();
+    void openQuestionNeverLooksClosed();
     void bootstrapApprovalCardStates();
     void memoryTidiedLine();
     void questionLinksItsArtifact();

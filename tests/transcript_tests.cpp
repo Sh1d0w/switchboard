@@ -1969,6 +1969,60 @@ void SwitchboardTests::answerShowsOnItsQuestion() {
     QCOMPARE(m.items()[0].meta.value("ask").toMap().value("kind").toString(), QString("choice"));
 }
 
+// Closed without an answer, a card has nothing to pick, and says who closed it and why.
+void SwitchboardTests::closedQuestionLooksClosed() {
+    AppHarness h("http://127.0.0.1:1", "dark", 820, 720);
+    h.backend.m_projectId = "pj";
+    h.backend.m_inboxKnown = true;
+    const QVariantMap ask{{"kind", "choice"}, {"options", QVariantList{
+        QVariantMap{{"label", "New and existing machines"}, {"description", "Existing ones when you choose Set up again"}, {"recommended", true}},
+        QVariantMap{{"label", "Only warn"}, {"description", "Setup never changes DNS"}}}}};
+    h.backend.m_inbox = {QVariantMap{{"id", "ib_1"}, {"kind", "question"}, {"project_id", "pj"}, {"body", "?"}}};
+    h.backend.m_chat.apply(ev(1, "question", {{"id", "ib_1"}, {"text", "Should setup apply this DNS fix itself?"}, {"ask", ask}}));
+    h.backend.m_chat.apply(ev(2, "question", {{"id", "ib_old"}, {"text", "A chat from before the server said why?"}, {"ask", ask}}));
+    QVERIFY2(h.load("Rectangle { color: Ui.bg; ListView { anchors.fill: parent; anchors.margins: 20; spacing: 12; model: backend.chat; delegate: MessageDelegate { columnWidth: 780 } } }"),
+             qPrintable(h.warnings.join("\n")));
+    auto shown = [&](const char *name) {
+        QStringList out;
+        for (QQuickItem *i : itemsNamed(h.view.contentItem(), name))
+            if (i->isVisible())
+                out << i->property("text").toString();
+        return out;
+    };
+    QTRY_COMPARE(shown("askOptionLabel").size(), 2); // (the first card's)
+    QCOMPARE(shown("askClosed"), QStringList{"No longer waiting for an answer"});
+    QCOMPARE(shown("askClosedOption").size(), 2);
+    h.shot("question-live-and-closed");
+
+    h.backend.m_chat.apply(ev(3, "question_closed", {{"id", "ib_1"}, {"by", "agent"}, {"reason", "answered in chat"}}));
+    QTRY_VERIFY(shown("askOptionLabel").isEmpty());
+    QCOMPARE(shown("askClosed").first(), QString("Withdrawn by the agent: answered in chat"));
+    QCOMPARE(h.backend.m_chat.rowCount(), 2);
+    h.shot("question-closed-reason");
+    h.backend.m_chat.apply(ev(4, "answer", {{"id", "ib_old"}, {"text", "Only warn"}}));
+    h.backend.m_chat.apply(ev(5, "question_closed", {{"id", "ib_old"}, {"by", "done"}}));
+    QCOMPARE(h.backend.m_chat.items()[1].status, QString("answered")); // (an answer stands)
+    QVERIFY2(h.warnings.filter("AskCard").isEmpty(), qPrintable(h.warnings.join("\n")));
+}
+
+// A question that isn't on the server's list may only not be there yet: no list read so far,
+// just asked, or just answered here. A list asked for after that settles it.
+void SwitchboardTests::openQuestionNeverLooksClosed() {
+    MockGitHost host;
+    host.custom = [](const MockGitHost::Req &r, int &, QByteArray &body) { body = r.path == "/inbox" ? "[]" : "{}"; return true; };
+    Backend b(host.url());
+    QVERIFY(!b.inboxGone("ib_1"));
+    b.loadInbox();
+    QTRY_VERIFY(b.inboxGone("ib_1"));
+    b.handleEvent(ev(1, "question", {{"id", "ib_1"}, {"text", "Which?"}}));
+    QVERIFY(!b.inboxGone("ib_1"));
+    QTRY_VERIFY(b.inboxGone("ib_1"));
+    b.answer("ib_1", "SQLite");
+    QTRY_VERIFY(!b.m_answering.contains("ib_1"));
+    QVERIFY(!b.inboxGone("ib_1")); // (its answer event is still to come)
+    QTRY_VERIFY(b.inboxGone("ib_1"));
+}
+
 // An agent's bootstrap script: the diff (or the whole script), the build secrets it can
 // read, Save and rebuild only once all of it was read, and how it ended.
 void SwitchboardTests::bootstrapApprovalCardStates() {

@@ -1818,6 +1818,14 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         // says to carry on): a short line right after it, as the turn ends, goes under the card
         if (p.value("ask").toMap().value("rule").toString().isEmpty())
             m_said = "question:" + it.key;
+    } else if (type == "question_closed") { // closed without an answer: its card says by whom and why
+        const int row = find("question", text("id"));
+        if (row < 0 || m_items[row].status != "pending")
+            return false;
+        m_items[row].status = "closed";
+        m_items[row].meta.insert("closed", QVariantMap{{"by", text("by")}, {"reason", text("reason")}});
+        update(row, live);
+        return true;
     } else if (type == "answer") { // the question's card shows it
         const int row = find("question", text("id"));
         if (row >= 0) {

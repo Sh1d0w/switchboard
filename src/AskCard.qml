@@ -5,7 +5,8 @@ import QtQuick.Layouts
 // An agent's question, answered with the control that fits it: one of a few described
 // options (a click answers), several of them (tick, then send), yes or no, or free text.
 // "Something else" lets the user answer in their own words unless the agent ruled it out.
-// Once answered, the choice stays visible.
+// Once answered, the choice stays visible. Closed without an answer, the options are plain
+// text, and a line says who closed it and why.
 ColumnLayout {
     id: card
     property string itemId: ""
@@ -13,6 +14,9 @@ ColumnLayout {
     property var ask: ({ kind: "text", options: [], allow_other: true })
     property bool pending: true
     property string answer: ""
+    property bool closed: false // waits no more, without an answer (neither pending nor closed: not known yet)
+    property string closedBy: "" // agent, coordinator, stopped, done, ended; "": an older server, or one that isn't known
+    property string closedWhy: ""
     property bool viaOperator: false // Operator's card gave it, approved by the user
 
     signal linkActivated(string link) // a link in the question was clicked
@@ -87,7 +91,7 @@ ColumnLayout {
         linkColor: Ui.link
         onLinkActivated: (link) => card.linkActivated(link)
         LinkCursor {}
-        color: Ui.strong
+        color: card.closed ? Ui.muted : Ui.strong
         font.pixelSize: Ui.fontLarge
         font.weight: Font.Medium
         wrapMode: Text.Wrap
@@ -96,7 +100,7 @@ ColumnLayout {
 
     // ---- options ----
     Repeater {
-        model: card.kind === "choice" || card.kind === "multi" ? card.options : []
+        model: !card.closed && (card.kind === "choice" || card.kind === "multi") ? card.options : []
         Rectangle {
             id: opt
             required property var modelData
@@ -106,7 +110,7 @@ ColumnLayout {
             implicitHeight: optRow.implicitHeight + 18
             radius: Ui.rowCorner
             color: isChosen || (optHover.hovered && card.open) ? Ui.fillHot : Ui.fill
-            opacity: card.open || isChosen ? 1 : 0.45
+            opacity: card.open || isChosen || (!card.sent && card.answer === "") ? 1 : 0.45
             Behavior on color { ColorAnimation { duration: Ui.fast } }
             // keyboard: Tab to an option, Space or Enter to pick it
             activeFocusOnTab: card.open
@@ -234,13 +238,41 @@ ColumnLayout {
         PrimaryButton { text: qsTr("Answer"); enabled: free.text.trim() !== ""; busy: card.sent && !(card.kind === "multi" && card.sending === card.picked.join("\n")); onClicked: card.sendOwn(free.text) }
     }
 
-    // ---- no longer waiting (answered elsewhere, or the chat moved on) ----
-    Text {
-        textFormat: Text.PlainText
-        visible: !card.pending && card.answer === ""
-        text: qsTr("No longer waiting for an answer.")
-        color: Ui.muted
-        font.pixelSize: Ui.fontBody
+    // ---- closed without an answer: what the choices were, and why it's closed ----
+    Repeater {
+        model: card.closed ? card.options : []
+        Text {
+            required property var modelData
+            objectName: "askClosedOption"
+            Layout.fillWidth: true
+            Layout.leftMargin: 2
+            textFormat: Text.PlainText
+            text: "\u2022  " + modelData.label
+            color: Ui.muted
+            font.pixelSize: Ui.fontBody
+            wrapMode: Text.Wrap
+        }
+    }
+    RowLayout {
+        visible: card.closed
+        Layout.fillWidth: true
+        Layout.topMargin: 2
+        spacing: 8
+        Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 1; name: "ban"; size: 14; color: Ui.muted }
+        Text {
+            objectName: "askClosed"
+            Layout.fillWidth: true
+            textFormat: Text.PlainText
+            text: {
+                const what = ({ agent: qsTr("Withdrawn by the agent"), coordinator: qsTr("Closed by the coordinator"),
+                                stopped: qsTr("Closed when the chat was stopped"), done: qsTr("Closed when the chat was marked done"),
+                                ended: qsTr("Closed when the agent ended") })[card.closedBy] || qsTr("No longer waiting for an answer")
+                return card.closedWhy !== "" ? what + ": " + card.closedWhy : what
+            }
+            color: Ui.strong
+            font.pixelSize: Ui.fontBody
+            wrapMode: Text.Wrap
+        }
     }
 
     // ---- answered ----
