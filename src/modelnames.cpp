@@ -25,7 +25,7 @@ QString claudeName(const QString &id) {
 
 // "gpt-5.5-codex" → "GPT 5.5 Codex", "qwen4-35b-a3b" → "Qwen4 35B A3B"
 QString idInWords(const QString &id) {
-    static const QRegularExpression account(QStringLiteral("^pv_\\w+$")), split(QStringLiteral("[-_:\\s]+")), dated(QStringLiteral("^\\d{8}$")),
+    static const QRegularExpression account(QStringLiteral("^pv_\\w*$")), split(QStringLiteral("[-_:\\s]+")), dated(QStringLiteral("^\\d{8}$")),
         minor(QStringLiteral(R"((^|-)(\d{1,2})-(\d{1,2})(?=-|$))")), initials(QStringLiteral("^[b-df-hj-np-tv-z]{2,4}$")), size(QStringLiteral("^a?\\d+b$"));
     if (account.match(id).hasMatch())
         return {};

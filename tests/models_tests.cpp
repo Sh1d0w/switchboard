@@ -160,6 +160,17 @@ void SwitchboardTests::modelsReadWithoutIds() {
         QCOMPARE(b.modelFriendly(id), name);
     QCOMPARE(b.withModelNames("No answer from pv_408b73b73f/claude-opus-5-6. Tried pv_0123456789/gpt-5.5-codex, then pv_0123456789: gave up"),
              QString("No answer from Anthropic · Opus 5.6. Tried GPT 5.5 Codex, then Unknown model: gave up"));
+    const QList<QPair<QString, QString>> outcomes{ // (as the server sends them: no "_", cut at its limit)
+        {"No answer from pv408b73b73f/claude-opus-5-6, so I stopped", "No answer from Anthropic · Opus 5.6, so I stopped"},
+        {"No answer from pv0123456789/gpt-5.5-codex.", "No answer from GPT 5.5 Codex."},
+        {"No answer from pv0123456789/gpt-5.5-…", "No answer from GPT 5.5…"},
+        {"No answer from pv0123456789/…", "No answer from Unknown model…"},
+        {"No answer from pv01234…", "No answer from Unknown model…"},
+        {"No answer from pv_…", "No answer from Unknown model…"},
+        {"The roof's pv… and pvc are done", "The roof's pv… and pvc are done"},
+    };
+    for (const auto &[text, named] : outcomes)
+        QCOMPARE(b.withModelNames(text), named);
     QCOMPARE(b.withModelNames("storefront #412 sets pv_size"), QString("storefront #412 sets pv_size"));
 }
 

@@ -6208,12 +6208,13 @@ QString Backend::modelFriendly(const QString &modelId) const {
 }
 
 QString Backend::withModelNames(const QString &text) const {
-    static const QRegularExpression ids(QStringLiteral(R"(\bpv_[0-9a-f]{10}\b(?:/[\w.:/@+-]*\w)?)"));
+    // (the server takes the "_" out of an outcome, as markup, and cuts a long one with "…")
+    static const QRegularExpression ids(QStringLiteral(R"(\bpv(?:_?([0-9a-f]{10}\b(?:/[\w.:/@+-]*(?:\w|(?=…)))?)|(?:_[0-9a-f]{0,9}|[0-9a-f]{1,9})(?=…)))"));
     QString out;
     qsizetype from = 0;
     for (auto it = ids.globalMatch(text); it.hasNext();) {
         const auto m = it.next();
-        out += QStringView(text).mid(from, m.capturedStart() - from) + modelFriendly(m.captured());
+        out += QStringView(text).mid(from, m.capturedStart() - from) + modelFriendly(QStringLiteral("pv_") + m.captured(1));
         from = m.capturedEnd();
     }
     return out + QStringView(text).mid(from);

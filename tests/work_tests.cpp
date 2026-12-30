@@ -1182,6 +1182,7 @@ void SwitchboardTests::workDetailNamesModels() {
         QJsonObject c = work.cards[0].toObject();
         c["model_id"] = id;
         c["error"] = "No answer from " + id;
+        c["outcome"] = "Stopped early, with no answer from " + QString(id).remove('_'); // (the server takes markup out)
         c["news"] = QJsonArray{WorkSeed::news(40, "stopped", qPrintable("Stopped: " + id + " is overloaded"), work.now)};
         c["checked_by"] = QJsonArray{QJsonObject{{"stage", "tester"}, {"state", "failed"}, {"detail", id + " failed"}}};
         work.cards[0] = c;
@@ -1192,13 +1193,13 @@ void SwitchboardTests::workDetailNamesModels() {
     QTRY_VERIFY(named(page, "workDetail"));
     QTRY_VERIFY(!b.m_workLoading);
     const QString known = says("pv_408b73b73f/claude-opus-5-5");
-    for (const char *words : {"Implementer · Anthropic · Opus 5.5", "No answer from Anthropic · Opus 5.5", "Stopped: Anthropic · Opus 5.5 is overloaded"})
+    for (const char *words : {"Implementer · Anthropic · Opus 5.5", "No answer from Anthropic · Opus 5.5", "Stopped: Anthropic · Opus 5.5 is overloaded", "Stopped early, with no answer from Anthropic · Opus 5.5"})
         QVERIFY2(known.contains(words), qPrintable(known));
-    QVERIFY2(!known.contains("pv_") && !known.contains("claude-opus"), qPrintable(known));
+    QVERIFY2(!known.contains("pv") && !known.contains("claude-opus"), qPrintable(known));
     const QString gone = says("pv_0123456789/gpt-5.5-codex");
-    QVERIFY2(gone.contains("Implementer · GPT 5.5 Codex") && !gone.contains("pv_"), qPrintable(gone));
+    QVERIFY2(gone.contains("Implementer · GPT 5.5 Codex") && !gone.contains("pv"), qPrintable(gone));
     const QString bare = says("pv_0123456789");
-    QVERIFY2(bare.contains("Implementer · Unknown model") && !bare.contains("pv_"), qPrintable(bare));
+    QVERIFY2(bare.contains("Implementer · Unknown model") && !bare.contains("pv"), qPrintable(bare));
     QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
 }
 
