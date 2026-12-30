@@ -3122,6 +3122,8 @@ void Backend::loadInbox() {
     loadShared("/inbox", [this](const QString &err, const QVariant &data) {
         if (err.isEmpty()) {
             m_inbox = data.toList();
+            m_inboxKnown = m_inboxKnown || m_loads["/inbox"].sentAt >= m_inboxStale;
+            m_unlisted.removeIf([sentAt = m_loads["/inbox"].sentAt](const auto &i) { return i.value() <= sentAt; });
             m_inbox.removeIf([this, sentAt = m_loads["/inbox"].sentAt](const QVariant &i) { return settledSince(i.toMap().value("id").toString(), sentAt); });
             emit inboxChanged();
         }
@@ -5192,6 +5194,7 @@ void Backend::sendAnswer(const QString &inboxId, const QString &shown, const QVa
             emit toast(tr("Not answered: %1").arg(err));
         } else {
             m_drafts.remove(inboxId);
+            m_unlisted.insert(inboxId, ++m_changes); // (its answer event may still be on its way)
             inboxSettled(inboxId);
         }
         m_answering.remove(inboxId); // (after the card is settled: its buttons don't come back for a moment)
@@ -6293,6 +6296,8 @@ void Backend::openStream() {
 // say. A delete or a closed question from before this server stored them, and the projects
 // (the open one, deleted meanwhile, gives way to another).
 void Backend::resync() {
+    m_inboxStale = ++m_changes;
+    m_inboxKnown = false; // (a question asked while the stream was away isn't in it, and isn't closed)
     loadThreads({});
     loadInbox();
     loadFeed(m_feedProject); // (a feed event missed while the stream was away isn't replayed)
@@ -6723,6 +6728,8 @@ void Backend::handleEvent(const QVariantMap &ev) {
     } else if (type == "question" || type == "answer" || type == "approval" || type == "approval_resolved" || type == "automation_notice" || type == "resource_notice") {
         if (type == "answer" || type == "approval_resolved")
             inboxSettled(p.value("id").toString());
+        else if (type == "question")
+            m_unlisted.insert(p.value("id").toString(), ++m_changes);
         loadInbox();
         if (type == "resource_notice")
             workAllMoved();
