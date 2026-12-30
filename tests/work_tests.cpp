@@ -1088,6 +1088,119 @@ void SwitchboardTests::workChecksMoveWhileUnderWay() {
     QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
 }
 
+// What waits for a review comes first, then the proof, whole and picked by its caption, then the
+// report with the activity beside it; under it, and the title under the buttons, in a narrow pane.
+void SwitchboardTests::workDetailLeadsWithReview() {
+    MainWindowHarness mw;
+    QVERIFY(mw.ready);
+    seedWindow(mw.backend, mw.pid);
+    WorkSeed work;
+    QJsonObject c = work.cards[1].toObject();
+    auto shot = [](char sha, const char *caption, int w, int h) { return QJsonObject{{"sha", QString(64, sha)}, {"mime", "image/png"}, {"name", "shot.png"}, {"caption", caption}, {"w", w}, {"h", h}}; };
+    QJsonArray proof{shot('a', "Autumn landing page", 1440, 700), shot('b', "Grind selector", 1440, 700), shot('c', "Mobile checkout", 390, 692)};
+    c["proof"] = proof; c["proof_total"] = 3;
+    c["report"] = "The cart keeps each bag's grind."; c["report_at"] = work.now;
+    c["checked_by"] = QJsonArray{QJsonObject{{"stage", "reviewer"}, {"thread_id", "t2"}, {"state", "passed"}}, QJsonObject{{"stage", "tester"}, {"thread_id", "t1"}, {"state", "passed"}}};
+    c["artifacts"] = QJsonArray{QJsonObject{{"id", "ar_0000000001"}, {"title", "Autumn storefront test notes"}, {"kind", "markdown"}, {"version", 2}, {"updated", work.now}}};
+    c["news"] = QJsonArray{WorkSeed::news(56, "report", "Reported its result", work.now), WorkSeed::news(50, "check", "Tester passed the work", work.now - work.min)};
+    c["steps"] = QJsonObject{{"done", 5}, {"total", 5}};
+    work.cards[1] = c;
+    work.serve(mw);
+    std::unique_ptr<QQmlApplicationEngine> engine;
+    QQuickWindow *w = mw.open(engine);
+    QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+    w->resize(1400, 860);
+    QQuickItem *page = workTab(w);
+    QTRY_VERIFY(workNamed(page, "Speed up the checkout API"));
+    tap(w, workNamed(page, "Speed up the checkout API"));
+    QQuickItem *detail = nullptr;
+    QTRY_VERIFY((detail = named(page, "workDetail")) && textsIn(detail).contains("5 of 5 steps"));
+    auto box = [&](const char *name) { QQuickItem *i = named(detail, name); return i->mapRectToItem(detail, i->boundingRect()); };
+
+    QTRY_VERIFY(box("workReview").bottom() < box("workProof").top() && box("workProof").bottom() < box("workSays").top());
+    QVERIFY(box("workDetailOutcome").bottom() < box("workReview").top());
+    QTRY_COMPARE(box("workActivity").top(), box("workSays").top());
+    QVERIFY(box("workActivity").left() > box("workSays").right());
+    QVERIFY(qAbs(box("workDetailState").center().y() - box("workDetailTitle").center().y()) < 4);
+    const QString review = textsIn(named(detail, "workReview"));
+    for (const char *words : {"Checks passing", "storefront #214", "Review and merge", "Reviewer passed", "Tester passed"})
+        QVERIFY2(review.contains(words), qPrintable(review));
+
+    // ---- the picture is whole; one picked stays through a refresh with newer proof before it
+    auto *large = named(detail, "workPic");
+    QCOMPARE(large->property("whole").toBool(), true);
+    auto shown = [&] { return large->property("media").toMap()["caption"].toString(); };
+    QCOMPARE(shown(), QString("Autumn landing page"));
+    QCOMPARE(rowsNamed(detail, "workProofChoice").size(), 3);
+    QVERIFY(textsIn(rowsNamed(detail, "workProofChoice")[2]).contains("390 × 692"));
+    tap(w, rowsNamed(detail, "workProofChoice")[2]);
+    QCOMPARE(shown(), QString("Mobile checkout"));
+    proof.prepend(shot('d', "Order total", 1440, 700));
+    c["proof"] = proof; c["proof_total"] = 14;
+    work.cards[1] = c;
+    mw.backend.loadWork();
+    QTRY_COMPARE(rowsNamed(detail, "workProofChoice").size(), 4);
+    QCOMPARE(shown(), QString("Mobile checkout"));
+    QVERIFY(textsIn(named(detail, "workProof")).contains("The latest 4 of 14"));
+    QSignalSpy opened(detail, SIGNAL(openMedia(int)));
+    QMetaObject::invokeMethod(large, "tapped");
+    QCOMPARE(opened.size(), 1);
+    QCOMPARE(opened[0][0].toInt(), 3);
+    QTest::keyClick(w, Qt::Key_Escape);
+
+    // ---- narrow
+    w->resize(1070, 860);
+    QTRY_VERIFY(detail->property("slim").toBool());
+    QTRY_VERIFY(box("workActivity").top() > box("workSays").bottom());
+    QVERIFY(box("workReview").bottom() < box("workProof").top());
+    QVERIFY(box("workDetailTitle").top() >= box("workOpenChat").bottom());
+    for (const char *name : {"workReview", "workProof", "workSays", "workActivity", "workOpenChat"})
+        QVERIFY2(box(name).left() >= 0 && box(name).right() <= detail->width(), name);
+    mw.shot(w, "work-detail-narrow");
+    QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+}
+
+// The agent's model by its name, wherever the piece says one, and no account's id on screen.
+void SwitchboardTests::workDetailNamesModels() {
+    MainWindowHarness mw;
+    QVERIFY(mw.ready);
+    seedWindow(mw.backend, mw.pid);
+    WorkSeed work;
+    work.serve(mw);
+    Backend &b = mw.backend;
+    std::unique_ptr<QQmlApplicationEngine> engine;
+    QQuickWindow *w = mw.open(engine);
+    QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+    w->resize(1400, 860);
+    b.m_providers = {QVariantMap{{"id", "pv_408b73b73f"}, {"name", "Anthropic"}, {"kind", "anthropic"}}};
+    b.m_models = {QVariantMap{{"id", "pv_408b73b73f/claude-opus-5-5"}, {"name", "claude-opus-5-5"}, {"provider_id", "pv_408b73b73f"}, {"caps", QVariantMap{}}}};
+    emit b.modelsChanged();
+    QQuickItem *page = workTab(w);
+    auto says = [&](const QString &id) {
+        QJsonObject c = work.cards[0].toObject();
+        c["model_id"] = id;
+        c["error"] = "No answer from " + id;
+        c["news"] = QJsonArray{WorkSeed::news(40, "stopped", qPrintable("Stopped: " + id + " is overloaded"), work.now)};
+        c["checked_by"] = QJsonArray{QJsonObject{{"stage", "tester"}, {"state", "failed"}, {"detail", id + " failed"}}};
+        work.cards[0] = c;
+        b.loadWork();
+        if (!QTest::qWaitFor([&] { return b.work().value("cards").toList().value(0).toMap().value("model_id") == id; })) return QString("not read");
+        QQuickItem *detail = named(page, "workDetail");
+        return detail ? textsIn(detail) : QString("no piece");
+    };
+    QTRY_VERIFY(named(page, "workDetail"));
+    QTRY_VERIFY(!b.m_workLoading);
+    const QString known = says("pv_408b73b73f/claude-opus-5-5");
+    for (const char *words : {"Implementer · Anthropic · Opus 5.5", "No answer from Anthropic · Opus 5.5", "Stopped: Anthropic · Opus 5.5 is overloaded"})
+        QVERIFY2(known.contains(words), qPrintable(known));
+    QVERIFY2(!known.contains("pv_") && !known.contains("claude-opus"), qPrintable(known));
+    const QString gone = says("pv_0123456789/gpt-5.5-codex");
+    QVERIFY2(gone.contains("Implementer · GPT 5.5 Codex") && !gone.contains("pv_"), qPrintable(gone));
+    const QString bare = says("pv_0123456789");
+    QVERIFY2(bare.contains("Implementer · Unknown model") && !bare.contains("pv_"), qPrintable(bare));
+    QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+}
+
 // The list scrolled away from the row the keyboard is on stays there when the focus comes back,
 // from another window or a dialog; the arrows bring their row into view.
 void SwitchboardTests::workListKeepsItsPlace() {

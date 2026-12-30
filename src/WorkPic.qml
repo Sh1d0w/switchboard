@@ -1,20 +1,21 @@
 import QtQuick
 
-// One picture, video or document of a Work card, cropped to its tile: a video is its poster
-// with a play disc, a document its icon. Nothing of a video is fetched until a tap opens it.
+// One picture, video or document of a Work card, cropped to its tile (whole: all of it shows): a
+// video is its poster with a play disc, a document its icon. Nothing of a video is fetched until a tap opens it.
 //   WorkPic { media: card.proof[0]; width: 112; height: 70; onTapped: … }
 Rectangle {
     id: tile
     objectName: "workPic"
     property var media: ({}) // {sha, mime, name, caption, poster}
     property bool interactive: true
+    property bool whole: false
     readonly property bool video: Ui.isVideo(media.mime || "")
     readonly property bool image: Ui.isImage(media.mime || "")
     readonly property string posterSha: video && media.poster && /^[0-9a-f]{64}$/.test(String(media.poster.sha || "")) ? String(media.poster.sha) : ""
     readonly property bool drawn: (image || posterSha !== "") && pic.status !== Image.Error
     signal tapped()
     radius: Ui.thumbCorner
-    color: Ui.raised
+    color: whole ? Ui.sidebar : Ui.raised
     border.color: Ui.line
     RoundedImage {
         id: pic
@@ -23,7 +24,8 @@ Rectangle {
         radius: tile.radius
         visible: tile.drawn
         source: tile.image ? backend.pictureUrl(tile.media.sha) : tile.posterSha !== "" ? backend.posterUrl(tile.posterSha) : ""
-        decodeWidth: Ui.tileDecode
+        fillMode: tile.whole ? Image.PreserveAspectFit : Image.PreserveAspectCrop
+        decodeWidth: tile.whole && tile.interactive ? 1600 : Ui.tileDecode // (the large one is read)
     }
     Icon {
         anchors.centerIn: parent

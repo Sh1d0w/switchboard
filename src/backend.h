@@ -888,6 +888,10 @@ public:
     Q_INVOKABLE QVariantMap modelParts(const QString &modelId) const;
     // "Opus 5.6 · Work" when more than one account has it, else "Opus 5.6"
     Q_INVOKABLE QString modelText(const QString &modelId) const;
+    // "Anthropic · Opus 5.6" where an id must never show (ModelNames::friendlyName), and a text
+    // of the server's with the model ids in it ("pv_…/claude-opus-5-6") named that way
+    Q_INVOKABLE QString modelFriendly(const QString &modelId) const;
+    Q_INVOKABLE QString withModelNames(const QString &text) const;
     Q_INVOKABLE QVariantList modelRows(const QVariantList &models, const QString &query, const QStringList &keep, const QStringList &unfolded) const;
     // one account's models, in the pickers' order, and the ids among them that fold as older
     Q_INVOKABLE QVariantList accountModels(const QString &providerId) const;
