@@ -1040,6 +1040,121 @@ void SwitchboardTests::markdownKeepsItsSelection() {
     QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
 }
 
+// A long text scrolled down stays there: when it's clicked, when it gets the focus back after
+// the keyboard was used, and when an agent saves a new version. (The focus coming back counted as a
+// control Tab had come to, and scrolled the text to its top.)
+void SwitchboardTests::longTextKeepsItsPlace_data() {
+    QTest::addColumn<bool>("artifact");
+    QTest::newRow("artifact") << true;
+    QTest::newRow("work") << false;
+}
+
+void SwitchboardTests::longTextKeepsItsPlace() {
+    QFETCH(bool, artifact);
+    QString doc = "# Checkout report\n\n";
+    for (int i = 1; i <= 120; ++i)
+        doc += QString("## Finding %1\n\nThe cart is read in one query.\n\n").arg(i);
+    MainWindowHarness mw;
+    QVERIFY(mw.ready);
+    seedWindow(mw.backend, mw.pid);
+    QJsonObject saved{{"id", "ar_0123456789"}, {"project_id", mw.pid}, {"title", "Checkout report"}, {"kind", "markdown"}, {"version", 1}, {"content", doc}};
+    mw.custom = [&](const MockGitHost::Req &r, int &, QByteArray &out) {
+        if (r.path != "/artifacts/ar_0123456789")
+            return false;
+        out = QJsonDocument(saved).toJson(QJsonDocument::Compact);
+        return true;
+    };
+    WorkSeed work;
+    QJsonObject coupon = work.cards[0].toObject();
+    coupon["report"] = doc;
+    work.cards[0] = coupon;
+    if (!artifact)
+        work.serve(mw);
+    std::unique_ptr<QQmlApplicationEngine> engine;
+    QQuickWindow *w = mw.open(engine);
+    QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+    QQuickItem *text = nullptr;
+    if (artifact) {
+        auto *viewer = w->findChild<QObject *>("artifactViewer");
+        QVERIFY(viewer);
+        mw.backend.openArtifact("ar_0123456789", 0, false, true);
+        QTRY_VERIFY(viewer->property("opened").toBool() && mw.backend.m_artifact.value("version").toInt() == 1);
+        text = named(viewer->property("panel").value<QQuickItem *>(), "artifactReadText");
+    } else {
+        QTRY_VERIFY((text = named(workTab(w), "workReport")));
+    }
+    QVERIFY(text);
+    QQuickItem *view = text->parentItem();
+    while (view && !view->inherits("QQuickFlickable"))
+        view = view->parentItem();
+    QVERIFY(view);
+    QTRY_VERIFY(view->property("contentHeight").toReal() > 3 * view->height());
+    QVERIFY(still(w, view));
+
+    const qreal place = view->height() * 2;
+    auto settled = [&] { return still(w, view) ? view->property("contentY").toReal() : -1; };
+    view->setProperty("contentY", place);
+    QTest::mouseClick(w, Qt::LeftButton, {}, view->mapToScene(QPointF(view->width() / 2, view->height() / 2)).toPoint());
+    QTRY_COMPARE(w->activeFocusItem(), text);
+    QCOMPARE(settled(), place);
+
+    QTest::keyClick(w, Qt::Key_Down);
+    QVERIFY(still(w, view));
+    view->setProperty("contentY", place);
+    QWindow other;
+    other.resize(100, 100);
+    other.show();
+    other.requestActivate();
+    QVERIFY(QTest::qWaitForWindowActive(&other));
+    QTRY_VERIFY(!w->activeFocusItem());
+    w->requestActivate();
+    QVERIFY(QTest::qWaitForWindowActive(w));
+    QTRY_COMPARE(w->activeFocusItem(), text);
+    QCOMPARE(settled(), place);
+
+    if (artifact) {
+        // (the chat under it takes the focus and the modal takes it back)
+        QQuickItem *composer = named(w->contentItem(), "composerInput");
+        QVERIFY(composer);
+        composer->forceActiveFocus();
+        QVERIFY(w->activeFocusItem() != text);
+        QTRY_COMPARE(w->activeFocusItem(), text);
+        QCOMPARE(settled(), place);
+
+        QTest::keyClick(w, Qt::Key_Tab);
+        QVERIFY(w->activeFocusItem() != text);
+        text->forceActiveFocus(Qt::BacktabFocusReason); // (back from another control: it fills the view already)
+        QCOMPARE(w->activeFocusItem(), text);
+        QCOMPARE(settled(), place);
+        const qreal end = std::floor(view->property("contentHeight").toReal() - view->height());
+        view->setProperty("contentY", end);
+        QTest::keyClick(w, Qt::Key_Tab);
+        QVERIFY(w->activeFocusItem() != text);
+        text->forceActiveFocus(Qt::BacktabFocusReason);
+        QCOMPARE(settled(), end);
+        view->setProperty("contentY", place);
+
+        saved["version"] = 2;
+        saved["content"] = doc + "## Added since\n\nThe agent's last words.\n";
+        mw.backend.handleEvent({{"type", "artifact"}, {"project_id", mw.pid}, {"payload", QVariantMap{{"id", "ar_0123456789"}, {"by", "t1"}}}});
+        QTRY_VERIFY(text->property("text").toString().contains("last words"));
+        QCOMPARE(settled(), place);
+    } else {
+        // (a dialog used with the keyboard, then closed)
+        auto *dialog = w->findChild<QObject *>("projectDlg");
+        QVERIFY(dialog);
+        QVERIFY(QMetaObject::invokeMethod(dialog, "openFor", Q_ARG(QVariant, true)));
+        QTRY_VERIFY(dialog->property("opened").toBool() && w->activeFocusItem() != text);
+        QTest::keyClick(w, Qt::Key_Tab);
+        QTest::keyClick(w, Qt::Key_Tab);
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QTRY_COMPARE(w->activeFocusItem(), text);
+        QCOMPARE(settled(), place);
+    }
+    QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+}
+
 // Tables in answers are their own segments (in a list item too, at its depth), sized in
 // C++: aligned as their delimiter row says; as wide as their text when they fit; a wide one
 // keeps its columns readable and scrolls instead of squashing them; selectable as text.

@@ -158,6 +158,7 @@ lightboxTapFoldsTheBars 2.0
 linksShowThePointingHand 0.3
 loadsAreShared 0.7
 localServerClaimAsksBeforeSendingTheSecret 0.6
+longTextKeepsItsPlace 4.4
 loopbackAuth 0.2
 loopbackScratchServerIsNotAutoClaimed 0.5
 lostStreamSaysNotConnected 7.2
@@ -348,6 +349,7 @@ workAllKeepsItsOrder 0.3
 workAllOnAnOlderServer 0.2
 workBesideTheChat 2.2
 workByKeyboard 2.5
+workListKeepsItsPlace 2.4
 workNarrowTakesTurns 1.1
 workNeedsTheServersFlag 1.4
 workOpensFromTheDashboard 1.1

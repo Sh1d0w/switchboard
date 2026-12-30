@@ -1,5 +1,6 @@
 pragma Singleton
 import QtQuick
+import QtQuick.Controls
 
 // Design tokens. Colours come from the live Omarchy theme; motion is short and
 // eased so the app feels quick rather than animated for its own sake.
@@ -94,6 +95,17 @@ QtObject {
     function within(item, focused) {
         for (let p = focused; p; p = p.parent) if (p === item) return true
         return false
+    }
+    // whether the focus is only away (in a dialog, a menu or on the window itself) and comes back
+    function focusAway(view, focused) { return !focused || focused === view.Window.contentItem || within(view.Overlay.overlay, focused) }
+    // Scrolls `view` to the control Tab came to; a tall one that shows in half of it already stays as it is
+    function bringIn(view, item) {
+        const y = item.mapToItem(view.contentItem, 0, 0).y, end = y + item.height
+        const top = view.contentY, bottom = top + view.height, low = view.originY || 0
+        const tall = item.height + 16 > view.height
+        if (tall && Math.min(end, bottom) - Math.max(y, top) >= view.height / 2) return
+        const to = tall || y - 8 < top ? y - 8 : end + 8 > bottom ? end + 8 - view.height : top
+        view.contentY = Math.max(low, Math.min(to, low + Math.max(0, view.contentHeight - view.height)))
     }
 
     // ---- translucency ----

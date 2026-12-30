@@ -273,16 +273,18 @@ Popup {
     readonly property bool focusSeen: !focused || focused.visible
     onFocusSeenChanged: if (!focusSeen) Qt.callLater(keepFocus)
     function containsItem(item) { for (let p = item; p; p = p.parent) if (p === scope) return true; return false }
+    property Item lastFocused: null // (the focus back on it, from another window, scrolls nothing)
     onFocusedChanged: {
-        if (focused && Ui.keyFocus && containsItem(focused)) Qt.callLater(bringIn, focused)
+        if (focused && focused !== scope && containsItem(focused)) {
+            if (Ui.keyFocus && focused !== lastFocused) Qt.callLater(bringIn, focused)
+            lastFocused = focused
+        }
         Qt.callLater(keepFocus)
     }
     function bringIn(item) {
         for (let p = item ? item.parent : null; p && p !== scope; p = p.parent) {
             if (p.contentY === undefined || p.flickableDirection === undefined || p.height <= 0) continue
-            const y = item.mapToItem(p.contentItem, 0, 0).y, low = p.originY || 0
-            const to = item.height + 16 > p.height || y - 8 < p.contentY ? y - 8 : y + item.height + 8 > p.contentY + p.height ? y + item.height + 8 - p.height : p.contentY
-            p.contentY = Math.max(low, Math.min(to, low + Math.max(0, p.contentHeight - p.height)))
+            Ui.bringIn(p, item)
         }
     }
     Connections { // a field of its own, typed in

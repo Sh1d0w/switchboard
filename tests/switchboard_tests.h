@@ -945,6 +945,8 @@ private slots:
     void markdownComesBackAboveATable_data();
     void markdownComesBackAboveATable();
     void markdownKeepsItsSelection();
+    void longTextKeepsItsPlace_data();
+    void longTextKeepsItsPlace();
     void transcriptTableShots();
     void transcriptRichTextShots();
     void markdownStylesMergingFragments();
@@ -1515,5 +1517,6 @@ private slots:
     void workReviewOpensTheRequest();
     void workOpensFromTheDashboard();
     void askOperatorNamesTheChat();
+    void workListKeepsItsPlace();
     void workNeedsTheServersFlag();
 };
