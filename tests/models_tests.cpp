@@ -167,7 +167,7 @@ void SwitchboardTests::modelsReadWithoutIds() {
         {"No answer from pv0123456789/…", "No answer from Unknown model…"},
         {"No answer from pv01234…", "No answer from Unknown model…"},
         {"No answer from pv_…", "No answer from Unknown model…"},
-        {"The roof's pv… and pvc are done", "The roof's pv… and pvc are done"},
+        {"Resized pv…, pv1…, the pvc… and pvc", "Resized pv…, pv1…, the pvc… and pvc"},
     };
     for (const auto &[text, named] : outcomes)
         QCOMPARE(b.withModelNames(text), named);

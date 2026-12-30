@@ -6208,8 +6208,8 @@ QString Backend::modelFriendly(const QString &modelId) const {
 }
 
 QString Backend::withModelNames(const QString &text) const {
-    // (the server takes the "_" out of an outcome, as markup, and cuts a long one with "…")
-    static const QRegularExpression ids(QStringLiteral(R"(\bpv(?:_?([0-9a-f]{10}\b(?:/[\w.:/@+-]*(?:\w|(?=…)))?)|(?:_[0-9a-f]{0,9}|[0-9a-f]{1,9})(?=…)))"));
+    // (the server takes the "_" out of an outcome, as markup, and cuts a long one with "…"; "pvc…" is a word)
+    static const QRegularExpression ids(QStringLiteral(R"(\bpv(?:_?([0-9a-f]{10}\b(?:/[\w.:/@+-]*(?:\w|(?=…)))?)|(?:_[0-9a-f]{0,9}|(?=[a-f]*[0-9])[0-9a-f]{4,9})(?=…)))"));
     QString out;
     qsizetype from = 0;
     for (auto it = ids.globalMatch(text); it.hasNext();) {
