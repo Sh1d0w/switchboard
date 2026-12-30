@@ -113,7 +113,12 @@ Item {
         contentHeight: body.implicitHeight + 32
         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; width: 6 }
         readonly property Item focused: wd.visible ? Window.activeFocusItem : null
-        onFocusedChanged: if (focused && Ui.within(body, focused)) Qt.callLater(bringIn)
+        property Item lastFocused: null // (a click, or the focus back from another window, scrolls nothing)
+        onFocusedChanged: {
+            if (!focused) return
+            if (Ui.keyFocus && focused !== lastFocused && Ui.within(body, focused)) Qt.callLater(bringIn)
+            lastFocused = focused
+        }
         function bringIn() {
             if (!focused || !Ui.within(body, focused)) return
             const y = focused.mapToItem(contentItem, 0, 0).y

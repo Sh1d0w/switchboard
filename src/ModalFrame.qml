@@ -273,8 +273,12 @@ Popup {
     readonly property bool focusSeen: !focused || focused.visible
     onFocusSeenChanged: if (!focusSeen) Qt.callLater(keepFocus)
     function containsItem(item) { for (let p = item; p; p = p.parent) if (p === scope) return true; return false }
+    property Item lastFocused: null // (the focus back on it, from another window, scrolls nothing)
     onFocusedChanged: {
-        if (focused && Ui.keyFocus && containsItem(focused)) Qt.callLater(bringIn, focused)
+        if (focused && focused !== scope && containsItem(focused)) {
+            if (Ui.keyFocus && focused !== lastFocused) Qt.callLater(bringIn, focused)
+            lastFocused = focused
+        }
         Qt.callLater(keepFocus)
     }
     function bringIn(item) {
