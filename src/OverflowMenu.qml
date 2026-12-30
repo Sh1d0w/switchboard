@@ -154,7 +154,7 @@ Item {
                 cursorShape: row.passive || row.dimmed ? Qt.ArrowCursor : Qt.PointingHandCursor
                 onHoveredChanged: if (hovered && !row.passive && !row.dimmed) btn.currentName = row.objectName
             }
-            TapHandler { enabled: !row.passive && !row.dimmed; onTapped: row.activated() }
+            TapHandler { enabled: !row.passive && !row.dimmed; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: row.activated() } // (takes the press: else what is under the menu gets the click too)
             Tip.shown: rh.hovered
             Tip.text: row.tip
             Accessible.role: row.passive ? Accessible.StaticText : Accessible.MenuItem

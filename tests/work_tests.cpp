@@ -956,6 +956,39 @@ void SwitchboardTests::askOperatorNamesTheChat() {
         QVERIFY2(input->hasActiveFocus(), qPrintable(QString("clicked at %1 of its height").arg(at)));
     }
 
+    // ---- in a narrow window the menu lies over an empty chat's suggestions: they don't get its click
+    w->setMinimumWidth(600);
+    box->setProperty("text", "");
+    b.selectThread("main");
+    QTRY_COMPARE(w->property("view").toString(), QString("chat"));
+    QTRY_VERIFY(!b.historyLoading());
+    auto *chat = w->findChild<QQuickItem *>("composerInput");
+    chat->setProperty("text", "");
+    QQuickItem *row = nullptr;
+    QPointF both;
+    for (int height = 860; both.isNull() && height >= 560; height -= 20) {
+        w->resize(700, height);
+        QTest::qWait(50);
+        tap(w, w->findChild<QQuickItem *>("chatOverflow"));
+        QTRY_VERIFY(overflow->property("opened").toBool());
+        row = named(w->contentItem(), "ovOperator");
+        const QRectF at = row->mapRectToScene(row->boundingRect()).adjusted(4, 4, -4, -4);
+        for (QQuickItem *chip : itemsNamed(w->contentItem(), "chatSuggestion"))
+            if (const QRectF r = chip->mapRectToScene(chip->boundingRect()).adjusted(4, 4, -4, -4) & at; chip->isVisible() && !r.isEmpty())
+                both = r.center();
+        if (both.isNull()) {
+            QTest::keyClick(w, Qt::Key_Escape);
+            QTRY_VERIFY(!overflow->property("visible").toBool());
+        }
+    }
+    QVERIFY(!both.isNull());
+    QTest::mouseClick(w, Qt::LeftButton, {}, both.toPoint());
+    QTRY_COMPARE(w->property("view").toString(), QString("operator"));
+    QTRY_VERIFY(input->hasActiveFocus());
+    QCOMPARE(chat->property("text").toString(), QString());
+    QTest::keyClick(w, Qt::Key_H);
+    QCOMPARE(box->property("text").toString(), QString("About %1's coordinator: h").arg(project));
+
     // ---- only conversations of before, which take no messages: a new one
     b.openOperatorConversation("op_legacy");
     b.m_opConvs.remove("op_all");
