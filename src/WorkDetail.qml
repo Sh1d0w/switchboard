@@ -113,9 +113,9 @@ Item {
         contentHeight: body.implicitHeight + 32
         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; width: 6 }
         readonly property Item focused: wd.visible ? Window.activeFocusItem : null
-        property Item lastFocused: null // (a click, or the focus back from another window, scrolls nothing)
+        property Item lastFocused: null // (a click, or the focus back from a dialog or another window, scrolls nothing)
         onFocusedChanged: {
-            if (!focused) return
+            if (!focused || focused === Window.contentItem || Ui.within(Overlay.overlay, focused)) return
             if (Ui.keyFocus && focused !== lastFocused && Ui.within(body, focused)) Qt.callLater(bringIn)
             lastFocused = focused
         }

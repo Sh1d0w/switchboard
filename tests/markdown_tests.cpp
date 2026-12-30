@@ -1040,8 +1040,8 @@ void SwitchboardTests::markdownKeepsItsSelection() {
     QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
 }
 
-// A long text scrolled down stays there: when it's clicked, when it gets the focus back after the
-// arrows moved it, and when an agent saves a new version. (The focus coming back counted as a
+// A long text scrolled down stays there: when it's clicked, when it gets the focus back after
+// the keyboard was used, and when an agent saves a new version. (The focus coming back counted as a
 // control Tab had come to, and scrolled the text to its top.)
 void SwitchboardTests::longTextKeepsItsPlace_data() {
     QTest::addColumn<bool>("artifact");
@@ -1124,6 +1124,18 @@ void SwitchboardTests::longTextKeepsItsPlace() {
         saved["content"] = doc + "## Added since\n\nThe agent's last words.\n";
         mw.backend.handleEvent({{"type", "artifact"}, {"project_id", mw.pid}, {"payload", QVariantMap{{"id", "ar_0123456789"}, {"by", "t1"}}}});
         QTRY_VERIFY(text->property("text").toString().contains("last words"));
+        QCOMPARE(settled(), place);
+    } else {
+        // (a dialog used with the keyboard, then closed)
+        auto *dialog = w->findChild<QObject *>("projectDlg");
+        QVERIFY(dialog);
+        QVERIFY(QMetaObject::invokeMethod(dialog, "openFor", Q_ARG(QVariant, true)));
+        QTRY_VERIFY(dialog->property("opened").toBool() && w->activeFocusItem() != text);
+        QTest::keyClick(w, Qt::Key_Tab);
+        QTest::keyClick(w, Qt::Key_Tab);
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QTRY_COMPARE(w->activeFocusItem(), text);
         QCOMPARE(settled(), place);
     }
     QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
