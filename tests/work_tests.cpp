@@ -914,6 +914,48 @@ void SwitchboardTests::askOperatorNamesTheChat() {
     QTRY_VERIFY(!menu->property("menuOpen").toBool());
     QTRY_VERIFY(box->property("activeFocus").toBool());
 
+    // ---- from the chat's own menu, and from Ctrl+P: the same
+    auto *input = qobject_cast<QQuickItem *>(box);
+    const QString about = QString("About “Fix the login form” in %1: ").arg(project);
+    auto openChat = [&] {
+        box->setProperty("text", "");
+        b.selectThread("h1");
+        QTRY_COMPARE(w->property("view").toString(), QString("chat"));
+        QTRY_VERIFY(w->findChild<QQuickItem *>("composerInput")->hasActiveFocus());
+    };
+    openChat();
+    QObject *overflow = w->findChild<QObject *>("overflowMenu");
+    tap(w, w->findChild<QQuickItem *>("chatOverflow"));
+    QTRY_VERIFY(overflow->property("opened").toBool());
+    tap(w, named(w->contentItem(), "ovOperator"));
+    QTRY_COMPARE(w->property("view").toString(), QString("operator"));
+    QTRY_VERIFY(!overflow->property("visible").toBool());
+    QTRY_VERIFY(input->hasActiveFocus());
+    QTest::keyClick(w, Qt::Key_H);
+    QCOMPARE(box->property("text").toString(), about + "h");
+    mw.shot(w, "operator-asked-from-chat");
+
+    openChat();
+    QObject *actions = w->findChild<QObject *>("projectActions");
+    QTest::keyClick(w, Qt::Key_P, Qt::ControlModifier);
+    QTRY_VERIFY(actions->property("opened").toBool());
+    for (const char c : QByteArray("operator"))
+        QTest::keyClick(w, c);
+    QTest::keyClick(w, Qt::Key_Return);
+    QTRY_COMPARE(w->property("view").toString(), QString("operator"));
+    QTRY_VERIFY(!actions->property("visible").toBool());
+    QTRY_VERIFY(input->hasActiveFocus());
+    QTest::keyClick(w, Qt::Key_H);
+    QCOMPARE(box->property("text").toString(), about + "h");
+
+    // ---- a click anywhere on its line takes the keyboard back
+    for (const double at : {0.1, 0.5, 0.9}) {
+        w->findChild<QQuickItem *>("operatorMenu")->forceActiveFocus();
+        QVERIFY(!input->hasActiveFocus());
+        QTest::mouseClick(w, Qt::LeftButton, {}, input->mapToScene(QPointF(input->width() / 2, input->height() * at)).toPoint());
+        QVERIFY2(input->hasActiveFocus(), qPrintable(QString("clicked at %1 of its height").arg(at)));
+    }
+
     // ---- only conversations of before, which take no messages: a new one
     b.openOperatorConversation("op_legacy");
     b.m_opConvs.remove("op_all");

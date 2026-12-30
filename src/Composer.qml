@@ -170,6 +170,7 @@ Item {
             anchors.leftMargin: 16
             anchors.rightMargin: 16
             anchors.topMargin: 8
+            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff // (the text wraps; unseen, it would take the clicks on a single line)
             TextArea {
                 id: field
                 objectName: box.inputName
