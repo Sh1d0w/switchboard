@@ -49,11 +49,12 @@ Window {
         const m = String(u || "").match(/^([a-z][a-z0-9+.-]*:\/\/[^\/?#]*)(.*)$/i)
         return m ? [m[1], m[2]] : [String(u || ""), ""]
     }
+    readonly property bool narrow: width < 760 // (the foot in control: short words, no memory)
     function controlHint() {
         const left = ctl.idleLeft
         if (left > 0 && left <= 30)
-            return qsTr("Hands back in 0:%1 without input").arg(String(left).padStart(2, "0"))
-        return qsTr("Hands back after 5 min without input")
+            return (narrow ? qsTr("Hands back in 0:%1") : qsTr("Hands back in 0:%1 without input")).arg(String(left).padStart(2, "0"))
+        return narrow ? qsTr("Hands back after 5 min") : qsTr("Hands back after 5 min without input")
     }
     readonly property bool handing: ctl.state === "taking" || ctl.state === "releasing"
     // a page's dialog takes the keyboard while in control; answered or gone, the page has it again
@@ -63,7 +64,10 @@ Window {
         else if (dlgAnswer.visible) dlgAnswer.forceActiveFocus()
         else dlgOk.forceActiveFocus()
     }
-    onInControlChanged: if (pageDialog.visible) Qt.callLater(dialogFocus)
+    onInControlChanged: {
+        if (!inControl) pageDialog.focus = false // (its buttons are gone: Tab goes on from the window)
+        else if (pageDialog.visible) Qt.callLater(dialogFocus)
+    }
     readonly property string lamp: dev.state === "live" ? "running" : dev.state === "error" ? "error" : dev.state === "ended" ? "stopped" : "idle"
     property bool sized: false // fitted to the device's shape once, at its first size
     property bool stopping: false // Stop is on its way: never sent twice
@@ -771,7 +775,7 @@ Window {
             Text { // a browser's memory: "412 MB of 2.0 GB"
                 id: memText
                 objectName: "deviceViewerMemory"
-                visible: viewer.browser && text !== "" && !(viewer.inControl && viewer.width < 760) // (the hint needs the room)
+                visible: viewer.browser && text !== "" && !(viewer.inControl && viewer.narrow)
                 textFormat: Text.PlainText
                 text: viewer.browser ? viewer.memoryLine() : ""
                 color: Ui.muted

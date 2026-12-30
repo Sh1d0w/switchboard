@@ -126,10 +126,19 @@ void SwitchboardTests::browserScreenStream() {
     QTRY_COMPARE(log.count(), 7);
     QVERIFY(dev->lastClick().isEmpty());
     // the connection goes without E: the next one's backlog replaces the log (never doubled)
+    dev->clickHoldMs = 1000; // (its click is 2 s old: no news)
+    QSignalSpy marked(dev, &DeviceScreen::lastClickChanged);
     s->disconnectFromHost();
     QTRY_COMPARE(int(srv.heads.size()), 2);
     QTRY_COMPARE(dev->state(), QString("live"));
     QTRY_COMPARE(log.count(), 3);
+    // a still page's reconnect: its frame is as old as the click before it, neither is news
+    QTRY_COMPARE(dev->frames(), 4);
+    srv.last()->disconnectFromHost();
+    QTRY_COMPARE(int(srv.heads.size()), 3);
+    QTRY_COMPARE(dev->frames(), 5);
+    QCOMPARE(log.count(), 3);
+    QCOMPARE(marked.size(), 0);
     // the browser's own words for a refusal
     QCOMPARE(DeviceScreen::words(409, "the browser isn't running", "browser"), QString("The browser isn't running. The agent starts it when it opens a page."));
     QCOMPARE(DeviceScreen::words(404, "this chat has no such resource", "browser"), QString("This chat has no browser now."));
@@ -221,6 +230,7 @@ void SwitchboardTests::browserViewerWindow() {
     QVERIFY(w);
     QCOMPARE(w->objectName(), QString("browserViewer"));
     w->resize(1180, 760);
+    w->findChild<DeviceScreen *>("deviceScreen")->clickHoldMs = 600000; // (however long the test takes)
     w->show();
     QVERIFY(QTest::qWaitForWindowExposed(w));
     auto shown = [&](const char *name) {
@@ -1000,6 +1010,7 @@ void SwitchboardTests::browserControlRules() {
     QVERIFY(sent.isEmpty());
     QVERIFY(!c.error().isEmpty());
     c.setViewer("v-1");
+    QVERIFY(c.error().isEmpty()); // (another stream: what was refused before it is over)
     c.setFrame(3, 1280, 800);
     c.take();
     QCOMPARE(sent.size(), 1);
@@ -1651,6 +1662,26 @@ void SwitchboardTests::browserTakeControlWindow() {
     QTRY_VERIFY(lastPost().value("action") == "release");
     for (const QJsonObject &e : srv.events()) // (the app's own: never sent)
         QVERIFY2(!(e.value("code") == "Escape" && e.value("mods").toInt() == 3), "Ctrl+Alt+Esc was sent");
+    // control ends with a page's dialog open, by the keys or by the server: Tab still gets round
+    for (const bool byServer : {false, true}) {
+        QTRY_VERIFY(item("browserTakeControl") && item("browserTakeControl")->isEnabled());
+        click(item("browserTakeControl"));
+        QTRY_VERIFY(item("browserControlBar"));
+        ScreenServer::send(srv.last(), meta(1, QJsonObject{{"type", "confirm"}, {"text", "Reserve?"}}));
+        QTRY_VERIFY(item("browserDialogOk") && item("browserDialogOk")->hasActiveFocus());
+        if (byServer)
+            ScreenServer::send(srv.last(), controlRec(false, false, 0, "5 minutes without input"));
+        else
+            QTest::keyClick(w, Qt::Key_Escape, Qt::ControlModifier | Qt::AltModifier);
+        QTRY_VERIFY(!item("browserControlBar"));
+        QTRY_VERIFY(item("browserTakeControl") && item("browserTakeControl")->isEnabled());
+        QVERIFY(item("browserDialog"));
+        for (int i = 0; i < 6 && !item("browserTakeControl")->hasActiveFocus(); ++i)
+            QTest::keyClick(w, Qt::Key_Tab);
+        QVERIFY(item("browserTakeControl")->hasActiveFocus());
+        ScreenServer::send(srv.last(), meta(1));
+        QTRY_VERIFY(!item("browserDialog"));
+    }
     // the stream breaks while in control (a record no stream has): handed back at once, said why
     QTRY_VERIFY(item("browserTakeControl") && item("browserTakeControl")->isEnabled()); // (the release answered)
     click(item("browserTakeControl"));

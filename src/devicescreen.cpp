@@ -319,7 +319,7 @@ void DeviceScreen::open() {
     m_control.streamOpening();
     const int gen = ++m_gen;
     m_records.clear();
-    m_gotRecord = false;
+    m_gotRecord = m_gotFrame = false;
     setState(m_retries > 0 ? "reconnecting" : "connecting");
     connect(r, &QNetworkReply::readyRead, this, [this, gen] {
         if (gen == m_gen)
@@ -404,6 +404,7 @@ void DeviceScreen::takeRecords(const QList<ScreenRecords::Record> &recs) {
             if (rec.payload.size() > 8) {
                 lastFrame = i; // (several at once: only the newest is decoded)
                 lastFrameN = m_metaN;
+                m_gotFrame = true;
                 m_frameAt = qFromBigEndian<qint64>(rec.payload.constData());
                 if (!m_click.isEmpty() && m_frameAt - qint64(m_click.value("t").toDouble()) > clickShownMs)
                     setClick({});
@@ -416,7 +417,10 @@ void DeviceScreen::takeRecords(const QList<ScreenRecords::Record> &recs) {
                 break; // (not an object: skipped)
             a.seq = m_actions.takeSeq();
             acts << a;
-            if (a.kind == "click" && a.hasPoint() && !(m_frameAt > 0 && m_frameAt - a.t > clickShownMs))
+            // (a backlog's old click isn't news, even where a still page's frame is as old)
+            const bool old = m_gotFrame ? m_frameAt - a.t > clickShownMs
+                                        : QDateTime::currentMSecsSinceEpoch() + (m_backend ? m_backend->clockOffset() : 0) - a.t > clickHoldMs;
+            if (a.kind == "click" && a.hasPoint() && !old)
                 setClick({{"x", a.x}, {"y", a.y}, {"t", double(a.t)}, {"by", a.by}, {"seq", a.seq}});
             break;
         }

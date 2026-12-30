@@ -172,6 +172,8 @@ void BrowserControl::setViewer(const QString &viewer) {
     if (viewer.isEmpty() || viewer == m_viewer)
         return;
     m_viewer = viewer;
+    if (m_token.isEmpty())
+        setError({}); // (a refused take's words were about the stream before)
     // a reconnect's stream (within 10 s, the hold is kept): taken again with the token
     if (m_token.isEmpty() || m_state == QLatin1String("releasing"))
         return;

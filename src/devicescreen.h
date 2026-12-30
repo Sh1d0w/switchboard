@@ -237,6 +237,7 @@ private:
     int m_gen = 0;            // the request's; an answer of an older one is dropped
     ScreenRecords m_records;
     bool m_ended = false;     // E came: no retry
+    bool m_gotFrame = false;  // ...and a frame: the actions before it are its backlog
     bool m_gotRecord = false; // this connection has given a record (a retry after it starts again from 1 s)
     int m_retries = 0;
     QTimer m_retry;
