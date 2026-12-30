@@ -28,7 +28,8 @@ ColumnLayout {
     readonly property bool asks: !plain && (row.asks || []).length > 0
     readonly property var glyph: pending ? { icon: "circle-dashed", tint: Ui.muted } : alert ? { icon: "triangle-alert", tint: Ui.bad } : row.kind === "automation" ? { icon: "calendar-clock", tint: Ui.bad }
                                : row.kind === "pull" ? { icon: "git-pull-request", tint: Ui.ok } : Ui.workGlyph(row)
-    readonly property string note: alert ? "" : plain && (row.asks || []).length ? Ui.inboxTitle(row.asks[0]) : row.error ? row.error : Ui.workLine(row)
+    function named(text) { return (backend.models, backend.providers, backend.withModelNames(text)) }
+    readonly property string note: alert ? "" : plain && (row.asks || []).length ? Ui.inboxTitle(row.asks[0]) : row.error ? named(row.error) : named(Ui.workLine(row))
                                  || (row.kind === "automation" ? qsTr("Its last run failed") : row.kind === "pull" ? row.id.replace("#", " #") : "")
     // the one fact: how far it is, how many requests wait, else when it last moved
     readonly property string fact: working && row.steps ? qsTr("%1 of %2").arg(row.steps.done).arg(row.steps.total)

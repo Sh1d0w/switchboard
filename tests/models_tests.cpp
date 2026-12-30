@@ -136,6 +136,47 @@ void SwitchboardTests::modelNames() {
     QTEST(ModelNames::shortName({{"name", id}, {"caps", QVariantMap{{"label", label}, {"label_user", own}}}}), "name");
 }
 
+// where an id must never show: a model's name, else its id in words, and never its account's id
+void SwitchboardTests::modelsReadWithoutIds() {
+    Backend b("http://127.0.0.1:1");
+    b.m_providers = {QVariantMap{{"id", "pv_408b73b73f"}, {"name", "Anthropic"}, {"kind", "anthropic"}}, QVariantMap{{"id", "pv_own"}, {"name", "Self Hosted"}, {"kind", "openai-compatible"}}};
+    auto model = [](const QString &provider, const QString &name, const QVariantMap &caps = {}) {
+        return QVariantMap{{"id", provider + "/" + name}, {"name", name}, {"provider_id", provider}, {"caps", caps}};
+    };
+    b.m_models = {model("pv_408b73b73f", "claude-opus-5-6"), model("pv_408b73b73f", "claude-haiku-5-5-20260901"), model("pv_408b73b73f", "claude-haiku-5-5-20260801"),
+                  model("pv_own", "qwen4-35b-a3b"), model("pv_own", "org/other", {{"label_user", "fast-one"}})};
+    const QList<QPair<QString, QString>> cases{
+        {"pv_408b73b73f/claude-opus-5-6", "Anthropic · Opus 5.6"},
+        {"pv_408b73b73f/claude-haiku-5-5-20260901", "Anthropic · Haiku 5.5"}, // (the pickers tell two alike apart by their ids)
+        {"pv_own/qwen4-35b-a3b", "Self Hosted · Qwen4 35B A3B"},
+        {"pv_own/org/other", "Self Hosted · fast-one"}, // the user's own name, as it is
+        {"pv_gone/claude-fable-5-2", "Fable 5.2"},
+        {"pv_gone/openai/gpt-5.5-codex", "GPT 5.5 Codex"},
+        {"pv_gone/claude-opus-5-6-thinking", "Claude Opus 5.6 Thinking"},
+        {"pv_gone/gpt-4.1-2025-04-14", "GPT 4.1"},
+        {"pv_gone/gemini-2.5-pro-preview-05-06", "Gemini 2.5 Pro Preview 05 06"},
+        {"pv_gone/my_model", "My Model"},
+        {"pv_gone", "Unknown model"},
+        {"", ""},
+    };
+    for (const auto &[id, name] : cases)
+        QCOMPARE(b.modelFriendly(id), name);
+    QCOMPARE(b.withModelNames("No answer from pv_408b73b73f/claude-opus-5-6. Tried pv_0123456789/gpt-5.5-codex, then pv_0123456789: gave up"),
+             QString("No answer from Anthropic · Opus 5.6. Tried GPT 5.5 Codex, then Unknown model: gave up"));
+    const QList<QPair<QString, QString>> outcomes{ // (as the server sends them: no "_", cut at its limit)
+        {"No answer from pv408b73b73f/claude-opus-5-6, so I stopped", "No answer from Anthropic · Opus 5.6, so I stopped"},
+        {"No answer from pv0123456789/gpt-5.5-codex.", "No answer from GPT 5.5 Codex."},
+        {"No answer from pv0123456789/gpt-5.5-…", "No answer from GPT 5.5…"},
+        {"No answer from pv0123456789/…", "No answer from Unknown model…"},
+        {"No answer from pv01234…", "No answer from Unknown model…"},
+        {"No answer from pv_…", "No answer from Unknown model…"},
+        {"Resized pv…, pv1…, the pvc… and pvc", "Resized pv…, pv1…, the pvc… and pvc"},
+    };
+    for (const auto &[text, named] : outcomes)
+        QCOMPARE(b.withModelNames(text), named);
+    QCOMPARE(b.withModelNames("storefront #412 sets pv_size"), QString("storefront #412 sets pv_size"));
+}
+
 // when the account shows, what folds, what a search finds and in which order
 void SwitchboardTests::modelRows() {
     auto model = [](const QString &provider, const QString &name, const QString &own = QString(), int context = 0) {

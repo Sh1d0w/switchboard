@@ -23,6 +23,22 @@ QString claudeName(const QString &id) {
     return {};
 }
 
+const QRegularExpression day(QStringLiteral("-\\d{4}-\\d{2}-\\d{2}(?!\\d)")); // a dated id's end
+
+// "gpt-5.5-codex" → "GPT 5.5 Codex", "qwen4-35b-a3b" → "Qwen4 35B A3B"
+QString idInWords(const QString &id) {
+    static const QRegularExpression account(QStringLiteral("^pv_\\w*$")), split(QStringLiteral("[-_:\\s]+")), dated(QStringLiteral("^\\d{8}$")),
+        minor(QStringLiteral(R"((^|-)(\d{1,2})-([1-9]\d?|0)(?=-|$))")), initials(QStringLiteral("^[b-df-hj-np-tv-xz]{2,4}$")),
+        size(QStringLiteral("^a?\\d+b$"));
+    if (account.match(id).hasMatch())
+        return {};
+    QStringList words;
+    for (const QString &w : QString(id).remove(day).replace(minor, QStringLiteral("\\1\\2.\\3")).split(split, Qt::SkipEmptyParts))
+        if (!dated.match(w).hasMatch() && w != QLatin1String("latest"))
+            words << (initials.match(w).hasMatch() || size.match(w).hasMatch() ? w.toUpper() : capitalized(w));
+    return words.join(QLatin1Char(' '));
+}
+
 struct Family {
     QString key;
     QList<int> version;
@@ -31,8 +47,7 @@ struct Family {
 
 // claude-opus-4-6 and claude-opus-5-5 are one family, gpt-5 and gpt-5-mini two; a date is no version
 Family family(const QString &name) {
-    static const QRegularExpression split(QStringLiteral("[-_.:/]")), number(QStringLiteral("^\\d{1,3}$")), stamp(QStringLiteral("^\\d{4}$")), date(QStringLiteral("^\\d{6,}$")),
-        day(QStringLiteral("-\\d{4}-\\d{2}-\\d{2}(?!\\d)"));
+    static const QRegularExpression split(QStringLiteral("[-_.:/]")), number(QStringLiteral("^\\d{1,3}$")), stamp(QStringLiteral("^\\d{4}$")), date(QStringLiteral("^\\d{6,}$"));
     Family f;
     QStringList words;
     for (const QString &t : name.toLower().remove(day).split(split)) {
@@ -71,6 +86,11 @@ QString ModelNames::shortName(const QVariantMap &model) {
     if (label.startsWith(QLatin1String("Claude ")))
         label = label.mid(7);
     return label.isEmpty() ? id : label;
+}
+
+QString ModelNames::friendlyName(const QVariantMap &model) {
+    const QString name = shortName(model), id = str(model, "name").section(QLatin1Char('/'), -1);
+    return name == id && str(model.value(QStringLiteral("caps")).toMap(), "label_user").trimmed().isEmpty() ? idInWords(id) : name;
 }
 
 QHash<QString, ModelNames::Name> ModelNames::names(const QVariantList &models, const QVariantList &providers) {

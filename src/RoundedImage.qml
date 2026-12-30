@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Effects
 
-// An image cropped to fill its box, with rounded corners; it fades in once decoded. The corners
+// An image cropped to fill its box (or whole in it: fillMode), with rounded corners; it fades in once decoded. The corners
 // come from a MultiEffect mask; Qt Quick's software renderer (no GPU: some VMs and remote
 // sessions) draws no shader effects, so there the picture shows plainly, square-cornered.
 Item {
@@ -9,8 +9,10 @@ Item {
     readonly property bool software: GraphicsInfo.api === GraphicsInfo.Software
     property alias source: img.source
     property alias status: img.status
+    property alias fillMode: img.fillMode
     property real radius: Ui.cardCorner
     property int decodeWidth: Math.max(64, Math.round(width * 2)) // sharp on HiDPI, small in memory
+    property int decodeHeight: 0 // (a long picture's limit; 0: none)
     // height / width of the picture itself, once known
     readonly property real aspect: img.implicitWidth > 0 ? img.implicitHeight / img.implicitWidth : 0
     // the picture's size as decoded (its shape; scaled down to decodeWidth)
@@ -22,6 +24,7 @@ Item {
         anchors.fill: parent
         fillMode: Image.PreserveAspectCrop
         sourceSize.width: ri.decodeWidth
+        sourceSize.height: ri.decodeHeight
         asynchronous: true
         smooth: true
         visible: ri.software

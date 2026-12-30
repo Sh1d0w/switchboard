@@ -1229,6 +1229,7 @@ private slots:
     void providersOpenCollapsed();
     void modelNames_data();
     void modelNames();
+    void modelsReadWithoutIds();
     void modelRows();
     void olderVersionsFold();
     void modelSelectField();
@@ -1517,6 +1518,8 @@ private slots:
     void workNarrowTakesTurns();
     void workByKeyboard();
     void workChecksMoveWhileUnderWay();
+    void workDetailLeadsWithReview();
+    void workDetailNamesModels();
     void workReviewOpensTheRequest();
     void workOpensFromTheDashboard();
     void askOperatorNamesTheChat();

@@ -6197,6 +6197,29 @@ QString Backend::modelText(const QString &modelId) const {
     return p.value("shared").toBool() ? name + QStringLiteral(" · ") + p.value("account").toString() : name;
 }
 
+QString Backend::modelFriendly(const QString &modelId) const {
+    if (modelId.isEmpty())
+        return {};
+    const QVariantMap m = modelInfo(modelId);
+    const QString name = ModelNames::friendlyName(m.isEmpty() ? QVariantMap{{"name", modelId}} : m), account = modelParts(modelId).value("account").toString();
+    if (name.isEmpty())
+        return tr("Unknown model");
+    return account.isEmpty() ? name : account + QStringLiteral(" · ") + name;
+}
+
+QString Backend::withModelNames(const QString &text) const {
+    // (the server takes the "_" out of an outcome, as markup, and cuts a long one with "…"; "pvc…" is a word)
+    static const QRegularExpression ids(QStringLiteral(R"(\bpv(?:_?([0-9a-f]{10}\b(?:/[\w.:/@+-]*(?:\w|(?=…)))?)|(?:_[0-9a-f]{0,9}|(?=[a-f]*[0-9])[0-9a-f]{4,9})(?=…)))"));
+    QString out;
+    qsizetype from = 0;
+    for (auto it = ids.globalMatch(text); it.hasNext();) {
+        const auto m = it.next();
+        out += QStringView(text).mid(from, m.capturedStart() - from) + modelFriendly(QStringLiteral("pv_") + m.captured(1));
+        from = m.capturedEnd();
+    }
+    return out + QStringView(text).mid(from);
+}
+
 QVariantList Backend::modelRows(const QVariantList &models, const QString &query, const QStringList &keep, const QStringList &unfolded) const {
     return ModelNames::rows(models, m_providers, modelNames(), query, keep, unfolded);
 }

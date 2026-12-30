@@ -137,7 +137,7 @@ QtObject {
         }
     }
     readonly property int slow: 320
-    readonly property int tileDecode: 480 // the width a chat's picture tiles decode at (one, so the viewer finds the copy in memory)
+    readonly property int tileDecode: 480 // the width small picture tiles decode at (one, so the viewer finds a chat's copy in memory)
 
     function fileSize(bytes) {
         if (bytes >= 1073741824) return qsTr("%1 GB").arg((bytes / 1073741824).toFixed(1))
@@ -336,10 +336,6 @@ QtObject {
     }
     // an open request that needs someone: conflicts, changes asked for, or failing checks
     function prTrouble(pr) { return !!(pr.conflict || pr.changes_requested || pr.checks === "failing") }
-    // A request's checks in a word or two (the Dashboard's rows)
-    function checksShort(state) {
-        return ({ passing: qsTr("passing"), failing: qsTr("failing"), pending: qsTr("running"), none: qsTr("no checks") })[state] || ""
-    }
     // A Needs you item's icon, tint and the word on its button, by kind
     function inboxLook(item) {
         if (item.kind === "question") return { icon: "circle-help", tint: bad, action: qsTr("Answer") }

@@ -21,6 +21,10 @@ struct Name {
 // else the id after its last "/".
 QString shortName(const QVariantMap &model);
 
+// The same, but never an id: a model no one has named gets its id's words ("gpt-5.5-codex" →
+// "GPT 5.5 Codex"), without its account's ("pv_…"). "" when the id has nothing else.
+QString friendlyName(const QVariantMap &model);
+
 // Every model's name, by id. Two of one account that read the same show their ids instead.
 QHash<QString, Name> names(const QVariantList &models, const QVariantList &providers);
 

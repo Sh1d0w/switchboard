@@ -56,11 +56,11 @@ only while the server, its backups or a machine need a look.
 
 ## Open a project on its work
 
-<img src="docs/images/work.webp" width="100%" alt="A project's Work tab: the list groups what needs you, what is ready to merge, new results and what is being worked on; the opened piece shows its screenshots, its pull request with passing checks, the reviewer and tester that passed it, and the agent's report.">
+<img src="docs/images/work.webp" width="100%" alt="A project's Work tab: the list groups what needs you, what is ready to merge, new results and what is being worked on; the opened piece shows its pull requests with passing checks, the reviewer and tester that passed it, its screenshots, the agent's report and the latest activity.">
 
 A project opens on two tabs. **Work** is what its agents did, a row for each piece; the one you
-open shows beside the list, with its outcome, its proof (pictures, videos), its pull requests
-and their checks, who checked it and the agent's report. **Chat** is the coordinator's chat, with
+open shows beside the list, with its outcome, its pull requests and their checks,
+who checked it, its proof (pictures, videos) and the agent's report. **Chat** is the coordinator's chat, with
 the same work in a slim column beside it. **Review and merge** opens the pull request: nothing
 merges from a card.
 
