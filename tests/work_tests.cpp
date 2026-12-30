@@ -1203,8 +1203,7 @@ void SwitchboardTests::workDetailNamesModels() {
     QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
 }
 
-// The chat page too: its errors, the step the agent is on and the toasts name a model; what the
-// agent wrote as a message, and the user's answer, stay as written.
+// The chat page too, but for what the agent wrote as a message and the user's answer.
 void SwitchboardTests::chatNamesModels() {
     MainWindowHarness mw;
     QVERIFY(mw.ready);
@@ -1224,7 +1223,8 @@ void SwitchboardTests::chatNamesModels() {
                    ev(5, "answer", {{"id", "ib_gone"}, {"text", "Use pv_0123456789/gpt-5.5-codex"}}),
                    ev(6, "assistant_text", {{"message_id", "m1"}, {"text", "I ran it on `pv_0123456789/gpt-5.5-codex`."}}),
                    ev(7, "subagent_started", {{"child", "h1"}, {"role", "implementer"}, {"title", "Fix the login form"}}),
-                   ev(8, "consult", {{"child", "tc1"}, {"state", "working"}, {"handover", "record"}, {"why", "pv_0123456789/gpt-5.5-codex is over its limit"}})});
+                   ev(8, "consult", {{"child", "tc1"}, {"state", "working"}, {"handover", "record"}, {"why", "pv_0123456789/gpt-5.5-codex is over its limit"}}),
+                   ev(9, "consult_freed", {{"outcome", "failed"}, {"why", "no usable model (\"pv_0123456789/gpt-5.5-codex\")"}, {"left", 0}})});
     QVariantMap h1 = b.m_threads.value("h1").toMap();
     h1["status"] = "running";
     b.m_threads["h1"] = h1;
@@ -1239,7 +1239,8 @@ void SwitchboardTests::chatNamesModels() {
     const QString page = textsIn(chat);
     for (const char *words : {"GPT 5.5 Codex is slow to answer", "The model couldn't be reached (Anthropic · Opus 5.5: overloaded).",
                               "Import the catalogue with Anthropic · Opus 5.5", "0/1 · Ask GPT 5.5 Codex",
-                              "Started on Switchboard's record of this chat: GPT 5.5 Codex is over its limit", "You answered: Use pv_0123456789/gpt-5.5-codex"})
+                              "Started on Switchboard's record of this chat: GPT 5.5 Codex is over its limit",
+                              "Consult ended (no usable model (\"GPT 5.5 Codex\")): its runner", "You answered: Use pv_0123456789/gpt-5.5-codex"})
         QVERIFY2(page.contains(words), qPrintable(page));
     QCOMPARE(page.count("pv_"), 1); // (the answer; the agent's message is no QQuickText)
     QCOMPARE(b.m_chat.items().at(5).text, QString("I ran it on `pv_0123456789/gpt-5.5-codex`."));

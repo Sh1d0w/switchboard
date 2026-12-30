@@ -1414,7 +1414,7 @@ Item {
                 Text {
                     textFormat: Text.PlainText
                     readonly property string line: msg.title + (msg.detail ? " — " + msg.detail : "")
-                    text: ["unplug", "warning", "stop"].includes(msg.meta.icon) ? msg.named(line) : line // (others can quote the user or an agent)
+                    text: msg.meta.named || ["unplug", "warning", "stop"].includes(msg.meta.icon) ? msg.named(line) : line // (others can quote the user or an agent)
                     color: Ui.muted
                     font.pixelSize: Ui.fontSmall
                     wrapMode: msg.meta.wrap ? Text.Wrap : Text.NoWrap

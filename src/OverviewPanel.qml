@@ -36,6 +36,7 @@ FocusScope {
     property var now: Date.now()
     Timer { interval: 30000; repeat: true; running: panel.visible; onTriggered: panel.now = Date.now() }
     // the agents' plans (cached, bounded to the active chats); Show all is not remembered
+    function named(text) { return (backend.models, backend.providers, backend.withModelNames(text)) }
     function refresh() {
         if (!visible) return
         now = Date.now()
@@ -429,7 +430,7 @@ FocusScope {
                         readonly property string title: pending ? r.role : (backend.chatTitle(r.id) || qsTr("Agent"))
                         readonly property string detail: {
                             if (pending) return (r.task || "").trim().split("\n")[0]
-                            if (h.current) return (backend.models, backend.providers, backend.withModelNames(h.current))
+                            if (h.current) return panel.named(h.current)
                             if (h.stage) return h.stage + (h.subject ? " · " + h.subject : "")
                             if (r.st === "needs") return qsTr("Waiting for you")
                             if (shownState === "starting") return Ui.startLabel(t.start)
