@@ -957,6 +957,19 @@ void SwitchboardTests::askOperatorNamesTheChat() {
             QVERIFY2(input->hasActiveFocus(), qPrintable(QString("clicked at %1 px, %2 of its height").arg(x).arg(at)));
         }
 
+    // ---- its scroll bar is there once the text needs it
+    QQuickItem *view = input->parentItem();
+    while (view && !view->inherits("QQuickScrollView"))
+        view = view->parentItem();
+    QVERIFY(view);
+    auto *bar = qvariant_cast<QQuickItem *>(QQmlProperty(view, "ScrollBar.vertical", qmlContext(view)).read());
+    QVERIFY(bar);
+    QVERIFY(!bar->isVisible());
+    box->setProperty("text", QStringList(30, "one more line").join('\n'));
+    QTRY_VERIFY(bar->isVisible() && bar->property("size").toDouble() < 1);
+    box->setProperty("text", "");
+    QTRY_VERIFY(!bar->isVisible());
+
     // ---- in a narrow window the menu lies over an empty chat's suggestions: they don't get its click
     w->setMinimumWidth(600);
     box->setProperty("text", "");
@@ -967,10 +980,12 @@ void SwitchboardTests::askOperatorNamesTheChat() {
     chat->setProperty("text", "");
     QQuickItem *row = nullptr;
     QPointF both;
+    auto *more = w->findChild<QQuickItem *>("chatOverflow");
     for (int height = 860; both.isNull() && height >= 560; height -= 20) {
         w->resize(700, height);
-        QTest::qWait(50);
-        tap(w, w->findChild<QQuickItem *>("chatOverflow"));
+        QTRY_COMPARE(w->size(), QSize(700, height));
+        QTRY_VERIFY(more->mapToScene(QPointF(more->width(), 0)).x() <= 700);
+        tap(w, more);
         QTRY_VERIFY(overflow->property("opened").toBool());
         row = named(w->contentItem(), "ovOperator");
         const QRectF at = row->mapRectToScene(row->boundingRect()).adjusted(4, 4, -4, -4);

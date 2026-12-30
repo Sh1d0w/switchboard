@@ -76,7 +76,15 @@ Item {
         focus: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
         enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast } }
-        exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Ui.fast } }
+        exit: picking ? null : fade
+        readonly property Transition fade: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Ui.fast } }
+        property bool picking: false
+        function pick(id) {
+            picking = true // (closed at once: fading, it would take the keyboard back from the chat)
+            close()
+            picking = false
+            fw.openThread(id)
+        }
         background: Glass {}
         contentItem: Column {
             spacing: 2
@@ -105,7 +113,7 @@ Item {
                     implicitHeight: 46
                     lit: chatHover.hovered
                     HoverHandler { id: chatHover; cursorShape: Qt.PointingHandCursor }
-                    TapHandler { onTapped: { list.close(); fw.openThread(chat.modelData.chat) } }
+                    TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: list.pick(chat.modelData.chat) }
                     RowLayout {
                         anchors.fill: parent
                         anchors.leftMargin: 10

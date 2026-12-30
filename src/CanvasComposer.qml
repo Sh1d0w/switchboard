@@ -301,6 +301,7 @@ Item {
                 Layout.fillWidth: true
                 Layout.preferredHeight: Math.min(140, Math.max(36, input.implicitHeight))
                 ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                ScrollBar.vertical.policy: contentHeight > availableHeight ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff // (unseen, it would take the clicks at the right edge)
                 TextArea {
                     id: input
                     objectName: "canvasComposerInput"

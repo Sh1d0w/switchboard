@@ -262,7 +262,7 @@ Rectangle {
                                         panel.copyImage(imageItem.modelData.brand)
                                     }
                                     HoverHandler { id: iih; cursorShape: Qt.PointingHandCursor }
-                                    TapHandler { onTapped: imageItem.choose() }
+                                    TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: imageItem.choose() }
                                     KeyPress { onPressed: imageItem.choose() }
                                     Row {
                                         anchors.verticalCenter: parent.verticalCenter
@@ -335,7 +335,7 @@ Rectangle {
                                             panel.downloadAs(index)
                                     }
                                     HoverHandler { id: ih; cursorShape: Qt.PointingHandCursor }
-                                    TapHandler { onTapped: item.choose() }
+                                    TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: item.choose() }
                                     KeyPress { onPressed: item.choose() }
                                     Rectangle { // (Save as… is set apart)
                                         visible: item.saveAs

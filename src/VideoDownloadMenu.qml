@@ -85,7 +85,7 @@ Popup {
                 Accessible.name: modelData.label
                 Accessible.onPressAction: if (!off) menu.save(modelData)
                 HoverHandler { id: ih; cursorShape: item.off ? Qt.ArrowCursor : Qt.PointingHandCursor }
-                TapHandler { enabled: !item.off; onTapped: menu.save(item.modelData) }
+                TapHandler { enabled: !item.off; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: menu.save(item.modelData) }
                 Rectangle { // (the frame is set apart)
                     visible: item.modelData.key === "frame" && item.index > 0
                     width: parent.width; height: 1; y: -1

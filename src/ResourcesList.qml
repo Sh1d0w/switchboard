@@ -148,7 +148,10 @@ Popup {
                             font.weight: Font.DemiBold
                             elide: Text.ElideRight
                             HoverHandler { id: gHover; cursorShape: Qt.PointingHandCursor }
-                            TapHandler { onTapped: { list.close(); backend.selectThread(group.modelData.thread) } }
+                            Item { // (a Text takes the press back from a handler of its own)
+                                anchors.fill: parent
+                                TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: { list.close(); backend.selectThread(group.modelData.thread) } }
+                            }
                         }
                         Repeater {
                             model: KeyedModel { key: "id"; rows: group.modelData.rows }
@@ -199,7 +202,7 @@ Popup {
             }
             Icon { anchors.verticalCenter: parent.verticalCenter; name: "arrow-right"; size: 12; color: allHover.hovered ? Ui.accentInk : Ui.link }
             HoverHandler { id: allHover; cursorShape: Qt.PointingHandCursor }
-            TapHandler { onTapped: { list.close(); backend.openProjectSettings(backend.projectId, "resources") } }
+            TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: { list.close(); backend.openProjectSettings(backend.projectId, "resources") } }
         }
     }
 }
