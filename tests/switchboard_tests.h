@@ -1277,6 +1277,7 @@ private slots:
     void workAllOnAnOlderServer();
     void dashboardUsageFollowsTheChats();
     void dashboardFeedColumn();
+    void dashboardFeedShare();
     // modals_tests.cpp
     void windowModalsCloseOnEscape();
     void modalShots();

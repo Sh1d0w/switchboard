@@ -875,8 +875,8 @@ void SwitchboardTests::dashboardFeedColumn() {
     QTRY_VERIFY(page->isVisible());
     QQuickItem *feed = shownItem(w, "dashFeed");
     QVERIFY(feed);
+    QTRY_VERIFY(page->property("feedBeside").toBool());
     QTRY_COMPARE(int(feed->width()), page->property("feedWidth").toInt());
-    QTRY_VERIFY(feed->mapToScene({0, 0}).x() > w->width() - 330);
     auto texts = [](QQuickWindow *win) {
         QStringList out;
         std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
@@ -1023,4 +1023,40 @@ void SwitchboardTests::dashboardFeedColumn() {
     QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     for (const QString &x : mw.warnings)
         QVERIFY2(!x.contains("DashboardPage.qml"), qPrintable(x));
+}
+
+// The cards and the feed beside them share the page 3:2 at any width, a gutter between and
+// after; a page too narrow for both has the feed under the cards, as wide as they are.
+void SwitchboardTests::dashboardFeedShare() {
+    MainWindowHarness mw;
+    QVERIFY(mw.ready);
+    seedWindow(mw.backend, mw.pid);
+    DashSeed seed;
+    seed.apply(mw);
+    std::unique_ptr<QQmlApplicationEngine> engine;
+    QQuickWindow *w = mw.open(engine, true);
+    QVERIFY(w);
+    QQuickItem *page = w->findChild<QQuickItem *>("dashboardPage"), *feed = w->findChild<QQuickItem *>("dashFeed");
+    QVERIFY(page && feed);
+    QTRY_VERIFY(dashCard(w, "Storefront"));
+    QTRY_VERIFY(textsIn(feed).contains("This morning"));
+    const auto left = [&](QQuickItem *i) { return i->mapToItem(page, {0, 0}).x(); };
+    const auto right = [&](QQuickItem *i) { return left(i) + i->width(); };
+    const int around = w->width() - int(page->width()); // (the sidebar)
+    for (const int width : {960, 1136, 2200}) { // (the narrowest with both, the default window's, a large one)
+        w->resize(width + around, 860);
+        QTRY_COMPARE(int(page->width()), width);
+        QVERIFY(page->property("feedBeside").toBool());
+        QQuickItem *card = dashCard(w, "Storefront");
+        QTRY_COMPARE(left(feed) - right(card), 24.0);
+        QCOMPARE(left(card), 24.0);
+        QCOMPARE(page->width() - right(feed), 24.0);
+        QVERIFY2(qAbs(card->width() / feed->width() - 1.5) < 0.01, qPrintable(QString("%1 : %2").arg(card->width()).arg(feed->width())));
+    }
+    w->resize(w->minimumWidth(), w->minimumHeight());
+    QTRY_VERIFY(!page->property("feedBeside").toBool());
+    QTRY_COMPARE(feed->width(), dashCard(w, "Storefront")->width());
+    QCOMPARE(left(feed), 24.0);
+    QCOMPARE(page->width() - right(feed), 24.0);
+    QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
 }
