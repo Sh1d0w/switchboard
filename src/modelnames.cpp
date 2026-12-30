@@ -26,11 +26,12 @@ QString claudeName(const QString &id) {
 // "gpt-5.5-codex" → "GPT 5.5 Codex", "qwen4-35b-a3b" → "Qwen4 35B A3B"
 QString idInWords(const QString &id) {
     static const QRegularExpression account(QStringLiteral("^pv_\\w*$")), split(QStringLiteral("[-_:\\s]+")), dated(QStringLiteral("^\\d{8}$")),
-        minor(QStringLiteral(R"((^|-)(\d{1,2})-(\d{1,2})(?=-|$))")), initials(QStringLiteral("^[b-df-hj-np-tv-z]{2,4}$")), size(QStringLiteral("^a?\\d+b$"));
+        minor(QStringLiteral(R"((^|-)(\d{1,2})-([1-9]\d?|0)(?=-|$))")), initials(QStringLiteral("^[b-df-hj-np-tv-xz]{2,4}$")),
+        day(QStringLiteral("-\\d{4}-\\d{2}-\\d{2}(?!\\d)")), size(QStringLiteral("^a?\\d+b$"));
     if (account.match(id).hasMatch())
         return {};
     QStringList words;
-    for (const QString &w : QString(id).replace(minor, QStringLiteral("\\1\\2.\\3")).split(split, Qt::SkipEmptyParts))
+    for (const QString &w : QString(id).remove(day).replace(minor, QStringLiteral("\\1\\2.\\3")).split(split, Qt::SkipEmptyParts))
         if (!dated.match(w).hasMatch() && w != QLatin1String("latest"))
             words << (initials.match(w).hasMatch() || size.match(w).hasMatch() ? w.toUpper() : capitalized(w));
     return words.join(QLatin1Char(' '));

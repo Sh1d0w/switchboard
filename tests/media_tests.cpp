@@ -665,6 +665,12 @@ void SwitchboardTests::posterDecodeIsStrict() {
     QCOMPARE(decode(good).size(), QSize(1280, 720));
     QCOMPARE(decode(good, QSize(640, 0)).size(), QSize(640, 360));
     QCOMPARE(decode(pngOf(320, 200, QColor("#3faf6f"), "p")).size(), QSize(320, 200));
+    // a height asked for is a limit too (a full-page screenshot), and nothing is made larger
+    const QByteArray tall = pngOf(400, 6000, QColor("#3faf6f"), "p");
+    QCOMPARE(decode(tall, QSize(1600, 1200)).size(), QSize(80, 1200));
+    QCOMPARE(decode(tall, QSize(1600, 0)).size(), QSize(400, 6000));
+    QCOMPARE(decode(good, QSize(640, 1200)).size(), QSize(640, 360));
+    QCOMPARE(decode(good, QSize(1600, 1200)).size(), QSize(1280, 720));
     for (const QByteArray &bad : {truncatedJpeg(good), scrambledJpeg(good)}) {
         QVERIFY(!lenient(bad).isNull()); // (what QML's own loader would show)
         QVERIFY(decode(bad).isNull());

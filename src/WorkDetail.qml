@@ -37,7 +37,8 @@ Item {
     }
     // a request's checks, or what else stands in its way
     function pullStand(pr) {
-        return pr.conflict ? qsTr("Conflicts") : pr.changes_requested ? qsTr("Changes requested") : qsTr("Checks %1").arg(Ui.checksShort(pr.checks))
+        return pr.conflict ? qsTr("Conflicts") : pr.changes_requested ? qsTr("Changes requested")
+             : ({ passing: qsTr("Checks passing"), failing: qsTr("Checks failing"), pending: qsTr("Checks running") })[pr.checks] || ""
     }
     signal back()
     signal openChat()
@@ -322,7 +323,7 @@ Item {
                         id: large
                         readonly property real wide: body.width - (proof.beside ? 264 : 0)
                         Layout.fillWidth: true
-                        Layout.preferredHeight: Math.round(Math.min(380, wide / (wd.slim ? 1.6 : 1440 / 700)))
+                        Layout.preferredHeight: Math.round(Math.min(380, wide / (wd.slim ? 1.6 : 2.06))) // (a wide window's screenshot fills it)
                         Layout.alignment: Qt.AlignTop
                         media: wd.proofNow
                         radius: Ui.rowCorner

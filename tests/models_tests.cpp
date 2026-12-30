@@ -153,6 +153,9 @@ void SwitchboardTests::modelsReadWithoutIds() {
         {"pv_gone/claude-fable-5-2", "Fable 5.2"},
         {"pv_gone/openai/gpt-5.5-codex", "GPT 5.5 Codex"},
         {"pv_gone/claude-opus-5-6-thinking", "Claude Opus 5.6 Thinking"},
+        {"pv_gone/gpt-4.1-2025-04-14", "GPT 4.1"},
+        {"pv_gone/gemini-2.5-pro-preview-05-06", "Gemini 2.5 Pro Preview 05 06"},
+        {"pv_gone/my_model", "My Model"},
         {"pv_gone", "Unknown model"},
         {"", ""},
     };

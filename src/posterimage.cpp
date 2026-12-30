@@ -8,6 +8,7 @@
 #include <QThreadPool>
 #include <atomic>
 #include <cstdio>
+#include <limits>
 #include <memory>
 #include <mutex>
 
@@ -81,11 +82,14 @@ private:
 
 } // namespace
 
-// (never larger than the picture: it is scaled down to the width asked for, at most)
+// (never larger than the picture: it is scaled down to fit the width asked for, and the height when one is)
 static bool decode(QImageReader &reader, const QSize &requested, QImage *image) {
     const QSize full = reader.size();
-    if (full.isValid() && requested.width() > 0 && full.width() > requested.width())
-        reader.setScaledSize(QSize(requested.width(), qMax(1, int(qint64(full.height()) * requested.width() / full.width()))));
+    if (full.isValid() && requested.width() > 0) {
+        const QSize fit = full.scaled(requested.width(), requested.height() > 0 ? requested.height() : std::numeric_limits<int>::max(), Qt::KeepAspectRatio);
+        if (fit.width() < full.width())
+            reader.setScaledSize(fit.expandedTo(QSize(1, 1)));
+    }
     return reader.read(image) && !image->isNull();
 }
 
