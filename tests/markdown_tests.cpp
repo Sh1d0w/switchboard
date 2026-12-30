@@ -1005,7 +1005,7 @@ void SwitchboardTests::markdownComesBackAboveATable() {
     };
     const QImage top = at(0);
     mw.shot(w, "above-a-table-" + where);
-    const qreal end = std::floor(view->property("contentHeight").toReal() - view->height());
+    const qreal end = view->property("contentHeight").toReal() - view->height();
     for (int step : {40, 66, 90, 129}) {
         for (qreal y = 0; y < end; y += step)
             at(y);
