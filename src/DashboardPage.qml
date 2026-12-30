@@ -136,7 +136,7 @@ Rectangle {
     // ---- the feed's column, or its place under the cards ----
     readonly property bool wide: width >= 960
     readonly property bool feedBeside: feed.wanted && wide && mode === "all"
-    readonly property int feedWidth: 288
+    readonly property int feedWidth: Math.round((width - 72) * 2 / 5) // (cards to feed 3:2, without the three 24 px gutters)
 
     Flickable {
         id: scroll
