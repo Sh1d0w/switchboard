@@ -113,6 +113,7 @@ contextGaugeWithoutFigures 0.8
 credentialCopyExpiresAfterThePaneClears 0.8
 damagedPostersShowTheFallback 0.2
 dashboardFeedColumn 3.6
+dashboardFeedShare 1.2
 dashboardFirstReadAndFailures 1.6
 dashboardNeedsYou 1.0
 dashboardServerCard 1.7
