@@ -852,7 +852,11 @@ private: // (helpers of one or two features, written beside their tests)
                     body = R"({"ok":true})";
                     return true;
                 }
-                return before && before(r, status, body);
+                if (before && before(r, status, body)) return true;
+                // (a proof's picture is one: a broken one's warning names any item above it)
+                if (r.method != "GET" || !r.path.startsWith("/blobs/")) return false;
+                body = pngOf(640, 400, QColor("#3b6ea5"), "1");
+                return true;
             };
         }
     };
