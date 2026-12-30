@@ -177,7 +177,7 @@ Window {
                 visible: viewer.browser
                 status: viewer.lamp
                 still: true
-                Rectangle { visible: dev.state === "live"; z: -1; anchors.centerIn: parent; width: 14; height: 14; radius: 7; color: Qt.alpha(Ui.accentInk, 0.2) }
+                Rectangle { visible: dev.state === "live"; z: -1; anchors.centerIn: parent; width: 14; height: 14; radius: width / 2; color: Qt.alpha(Ui.accentInk, 0.2) }
             }
             Text {
                 objectName: "deviceViewerState"
@@ -524,7 +524,7 @@ Window {
                         server: backend
                         kind: viewer.kind
                         threadId: viewer.threadId
-                        radius: viewer.browser ? Ui.cardCorner - 1 : Ui.cardCorner
+                        radius: Ui.cardCorner
                         squareTop: viewer.browser
                         // only while it can be seen: a minimised or hidden window watches nothing
                         active: viewer.visible && viewer.visibility !== Window.Minimized && viewer.visibility !== Window.Hidden && viewer.threadId !== ""

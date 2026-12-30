@@ -621,6 +621,8 @@ void DeviceScreen::controlChanged() {
     setAcceptedMouseButtons(on ? Qt::LeftButton | Qt::MiddleButton | Qt::RightButton : Qt::NoButton);
     setAcceptHoverEvents(on);
     setFlag(ItemAcceptsInputMethod, on);
+    if (!on && hasActiveFocus())
+        setFocus(false); // (handed back: the keyboard leaves the page too)
     setActiveFocusOnTab(on);
     // (only as it's taken: a record comes every 5 s, and the keyboard may be in the address field)
     if (on && !m_controlled)

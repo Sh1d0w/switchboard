@@ -25,7 +25,7 @@ Item {
         if (Ui.still) { open.stop(); ring.scale = 1; tip.scale = 1; ring.opacity = 1 }
         else open.restart()
     }
-    onSeqChanged: if (seq > 0) land()
+    onSeqChanged: if (seq > 0) Qt.callLater(land) // (once `mine` is this click's too)
     onVisibleChanged: if (!visible) open.complete()
     Component.onCompleted: if (seq > 0) land()
     Timer { id: nameGone; interval: marker.nameMs; onTriggered: marker.naming = false }
@@ -40,7 +40,7 @@ Item {
         border.color: Qt.rgba(0.08, 0.09, 0.15, 0.55) // (dark edges: the tone alone is lost on a light page)
         border.width: 4
         Rectangle { anchors.fill: parent; anchors.margins: 1; radius: height / 2; color: "transparent"; border.color: marker.tone; border.width: 2 }
-        Rectangle { visible: marker.mine; anchors.centerIn: parent; width: 6; height: 6; radius: 3; color: marker.tone }
+        Rectangle { visible: marker.mine; anchors.centerIn: parent; width: 6; height: 6; radius: width / 2; color: marker.tone }
     }
     ParallelAnimation {
         id: open
@@ -52,7 +52,7 @@ Item {
         }
     }
 
-    // the pointer its point on the click
+    // the pointer, its point on the click
     Item {
         id: tip
         objectName: "clickMarkerTip"
