@@ -56,7 +56,7 @@ QString HostSetup::stepTitle(const QString &id, const QString &network) {
     static const QHash<QString, const char *> titles{
         {"tools", QT_TR_NOOP("Getting Switchboard's tools")}, {"connect", QT_TR_NOOP("Connecting over SSH")},
         {"copy", QT_TR_NOOP("Copying the setup")}, {"os", QT_TR_NOOP("Checking the system")}, {"git", QT_TR_NOOP("git")},
-        {"docker", QT_TR_NOOP("Docker")}, {"docker-access", QT_TR_NOOP("Docker access")},
+        {"docker", QT_TR_NOOP("Docker")}, {"docker-access", QT_TR_NOOP("Docker access")}, {"kvm", QT_TR_NOOP("Docker for agents")},
         {"linger", QT_TR_NOOP("Staying up after logout")}, {"agent", QT_TR_NOOP("Joining your server")},
         {"tailscale-autoupdate", QT_TR_NOOP("Keeping Tailscale up to date")}, {"start", QT_TR_NOOP("Starting it")},
         {"check", QT_TR_NOOP("Checking this computer")}};

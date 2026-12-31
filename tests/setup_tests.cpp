@@ -615,7 +615,7 @@ void SwitchboardTests::hostSetupNetworks() {
     HostSetup bad;
     bad.setupServer("user@box", "mesh", "wg0;id");
     QCOMPARE(bad.state(), QString("failed")); // (nothing ran)
-    for (const char *id : {"tools", "connect", "copy", "os", "git", "docker", "docker-access", "linger", "agent", "install", "start", "check", "tailscale-autoupdate"})
+    for (const char *id : {"tools", "connect", "copy", "os", "git", "docker", "docker-access", "kvm", "linger", "agent", "install", "start", "check", "tailscale-autoupdate"})
         QVERIFY2(!HostSetup::stepTitle(id, "tailscale").isEmpty(), id);
     QCOMPARE(HostSetup::stepTitle("tailscale", "mesh"), QString("The mesh"));
     QCOMPARE(HostSetup::stepTitle("publish", "local"), QString("This computer only"));

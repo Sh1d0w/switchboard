@@ -844,6 +844,46 @@ void SwitchboardTests::addingAMachineIsConfirmed() {
     QVERIFY(!asVariant(pane->property("added")).isNull());
 }
 
+// Settings → Machines, Add a machine: what a new computer needs, per network, and the card with
+// the command and token, in the words of the command the server gives.
+void SwitchboardTests::addMachineWords() {
+    HostSetup hostSetup;
+    LightTheme light;
+    QmlHarness h(940, 500);
+    h.view.rootContext()->setContextProperty("theme", light.theme.get());
+    h.view.rootContext()->setContextProperty("hostSetup", &hostSetup);
+    h.backend.setEngine(h.view.engine());
+    h.backend.m_machines = {
+        QVariantMap{{"id", "local"}, {"name", "This machine"}, {"online", true}, {"state", "active"}, {"running", 2}, {"capacity", 4}, {"labels", QVariantList{}},
+                    {"info", QVariantMap{{"cpus", 16}, {"memory_mb", 65536}, {"tailscale_version", "1.90.2"}}}},
+        QVariantMap{{"id", "m_2"}, {"name", "gpu-box"}, {"online", true}, {"state", "active"}, {"running", 3}, {"capacity", 8}, {"labels", QVariantList{"gpu"}},
+                    {"info", QVariantMap{{"cpus", 32}, {"memory_mb", 131072}, {"tailscale_version", "1.90.2"}}}}};
+    auto network = [&](const char *kind) {
+        h.backend.m_server = QVariantMap{{"network", QVariantMap{{"kind", kind}, {"machines", true}}}};
+        emit h.backend.serverChanged();
+    };
+    network("tailscale");
+    QVERIFY2(h.load("import QtQuick\nimport QtQuick.Controls.Material\nRectangle { color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent; Material.background: Ui.raised; Material.foreground: Ui.strong;"
+                    " MachinesPane { objectName: \"pane\"; anchors { left: parent.left; right: parent.right; top: parent.top; margins: 24 } } }"),
+             qPrintable(h.warnings.join("\n")));
+    QTRY_VERIFY(shownTexts(h.view).contains("Any Linux computer, x86-64 or arm64. The setup installs Docker and Tailscale if they're missing."));
+    h.shot("add-machine");
+    network("wireguard");
+    QTRY_VERIFY(shownTexts(h.view).contains("Any Linux computer, x86-64 or arm64, on the server's network (WireGuard). The setup installs Docker if it's missing."));
+    network("tailscale");
+    auto added = [&](const QString &install) {
+        h.find("pane")->setProperty("added", QVariantMap{{"machine", QVariantMap{{"id", "m_3"}, {"name", "macbook"}}}, {"install", install},
+                                                         {"token", "sbm_3f9c1d7ab24e6058c1f0"}, {"server", "https://box.tail1234.ts.net"}});
+    };
+    added("curl -fsSL https://box.tail1234.ts.net/machine/install.sh | sh -s -- https://box.tail1234.ts.net");
+    QTRY_VERIFY(shownTexts(h.view).contains("On “macbook” (Linux with Docker, on the server's network), run this and paste the token when it asks:"));
+    const QString url = "https://raw.githubusercontent.com/Sh1d0w/switchboard-core/v1.28.0/scripts/add-machine.sh";
+    added("if command -v curl >/dev/null; then curl -fsSL " + url + "; else wget -nv -O- " + url + "; fi | sh -s -- 1.28.0 https://box.tail1234.ts.net");
+    QTRY_VERIFY(shownTexts(h.view).contains("Paste this into a terminal on “macbook”, and the token when it asks. It installs what's missing and joins the pool. If it stops, run it again."));
+    h.shot("add-machine-command");
+    QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+}
+
 // Settings → Machines, a machine's edit: whether it can run Android devices (why not, when
 // it can't) and how many at once (0: no limit), saved by its own PUT only when it changed.
 void SwitchboardTests::androidMachineLimit() {
@@ -894,7 +934,7 @@ void SwitchboardTests::androidMachineLimit() {
     h.click(field);
     QTest::keyClick(&h.view, Qt::Key_A, Qt::ControlModifier);
     h.type("2");
-    QVERIFY(shownTexts(h.view).contains("Any Linux computer with Docker on the server's network.")); // (no empty brackets when the server doesn't say its network)
+    QVERIFY(shownTexts(h.view).contains("Any Linux computer, x86-64 or arm64, on the server's network. The setup installs Docker if it's missing.")); // (no empty brackets when the server doesn't say its network)
     h.shot("android-machine-limit");
     QQuickItem *save = nullptr;
     std::function<void(QQuickItem *)> find = [&](QQuickItem *i) {
