@@ -34,8 +34,8 @@ void SwitchboardTests::mentionTriggerRules() {
 // A token is "@label", with " · account" only when another account has that label; the
 // label is the vendor's name without OpenRouter's "Vendor: ".
 void SwitchboardTests::mentionTokenText() {
-    QCOMPARE(Mentions::tokenFor("Claude Opus 5.5", "Work", false), QString("@Claude Opus 5.5"));
-    QCOMPARE(Mentions::tokenFor("Claude Opus 5.5", "Work", true), QString("@Claude Opus 5.5 · Work"));
+    QCOMPARE(Mentions::tokenFor("pv_w/claude-opus-5-5", "Claude Opus 5.5", "Work", false), QString("@Claude Opus 5.5"));
+    QCOMPARE(Mentions::tokenFor("pv_w/claude-opus-5-5", "Claude Opus 5.5", "Work", true), QString("@Claude Opus 5.5 · Work"));
     QCOMPARE(Mentions::labelOf({{"name", "claude-opus-5-5"}, {"caps", QVariantMap{{"label", "Claude Opus 5.5"}}}}), QString("Claude Opus 5.5"));
     QCOMPARE(Mentions::labelOf({{"name", "anthropic/claude-opus-5.5"}, {"caps", QVariantMap{{"label", "Anthropic: Claude Opus 5.5"}}}}), QString("Claude Opus 5.5"));
     QCOMPARE(Mentions::labelOf({{"name", "qwen3-coder"}, {"caps", QVariantMap{}}}), QString("qwen3-coder"));
@@ -69,6 +69,60 @@ void SwitchboardTests::mentionTokenText() {
     QVERIFY(!Mentions::holds("@Opus 5.5", "@Opus 5", 0));   // another model's name
     QVERIFY(!Mentions::holds("@Opus 5x", "@Opus 5", 0));
     QVERIFY(!Mentions::holds("a@Opus 5", "@Opus 5", 1));
+}
+
+// The table the server and Android test with too (switchboard-core: docs/site/reference/fixtures/
+// mentions.json, copied by hand): where a token is whole, each model's token, and which
+// mentions a drafted message sends, from the composer and through Backend::messageBody (the
+// canvas's comments and the video notes go out through it).
+void SwitchboardTests::mentionsTable() {
+    QFile f(MENTIONS_TABLE);
+    QVERIFY(f.open(QIODevice::ReadOnly));
+    const QByteArray raw = f.readAll();
+    QCOMPARE(QCryptographicHash::hash(raw, QCryptographicHash::Sha256).toHex(), QByteArray("db6a5205163ff3d18fa8701722359860a92744256af70af235e0d36d34260acd"));
+    const QVariantMap table = QJsonDocument::fromJson(raw).toVariant().toMap();
+    const QVariantList whole = table.value("whole").toList(), sets = table.value("tokens").toList();
+    QVERIFY(whole.size() >= 40 && sets.size() >= 10);
+    for (const QVariant &v : whole) {
+        const QVariantMap c = v.toMap();
+        const QString before = c.value("before").toString(), token = c.value("token").toString(), text = before + token + c.value("after").toString();
+        QVERIFY2(Mentions::holds(text, token, int(before.size())) == c.value("whole").toBool(), qPrintable(text));
+    }
+    // (a label is in the model's caps, as GET /models answers)
+    const auto models = [](const QVariant &list) {
+        QVariantList out;
+        for (const QVariant &v : list.toList()) {
+            QVariantMap m = v.toMap();
+            m.insert("caps", QVariantMap{{"tools", true}, {"label", m.value("label")}, {"label_user", m.value("label_user")}});
+            out << m;
+        }
+        return out;
+    };
+    for (const QVariant &v : sets) {
+        const QVariantMap set = v.toMap();
+        QVariantMap got, want;
+        for (const QVariant &r : Mentions::rowsFor(models(set.value("models")), set.value("accounts").toList(), ""))
+            got.insert(r.toMap().value("id").toString(), r.toMap().value("token"));
+        for (const QVariant &m : set.value("models").toList())
+            want.insert(m.toMap().value("id").toString(), m.toMap().value("token"));
+        QVERIFY2(got == want, qPrintable(set.value("name").toString() + "\n" + QJsonDocument::fromVariant(got).toJson() + QJsonDocument::fromVariant(want).toJson()));
+    }
+    const QVariantList messages = table.value("sends").toMap().value("messages").toList();
+    QVERIFY(messages.size() >= 11);
+    for (const QVariant &v : messages) {
+        const QVariantMap c = v.toMap();
+        const QString text = c.value("text").toString();
+        const QVariantList drafted = c.value("drafted").toList(), want = c.value("mentions").toList();
+        // a restored draft: the text and its mentions, found in it again
+        Mentions tokens;
+        QTextDocument doc;
+        doc.documentLayout();
+        doc.setPlainText(text);
+        tokens.setTextDocument(&doc);
+        tokens.setMentions(drafted);
+        QVERIFY2(tokens.payload(text) == want, qPrintable(c.value("name").toString()));
+        QVERIFY2(Backend::messageBody(text, false, false, {}, drafted).value("mentions").toList() == want, qPrintable(c.value("name").toString()));
+    }
 }
 
 // The picker's rows: grouped by account in the accounts' order, filtered on every word of

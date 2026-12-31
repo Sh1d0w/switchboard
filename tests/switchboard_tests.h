@@ -1382,6 +1382,7 @@ private slots:
     // mentions_tests.cpp
     void mentionTriggerRules();
     void mentionTokenText();
+    void mentionsTable();
     void mentionPickerRows();
     void mentionTokensFollowEdits();
     void mentionComposer();
@@ -1514,6 +1515,15 @@ private slots:
     void credentialCopyExpiresAfterThePaneClears();
     void sbvkLoaderReadsTheSelectedFile();
     void unpairedAppAsksNoAdminRoute();
+    void chatsDontWaitForSettingsLists();
+    void aDeviceNeverAsksForOwnerLists();
+    void ownerListsFollowTheScope();
+    void anUnpairedAppHasTheOwnerLists();
+    void overtakenListsBringNothingBack();
+    void aDeletedProjectStaysDeleted();
+    void anOlderProjectListDoesntReplaceANewer();
+    void anOlderProjectFailureSaysNothing();
+    void everyFirstRequestAllowsTheConnections();
     void whoamiCarriesThisDevicesScope();
     void signOutRevokesThisDeviceFirst();
     void revokedDeviceStaysGatedUntilPaired();

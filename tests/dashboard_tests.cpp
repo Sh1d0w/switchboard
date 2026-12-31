@@ -211,6 +211,8 @@ void SwitchboardTests::dashboardShowsEachProjectsWork() {
             if (!t.contains(QString::fromUtf8(x))) { qWarning() << card << "lacks" << x << "in" << t; return false; }
         return true;
     };
+    // (a row is made before it has its width, and says only "Review" while it's narrow)
+    QTRY_VERIFY(textsIn(dashCard(w, "Website")).contains("Review and merge"));
     QVERIFY(has("Storefront", {"Should coupon codes ignore upper and lower case?", "Fix the login form", "Ignore case", "Exact match", "Something else…", "Write the release notes", "Review",
                                "Move the cart to the new API", "3 of 7", "4 more"}));
     QVERIFY(has("Website", {"Staging deploy failed", "Read", "Faster checkout", "Checkout answers in 240 ms instead of 1.8 s", "Review and merge"}));

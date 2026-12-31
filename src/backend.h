@@ -467,6 +467,7 @@ public:
         QMutexLocker l(&m_dialLock);
         m_dial = dial;
     }
+    static QNetworkRequest plainRequest(const QUrl &url);
     // a request to the server: the dial address, and the name it was typed as in Host
     QNetworkRequest serverRequest(const QUrl &url) const;
     // whether a request may go to the server now (the address checked, and plain http to a
@@ -1431,11 +1432,16 @@ private:
     // finished elsewhere), and an explicit reload must see it.
     struct SharedLoad {
         bool busy = false, again = false;
+        bool overtaken = false; // an event changed the list since it went: its answer is dropped, and asked for again
         QString query; // asked for while one was under way: the next one's
         quint64 sentAt = 0; // m_changes when it went
     };
     QHash<QString, SharedLoad> m_loads;
     quint64 m_changes = 0;
+    int m_projectMoves = 0, m_feedMoves = 0; // events that changed the list: an answer asked for before one is stale
+    int m_projectAsks = 0, m_projectShown = 0; // the /projects asked for, and the one shown
+    void loadProjects(std::function<void()> then);
+    void dropOwnerLists();
     void loadShared(const QString &path, std::function<void(const QString &, const QVariant &)> apply, const QString &query = {});
     bool m_streamReadyOnce = false; // (a later ready is a reconnect: resync)
     bool forgetThread(const QString &id, bool reopen = true);

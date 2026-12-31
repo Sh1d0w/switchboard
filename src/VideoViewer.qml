@@ -406,7 +406,7 @@ Popup {
         if (i < 0)
             return cancelEdit()
         // (the @models whose names the edit took out go with them)
-        const n = Object.assign({}, drafts[i], { text: text, mentions: (drafts[i].mentions || []).filter(m => text.indexOf(m.text) >= 0) })
+        const n = Object.assign({}, drafts[i], { text: text, mentions: tokens.payloadFor(text, drafts[i].mentions || []) })
         // the mark as it is now: moved, or another kind (a click with Area is a point), or the
         // first one of a note that had none
         if (draft && JSON.stringify([draft.mark, draft.area || null, draft.point || null]) !== JSON.stringify([n.mark || null, n.area || null, n.point || null])) {

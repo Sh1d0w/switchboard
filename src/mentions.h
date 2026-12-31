@@ -115,14 +115,15 @@ public:
     // The token for a model: "@" + its label; then " (" + its name + ")" when another model
     // of the same account has that label (name: its id within the account, always unique
     // there); then " · " + its account when another account has a model of that label.
-    // Labels compare case-insensitively.
-    static QString tokenFor(const QString &label, const QString &account, bool collides, const QString &name = QString());
+    // Labels compare case-insensitively. Past 120 characters the label is cut and the model's
+    // id, hashed, stands for its name (switchboard-core: client-contract.md, "@model mentions").
+    static QString tokenFor(const QString &modelId, const QString &label, const QString &account, bool collides, const QString &name = QString());
     // A model's label as tokens show it: the user's own display name (caps.label_user) whole,
     // exactly as the server keeps it; else the vendor's name (without OpenRouter's "Vendor: "
     // prefix, spaces collapsed); else its name. Android's Mentions.label, value for value.
     static QString labelOf(const QVariantMap &model);
-    // Whether a token of length len at start is whole in text: the same characters, and not
-    // run into a letter or digit after it ("@Opus 5" isn't whole in "@Opus 5.5").
+    // Whether token is whole at start of text: the same characters, standing as a word there, as
+    // the server sees it ("@Opus 5" isn't whole in "@Opus 5.5" or "@Opus 5-mini").
     static bool holds(const QString &text, const QString &token, int start);
     // Every place each mention's text is whole in text, longest first and never overlapping:
     // [{model_id, text, start}], by start.
@@ -136,7 +137,7 @@ public:
     // it overlaps.
     static QVariantMap deleteRangeFor(const QVariantList &tokens, int cursor, int selStart, int selEnd, bool backward);
     // What a message sends: [{model_id, text}] for the tokens whole in text, each text once.
-    static QVariantList payloadFor(const QString &text, const QVariantList &tokens);
+    Q_INVOKABLE static QVariantList payloadFor(const QString &text, const QVariantList &tokens);
     // The pickers' matcher (the @ models, the # artifacts): the query's words, any case, a
     // lone "·" dropped; and how a text matches them: -1 when a word isn't in it (every word
     // must be, in any order, anywhere), else a rank, best first: 0 the text starts with the

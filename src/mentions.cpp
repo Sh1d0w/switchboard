@@ -21,7 +21,46 @@ constexpr int MaxQuery = 40;
 int startOf(const QVariant &t) { return t.toMap().value("start", -1).toInt(); }
 QString textOf(const QVariant &t) { return t.toMap().value("text").toString(); }
 
-bool wordChar(QChar c) { return c.isLetterOrNumber() || c == QLatin1Char('_'); }
+constexpr int MaxToken = 120; // code points: the server refuses a longer one
+
+// (by code point, and only Nd digits: the server and Android see "²" the same way)
+bool digit(char32_t c) { return QChar::category(c) == QChar::Number_DecimalDigit; }
+bool wordChar(char32_t c) { return QChar::isLetter(c) || digit(c) || c == U'_'; }
+
+// the code point at i, or the one that ends before it (0 at the text's ends)
+char32_t pointAt(const QString &t, qsizetype i) {
+    if (i < 0 || i >= t.size())
+        return 0;
+    if (t.at(i).isHighSurrogate() && i + 1 < t.size() && t.at(i + 1).isLowSurrogate())
+        return QChar::surrogateToUcs4(t.at(i), t.at(i + 1));
+    return t.at(i).unicode();
+}
+char32_t pointBefore(const QString &t, qsizetype i) {
+    return pointAt(t, i > 1 && t.at(i - 1).isLowSurrogate() && t.at(i - 2).isHighSurrogate() ? i - 2 : i - 1);
+}
+
+qsizetype points(const QString &s) { return s.toUcs4().size(); }
+
+// s in at most n code points, "…" for what's cut
+QString clip(const QString &s, qsizetype n) {
+    const QList<uint> all = s.toUcs4();
+    if (all.size() <= n)
+        return s;
+    QString cut;
+    for (qsizetype i = 0; i < n - 1; ++i)
+        cut += QChar::fromUcs4(all.at(i));
+    while (cut.endsWith(QLatin1Char(' ')))
+        cut.chop(1);
+    return cut + QChar(0x2026);
+}
+
+// FNV-1a, 32 bits: which model a cut token means
+QString hashOf(const QString &id) {
+    quint32 h = 0x811c9dc5;
+    for (const char c : id.toUtf8())
+        h = (h ^ uchar(c)) * 0x01000193;
+    return QStringLiteral("%1").arg(h, 8, 16, QLatin1Char('0'));
+}
 
 // some place of token in text where it is whole, -1 when none
 int wholeAt(const QString &text, const QString &token, int from = 0) {
@@ -463,9 +502,13 @@ QVariantMap Mentions::queryAt(const QString &text, int cursor, QChar trigger) {
     return {{"at", at}, {"query", query}};
 }
 
-QString Mentions::tokenFor(const QString &label, const QString &account, bool collides, const QString &name) {
-    return QLatin1Char('@') + label + (name.isEmpty() ? QString() : QStringLiteral(" (") + name + QLatin1Char(')'))
-         + (collides && !account.isEmpty() ? QStringLiteral(" · ") + account : QString());
+QString Mentions::tokenFor(const QString &modelId, const QString &label, const QString &account, bool collides, const QString &name) {
+    const auto onAccount = [&](const QString &a) { return collides && !a.isEmpty() ? QStringLiteral(" · ") + a : QString(); };
+    const QString full = QLatin1Char('@') + label + (name.isEmpty() ? QString() : QStringLiteral(" (") + name + QLatin1Char(')')) + onAccount(account);
+    if (points(full) <= MaxToken)
+        return full;
+    const QString tail = QStringLiteral(" (") + hashOf(modelId) + QLatin1Char(')') + onAccount(clip(account, 40));
+    return QLatin1Char('@') + clip(label, MaxToken - 1 - points(tail)) + tail;
 }
 
 QString Mentions::labelOf(const QVariantMap &model) {
@@ -481,16 +524,14 @@ bool Mentions::holds(const QString &text, const QString &token, int start) {
     const int end = start + int(token.size());
     if (token.isEmpty() || start < 0 || end > text.size() || QStringView(text).mid(start, token.size()) != token)
         return false;
-    if (start > 0 && wordChar(text.at(start - 1)))
+    if (wordChar(pointBefore(text, start)))
         return false; // run into: "x@Opus"
-    if (end < text.size()) {
-        const QChar after = text.at(end);
-        if (wordChar(after))
-            return false; // "@Opus 5.5x"
-        if ((after == QLatin1Char('.') || after == QLatin1Char(',')) && end + 1 < text.size() && text.at(end + 1).isDigit())
-            return false; // "@Opus 5" in "@Opus 5.5"
-    }
-    return true;
+    const char32_t after = pointAt(text, end), next = pointAt(text, end + 1);
+    if (wordChar(after))
+        return false; // "@Opus 5.5x"
+    if (after == U'.' || after == U'-' || after == U'/' || after == U':')
+        return !wordChar(next); // "@Opus 5" in "@Opus 5.5" or "@Opus 5-mini"
+    return !(after == U',' && digit(next));
 }
 
 QVariantList Mentions::locate(const QString &text, const QVariantList &mentions) {
@@ -648,7 +689,7 @@ QVariantList Mentions::rowsFor(const QVariantList &models, const QVariantList &p
                 reason = tr("can't use tools");
             out << QVariantMap{{"id", m.value("id")}, {"provider_id", pid}, {"provider", account}, {"kind", p.value("kind")},
                                {"label", label}, {"name", name},
-                               {"token", tokenFor(label, account, accountsOf.value(label.toLower()).size() > 1,
+                               {"token", tokenFor(m.value("id").toString(), label, account, accountsOf.value(label.toLower()).size() > 1,
                                                   inAccount.value(pid + QLatin1Char('\n') + label.toLower()) > 1 ? name : QString())},
                                {"usable", reason.isEmpty()}, {"reason", reason}};
             if (out.size() >= cap)
