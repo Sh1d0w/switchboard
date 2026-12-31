@@ -866,10 +866,10 @@ void SwitchboardTests::addMachineWords() {
     QVERIFY2(h.load("import QtQuick\nimport QtQuick.Controls.Material\nRectangle { color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent; Material.background: Ui.raised; Material.foreground: Ui.strong;"
                     " MachinesPane { objectName: \"pane\"; anchors { left: parent.left; right: parent.right; top: parent.top; margins: 24 } } }"),
              qPrintable(h.warnings.join("\n")));
-    QTRY_VERIFY(shownTexts(h.view).contains("Any Linux computer, x86-64 or arm64. The setup installs Docker and Tailscale if they're missing."));
+    QTRY_VERIFY(shownTexts(h.view).contains("Name a Linux computer, then set it up over SSH or run a command on it."));
     h.shot("add-machine");
     network("wireguard");
-    QTRY_VERIFY(shownTexts(h.view).contains("Any Linux computer, x86-64 or arm64, on the server's network (WireGuard). The setup installs Docker if it's missing."));
+    QTRY_VERIFY(shownTexts(h.view).contains("Name a Linux computer on the server's network (WireGuard), then set it up over SSH or run a command on it."));
     network("tailscale");
     auto added = [&](const QString &install) {
         h.find("pane")->setProperty("added", QVariantMap{{"machine", QVariantMap{{"id", "m_3"}, {"name", "macbook"}}}, {"install", install},
@@ -934,7 +934,7 @@ void SwitchboardTests::androidMachineLimit() {
     h.click(field);
     QTest::keyClick(&h.view, Qt::Key_A, Qt::ControlModifier);
     h.type("2");
-    QVERIFY(shownTexts(h.view).contains("Any Linux computer, x86-64 or arm64, on the server's network. The setup installs Docker if it's missing.")); // (no empty brackets when the server doesn't say its network)
+    QVERIFY(shownTexts(h.view).contains("Name a Linux computer on the server's network, then set it up over SSH or run a command on it.")); // (no empty brackets when the server doesn't say its network)
     h.shot("android-machine-limit");
     QQuickItem *save = nullptr;
     std::function<void(QQuickItem *)> find = [&](QQuickItem *i) {

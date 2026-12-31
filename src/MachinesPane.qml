@@ -468,9 +468,9 @@ ColumnLayout {
         title: qsTr("Add a machine")
         description: ((backend.server.network || {}).machines === false)
             ? qsTr("This server is reachable on its own computer only, so other computers can't join it. Set it up on a network (Tailscale, Headscale or another mesh), or have the machine forward the port over SSH (see the docs: Add machines).")
-            : (backend.server.network || {}).kind === "tailscale" ? qsTr("Any Linux computer, x86-64 or arm64. The setup installs Docker and Tailscale if they're missing.")
-            : pane.networkName !== "" ? qsTr("Any Linux computer, x86-64 or arm64, on the server's network (%1). The setup installs Docker if it's missing.").arg(pane.networkName)
-            : qsTr("Any Linux computer, x86-64 or arm64, on the server's network. The setup installs Docker if it's missing.") // (a server that doesn't say its network)
+            : (backend.server.network || {}).kind === "tailscale" ? qsTr("Name a Linux computer, then set it up over SSH or run a command on it.")
+            : pane.networkName !== "" ? qsTr("Name a Linux computer on the server's network (%1), then set it up over SSH or run a command on it.").arg(pane.networkName)
+            : qsTr("Name a Linux computer on the server's network, then set it up over SSH or run a command on it.") // (a server that doesn't say its network)
         SettingsCard {
             spacing: 10
             RowLayout {
@@ -527,7 +527,7 @@ ColumnLayout {
         visible: pane.added !== null
         tone: Ui.accent
         spacing: 10
-        Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: (pane.added && pane.added.install.indexOf("/add-machine.sh") >= 0
+        Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: (pane.added && (pane.added.install || "").indexOf("/add-machine.sh") >= 0
                 ? qsTr("Paste this into a terminal on “%1”, and the token when it asks. It installs what's missing and joins the pool. If it stops, run it again.")
                 : qsTr("On “%1” (Linux with Docker, on the server's network), run this and paste the token when it asks:")).arg(pane.added ? pane.added.machine.name : ""); color: Ui.strong; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap }
         Repeater {
