@@ -239,7 +239,7 @@ ModalFrame {
                     Layout.fillWidth: true
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
-                    text: !dlg.pressure ? "" : dlg.pressure.reason || qsTr("Room for more work")
+                    text: { const r = dlg.pressure ? dlg.pressure.reason || qsTr("Room for more work") : ""; return r.charAt(0).toUpperCase() + r.slice(1) }
                     color: Ui.text
                     font.pixelSize: Ui.fontBody
                 }

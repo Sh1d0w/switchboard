@@ -152,7 +152,7 @@ void SwitchboardTests::machinePressureCard() {
             R"("cpu":{"some":38.2,"full":0},"memory":{"some":7.6,"full":2.1},"io":{"some":3.4,"full":0.9},"chats":{"memory":28346784154,"memory_max":29313343488}})");
     QTRY_VERIFY(shown(h, "machinePressureCard"));
     QCOMPARE(h.find("machinePressureLevel")->property("text").toString(), QString("overloaded"));
-    QCOMPARE(h.find("machinePressureReason")->property("text").toString(), QString("chats' memory at 26.4 of 27.3 GB"));
+    QCOMPARE(h.find("machinePressureReason")->property("text").toString(), QString("Chats' memory at 26.4 of 27.3 GB"));
     QVERIFY(shown(h, "machineChatMemory"));
     QCOMPARE(h.find("machineChatMemory")->property("detail").toString(), QString("26 GB of the 27 GB chats may use together"));
     QCOMPARE(h.find("machineWaits")->property("text").toString(), QString("Time work waited, last 10 seconds: CPU 38%  ·  Memory 8%  ·  Disk 3%"));
