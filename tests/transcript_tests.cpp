@@ -159,6 +159,33 @@ void SwitchboardTests::todoPanelStepper() {
     QCOMPARE(panel->property("allDone").toBool(), false);
     QCOMPARE(panel->property("progress").toReal(), 0.0);
 
+    // steps that stand still say so, and why, instead of "now"; a state this app doesn't know doesn't
+    const auto held = [&](const QString &id, const QString &content, const QString &status, const QString &state, const QString &why) {
+        QVariantMap t = todo(id, content, status);
+        t.insert("check", QVariantMap{{"state", state}, {"why", why}});
+        return t;
+    };
+    h.backend.m_todos = {todo("1", "Read the plan", "completed"), held("2", "Fix the login redirect", "in_progress", "paused", "Its agent was stopped"),
+                         held("3", "Add search to the sidebar", "in_progress", "waiting", "PR #9 is open"),
+                         held("4", "Write the changelog", "pending", "outdated", "No agent is working on this"), held("5", "Open the PR", "pending", "resting", "Soon")};
+    emit h.backend.todosChanged();
+    QTRY_COMPARE(text("planStatus"), QString("Step 2 of 5 · 1 done · paused"));
+    QTest::mouseClick(&h.view, Qt::LeftButton, {}, centre(named("planRibbon")));
+    QTRY_VERIFY(named("planCard")->opacity() > 0.99);
+    QTRY_VERIFY(h.texts(named("planCard")).contains("Its agent was stopped"));
+    const QString shown = h.texts(named("planCard"));
+    for (const char *t : {"paused", "waiting", "PR #9 is open", "outdated", "No agent is working on this"})
+        QVERIFY2(shown.contains(t), t);
+    QVERIFY(!shown.contains("now") && !shown.contains("Soon"));
+    h.shot("plan-stepper-held");
+    // it's at work again: "now" is back, and the reason goes
+    h.backend.m_todos[1] = todo("2", "Fix the login redirect", "in_progress");
+    emit h.backend.todosChanged();
+    QTRY_COMPARE(text("planStatus"), QString("Step 2 of 5 · 1 done"));
+    QTRY_VERIFY(h.texts(named("planCard")).contains("now") && !h.texts(named("planCard")).contains("Its agent was stopped"));
+    QTest::keyClick(&h.view, Qt::Key_Escape);
+    QTRY_VERIFY(!panel->property("expanded").toBool());
+
     // a pending-only list: the first step is current
     h.backend.m_todos = {todo("1", "Read the plan", "pending"), todo("2", "Build the panel", "pending")};
     emit h.backend.todosChanged();
