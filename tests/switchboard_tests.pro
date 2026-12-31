@@ -16,6 +16,7 @@ RESOURCES += ../src/icons/icons.qrc ../src/resources.qrc ../src/preview/preview.
 # protocol's goldens, diff-lines.json
 DEFINES += FIXTURES=\\\"$$PWD/fixtures\\\"
 DEFINES += VIDEO_NOTES=\\\"$$PWD/video-notes\\\"
+DEFINES += MENTIONS_TABLE=\\\"$$PWD/mentions/mentions.json\\\"
 
 # the app's version in tests: the one the fixtures' server runs ("dev", the default, hides the
 # update banner), so the banner shows where a test sets another server version. In version.h,

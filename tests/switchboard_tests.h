@@ -1380,6 +1380,7 @@ private slots:
     // mentions_tests.cpp
     void mentionTriggerRules();
     void mentionTokenText();
+    void mentionsTable();
     void mentionPickerRows();
     void mentionTokensFollowEdits();
     void mentionComposer();

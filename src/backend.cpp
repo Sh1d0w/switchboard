@@ -4261,14 +4261,10 @@ QVariantMap Backend::messageBody(const QString &text, bool push, bool pr, const 
     }
     if (!attachments.isEmpty())
         body.insert("attachments", attachments);
-    QVariantList sent; // [{model_id, text}] only, and only tokens the text holds
-    for (const auto &v : mentions) {
-        const QVariantMap m = v.toMap();
-        const QString token = m.value("text").toString();
-        if (!token.startsWith(QLatin1Char('@')) || !text.contains(token) || m.value("model_id").toString().isEmpty())
-            continue;
-        sent << QVariantMap{{"model_id", m.value("model_id")}, {"text", token}};
-    }
+    QVariantList sent; // [{model_id, text}] only, and only tokens whole in the text
+    for (const auto &v : Mentions::payloadFor(text, mentions))
+        if (const QVariantMap m = v.toMap(); m.value("text").toString().startsWith(QLatin1Char('@')) && !m.value("model_id").toString().isEmpty())
+            sent << m;
     if (!sent.isEmpty())
         body.insert("mentions", sent);
     return body;
