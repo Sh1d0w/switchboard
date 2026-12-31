@@ -30,6 +30,7 @@
 #include <QQmlEngine>
 #include <QJsonDocument>
 #include <QNetworkProxy>
+#include <QHttp1Configuration>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QRegularExpression>
@@ -490,6 +491,10 @@ void Backend::checkPlain(const QString &url, std::function<void(const QString &,
 
 QNetworkRequest Backend::serverRequest(const QUrl &url) const {
     QNetworkRequest req(url);
+    // (Qt's 6 a host: as many slow settings loads would hold the chat list back)
+    QHttp1Configuration http;
+    http.setNumberOfConnectionsPerHost(16);
+    req.setHttp1Configuration(http);
     // the level this app speaks: a server that no longer serves it answers 426 (with /health
     // and /whoami still answering, so the app can say which side to update)
     req.setRawHeader("Switchboard-Client-Api", QByteArray::number(clientApi));
@@ -619,15 +624,18 @@ void Backend::loadShared(const QString &path, std::function<void(const QString &
     call("GET", path + query, {}, [this, path, apply](const QString &err, const QVariant &data) {
         m_loads[path].busy = false;
         const QString next = std::exchange(m_loads[path].query, {});
-        apply(err, data);
+        if (!std::exchange(m_loads[path].overtaken, false) || !err.isEmpty())
+            apply(err, data);
         if (std::exchange(m_loads[path].again, false)) // (re-looked up: apply may have loaded others)
             loadShared(path, apply, next);
     });
 }
 
 void Backend::loadBackup() {
+    if (!ownerSurface())
+        return;
     loadShared("/backup", [this](const QString &err, const QVariant &data) {
-        if (!err.isEmpty())
+        if (!err.isEmpty() || !ownerSurface())
             return;
         m_backup = data.toMap();
         emit backupChanged();
@@ -1155,6 +1163,8 @@ void Backend::adoptDevice(const DeviceToken::Record &r) {
         return;
     if (ownerSurface() != wasOwner)
         emit serverChanged(); // (operatorSupported's notify: the Operator follows the scope)
+    if (!ownerSurface())
+        dropOwnerLists();
     // promoted, claimed (or unpaired on a server that serves that): the Owner's reads loadAll
     // skipped, or the server refused an unpaired app.
     // Next turn: the caller settles the gate first, and a gated app sends none of them.
@@ -1174,6 +1184,23 @@ void Backend::adoptDevice(const DeviceToken::Record &r) {
         loadMcpServers();
         loadPulls();
     });
+}
+
+// As a Device's app starts: without the lists the server gives an Owner only.
+void Backend::dropOwnerLists() {
+    m_machines.clear();
+    m_machinesLoaded = false;
+    m_backup.clear();
+    m_mcpServers.clear();
+    ChatModel::setMcpNames({});
+    m_resources.clear();
+    m_resShared.clear();
+    m_resEventAt.clear();
+    m_resLoaded = false;
+    emit machinesChanged();
+    emit backupChanged();
+    emit mcpServersChanged();
+    emit resourcesChanged();
 }
 
 void Backend::applyDeviceInfo(const QVariantMap &dev) {
@@ -2812,18 +2839,30 @@ void Backend::refresh() {
     loadServerThen([this] { loadAll(); });
 }
 
-void Backend::loadAll() {
-    call("GET", "/projects", {}, [this](const QString &err, const QVariant &data) {
+// The projects, then `then`. An answer a `project` event overtook may miss what it said (a
+// rename, a delete): it's asked for again.
+void Backend::loadProjects(std::function<void()> then) {
+    call("GET", "/projects", {}, [this, then, asked = m_projectMoves](const QString &err, const QVariant &data) {
         if (!err.isEmpty()) { // (the per-project views say so instead of waiting for a list that never came)
             m_projectsFailed = true;
             emit projectsChanged();
             return;
         }
+        if (asked != m_projectMoves)
+            return loadProjects(then);
         m_projects = data.toList();
         m_projectsLoaded = true;
         m_projectsFailed = false;
         emit projectsChanged();
         scheduleTree();
+        then();
+    });
+}
+
+void Backend::loadAll() {
+    if (!m_stream && !m_streamStarting) // (first in line: the chats wait for no settings list)
+        startStream();
+    loadProjects([this] {
         if (m_projectId.isEmpty() && !m_projects.isEmpty()) {
             // the project open when the app last closed, while the server still has it; else the newest
             const QString last = QSettings().value("project/last").toString();
@@ -2838,23 +2877,16 @@ void Backend::loadAll() {
     });
     loadUploadLimits();
     loadModels();
-    if (ownerSurface()) {
-        // the Owner's reads: a Device-scope device is refused them (M8) — the tabs that show
-        // the results stay out of its way too, so it isn't asked
-        loadMachines();
-        loadBackup();
-    }
+    loadMachines();
+    loadBackup();
     loadInbox();
     loadConnections();
-    if (ownerSurface())
-        loadMcpServers();
+    loadMcpServers();
     loadAutomations();
     loadFeed();
     if (ownerSurface())
         loadPulls(); // (the open project's: a missed pulls event isn't replayed)
     loadTimers(); // (the open chat's: selectThread doesn't reload the chat that's open)
-    if (!m_stream && !m_streamStarting)
-        startStream();
 }
 
 // GET /threads/{id}'s "start" onto a chat: set (unless a newer step came meanwhile), or
@@ -2962,7 +2994,11 @@ void Backend::dropPendingSpawn(const QString &id) {
 
 // The pool changes often (every machine's sign of life); one load at a time, one more after.
 void Backend::loadMachines() {
+    if (!ownerSurface()) // (an Owner's list, as the MCP servers and the backup: a Device is refused them)
+        return;
     loadShared("/machines", [this](const QString &err, const QVariant &data) {
+        if (!ownerSurface()) // (demoted meanwhile)
+            return;
         bool changed = false;
         if (err.isEmpty()) {
             if (!m_machinesLoaded) {
@@ -3192,9 +3228,11 @@ void Backend::loadFeed(const QString &project) {
         return;
     m_feedProject = project;
     const QString path = "/feed?limit=50" + (project.isEmpty() ? QString() : "&project=" + QString::fromLatin1(QUrl::toPercentEncoding(project)));
-    call("GET", path, {}, [this, project](const QString &err, const QVariant &data) {
+    call("GET", path, {}, [this, project, asked = m_feedMoves](const QString &err, const QVariant &data) {
         if (project != m_feedProject) // (a newer scope was asked for meanwhile)
             return;
+        if (err.isEmpty() && asked != m_feedMoves) // (an item's event overtook it)
+            return loadFeed(project);
         m_feedError = err;
         if (err.isEmpty()) {
             const QVariantMap m = data.toMap();
@@ -3265,6 +3303,7 @@ void Backend::applyFeedEvent(const QVariantMap &p) {
         return;
     if (!m_feedProject.isEmpty() && item.value("project_id").toString() != m_feedProject)
         return; // (not in this page: the card shows one project)
+    ++m_feedMoves;
     bool had = false;
     int wasUnread = 0;
     for (int i = 0; i < m_feed.size(); ++i) {
@@ -3401,6 +3440,8 @@ void Backend::applyAutomation(const QVariantMap &p) {
     const QString id = a.value("id").toString(), action = p.value("action").toString();
     if (id.isEmpty())
         return;
+    if (SharedLoad &s = m_loads["/automations"]; s.busy) // (a list on its way may miss this: the one after it says)
+        s.overtaken = s.again = true;
     int at = -1;
     for (int i = 0; i < m_automations.size(); ++i)
         if (m_automations[i].toMap().value("id").toString() == id) {
@@ -5013,8 +5054,10 @@ QString Backend::pasteChatGptPlan(const QString &address) {
 // ---------- connected tools ----------
 
 void Backend::loadMcpServers() {
+    if (!ownerSurface())
+        return;
     loadShared("/mcp/servers", [this](const QString &err, const QVariant &data) {
-        if (err.isEmpty() && data.toList() != m_mcpServers) {
+        if (err.isEmpty() && ownerSurface() && data.toList() != m_mcpServers) {
             m_mcpServers = data.toList();
             ChatModel::setMcpNames(m_mcpServers); // (the transcript says "Using Jira")
             emit mcpServersChanged();
@@ -6326,17 +6369,7 @@ void Backend::resync() {
     loadChatUsage();
     loadUploadLimits(); // (the server may have been updated meanwhile)
     loadModels(); // (and its models with it; their events aren't replayed)
-    call("GET", "/projects", {}, [this](const QString &err, const QVariant &data) {
-        if (!err.isEmpty()) { // (the per-project views say so instead of waiting for a list that never came)
-            m_projectsFailed = true;
-            emit projectsChanged();
-            return;
-        }
-        m_projects = data.toList();
-        m_projectsLoaded = true;
-        m_projectsFailed = false;
-        emit projectsChanged();
-        scheduleTree();
+    loadProjects([this] {
         const bool open = std::any_of(m_projects.cbegin(), m_projects.cend(), [this](const QVariant &p) { return p.toMap().value("id") == m_projectId; });
         if (!m_projectId.isEmpty() && !open) { // deleted while away (an older server's project_deleted isn't replayed)
             m_projectId.clear(); // refresh opens another, as project_deleted does
@@ -6578,6 +6611,7 @@ void Backend::handleEvent(const QVariantMap &ev) {
         emit threadsChanged();
         if (id == m_projectId)
             m_projectId.clear(); // refresh opens another
+        ++m_projectMoves;
         refresh();
         for (int k = m_feed.size() - 1; k >= 0; --k) {
             if (m_feed[k].toMap().value("project_id").toString() == id)
@@ -6688,6 +6722,7 @@ void Backend::handleEvent(const QVariantMap &ev) {
             scheduleTree();
         }
     } else if (type == "project") {
+        ++m_projectMoves;
         bool known = false, listChanged = false; // the sidebar re-renders only for a real change
         for (auto &v : m_projects)
             if (v.toMap().value("id") == p.value("id")) {

@@ -1513,6 +1513,12 @@ private slots:
     void credentialCopyExpiresAfterThePaneClears();
     void sbvkLoaderReadsTheSelectedFile();
     void unpairedAppAsksNoAdminRoute();
+    void chatsDontWaitForSettingsLists();
+    void aDeviceNeverAsksForOwnerLists();
+    void ownerListsFollowTheScope();
+    void anUnpairedAppHasTheOwnerLists();
+    void overtakenListsBringNothingBack();
+    void aDeletedProjectStaysDeleted();
     void whoamiCarriesThisDevicesScope();
     void signOutRevokesThisDeviceFirst();
     void revokedDeviceStaysGatedUntilPaired();

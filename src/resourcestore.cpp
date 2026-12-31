@@ -88,7 +88,7 @@ void Backend::loadResources() {
     m_resLoaded = true;
     const int asked = ++m_resSeq;
     call("GET", "/resources", {}, [this, asked](const QString &err, const QVariant &data) {
-        if (!err.isEmpty()) // (a server without the route answers 404: nothing to show)
+        if (!err.isEmpty() || !resourcesSupported()) // (a server without the route answers 404: nothing to show)
             return;
         const QVariantMap d = data.toMap();
         applyResourceList(d.value("resources").toList(), [](const QVariantMap &) { return true; }, asked);

@@ -1431,11 +1431,15 @@ private:
     // finished elsewhere), and an explicit reload must see it.
     struct SharedLoad {
         bool busy = false, again = false;
+        bool overtaken = false; // an event changed the list since it went: its answer is dropped, and asked for again
         QString query; // asked for while one was under way: the next one's
         quint64 sentAt = 0; // m_changes when it went
     };
     QHash<QString, SharedLoad> m_loads;
     quint64 m_changes = 0;
+    int m_projectMoves = 0, m_feedMoves = 0; // events that changed the list: an answer asked for before one is stale
+    void loadProjects(std::function<void()> then);
+    void dropOwnerLists();
     void loadShared(const QString &path, std::function<void(const QString &, const QVariant &)> apply, const QString &query = {});
     bool m_streamReadyOnce = false; // (a later ready is a reconnect: resync)
     bool forgetThread(const QString &id, bool reopen = true);
