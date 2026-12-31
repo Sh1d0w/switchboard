@@ -128,14 +128,11 @@ void SwitchboardTests::scheduleInWords() {
     QCOMPARE(s.describe("0 2 15 * *"), QString("Monthly on day 15 at 02:00"));
     QCOMPARE(s.describe("*/20 9-17 * * 1-5"), QString("Custom: */20 9-17 * * 1-5"));
     const qint64 once = Schedule::moment(2026, 11, 30, 9, 0, "Europe/Sofia");
-    QCOMPARE(s.describe("", once, "Europe/Sofia"), QString("Once, Mon 30 Nov 09:00"));
+    QCOMPARE(s.describe("", once, "Europe/Sofia", once), QString("Once, Mon 30 Nov 09:00"));
     // in another zone the same moment reads at that zone's time
     QCOMPARE(s.when(once, "UTC", true), QString("07:00"));
     // another year says which
-    const int next = QDate::currentDate().year() + 1;
-    const qint64 later = Schedule::moment(next, 1, 4, 9, 0, "UTC");
-    QVERIFY(s.when(later, "UTC").contains(QString::number(next)));
-    QVERIFY(!s.when(Schedule::moment(QDate::currentDate().year(), 6, 1, 9, 0, "UTC"), "UTC").contains(QString::number(QDate::currentDate().year())));
+    QCOMPARE(s.when(Schedule::moment(2027, 1, 4, 9, 0, "UTC"), "UTC", false, once), QString("Mon 4 Jan 2027 09:00"));
     QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates)); // 12-hour
     QVERIFY(!Schedule::use24h());
     QCOMPARE(s.describe("30 15 * * *"), QString("Every day at 3:30 PM"));
