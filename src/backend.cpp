@@ -2844,6 +2844,8 @@ void Backend::refresh() {
 // rename, a delete): it's asked for again. One asked for before the list shown is dropped.
 void Backend::loadProjects(std::function<void()> then) {
     call("GET", "/projects", {}, [this, then, asked = m_projectMoves, n = ++m_projectAsks](const QString &err, const QVariant &data) {
+        if (!err.isEmpty() && n < m_projectShown)
+            return;
         if (!err.isEmpty()) { // (the per-project views say so instead of waiting for a list that never came)
             m_projectsFailed = true;
             emit projectsChanged();

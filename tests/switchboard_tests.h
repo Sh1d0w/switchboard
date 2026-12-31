@@ -1520,6 +1520,8 @@ private slots:
     void overtakenListsBringNothingBack();
     void aDeletedProjectStaysDeleted();
     void anOlderProjectListDoesntReplaceANewer();
+    void anOlderProjectFailureSaysNothing();
+    void everyFirstRequestAllowsTheConnections();
     void whoamiCarriesThisDevicesScope();
     void signOutRevokesThisDeviceFirst();
     void revokedDeviceStaysGatedUntilPaired();

@@ -192,3 +192,38 @@ void SwitchboardTests::anOlderProjectListDoesntReplaceANewer() {
     QTRY_COMPARE(answered, 2);
     QCOMPARE(namesOf(b.m_projects), (QStringList{"Shop"}));
 }
+
+// The connections a host gets are set by the first request to it, whichever that is.
+void SwitchboardTests::everyFirstRequestAllowsTheConnections() {
+    StartupHost host("owner");
+    host.hold = QSet<QString>(settingsLists.cbegin(), settingsLists.cend());
+    Backend b(host.url());
+    bool answered = false;
+    b.sendAt(host.url(), host.url(), "GET", "/whoami", {}, [&](const QString &, const QVariant &) { answered = true; });
+    QTRY_VERIFY(answered);
+    b.refresh();
+    for (const QString &path : settingsLists)
+        QTRY_VERIFY(host.holding("GET", path));
+    QTRY_VERIFY(b.m_threads.contains("t0000a1"));
+}
+
+void SwitchboardTests::anOlderProjectFailureSaysNothing() {
+    StartupHost host("owner");
+    Backend b(host.url());
+    b.refresh();
+    QTRY_VERIFY(b.m_threads.contains("t0000a1") && b.m_projects.size() == 2);
+    host.hold = {"/projects"};
+    host.cutAfter = 3; // (the older one's answer breaks off)
+    b.loadProjects([] {});
+    QTRY_COMPARE(host.holding("GET", "/projects"), 1);
+    host.cutAfter = -1;
+    bool shown = false;
+    b.loadProjects([&] { shown = true; });
+    QTRY_COMPARE(host.holding("GET", "/projects"), 2);
+    host.waiting.takeLast().second();
+    QTRY_VERIFY(shown);
+    QSignalSpy changed(&b, &Backend::projectsChanged);
+    host.letGo("/projects");
+    QTRY_COMPARE(b.m_net.findChildren<QNetworkReply *>().size(), 1); // (its answer is through: the stream's is left)
+    QVERIFY(!b.m_projectsFailed && changed.isEmpty());
+}
