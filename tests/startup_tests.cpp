@@ -66,6 +66,8 @@ void SwitchboardTests::chatsDontWaitForSettingsLists() {
     QCOMPARE(namesOf(b.m_projects), (QStringList{"Storefront", "Payments"}));
     QVERIFY(b.m_connected);
     QVERIFY(b.m_machines.isEmpty() && b.m_mcpServers.isEmpty());
+    for (const QString &path : settingsLists) // (all at once: more than Qt's 6 connections)
+        QTRY_VERIFY(host.holding("GET", path));
     QStringList order;
     for (const auto &r : std::as_const(host.log))
         order << r.path;
@@ -170,4 +172,23 @@ void SwitchboardTests::aDeletedProjectStaysDeleted() {
     QTRY_COMPARE(b.m_projectId, QString("p2"));
     for (const QStringList &shown : std::as_const(projects))
         QCOMPARE(shown, (QStringList{"Payments"}));
+}
+
+void SwitchboardTests::anOlderProjectListDoesntReplaceANewer() {
+    StartupHost host("owner");
+    Backend b(host.url());
+    b.refresh();
+    QTRY_VERIFY(b.m_threads.contains("t0000a1") && b.m_projects.size() == 2);
+    host.hold = {"/projects"};
+    int answered = 0;
+    b.loadProjects([&] { ++answered; });
+    QTRY_COMPARE(host.holding("GET", "/projects"), 1);
+    host.answers["/projects"] = R"([{"id":"p1","name":"Shop"}])";
+    b.loadProjects([&] { ++answered; });
+    QTRY_COMPARE(host.holding("GET", "/projects"), 2);
+    host.waiting.takeLast().second(); // (the newer one's answer first)
+    QTRY_COMPARE(answered, 1);
+    host.letGo("/projects");
+    QTRY_COMPARE(answered, 2);
+    QCOMPARE(namesOf(b.m_projects), (QStringList{"Shop"}));
 }

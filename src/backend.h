@@ -467,6 +467,7 @@ public:
         QMutexLocker l(&m_dialLock);
         m_dial = dial;
     }
+    static QNetworkRequest plainRequest(const QUrl &url);
     // a request to the server: the dial address, and the name it was typed as in Host
     QNetworkRequest serverRequest(const QUrl &url) const;
     // whether a request may go to the server now (the address checked, and plain http to a
@@ -1438,6 +1439,7 @@ private:
     QHash<QString, SharedLoad> m_loads;
     quint64 m_changes = 0;
     int m_projectMoves = 0, m_feedMoves = 0; // events that changed the list: an answer asked for before one is stale
+    int m_projectAsks = 0, m_projectShown = 0; // the /projects asked for, and the one shown
     void loadProjects(std::function<void()> then);
     void dropOwnerLists();
     void loadShared(const QString &path, std::function<void(const QString &, const QVariant &)> apply, const QString &query = {});

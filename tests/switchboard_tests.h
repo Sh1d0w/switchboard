@@ -1519,6 +1519,7 @@ private slots:
     void anUnpairedAppHasTheOwnerLists();
     void overtakenListsBringNothingBack();
     void aDeletedProjectStaysDeleted();
+    void anOlderProjectListDoesntReplaceANewer();
     void whoamiCarriesThisDevicesScope();
     void signOutRevokesThisDeviceFirst();
     void revokedDeviceStaysGatedUntilPaired();

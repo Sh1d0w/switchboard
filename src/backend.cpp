@@ -489,15 +489,21 @@ void Backend::checkPlain(const QString &url, std::function<void(const QString &,
     });
 }
 
-QNetworkRequest Backend::serverRequest(const QUrl &url) const {
+// Every request to a server starts here: Qt opens as many connections as the first one to a
+// host says (its own 6: as many slow settings loads would hold the chat list back).
+QNetworkRequest Backend::plainRequest(const QUrl &url) {
     QNetworkRequest req(url);
-    // (Qt's 6 a host: as many slow settings loads would hold the chat list back)
     QHttp1Configuration http;
     http.setNumberOfConnectionsPerHost(16);
     req.setHttp1Configuration(http);
     // the level this app speaks: a server that no longer serves it answers 426 (with /health
     // and /whoami still answering, so the app can say which side to update)
     req.setRawHeader("Switchboard-Client-Api", QByteArray::number(clientApi));
+    return req;
+}
+
+QNetworkRequest Backend::serverRequest(const QUrl &url) const {
+    QNetworkRequest req = plainRequest(url);
     // this app's device token (switchboard-core: client-contract.md, "Device auth"): a server
     // without device auth ignores it; one that checks devices pairs the request with it
     if (m_device.valid())
@@ -566,8 +572,7 @@ void Backend::requestAt(const QString &baseUrl, const QString &method, const QSt
 
 void Backend::sendAt(const QString &base, const QString &dial, const QString &method, const QString &path, const QVariant &body,
                      std::function<void(const QString &, const QVariant &)> reply, bool withToken) {
-    QNetworkRequest req(QUrl(dial + "/api/v1" + path));
-    req.setRawHeader("Switchboard-Client-Api", QByteArray::number(clientApi));
+    QNetworkRequest req = plainRequest(QUrl(dial + "/api/v1" + path));
     // a server this app claimed or paired with keeps its token (the restore flow's server):
     // for the app's own server the in-memory record is the token source (the main path's —
     // it stands when the token file could not be written), any other server its own token file
@@ -644,8 +649,7 @@ void Backend::loadBackup() {
 
 void Backend::startLocalThen(std::function<void(const QString &, const QString &)> done) {
     // Already running here (set up before, or by hand)?
-    QNetworkRequest probe(QUrl(m_localProbe + "/api/v1/health"));
-    probe.setRawHeader("Switchboard-Client-Api", QByteArray::number(clientApi));
+    QNetworkRequest probe = plainRequest(QUrl(m_localProbe + "/api/v1/health"));
     probe.setTransferTimeout(2000);
     QNetworkReply *r = m_net.get(probe);
     connect(r, &QNetworkReply::finished, this, [this, r, done]() mutable {
@@ -709,8 +713,7 @@ void Backend::stopWork() {
 // waitForLocal polls this computer's control plane until it answers (tries, half a second
 // apart), then calls done("") or done(error).
 void Backend::waitForLocal(int tries, std::function<void(const QString &)> done) {
-    QNetworkRequest probe(QUrl(m_localProbe + "/api/v1/health"));
-    probe.setRawHeader("Switchboard-Client-Api", QByteArray::number(clientApi));
+    QNetworkRequest probe = plainRequest(QUrl(m_localProbe + "/api/v1/health"));
     probe.setTransferTimeout(1000);
     QNetworkReply *r = m_net.get(probe);
     connect(r, &QNetworkReply::finished, this, [this, r, tries, done]() {
@@ -764,8 +767,7 @@ void Backend::connectTo(const QString &rawUrl, const QJSValue &callback, bool co
 }
 
 void Backend::probeAndSave(const QString &url, const QString &dial, std::function<void(const QString &)> fail) {
-    QNetworkRequest req(QUrl(dial + "/api/v1/health"));
-    req.setRawHeader("Switchboard-Client-Api", QByteArray::number(clientApi));
+    QNetworkRequest req = plainRequest(QUrl(dial + "/api/v1/health"));
     if (dial != url) {
         const QUrl b(url);
         req.setRawHeader("Host", (b.host() + (b.port() > 0 ? ":" + QString::number(b.port()) : QString())).toUtf8());
@@ -990,8 +992,7 @@ void Backend::rawCall(const QString &base, const QString &dial, const QString &m
     }
     // (dialled by the address checked for base, like sendAt: a name checked over plain http is
     // never resolved again for this connection; the name stays in Host)
-    QNetworkRequest req(QUrl((dial.isEmpty() ? base : dial) + "/api/v1" + path));
-    req.setRawHeader("Switchboard-Client-Api", QByteArray::number(clientApi));
+    QNetworkRequest req = plainRequest(QUrl((dial.isEmpty() ? base : dial) + "/api/v1" + path));
     // (the token source sendAt keeps: the app's own server takes the in-memory record — it
     //  stands when the token file could not be written — any other server its own token file)
     const DeviceToken::Record rec = current ? m_device : DeviceToken::load(serverAddress(base));
@@ -2840,9 +2841,9 @@ void Backend::refresh() {
 }
 
 // The projects, then `then`. An answer a `project` event overtook may miss what it said (a
-// rename, a delete): it's asked for again.
+// rename, a delete): it's asked for again. One asked for before the list shown is dropped.
 void Backend::loadProjects(std::function<void()> then) {
-    call("GET", "/projects", {}, [this, then, asked = m_projectMoves](const QString &err, const QVariant &data) {
+    call("GET", "/projects", {}, [this, then, asked = m_projectMoves, n = ++m_projectAsks](const QString &err, const QVariant &data) {
         if (!err.isEmpty()) { // (the per-project views say so instead of waiting for a list that never came)
             m_projectsFailed = true;
             emit projectsChanged();
@@ -2850,6 +2851,9 @@ void Backend::loadProjects(std::function<void()> then) {
         }
         if (asked != m_projectMoves)
             return loadProjects(then);
+        if (n < m_projectShown)
+            return then();
+        m_projectShown = n;
         m_projects = data.toList();
         m_projectsLoaded = true;
         m_projectsFailed = false;
