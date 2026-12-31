@@ -1038,13 +1038,15 @@ inline QByteArray posterJpeg(const QString &title, QColor from, QColor to) {
     return out;
 }
 // Damaged copies of a JPEG that Qt's reader still "reads": cut off half way, and a run of the
-// scan overwritten with junk (no 0xFF, so no marker is made or broken).
+// scan overwritten with junk after a stray marker (junk alone can pass for a scan: no warning).
 inline QByteArray truncatedJpeg(const QByteArray &jpeg) { return jpeg.left(jpeg.size() / 2); }
 inline QByteArray scrambledJpeg(QByteArray jpeg) {
     const int from = jpeg.size() / 2;
     for (int k = from; k < from + 400 && k < jpeg.size() - 2; ++k)
         if (uchar(jpeg[k]) != 0xff && uchar(jpeg[k - 1]) != 0xff)
             jpeg[k] = char((k * 37) & 0x7f);
+    jpeg[from] = char(0xff);
+    jpeg[from + 1] = char(0xd3);
     return jpeg;
 }
 inline void serveBlobs(MockGitHost &host, const QHash<QString, QByteArray> &blobs) {

@@ -204,6 +204,67 @@ ModalFrame {
         }
     }
 
+    // ---- pressure: what the server makes of it, and how long work there waited ----
+    readonly property var pressure: usage ? Res.pressureOf(usage.pressure) : null
+    readonly property var chatMem: pressure && pressure.chats && pressure.chats.memory_max > 0 ? pressure.chats : null
+    function waits(p) { // [what for, percent of the last 10 seconds]; only what the machine reported
+        return [[qsTr("CPU"), p.cpu], [qsTr("Memory"), p.memory], [qsTr("Disk"), p.io]].filter(w => w[1]).map(w => [w[0], Math.round(w[1].some || 0)])
+    }
+    FieldLabel { visible: pressureCard.visible; text: qsTr("Pressure") }
+    Rectangle {
+        id: pressureCard
+        objectName: "machinePressureCard"
+        visible: dlg.usageTab && dlg.pressure !== null
+        Layout.fillWidth: true
+        implicitHeight: pressCol.implicitHeight + 28
+        radius: Ui.cardCorner
+        color: Ui.surface
+        border.color: Ui.line
+        ColumnLayout {
+            id: pressCol
+            x: 14; y: 14
+            width: parent.width - 28
+            spacing: 14
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Chip {
+                    objectName: "machinePressureLevel"
+                    filled: true
+                    text: dlg.pressure ? Res.pressureWord(dlg.pressure) : ""
+                    tint: dlg.pressure ? Res.pressureTint(dlg.pressure) : Ui.muted
+                }
+                Text {
+                    objectName: "machinePressureReason"
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    text: { const r = dlg.pressure ? dlg.pressure.reason || qsTr("Room for more work") : ""; return r.charAt(0).toUpperCase() + r.slice(1) }
+                    color: Ui.text
+                    font.pixelSize: Ui.fontBody
+                }
+            }
+            UsageMeter { // all chats' work against the ceiling it shares
+                objectName: "machineChatMemory"
+                Layout.fillWidth: true
+                visible: dlg.chatMem !== null
+                label: qsTr("Chats' memory")
+                value: dlg.chatMem ? dlg.chatMem.memory / dlg.chatMem.memory_max : 0
+                detail: dlg.chatMem ? qsTr("%1 of the %2 chats may use together").arg(dlg.bytes(dlg.chatMem.memory)).arg(dlg.bytes(dlg.chatMem.memory_max)) : ""
+            }
+            Text {
+                objectName: "machineWaits"
+                Layout.fillWidth: true
+                visible: text !== ""
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                text: { const w = dlg.pressure ? dlg.waits(dlg.pressure) : []; return w.length ? qsTr("Time work waited, last 10 seconds: %1").arg(w.map(x => qsTr("%1 %2%").arg(x[0]).arg(x[1])).join("  ·  ")) : "" }
+                color: Ui.muted
+                font.pixelSize: Ui.fontSmall
+            }
+        }
+    }
+
     // ---- disks ----
     FieldLabel { visible: dlg.usageTab && !(dlg.err !== "" && dlg.usage === null); text: qsTr("Disks") }
     Rectangle {

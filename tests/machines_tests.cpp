@@ -76,6 +76,99 @@ void SwitchboardTests::machinesOutdated() {
     QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
 }
 
+static const double kGB = 1LL << 30;
+
+static QVariantMap pressureMap(const char *level, const char *reason, double cpu, double available, double total) {
+    return {{"level", level}, {"reason", reason}, {"cpu_percent", cpu}, {"load", cpu / 10}, {"cores", 16}, {"memory_available", available * kGB}, {"memory_total", total * kGB}};
+}
+
+// A machine's row says how hard it is pressed: a chip when busy or overloaded with the server's
+// reason under the name, its CPU and memory otherwise. Nothing from an older server, for a
+// level this app doesn't know, or offline.
+void SwitchboardTests::machinesPressure() {
+    HostSetup hostSetup;
+    QmlHarness h(940, 700);
+    h.view.rootContext()->setContextProperty("hostSetup", &hostSetup);
+    auto machine = [](const char *id, const char *name, int cpus, int gb, int running, double diskFree, QVariantMap pressure, bool online = true) {
+        QVariantMap m{{"id", id}, {"name", name}, {"online", online}, {"state", "active"}, {"running", running}, {"capacity", 6}, {"labels", QVariantList{}},
+                      {"info", QVariantMap{{"hostname", name}, {"cpus", cpus}, {"memory_mb", gb * 1024}}}, {"disk", QVariantMap{{"free", diskFree * kGB}, {"total", 475 * kGB}}}};
+        if (!pressure.isEmpty()) m["pressure"] = pressure;
+        return m;
+    };
+    h.backend.m_machines = {
+        machine("local", "This machine", 8, 32, 2, 210, pressureMap("ok", "", 23.4, 18.2, 31.2)),
+        machine("m_1", "atlas", 16, 64, 4, 126, pressureMap("busy", "CPU 91% busy", 91.2, 22, 62.7)),
+        machine("m_2", "forge", 12, 32, 5, 88, pressureMap("high", "chats' memory at 26.4 of 27.3 GB", 64, 4.1, 31.2)),
+        machine("m_3", "older", 4, 16, 1, 60, {}),
+        machine("m_4", "newer", 4, 16, 1, 61, pressureMap("melting", "a level of a later server", 10, 9, 15.5)),
+        machine("m_5", "nas", 4, 8, 0, 300, pressureMap("high", "stale", 99, 0.1, 7.7), false),
+    };
+    QVERIFY2(h.load("import QtQuick\nimport QtQuick.Controls.Material\nRectangle { color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent;"
+                    " Material.background: Ui.raised; Material.foreground: Ui.strong; MachinesPane { objectName: \"pane\"; anchors.fill: parent } }"),
+             qPrintable(h.warnings.join("\n")));
+    h.shot("machines-pressure");
+    QStringList chips;
+    for (QQuickItem *c : itemsNamed(h.view.rootObject(), "machinePressure"))
+        chips << (c->isVisible() ? c->property("text").toString() + ": " + c->property("tip").toString() : QString("-"));
+    QCOMPARE(chips, QStringList({"-", "busy: CPU 91% busy", "overloaded: chats' memory at 26.4 of 27.3 GB", "-", "-", "-"}));
+    const QStringList lines = h.texts().split('\n');
+    QVERIFY(lines.contains("the server itself · 8 CPUs · 32 GB · 210 GB of 475 GB disk free · CPU 23%, memory 42%"));
+    QVERIFY(lines.contains("16 CPUs · 64 GB · 126 GB of 475 GB disk free · CPU 91% busy"));
+    QVERIFY(lines.contains("4 CPUs · 16 GB · 60 GB of 475 GB disk free"));
+    QVERIFY(lines.contains("4 CPUs · 16 GB · 61 GB of 475 GB disk free"));
+    QVERIFY(lines.contains("4 CPUs · 8 GB · 300 GB of 475 GB disk free"));
+    QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+}
+
+// The usage sheet's Pressure: the level with its reason, the chats' memory against the ceiling
+// they share, and how long work waited; only what the machine reported, nothing without it.
+void SwitchboardTests::machinePressureCard() {
+    MockGitHost host;
+    const QByteArray head = R"({"hostname":"forge","os":"Debian GNU/Linux 13","kernel":"6.12.57+deb13-amd64","arch":"x86_64","uptime_s":1036800,"cpu":{"percent":64,"cores":12,"load":[9.12,7.40,5.02]},)"
+                            R"("memory":{"used":29097984000,"total":33500954624,"available":4402341478,"swap_used":1181116006,"swap_total":8589934592},)"
+                            R"("disks":[{"mount":"/","fs":"ext4","roles":["system","docker","data"],"total":510027366400,"free":94489280512,"percent":81}])";
+    QByteArray pressure;
+    host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &out) {
+        if (r.path != "/machines/m_2/usage") return false;
+        out = head + pressure + "}";
+        return true;
+    };
+    const QVariantMap machine{{"id", "m_2"}, {"name", "forge"}, {"online", true}, {"info", QVariantMap{{"hostname", "forge"}, {"build", "1.27.0"}}}};
+    const auto show = [&](QmlHarness &h, const QByteArray &p) {
+        pressure = p;
+        QObject *sheet = h.find("usage");
+        QMetaObject::invokeMethod(sheet, "show", Q_ARG(QVariant, machine), Q_ARG(QVariant, "usage"));
+    };
+    const auto shown = [](QmlHarness &h, const char *name) {
+        QQuickItem *i = qobject_cast<QQuickItem *>(h.find(name));
+        return i && i->isVisible();
+    };
+    QmlHarness h(640, 960, host.url());
+    h.backend.setEngine(h.view.engine());
+    QVERIFY2(h.load("import QtQuick\nimport QtQuick.Controls.Material\nRectangle { color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent;"
+                    " Material.background: Ui.raised; Material.foreground: Ui.strong; MachineUsage { objectName: \"usage\" } }"),
+             qPrintable(h.warnings.join("\n")));
+    show(h, R"(,"pressure":{"level":"high","reason":"chats' memory at 26.4 of 27.3 GB","cpu_percent":64,"load":9.12,"cores":12,"memory_available":4402341478,"memory_total":33500954624,)"
+            R"("cpu":{"some":38.2,"full":0},"memory":{"some":7.6,"full":2.1},"io":{"some":3.4,"full":0.9},"chats":{"memory":28346784154,"memory_max":29313343488}})");
+    QTRY_VERIFY(shown(h, "machinePressureCard"));
+    QCOMPARE(h.find("machinePressureLevel")->property("text").toString(), QString("overloaded"));
+    QCOMPARE(h.find("machinePressureReason")->property("text").toString(), QString("Chats' memory at 26.4 of 27.3 GB"));
+    QVERIFY(shown(h, "machineChatMemory"));
+    QCOMPARE(h.find("machineChatMemory")->property("detail").toString(), QString("26 GB of the 27 GB chats may use together"));
+    QCOMPARE(h.find("machineWaits")->property("text").toString(), QString("Time work waited, last 10 seconds: CPU 38%  ·  Memory 8%  ·  Disk 3%"));
+    QTRY_VERIFY(qAbs(h.find("machineChatMemory")->property("shown").toDouble() - 0.967) < 0.001);
+    h.shot("machine-pressure");
+
+    show(h, R"(,"pressure":{"level":"ok","reason":"","cpu_percent":12,"load":1,"cores":12,"memory_available":4402341478,"memory_total":33500954624,"chats":{"memory":1,"memory_max":0}})");
+    QTRY_COMPARE(h.find("machinePressureLevel")->property("text").toString(), QString("OK"));
+    QCOMPARE(h.find("machinePressureReason")->property("text").toString(), QString("Room for more work"));
+    QVERIFY(!shown(h, "machineChatMemory") && !shown(h, "machineWaits")); // (no ceiling; an older kernel's machine)
+
+    show(h, ""); // an older server
+    QTRY_VERIFY(h.texts().contains("Kernel") && !shown(h, "machinePressureCard"));
+    QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+}
+
 // docs pictures: Settings -> Machines with three machines, and one machine's Usage tab
 void SwitchboardTests::docMachineShots() {
     HostSetup hostSetup;
