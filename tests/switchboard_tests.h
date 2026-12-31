@@ -1364,6 +1364,8 @@ private slots:
     // machines_tests.cpp
     void machinesTailscaleVersion();
     void machinesOutdated();
+    void machinesPressure();
+    void machinePressureCard();
     void docMachineShots();
     void machineStorage();
     // scrolling_tests.cpp

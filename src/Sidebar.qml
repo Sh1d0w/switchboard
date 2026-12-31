@@ -165,7 +165,7 @@ Rectangle {
     }
 
     // ---- machines in trouble: offline, low on disk or full as the server lists them; overloaded
-    // is this app's reading, twice in a row, once a minute
+    // as the server measures it, or (an older server) by this app's reading, twice in a row, once a minute
     property var loads: ({}) // machine id -> how many readings in a row were too high
     readonly property var machineLines: backend.machines.map(m => {
         const name = m.id === "local" ? qsTr("The server") : m.name || m.id
@@ -175,14 +175,16 @@ Rectangle {
                             : o.reason ? qsTr("%1 is waiting for its update").arg(name) : qsTr("%1 is updating itself").arg(name) }
         if (!m.online) return { id: m.id, bad: true, text: qsTr("%1 is offline").arg(name), tip: m.last_seen ? qsTr("Last seen %1 ago").arg(schedule.ago(m.last_seen, Date.now())) : "" }
         if (m.disk && m.disk.low) return { id: m.id, text: qsTr("%1 is low on disk").arg(name), tip: qsTr("%1 free; new chats start on other machines").arg(Ui.fileSize(m.disk.free || 0)) }
-        if ((loads[m.id] || 0) >= 2) return { id: m.id, text: qsTr("%1 is overloaded").arg(name), tip: qsTr("Its processor or memory is over 90% used") }
+        const p = Res.pressureOf(m.pressure)
+        if (p && p.level === "high") return { id: m.id, text: qsTr("%1 is overloaded").arg(name), tip: p.reason || "" }
+        if (!p && (loads[m.id] || 0) >= 2) return { id: m.id, text: qsTr("%1 is overloaded").arg(name), tip: qsTr("Its processor or memory is over 90% used") }
         if (m.capacity > 0 && m.running >= m.capacity) return { id: m.id, text: qsTr("%1 is full").arg(name), tip: qsTr("%1 of %2 chats; new ones prefer other machines").arg(m.running).arg(m.capacity) }
         return null
     }).filter(x => x)
     function tooMuch(u) { return !!u && ((u.cpu && u.cpu.percent >= 90) || (u.memory && u.memory.total > 0 && u.memory.used / u.memory.total >= 0.9)) }
     function readLoads() {
         backend.loadMachines()
-        backend.machines.filter(m => m.online).forEach(m => backend.request("GET", "/machines/" + encodeURIComponent(m.id) + "/usage", null, (e, u) => {
+        backend.machines.filter(m => m.online && !m.pressure).forEach(m => backend.request("GET", "/machines/" + encodeURIComponent(m.id) + "/usage", null, (e, u) => {
             if (e) return
             const next = Object.assign({}, side.loads)
             next[m.id] = side.tooMuch(u) ? (next[m.id] || 0) + 1 : 0

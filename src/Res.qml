@@ -445,6 +445,12 @@ QtObject {
         return Array.from(d.notices).map(n => typeof n === "string" ? { text: n } : n).filter(n => n && n.text)
     }
 
+    // a machine's measured pressure (`pressure` on GET /machines and on its usage: switchboard-core:
+    // docs/site/reference/rest-api.md, Machines); null without one, and for a level this app doesn't know
+    function pressureOf(p) { return p && ["ok", "busy", "high"].indexOf(p.level) >= 0 ? p : null }
+    function pressureWord(p) { return p.level === "high" ? qsTr("overloaded") : p.level === "busy" ? qsTr("busy") : qsTr("OK") }
+    function pressureTint(p) { return p.level === "high" ? Ui.bad : p.level === "busy" ? Ui.warn : Ui.ok }
+
     // a kind's capability from a machine's (or a setup line's) `capability`: {docker: {tier, reason?,
     // fix?, docs?, command?, offer?}}, the same shape everywhere ({} when absent: an older machine).
     // A tier this app doesn't know reads as none (the contract's rule: it can't say what runs there):

@@ -61,6 +61,8 @@ ColumnLayout {
         if (i.cpus) parts.push(i.cpus === 1 ? qsTr("1 CPU") : qsTr("%1 CPUs").arg(i.cpus))
         if (i.memory_mb) parts.push(qsTr("%1 GB").arg(Math.round(i.memory_mb / 1024)))
         if (m.disk && m.disk.total) parts.push(m.disk.low ? qsTr("low on disk: %1 free").arg(gb(m.disk.free)) : qsTr("%1 of %2 disk free").arg(gb(m.disk.free)).arg(gb(m.disk.total)))
+        const p = m.online ? Res.pressureOf(m.pressure) : null
+        if (p) parts.push(p.level !== "ok" && p.reason ? p.reason : qsTr("CPU %1%, memory %2%").arg(Math.round(p.cpu_percent || 0)).arg(p.memory_total > 0 ? Math.round(100 - 100 * p.memory_available / p.memory_total) : 0))
         if (i.tailscale_version) parts.push(qsTr("Tailscale %1").arg(i.tailscale_version))
         if (m.id === "local") parts.unshift(qsTr("the server itself"))
         return parts.join(" · ")
@@ -200,6 +202,14 @@ ColumnLayout {
                             text: row.m.outdated ? (row.m.outdated.self_update && !row.m.outdated.reason ? qsTr("updating itself") : qsTr("outdated"))
                                 : !row.m.online ? qsTr("offline") : row.m.removing ? qsTr("removing when idle") : qsTr("no new chats")
                             tint: row.m.outdated ? Ui.warn : !row.m.online ? Ui.bad : Ui.warn
+                        },
+                        Chip { // how hard it is pressed, as the server measures it
+                            objectName: "machinePressure"
+                            readonly property var p: row.m.online && !row.m.outdated ? Res.pressureOf(row.m.pressure) : null
+                            visible: !!p && p.level !== "ok"
+                            text: p ? Res.pressureWord(p) : ""
+                            tint: p ? Res.pressureTint(p) : Ui.muted
+                            tip: p ? p.reason || "" : ""
                         },
                         Repeater {
                             model: row.m.labels || []
