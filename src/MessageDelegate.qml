@@ -31,6 +31,8 @@ Item {
     // chat's agent's: never shown or pressed from here)
     property bool noLinks: false
     signal ask(string text) // (Operator's health check: "look into it" sends this)
+    // the server's words, and the agent's one-line caption, with the model ids in them read as names
+    function named(text) { return (backend.models, backend.providers, backend.withModelNames(text)) }
     readonly property bool isLast: ListView.view ? index === ListView.view.count - 1 : false
 
     width: ListView.view ? ListView.view.width : columnWidth
@@ -708,7 +710,7 @@ Item {
             // The agent's narration (lines it wrote between steps, ChatModel::foldText): the newest
             // as the row's caption; the row opens to all of them, in order between the steps.
             objectName: "workRow"
-            readonly property string caption: m.caption || ""
+            readonly property string caption: msg.named(m.caption || "")
             readonly property bool narrated: (m.notes || 0) > 0
             // opened: kept by the model (meta.open, ChatModel::setWorkOpen), so a rebuilt
             // transcript keeps it; a view without one keeps it here
@@ -1048,7 +1050,7 @@ Item {
             readonly property string model: msg.meta.model ? backend.modelLabel(msg.meta.model) : ""
             readonly property string meta: {
                 if (busy) {
-                    const step = info.current || ((info.stage || "") + (info.subject ? " " + info.subject : ""))
+                    const step = msg.named(info.current || "") || ((info.stage || "") + (info.subject ? " " + info.subject : ""))
                     return (info.total > 0 ? qsTr("%1/%2").arg(info.done).arg(info.total) : "") + (info.total > 0 && step ? " · " : "") + step
                 }
                 if (finished) return (msg.status === "done" ? qsTr("done") : qsTr("reported")) + (model ? " · " + model : "")
@@ -1198,7 +1200,7 @@ Item {
                         width: parent.width - 20
                         textFormat: Text.PlainText
                         text: cc.phase === "handover" ? qsTr("Waiting for this chat to hand it over")
-                                                      : qsTr("Started on Switchboard's record of this chat: %1").arg(msg.meta.why || qsTr("no handover"))
+                                                      : qsTr("Started on Switchboard's record of this chat: %1").arg(msg.named(msg.meta.why || "") || qsTr("no handover"))
                         color: Ui.muted
                         font.pixelSize: Ui.fontSmall
                         wrapMode: Text.Wrap
@@ -1240,7 +1242,7 @@ Item {
                         textFormat: Text.PlainText
                         text: !cc.ended ? cc.said
                             : cc.outcome === "finished" ? qsTr("%1 · ended, %2").arg(cc.said).arg(cc.freed)
-                            : qsTr("Ended%1 · %2").arg(msg.meta.why ? ": " + msg.meta.why : "").arg(cc.freed)
+                            : qsTr("Ended%1 · %2").arg(msg.meta.why ? ": " + msg.named(msg.meta.why) : "").arg(cc.freed)
                         color: parent.good ? Ui.ok : Ui.warn
                         font.pixelSize: Ui.fontSmall
                         width: Math.min(implicitWidth, ccol.width - 20)
@@ -1411,7 +1413,8 @@ Item {
                 }
                 Text {
                     textFormat: Text.PlainText
-                    text: msg.title + (msg.detail ? " — " + msg.detail : "")
+                    readonly property string line: msg.title + (msg.detail ? " — " + msg.detail : "")
+                    text: msg.meta.named || ["unplug", "warning", "stop"].includes(msg.meta.icon) ? msg.named(line) : line // (others can quote the user or an agent)
                     color: Ui.muted
                     font.pixelSize: Ui.fontSmall
                     wrapMode: msg.meta.wrap ? Text.Wrap : Text.NoWrap
@@ -2358,7 +2361,7 @@ Item {
                     objectName: "errorText"
                     Layout.fillWidth: true
                     textFormat: Text.PlainText
-                    text: failed.plan !== "plan_limit" ? msg.text
+                    text: failed.plan !== "plan_limit" ? msg.named(msg.text)
                         : qsTr("Your ChatGPT plan, or the share of it Switchboard may use, has no more room for now. OpenAI doesn't say when that changes. Send a message to carry on.")
                     color: failed.plan ? Ui.text : Ui.bad
                     font.pixelSize: Ui.fontBody

@@ -64,6 +64,7 @@ Rectangle {
     // would be lost, so the server refuses and lists it; the user can then discard it.
     property var doneBlock: null // {id, title, uncommitted: [{repo, files}]}
     property string doneErr: ""
+    function named(text) { return (backend.models, backend.providers, backend.withModelNames(text)) }
     function markDone(id, title, discard) {
         doneErr = ""
         backend.request("POST", "/threads/" + id + "/done" + (discard ? "?discard=1" : ""), null, (e, r) => {
@@ -451,7 +452,7 @@ Rectangle {
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
                     text: pane.doneBlock ? qsTr("%1 has work that isn't committed. Marking it done deletes its workspace, so this would be lost:").arg(pane.doneBlock.title)
-                                         : pane.doneErr
+                                         : pane.named(pane.doneErr)
                     color: Ui.strong
                     font.pixelSize: Ui.fontBody
                 }
@@ -974,7 +975,7 @@ Rectangle {
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.Wrap
             text: backend.mainError === "" ? qsTr("Opening %1…").arg(backend.project.name || "")
-                                           : qsTr("This project can't start its agent yet: %1").arg(backend.mainError)
+                                           : qsTr("This project can't start its agent yet: %1").arg(pane.named(backend.mainError))
             color: backend.mainError === "" ? Ui.muted : Ui.text
             font.pixelSize: Ui.fontBody
         }

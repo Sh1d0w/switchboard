@@ -1203,6 +1203,74 @@ void SwitchboardTests::workDetailNamesModels() {
     QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
 }
 
+// The chat page too, but for what the agent wrote as a message and the user's answer.
+void SwitchboardTests::chatNamesModels() {
+    MainWindowHarness mw;
+    QVERIFY(mw.ready);
+    seedWindow(mw.backend, mw.pid);
+    Backend &b = mw.backend;
+    b.m_providers = {QVariantMap{{"id", "pv_408b73b73f"}, {"name", "Anthropic"}, {"kind", "anthropic"}}};
+    b.m_models = {QVariantMap{{"id", "pv_408b73b73f/claude-opus-5-5"}, {"name", "claude-opus-5-5"}, {"provider_id", "pv_408b73b73f"}, {"caps", QVariantMap{}}}};
+    b.m_modelsLoaded = true;
+    b.m_todos = {QVariantMap{{"id", "1"}, {"content", "Read the importer"}, {"status", "completed"}},
+                 QVariantMap{{"id", "2"}, {"content", "Import the catalogue with pv_408b73b73f/claude-opus-5-5"}, {"status", "in_progress"}},
+                 QVariantMap{{"id", "3"}, {"content", "Compare it with pv_0123456789/gpt-5.5-codex"}, {"status", "pending"}}};
+    const QVariantMap start = ev(1, "user_message", {{"text", "Import the autumn catalogue."}});
+    b.m_chat.load({start,
+                   ev(2, "warning", {{"message", "pv_0123456789/gpt-5.5-codex is slow to answer"}}),
+                   ev(3, "error", {{"kind", "model_unreachable"}, {"message", "The model couldn't be reached (pv_408b73b73f/claude-opus-5-5: overloaded)."}}),
+                   ev(4, "error", {{"message", "Import failed: pv_0123456789/gpt-5.5-codex gave no answer"}}),
+                   ev(5, "answer", {{"id", "ib_gone"}, {"text", "Use pv_0123456789/gpt-5.5-codex"}}),
+                   ev(6, "assistant_text", {{"message_id", "m1"}, {"text", "I ran it on `pv_0123456789/gpt-5.5-codex`."}}),
+                   ev(7, "subagent_started", {{"child", "h1"}, {"role", "implementer"}, {"title", "Fix the login form"}}),
+                   ev(8, "consult", {{"child", "tc1"}, {"state", "working"}, {"handover", "record"}, {"why", "pv_0123456789/gpt-5.5-codex is over its limit"}}),
+                   ev(9, "consult_freed", {{"outcome", "failed"}, {"why", "no usable model (\"pv_0123456789/gpt-5.5-codex\")"}, {"left", 0}})});
+    QVariantMap h1 = b.m_threads.value("h1").toMap();
+    h1["status"] = "running";
+    b.m_threads["h1"] = h1;
+    b.handleEvent(streamEvent(50, "todo_update", "h1", {{"items", QVariantList{QVariantMap{{"content", "Ask pv_0123456789/gpt-5.5-codex"}, {"status", "in_progress"}}}}}));
+    std::unique_ptr<QQmlApplicationEngine> engine;
+    QQuickWindow *w = mw.open(engine);
+    QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+    w->resize(1100, 860);
+    auto *chat = w->findChild<QQuickItem *>("chatPane");
+    QVERIFY(chat);
+    QTRY_VERIFY2(textsIn(chat).contains("Import failed: GPT 5.5 Codex gave no answer"), qPrintable(textsIn(chat)));
+    const QString page = textsIn(chat);
+    for (const char *words : {"GPT 5.5 Codex is slow to answer", "The model couldn't be reached (Anthropic · Opus 5.5: overloaded).",
+                              "Import the catalogue with Anthropic · Opus 5.5", "0/1 · Ask GPT 5.5 Codex",
+                              "Started on Switchboard's record of this chat: GPT 5.5 Codex is over its limit",
+                              "Consult ended (no usable model (\"GPT 5.5 Codex\")): its runner", "You answered: Use pv_0123456789/gpt-5.5-codex"})
+        QVERIFY2(page.contains(words), qPrintable(page));
+    QCOMPARE(page.count("pv_"), 1); // (the answer; the agent's message is no QQuickText)
+    QCOMPARE(b.m_chat.items().at(5).text, QString("I ran it on `pv_0123456789/gpt-5.5-codex`."));
+    mw.shot(w, "chat-names-models");
+
+    auto *plan = w->findChild<QQuickItem *>("chatPlan");
+    QVERIFY(plan);
+    plan->setProperty("expanded", true);
+    QTRY_VERIFY2(textsIn(plan).contains("Compare it with GPT 5.5 Codex"), qPrintable(textsIn(plan)));
+    QVERIFY(!textsIn(plan).contains("pv_"));
+    plan->setProperty("expanded", false);
+
+    auto *toast = w->findChild<QObject *>("toast");
+    QVERIFY(toast);
+    emit b.messageFailed("Hi", "the mentioned model \"pv_0123456789/gpt-5.5-codex\" is no longer available; pick another", {}, {}, "main");
+    QCOMPARE(toast->property("message").toString(), QString("Not sent: the mentioned model \"GPT 5.5 Codex\" is no longer available; pick another"));
+    emit b.toast("pv_408b73b73f/claude-opus-5-5 can't call tools");
+    QCOMPARE(toast->property("message").toString(), QString("Anthropic · Opus 5.5 can't call tools"));
+
+    // a line said between steps is the row's caption, by name; opened, it is the agent's own words
+    QVERIFY(mw.ownWarnings().isEmpty());
+    b.m_chat.load({start,
+                   ev(2, "assistant_text", {{"message_id", "m1"}, {"text", "Asking pv_0123456789/gpt-5.5-codex next."}}),
+                   ev(3, "tool_call", {{"id", "c1"}, {"kind", "read"}, {"title", "calc.py"}, {"status", "completed"}}),
+                   ev(4, "tool_call", {{"id", "c2"}, {"kind", "read"}, {"title", "abs.py"}, {"status", "completed"}})});
+    b.m_chat.endStreaming();
+    QTRY_VERIFY2(textsIn(chat).contains("Asking GPT 5.5 Codex next."), qPrintable(textsIn(chat)));
+    QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+}
+
 // The list scrolled away from the row the keyboard is on stays there when the focus comes back,
 // from another window or a dialog; the arrows bring their row into view.
 void SwitchboardTests::workListKeepsItsPlace() {

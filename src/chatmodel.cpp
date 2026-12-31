@@ -1660,7 +1660,7 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
                      : why.isEmpty() ? tr("Consult ended: its runner, processes and files were freed. This chat is read-only now.")
                                      : tr("Consult ended (%1): its runner, processes and files were freed. This chat is read-only now.").arg(why);
         }
-        it.meta = {{"icon", unconfirmed ? "warning" : "done"}};
+        it.meta = {{"icon", unconfirmed ? "warning" : "done"}, {"named", true}}; // (the reason can hold a model's id)
     } else if (type == "relayed") { // (older servers: the coordinator hears what the user tells a helper; not news to the user)
         return false;
     } else if (type == "memory_write") {

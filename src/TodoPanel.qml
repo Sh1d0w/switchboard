@@ -23,7 +23,8 @@ Item {
     readonly property real progress: steps.length ? completed / steps.length : 0
     readonly property bool allDone: steps.length > 0 && completed === steps.length
     readonly property bool has: items.length > 0
-    readonly property string stepText: current ? (markdown.revision, markdown.chatTitled(current.content))
+    function named(text) { return (backend.models, backend.providers, backend.withModelNames(text)) }
+    readonly property string stepText: current ? (markdown.revision, markdown.chatTitled(named(current.content)))
                                      : allDone ? qsTr("All done") : has ? qsTr("Every step dropped") : ""
     readonly property string statusText: {
         const n = steps.length, parts = []
@@ -348,7 +349,7 @@ Item {
                     width: row.width - x - (now.visible ? now.implicitWidth + 26 : 14)
                     // a chat's id (as agents write them) shows as a link to it, by its title
                     textFormat: Text.StyledText
-                    text: (markdown.revision, markdown.chatLinked(row.content))
+                    text: (markdown.revision, markdown.chatLinked(panel.named(row.content)))
                     linkColor: Ui.accent
                     onLinkActivated: (link) => backend.openLink(link)
                     wrapMode: Text.Wrap
