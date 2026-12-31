@@ -468,8 +468,9 @@ ColumnLayout {
         title: qsTr("Add a machine")
         description: ((backend.server.network || {}).machines === false)
             ? qsTr("This server is reachable on its own computer only, so other computers can't join it. Set it up on a network (Tailscale, Headscale or another mesh), or have the machine forward the port over SSH (see the docs: Add machines).")
-            : pane.networkName !== "" ? qsTr("Any Linux computer with Docker on the server's network (%1).").arg(pane.networkName)
-            : qsTr("Any Linux computer with Docker on the server's network.") // (a server that doesn't say its network)
+            : (backend.server.network || {}).kind === "tailscale" ? qsTr("Name a Linux computer, then set it up over SSH or run a command on it.")
+            : pane.networkName !== "" ? qsTr("Name a Linux computer on the server's network (%1), then set it up over SSH or run a command on it.").arg(pane.networkName)
+            : qsTr("Name a Linux computer on the server's network, then set it up over SSH or run a command on it.") // (a server that doesn't say its network)
         SettingsCard {
             spacing: 10
             RowLayout {
@@ -491,7 +492,7 @@ ColumnLayout {
                 Text {
                     textFormat: Text.PlainText
                     Layout.fillWidth: true
-                    text: qsTr("Installs what's missing there over SSH, with your keys, and joins the pool.")
+                    text: qsTr("Sets it up over SSH, with your keys, and adds it to the pool.")
                     color: Ui.muted; font.pixelSize: Ui.fontBody
                     elide: Text.ElideRight
                 }
@@ -526,14 +527,16 @@ ColumnLayout {
         visible: pane.added !== null
         tone: Ui.accent
         spacing: 10
-        Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: qsTr("On “%1” (Linux with Docker, on the server's network), run this and paste the token when it asks:").arg(pane.added ? pane.added.machine.name : ""); color: Ui.strong; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap }
+        Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: (pane.added && (pane.added.install || "").indexOf("/add-machine.sh") >= 0
+                ? qsTr("Paste this into a terminal on “%1”, and the token when it asks. It installs what's missing and joins the pool. If it stops, run it again.")
+                : qsTr("On “%1” (Linux with Docker, on the server's network), run this and paste the token when it asks:")).arg(pane.added ? pane.added.machine.name : ""); color: Ui.strong; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap }
         Repeater {
             model: pane.added ? [[qsTr("Command"), pane.added.install], [qsTr("Token"), pane.added.token]] : []
             RowLayout {
                 required property var modelData
                 Layout.fillWidth: true
                 Text { textFormat: Text.PlainText; Layout.preferredWidth: 70; text: modelData[0]; color: Ui.muted; font.pixelSize: Ui.fontBody }
-                Field { Layout.fillWidth: true; text: modelData[1]; readOnly: true; selectByMouse: true; font.family: Ui.mono; font.pixelSize: Ui.fontSmall }
+                Field { Layout.fillWidth: true; text: modelData[1]; readOnly: true; selectByMouse: true; Component.onCompleted: cursorPosition = 0; font.family: Ui.mono; font.pixelSize: Ui.fontSmall }
                 IconButton { icon: "copy"; tip: qsTr("Copy"); onClicked: { clip.text = modelData[1]; clip.selectAll(); clip.copy() } }
             }
         }

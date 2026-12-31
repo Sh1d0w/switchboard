@@ -1145,6 +1145,7 @@ private slots:
     void androidProjectSection();
     void androidSettingsCard();
     void addingAMachineIsConfirmed();
+    void addMachineWords();
     void androidMachineLimit();
     void androidMachineView();
     void deviceWatchInTheWindow();
