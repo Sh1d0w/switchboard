@@ -117,6 +117,9 @@ void SwitchboardTests::usagePaneFiltersAndPlans() {
     h.backend.setEngine(h.view.engine());
     QObject *pane = h.find("pane");
     QMetaObject::invokeMethod(pane, "load");
+    QTRY_VERIFY2(h.texts().contains("No usage today"), qPrintable(h.texts())); // (it opens on today)
+    itemsNamed(h.view.contentItem(), "usagePeriod").value(0)->forceActiveFocus();
+    QTest::keyClick(&h.view, Qt::Key_Right);
     QTRY_VERIFY2(h.texts().contains("100.0M"), qPrintable(h.texts()));
     const auto has = [&](std::initializer_list<const char *> texts) {
         for (const char *t : texts)
@@ -182,7 +185,7 @@ void SwitchboardTests::usagePaneFiltersAndPlans() {
     pane->setProperty("days", 30);
     QMetaObject::invokeMethod(pane, "fetch", Q_ARG(QVariant, false));
     QTRY_VERIFY2(h.texts().contains("No usage in the last 30 days"), qPrintable(h.texts()));
-    QTRY_COMPARE(host.count("GET", "/usage/report"), 6);
+    QTRY_COMPARE(host.count("GET", "/usage/report"), 7);
     QVERIFY(h.texts().contains("No usage in the last 30 days"));
 }
 

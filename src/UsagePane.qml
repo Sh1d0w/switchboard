@@ -9,7 +9,7 @@ import "usage.js" as Usage
 ColumnLayout {
     id: pane
     spacing: 16
-    property int days: 7
+    property int days: 1
     property var report: null
     property real arrived: 0        // when the report came, on this computer's clock
     property real now: Date.now()   // the server's clock, ms
