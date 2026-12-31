@@ -811,7 +811,7 @@ void SwitchboardTests::addingAMachineIsConfirmed() {
             const bool ok = r.headers.value("X-Switchboard-Confirm") == "sbd_ok";
             added += ok;
             status = ok ? 201 : 409;
-            out = ok ? R"({"machine":{"id":"m1","name":"atlas"},"token":"sbm_x","server":"http://pier:7777"})" : R"({"error":"confirm_required"})";
+            out = ok ? R"({"machine":{"id":"m1","name":"atlas"},"token":"sbm_x","install":"curl -fsSL http://pier:7777/machine/install.sh | sh","server":"http://pier:7777"})" : R"({"error":"confirm_required"})";
             return true;
         }
         return false;
