@@ -176,7 +176,8 @@ void SwitchboardTests::todoPanelStepper() {
     const QString shown = h.texts(named("planCard"));
     for (const char *t : {"paused", "waiting", "PR #9 is open", "outdated", "No agent is working on this"})
         QVERIFY2(shown.contains(t), t);
-    QVERIFY(!shown.contains("now") && !shown.contains("Soon"));
+    QVERIFY(!shown.contains("Soon"));
+    QTRY_VERIFY(!h.texts(named("planCard")).contains("now")); // (the list before is still fading out)
     h.shot("plan-stepper-held");
     // it's at work again: "now" is back, and the reason goes
     h.backend.m_todos[1] = todo("2", "Fix the login redirect", "in_progress");
