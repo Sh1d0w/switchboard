@@ -50,8 +50,8 @@ public:
         m_expiry->start(ms);
     }
     // A PNG, given as a data: URL (a design canvas's artboard drawn by its page), on the
-    // clipboard: "" when it's there, else why not. It is offered as a picture and as a file
-    // called name, as file managers paste only files. Only a PNG that reads as one is put there.
+    // clipboard: "" when it's there, else why not. It is offered as a picture, and as a file
+    // called name to file managers, which paste only files. Only a PNG that reads as one is put there.
     Q_INVOKABLE QString copyImage(const QString &dataUrl, const QString &name) const {
         const QByteArray png = CanvasExport::png(dataUrl);
         if (png.isEmpty())
@@ -59,11 +59,10 @@ public:
         auto *mime = new QMimeData;
         mime->setData(QStringLiteral("image/png"), png); // (no setImageData: Wayland would get it encoded again)
         // (a file that can't be written leaves the picture alone; no text either way: a text field would paste the path)
-        if (const QString file = keepCopied(png, name); !file.isEmpty()) {
-            const QUrl url = QUrl::fromLocalFile(file);
-            mime->setUrls({url});
-            mime->setData(QStringLiteral("x-special/gnome-copied-files"), "copy\n" + url.toEncoded());
-        }
+        // In file managers' own format, not as text/uri-list too: with one, Qt's browsers give a page
+        // no picture, and an app in a sandbox may not be able to read the file.
+        if (const QString file = keepCopied(png, name); !file.isEmpty())
+            mime->setData(QStringLiteral("x-special/gnome-copied-files"), "copy\n" + QUrl::fromLocalFile(file).toEncoded());
         QGuiApplication::clipboard()->setMimeData(mime);
         return {};
     }

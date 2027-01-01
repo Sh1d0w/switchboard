@@ -28,5 +28,6 @@
   "%n comment(s) weren't sent — click to open them": { "one": "%n comment wasn't sent — click to open it", "other": "%n comments weren't sent — click to open them" },
   "%n change(s) wait for you": { "one": "%n change waits for you", "other": "%n changes wait for you" },
   "%n timer(s) · next %1": { "one": "%n timer · next %1", "other": "%n timers · next %1" },
+  "%n artboard(s), a page each": { "one": "%n artboard, a page each", "other": "%n artboards, a page each" },
   "%n connected tool(s)": { "one": "%n connected tool", "other": "%n connected tools" }
 }

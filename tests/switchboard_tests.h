@@ -545,6 +545,10 @@ private:
         }
         // what the page posts on the bridge, as a page that says it itself would
         void say(const QString &json) { js("console.info('sb-canvas ' + JSON.stringify(" + json + "))"); }
+        // the copied picture's file, as a file manager is told of it
+        static QString copiedFile() {
+            return QUrl::fromEncoded(QGuiApplication::clipboard()->mimeData()->data("x-special/gnome-copied-files").split('\n').value(1)).toLocalFile();
+        }
         // the artboard so named in view (its tab clicked)
         bool show(const QString &board) {
             js(QString("Array.prototype.forEach.call(document.querySelectorAll('button'), function (b) { if (b.textContent === '%1') b.click(); })").arg(board));

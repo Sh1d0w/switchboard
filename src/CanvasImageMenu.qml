@@ -16,7 +16,7 @@ Popup {
     signal pngRequested()
     signal pdfRequested()
 
-    width: 320
+    width: 340
     padding: 6
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
     focus: true // (Esc reaches it at once)

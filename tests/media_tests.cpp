@@ -1545,8 +1545,8 @@ void SwitchboardTests::clipboardCopiesPicture() {
     const QMimeData *m = QGuiApplication::clipboard()->mimeData();
     QVERIFY(m);
     QCOMPARE(m->data("image/png"), png);
-    QCOMPARE(m->urls().size(), 1);
-    const QString file = m->urls().first().toLocalFile();
+    QVERIFY(!m->hasUrls()); // (some browsers would give a page the link and no picture)
+    const QString file = copied.filePath("Shop #1 - A Home.png");
     QCOMPARE(QFileInfo(file).fileName(), QString("Shop #1 - A Home.png"));
     QCOMPARE(m->data("x-special/gnome-copied-files"), "copy\n" + QUrl::fromLocalFile(file).toEncoded());
     QVERIFY(m->data("x-special/gnome-copied-files").endsWith("/Shop%20%231%20-%20A%20Home.png"));
@@ -1582,7 +1582,8 @@ void SwitchboardTests::clipboardCopiesPicture() {
     QCOMPARE(clipboard.copyImage(url, "B.png"), QString());
     m = QGuiApplication::clipboard()->mimeData();
     QCOMPARE(m->data("image/png"), png);
-    QVERIFY(!m->hasUrls());
+    QCOMPARE(m->formats(), QStringList("image/png"));
+    QCOMPARE(backend.pasteFiles().size(), 1);
     QVERIFY(inTheWay.remove());
 
     QVERIFY(!clipboard.copyImage("data:image/svg+xml;base64,PHN2Zy8+", "B.png").isEmpty());

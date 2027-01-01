@@ -1534,9 +1534,8 @@ void SwitchboardTests::canvasCopiesFromItsMenu() {
     QImage img;
     QVERIFY(m && img.loadFromData(m->data("image/png"), "PNG"));
     QCOMPARE(img.width(), 2400); // (1200 px wide, at twice its size)
-    QCOMPARE(m->urls().size(), 1);
-    QCOMPARE(m->urls().first().fileName(), QString("Fernwood autumn storefront - B Product.png"));
-    QFile f(m->urls().first().toLocalFile());
+    QFile f(CanvasRig::copiedFile());
+    QCOMPARE(QFileInfo(f).fileName(), QString("Fernwood autumn storefront - B Product.png"));
     QVERIFY(f.open(QIODevice::ReadOnly));
     QCOMPARE(f.readAll(), m->data("image/png"));
     QVERIFY2(c.mw.ownWarnings().isEmpty(), qPrintable(c.mw.ownWarnings()));
@@ -1757,7 +1756,7 @@ void SwitchboardTests::canvasOffersSections() {
     c.mw.shot(c.w, "canvas-image-menu-sections");
     QVERIFY(c.press(menu, "canvasImageCopy"));
     QTRY_COMPARE_WITH_TIMEOUT(c.toast(), QString("Copied A3 · Hero buttons as an image"), 25000);
-    QCOMPARE(QGuiApplication::clipboard()->mimeData()->urls().value(0).fileName(), QString("Fernwood autumn storefront - A3 Hero buttons.png"));
+    QCOMPARE(QFileInfo(CanvasRig::copiedFile()).fileName(), QString("Fernwood autumn storefront - A3 Hero buttons.png"));
     menu = c.imageMenu();
     QVERIFY(menu);
     QTRY_COMPARE(menu->property("scope").toString(), QString("section"));

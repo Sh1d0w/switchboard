@@ -4735,16 +4735,18 @@ QVariantList Backend::pasteFiles() {
     if (!md)
         return {};
     QVariantList out;
-    if (md->hasUrls()) { // files copied in a file manager
-        for (const QUrl &u : md->urls())
-            if (u.isLocalFile())
-                out << localFile(u.toString());
-        if (!out.isEmpty())
-            return out;
-    }
-    if (!md->hasImage() || md->hasText()) // text with a picture of it (an office app) pastes as text
+    QList<QUrl> urls = md->urls(); // files copied in a file manager
+    if (urls.isEmpty()) // (only in file managers' own format: Clipboard::copyImage)
+        for (const QByteArray &line : md->data(QStringLiteral("x-special/gnome-copied-files")).split('\n').mid(1))
+            urls << QUrl::fromEncoded(line.trimmed());
+    for (const QUrl &u : std::as_const(urls))
+        if (u.isLocalFile())
+            out << localFile(u.toString());
+    if (!out.isEmpty())
+        return out;
+    if (md->hasText()) // text with a picture of it (an office app) pastes as text
         return {};
-    const QImage img = qvariant_cast<QImage>(md->imageData());
+    const QImage img = md->hasImage() ? qvariant_cast<QImage>(md->imageData()) : QImage::fromData(md->data(QStringLiteral("image/png")));
     if (img.isNull())
         return {};
     // into the attachment cache, which forgets it in two weeks
