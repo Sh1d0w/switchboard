@@ -562,10 +562,13 @@ void SwitchboardTests::canvasQueueEditsRemovesAndDiscards() {
         clickOn(c.w, itemsNamed(bar, "canvasQueueKeep").value(0));
     QTRY_VERIFY(!bar->property("asking").toBool());
     QCOMPARE(c.texts().size(), 50);
+    QMetaObject::invokeMethod(c.big, "editComment", Q_ARG(QVariant, QString("u0")));
+    QTRY_COMPARE(c.input->property("text").toString(), QString("n0"));
     clickOn(c.w, itemsNamed(bar, "canvasQueueDiscard").value(0));
     QTRY_VERIFY(bar->property("asking").toBool());
     clickOn(c.w, itemsNamed(bar, "canvasQueueDiscardAll").value(0));
     QTRY_COMPARE(c.texts().size(), 0);
+    QTRY_VERIFY(!c.big->property("commentOpen").toBool()); // (the one being edited went with them)
     QTRY_VERIFY(!bar->isVisible());
     QTRY_COMPARE(c.ask("document.querySelectorAll('.sb-pin').length"), QString("0"));
     QCOMPARE(c.attempts.size(), 0);

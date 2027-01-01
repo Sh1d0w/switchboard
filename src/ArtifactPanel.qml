@@ -549,6 +549,7 @@ Rectangle {
                 backend.toast(count === 1 ? qsTr("Comment not sent: %1. It is kept.").arg(why.replace(/\.\s*$/, "")) : qsTr("%1 comments not sent: %2. They are kept.").arg(count).arg(why.replace(/\.\s*$/, "")))
         }
         onSaid: (message) => toastHint.show(message)
+        onDiscarded: if (panel.pick && panel.pick.uid !== "") panel.dropComposer() // (the one being edited went too; a new one stays)
     }
     CanvasQueueList {
         id: queueList
@@ -1094,6 +1095,14 @@ Rectangle {
         else
             pageKeys()
         backToList = false
+    }
+    function dropComposer() {
+        pick = null
+        pickGated = true
+        pickMissing = ""
+        backToList = false
+        composer.load("", [])
+        page("unpick")
     }
     function pageKeys() { // (H, C and Esc go to the canvas again)
         if (pageLoader.item && visible)

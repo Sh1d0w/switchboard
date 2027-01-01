@@ -23,6 +23,7 @@ QtObject {
     signal sent(string artifactId, var items, string toTitle)
     signal failed(string artifactId, int count, string why)
     signal said(string message)
+    signal discarded()
 
     function load(id) {
         artifactId = id
@@ -92,6 +93,7 @@ QtObject {
         removed = null
         setError(artifactId, "")
         write(artifactId, [])
+        discarded()
     }
     // the artifact is gone, and what was kept for it
     function forget() {
