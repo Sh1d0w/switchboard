@@ -1528,11 +1528,14 @@ void SwitchboardTests::canvasCopiesFromItsMenu() {
     c.put("ar_canvas", CanvasRig::fixture("server-canvas.html"));
     QVERIFY2(c.start("ar_canvas"), qPrintable(c.mw.warnings.join("\n")));
     QVERIFY(c.show("B"));
+    // (an older server's page: it can't draw a section)
+    c.say("{t:'ready',v:2,boards:[{id:'A',title:'A · Home'},{id:'B',title:'B · Product'}],can:['image']}");
+    QTRY_VERIFY(!c.big->property("canvasPart").toBool());
     QGuiApplication::clipboard()->clear();
     QObject *menu = c.imageMenu();
     QVERIFY(menu);
     c.mw.shot(c.w, "canvas-image-menu");
-    QVERIFY(itemsNamed(qvariant_cast<QQuickItem *>(menu->property("contentItem")), "canvasImageSection").isEmpty()); // (this page can't draw one)
+    QVERIFY(itemsNamed(qvariant_cast<QQuickItem *>(menu->property("contentItem")), "canvasImageSection").isEmpty());
     QVERIFY(c.press(menu, "canvasImageCopy"));
     QTRY_COMPARE_WITH_TIMEOUT(c.toast(), QString("Copied B · Product as an image"), 25000);
     const QMimeData *m = QGuiApplication::clipboard()->mimeData();
