@@ -827,7 +827,8 @@ Rectangle {
             return
         const parts = JSON.parse(JSON.stringify(list || [])) // (a list from the page is no JavaScript array yet)
         imageMenu.sections = (Array.isArray(parts) ? parts : []).slice(0, 999)
-            .filter(p => p && typeof p.id === "string" && /^[A-Z][0-9]{1,3}$/.test(p.id) && p.id[0] === board)
+            .filter((p, i, all) => p && typeof p.id === "string" && /^[A-Z][0-9]{1,3}$/.test(p.id) && p.id[0] === board
+                && all.findIndex(q => q && q.id === p.id) === i)
             .map(p => {
                 const label = partLabel(p.id, p.label)
                 return { id: p.id, label: label, name: label ? p.id + " · " + label : p.id, file: (p.id + " " + label).trim() }

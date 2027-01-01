@@ -1767,7 +1767,7 @@ void SwitchboardTests::canvasOffersSections() {
     // (the server's page that can, as switchboard-core's canvas.js answers)
     c.js(R"((function () { var d = window.sbCanvas.snapshot; window.asked = [];
   window.sbCanvas.parts = function (b) { return [{ id: b + '1', label: 'Header' }, { id: b + '3', label: 'Hero\n buttons' }, { id: b + '4', label: '' },
-    { id: 'Z9', label: 'not here' }, { id: '<b>', label: 'x' }, null]; };
+    { id: b + '3', label: 'again' }, { id: 'Z9', label: 'not here' }, { id: '<b>', label: 'x' }, null]; };
   window.sbCanvas.snapshot = function (id, o) { window.asked.push(id); return d(id.slice(0, 1), o); }; })())");
     c.say("{t:'ready',v:2,boards:[{id:'A',title:'A · Home'},{id:'B',title:'B · Product'}],can:['image','part']}");
     QTRY_VERIFY(c.big->property("canvasPart").toBool());

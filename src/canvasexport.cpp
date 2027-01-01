@@ -35,7 +35,6 @@ QByteArray CanvasExport::png(const QString &dataUrl, QImage *image) {
 
 QString CanvasExport::write(const QString &path, const QByteArray &bytes) {
     QSaveFile f(path);
-    f.setDirectWriteFallback(true); // (a folder where only the file itself can be written)
     if (!f.open(QIODevice::WriteOnly))
         return f.errorString();
     WholeWrites out(&f);
@@ -89,7 +88,8 @@ QString CanvasExport::addPage(const QString &dataUrl, qreal scale) {
         m_pdf->setPageSize(size);
         m_painter = std::make_unique<QPainter>();
         ok = m_painter->begin(m_pdf.get());
-        m_painter->setRenderHint(QPainter::LosslessImageRendering); // (else JPEG, which blurs text)
+        if (ok)
+            m_painter->setRenderHint(QPainter::LosslessImageRendering); // (else JPEG, which blurs text)
     } else {
         ok = m_pdf->setPageSize(size) && m_pdf->newPage();
     }

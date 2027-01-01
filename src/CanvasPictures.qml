@@ -55,7 +55,7 @@ Item {
                 said(qsTr("Drawing %1 (%2 of %3)…").arg(whats[i].name).arg(i + 1).arg(whats.length), qsTr("Cancel"), () => pics.cancel(), true)
             draw(qsTr("Not saved: %1"), whats[i], brand, (x) => {
                 // (a page before scale is an older server's: it draws at twice the size)
-                const why = canvasExport.addPage(x.data, typeof x.scale === "number" && x.scale > 0 ? x.scale : 2)
+                const why = canvasExport.addPage(x.data, x.scale >= 0.01 && x.scale <= 8 ? x.scale : 2)
                 if (why)
                     saved(file, why)
                 else
