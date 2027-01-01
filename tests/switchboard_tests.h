@@ -1025,6 +1025,7 @@ private slots:
     void downloadWaitsAndGoesOn();
     void downloadFailures();
     void downloadOpensOnlyWhenQuick();
+    void downloadUnderTwoNamesIsOne();
     void downloadNamesAreSafe();
     void fileRowShowsItsDownload();
     void documentCardShowsItsDownload();

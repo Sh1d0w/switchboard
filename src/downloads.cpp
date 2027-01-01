@@ -18,13 +18,14 @@
 
 static const QString savedKeys = QStringLiteral("downloads/saved"), askedKeys = QStringLiteral("downloads/asked");
 
-// a whole copy of it in the cache, under whatever name it was first asked for ("" none)
-static QString cachedAs(const QString &exact, const QString &sha) {
+// a whole copy of it in the cache, under whatever name it was first asked for ("" none);
+// toOpen: only under a name that is safe to open
+static QString cachedAs(const QString &exact, const QString &sha, bool toOpen) {
     if (QFile::exists(exact))
         return exact;
     const QDir dir = QFileInfo(exact).dir();
     for (const QString &f : dir.entryList({sha + "-*"}, QDir::Files))
-        if (!f.endsWith(QLatin1String(".part")) && !f.endsWith(QLatin1String(".sparse")))
+        if (!f.endsWith(QLatin1String(".part")) && !f.endsWith(QLatin1String(".sparse")) && (!toOpen || Downloads::opensHere(f)))
             return dir.filePath(f);
     return {};
 }
@@ -81,7 +82,8 @@ Downloads::Item *Downloads::known(const QString &kind, const QString &sha, const
         item.saved = saved;
         item.total = item.received = QFileInfo(saved).size();
     } else if (const QVariantMap asked = s.value(askedKeys + "/" + kind + "-" + sha).toMap(); !asked.isEmpty()) {
-        item.received = keptOf(Backend::blobPath(sha, name));
+        item.name = asked.value("name").toString(); // (its part is under that name)
+        item.received = keptOf(Backend::blobPath(sha, item.name));
         if (item.received <= 0)
             return nullptr;
         item.phase = "stopped";
@@ -97,12 +99,12 @@ QVariantMap Downloads::state(const QString &kind, const QString &sha, const QStr
     static const QRegularExpression hex("^[0-9a-f]{64}$");
     if (!hex.match(sha).hasMatch())
         return {{"phase", QString()}};
-    const QString path = Backend::blobPath(sha, name);
     const Item *known = this->known(kind, sha, name);
     const Item d = known ? *known : Item{kind, sha, name};
+    const bool here = !d.active() && !cachedAs(Backend::blobPath(sha, name), sha, opensHere(name)).isEmpty();
     return {{"phase", d.phase}, {"received", double(d.received)}, {"total", double(d.total)}, {"started", d.started}, {"opened", d.opened},
             {"saving", d.saving}, {"perSecond", double(d.perSecond)}, {"left", d.left}, {"why", d.why}, {"resumable", d.resumable},
-            {"recent", d.recent}, {"saved", d.saved}, {"url", d.path.isEmpty() ? QString() : QUrl::fromLocalFile(d.path).toString()}, {"here", QFile::exists(path)}, {"opensHere", opensHere(name)}};
+            {"recent", d.recent}, {"saved", d.saved}, {"url", d.path.isEmpty() ? QString() : QUrl::fromLocalFile(d.path).toString()}, {"here", here}, {"opensHere", opensHere(name)}};
 }
 
 void Downloads::start(const QString &kind, const QVariantMap &file) {
@@ -117,10 +119,11 @@ void Downloads::start(const QString &kind, const QVariantMap &file) {
             m_backend->showInFolder(was->saved);
         return;
     }
-    const QString path = Backend::blobPath(sha, name);
-    if (kind == "File" && opensHere(name) && QFile::exists(path)) {
-        QDesktopServices::openUrl(QUrl::fromLocalFile(path));
-        return;
+    if (kind == "File" && opensHere(name)) {
+        if (const QString path = cachedAs(Backend::blobPath(sha, name), sha, true); !path.isEmpty()) {
+            QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+            return;
+        }
     }
     Item item{kind, sha, name, file.value("mime").toString()};
     item.total = file.value("size").toLongLong();
@@ -138,6 +141,7 @@ void Downloads::saveAs(const QVariantMap &file, const QString &target) {
 void Downloads::begin(Item item) {
     const QString key = item.key();
     if (const Item *was = known(item.kind, item.sha, item.name); was && was->phase != "done") {
+        item.name = was->name; // (another row may name it otherwise: what came is under the first name)
         item.received = was->received;
         item.opened = was->opened;
         if (item.total <= 0)
@@ -156,7 +160,7 @@ void Downloads::begin(Item item) {
     if (ticks && !m_timer.isActive())
         m_timer.start();
     const QString exact = Backend::blobPath(item.sha, item.name);
-    if (const QString other = item.kind == "File" ? QString() : cachedAs(exact, item.sha); !other.isEmpty() && other != exact)
+    if (const QString other = cachedAs(exact, item.sha, item.kind == "File" && opensHere(item.name)); !other.isEmpty() && other != exact)
         return arrived(key, handle, other);
     m_backend->cacheBlob(
         item.sha, item.name, [this, key, handle](const QString &path) { arrived(key, handle, path); },
@@ -322,6 +326,9 @@ void Downloads::tell(const Item &item) {
 }
 
 void Downloads::returned() {
+    for (const QString &key : m_items.keys()) // (saved files may have been deleted meanwhile)
+        if (const QString saved = m_items.value(key).saved; !saved.isEmpty() && !QFile::exists(saved))
+            emit changed(key);
     const QStringList keys = std::exchange(m_unseen, {});
     QList<Item> ended;
     for (const QString &key : keys)

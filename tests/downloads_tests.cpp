@@ -85,6 +85,11 @@ void SwitchboardTests::downloadSavesOnce() {
         QVERIFY(QFile::remove(t.folder.filePath(name)));
         QCOMPARE(again.m_downloads->state("File", t.sha, name).value("phase").toString(), QString());
     }
+    // (a row on screen hears of it when the user is back)
+    QSignalSpy changed(&t.d, &Downloads::changed);
+    t.d.returned();
+    QVERIFY(changed.contains(QVariantList{key}));
+    QCOMPARE(t.phase(name), QString());
     t.d.start("File", t.file(name));
     QTRY_COMPARE(t.saved(), QStringList{name});
     QCOMPARE(t.host.count("GET", "/blobs/"), 1); // (from the cache)
@@ -208,6 +213,36 @@ void SwitchboardTests::downloadOpensOnlyWhenQuick() {
     QCOMPARE(t.told.at(0).at(1).toString(), QString("Open"));
 }
 
+// The same content under two names is one download: the second row goes on with what came for the
+// first, opens its copy without a request, and never opens one whose name isn't safe to open.
+void SwitchboardTests::downloadUnderTwoNamesIsOne() {
+    DownloadsBench t('g');
+    const QString name = "report.csv", twin = "report-copy.csv", key = "File:" + t.sha;
+    QDesktopServices::setUrlHandler("file", this, "opened");
+    const auto unhandle = qScopeGuard([] { QDesktopServices::unsetUrlHandler("file"); });
+    m_opened.clear();
+    t.d.shows(key, true);
+    t.host.blobHold = 300 * 1024;
+    t.d.start("File", t.file(name));
+    QVERIFY(t.came(name, 300 * 1024));
+    t.clock = 5000;
+    t.d.stop(key);
+    t.d.start("File", t.file(twin));
+    QTRY_COMPARE(t.phase(twin), QString("done"));
+    QCOMPARE(t.host.count("GET", "/blobs/"), 2);
+    QCOMPARE(t.host.log.last().headers.value("range"), QByteArray("bytes=307200-"));
+    m_opened.clear();
+    t.d.start("File", t.file(twin));
+    const QString copy = Backend::blobPath(t.sha, name);
+    QCOMPARE(m_opened, QList<QUrl>{QUrl::fromLocalFile(copy)});
+    Backend again(t.host.url());
+    QCOMPARE(again.m_downloads->state("File", t.sha, twin).value("here").toBool(), true);
+    QCOMPARE(t.host.count("GET", "/blobs/"), 2);
+    QCOMPARE(QFileInfo(copy).dir().entryList({t.sha + "-*"}, QDir::Files).size(), 1);
+    QVERIFY(QFile::rename(copy, Backend::blobPath(t.sha, "report.html")));
+    QCOMPARE(again.m_downloads->state("File", t.sha, twin).value("here").toBool(), false);
+}
+
 // An agent's name can't lead out of Downloads, nor replace what is there.
 void SwitchboardTests::downloadNamesAreSafe() {
     DownloadsBench t('f');
@@ -262,7 +297,12 @@ void SwitchboardTests::fileRowShowsItsDownload() {
     host.blobHold = 450 * 1024;
     h.click(row);
     QTRY_COMPARE(host.count("GET", "/blobs/"), 1);
+    QQuickItem *fill = itemsNamed(row, "fileBarFill").value(0);
+    QVERIFY(fill);
+    QCOMPARE(fill->width(), fill->parentItem()->width()); // (the size isn't known yet)
     QTRY_VERIFY((d.tick(), d.state("File", sha, "storefront-2.4.0-release.apk").value("received").toLongLong() == 450 * 1024));
+    QVERIFY(fill->width() <= fill->parentItem()->width() * 0.5 + 0.5); // (it grows from nothing)
+    QTRY_COMPARE(fill->width(), fill->parentItem()->width() * 0.5);
     QCOMPARE(row->property("open").toBool(), false);
     clock = 1000;
     d.tick();

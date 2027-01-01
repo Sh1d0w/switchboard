@@ -192,10 +192,12 @@ Rectangle {
                 readonly property bool unknown: d.phase === "running" && (row.face === "arrow" || !(row.info.total > 0))
                 readonly property color tint: d.phase === "waiting" ? Ui.warn : d.phase === "stopped" ? Ui.muted : d.phase === "failed" ? Ui.bad : Ui.accent
                 Item {
+                    objectName: "fileBarFill"
                     clip: true
                     height: parent.height
-                    width: track.unknown ? parent.width : Math.max(0, parent.width * d.fraction)
-                    Behavior on width { enabled: !Ui.still && !track.unknown; NumberAnimation { duration: 400; easing.type: Easing.OutCubic } }
+                    width: track.unknown ? parent.width : parent.width * drawn
+                    property real drawn: d.fraction // (not the width: it is the whole bar while the size is unknown)
+                    Behavior on drawn { enabled: !Ui.still; NumberAnimation { duration: 400; easing.type: Easing.OutCubic } }
                     Rectangle {
                         id: fill
                         x: track.unknown ? -width * 1.1 + (track.width + width * 1.1) * loop.at : 0
