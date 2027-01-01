@@ -1019,6 +1019,12 @@ Rectangle {
     // A click on a part: its one waiting comment opens for a change; with more, or none, a new one
     // (the pop-up lists the ones that wait).
     function openPart(id, label, r, area) {
+        if (pick && pick.id === id) { // (what's typed stays as it is)
+            pickR = r
+            pickArea = area || pickArea
+            Qt.callLater(composer.focusInput)
+            return
+        }
         backToList = false
         const mine = comments.onPart(id)
         openComposer(id, label, r, area, mine.length === 1 && !comments.locked(mine[0].uid) ? mine[0].uid : "")

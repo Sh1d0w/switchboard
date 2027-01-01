@@ -473,6 +473,13 @@ void SwitchboardTests::canvasQueueEditsRemovesAndDiscards() {
     QTRY_VERIFY(c.input->hasActiveFocus());
     c.mw.type(c.w, "Two");
     c.mw.shot(c.w, "canvas-queue-two-on-a-part");
+    // (the same part clicked again: what's typed stays, and the keys come back to it)
+    c.web->forceActiveFocus();
+    QTRY_VERIFY(!c.input->hasActiveFocus());
+    c.at("A3", "click");
+    QTRY_VERIFY(c.input->hasActiveFocus());
+    QCOMPARE(c.input->property("text").toString(), QString("Two"));
+    QCOMPARE(c.texts(), QStringList{"One"});
     QTest::keyClick(c.w, Qt::Key_Return);
     QTRY_VERIFY(!c.big->property("commentOpen").toBool());
     QVERIFY(c.add("C2", "Three"));
@@ -1002,7 +1009,7 @@ void SwitchboardTests::canvasFailureAfterLeavingIsSaid() {
     // sent while another artifact shows: it leaves that canvas's queue all the same
     c.duringSend = [&] {
         c.mw.backend.openArtifact("ar_other", 0, false, true);
-        QTest::qWaitFor([&] { return c.big->property("a").toMap().value("id").toString() == "ar_other"; }, 5000);
+        QVERIFY(QTest::qWaitFor([&] { return c.big->property("a").toMap().value("id").toString() == "ar_other"; }, 5000));
     };
     QVERIFY(c.sendAll());
     QTRY_COMPARE(c.posted.size(), 1);
