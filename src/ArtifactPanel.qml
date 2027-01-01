@@ -545,9 +545,11 @@ Rectangle {
             else
                 backend.toast(said)
         }
-        onFailed: (of, count, why) => { // (the list says it; closed meanwhile, the window does)
-            if (of !== panel.canvasOf || !queueList.open)
-                backend.toast(count === 1 ? qsTr("Comment not sent: %1. It is kept.").arg(why.replace(/\.\s*$/, "")) : qsTr("%1 comments not sent: %2. They are kept.").arg(count).arg(why.replace(/\.\s*$/, "")))
+        onFailed: (of, count, why, kept) => { // (the list says it; closed meanwhile, the window does)
+            if (of === panel.canvasOf && queueList.open)
+                return
+            const said = (count === 1 ? qsTr("Comment not sent: %1.") : qsTr("%1 comments not sent: %2.").arg(count)).arg(why.replace(/\.\s*$/, ""))
+            backend.toast(!kept ? said : said + " " + (count === 1 ? qsTr("It is kept.") : qsTr("They are kept.")))
         }
         onSaid: (message) => toastHint.show(message)
         onDiscarded: if (panel.pick && panel.pick.uid !== "") panel.dropComposer() // (the one being edited went too; a new one stays)

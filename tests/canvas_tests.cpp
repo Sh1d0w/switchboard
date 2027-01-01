@@ -1066,6 +1066,19 @@ void SwitchboardTests::canvasFailureAfterLeavingIsSaid() {
     QCOMPARE(c.posted.at(1).value("text").toString(), c.attempts.at(3).value("text").toString());
     QVERIFY(!c.attempts.at(4).value("client_id").toString().isEmpty());
     QVERIFY(c.attempts.at(4).value("client_id").toString() != c.attempts.at(3).value("client_id").toString());
+
+    // the artifact deleted while they're sent, and the send fails: they went with it, and nothing says they're kept
+    QVERIFY(c.open("ar_canvas"));
+    QTest::keyClick(c.w, Qt::Key_C);
+    QTRY_COMPARE(c.big->property("canvasTool").toString(), QString("comment"));
+    QVERIFY(c.add("C2", "Shorter"));
+    c.failNext = 1;
+    c.duringSend = [&] {
+        c.mw.backend.handleEvent(QVariantMap{{"type", "artifacts_deleted"}, {"project_id", c.mw.pid}, {"payload", QVariantMap{{"ids", QVariantList{"ar_canvas"}}, {"by", "user"}}}});
+    };
+    QVERIFY(c.sendAll());
+    QTRY_COMPARE(toast->property("message").toString(), QString("Comment not sent: the server is restarting."));
+    QCOMPARE(c.mw.backend.canvasNotes("ar_canvas"), QVariantMap());
     QVERIFY2(c.mw.ownWarnings().isEmpty(), qPrintable(c.mw.ownWarnings()));
 }
 

@@ -21,7 +21,7 @@ QtObject {
     readonly property bool sending: sendingUids.length > 0
     readonly property string error: errors[artifactId] || ""
     signal sent(string artifactId, var items, string toTitle)
-    signal failed(string artifactId, int count, string why)
+    signal failed(string artifactId, int count, string why, bool kept)
     signal said(string message)
     signal discarded()
 
@@ -172,7 +172,7 @@ QtObject {
             queue.setFlight(of, [])
             if (err) {
                 queue.setError(of, err)
-                queue.failed(of, list.length, err)
+                queue.failed(of, list.length, err, queue.stored(of).length > 0) // (they go with a deleted artifact)
                 return
             }
             queue.write(of, queue.stored(of).filter(c => uids.indexOf(c.uid) < 0)) // (any added meanwhile stay)
