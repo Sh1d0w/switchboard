@@ -545,6 +545,38 @@ private:
         }
         // what the page posts on the bridge, as a page that says it itself would
         void say(const QString &json) { js("console.info('sb-canvas ' + JSON.stringify(" + json + "))"); }
+        // the copied picture's file, as a file manager is told of it
+        static QString copiedFile() {
+            return QUrl::fromEncoded(QGuiApplication::clipboard()->mimeData()->data("x-special/gnome-copied-files").split('\n').value(1)).toLocalFile();
+        }
+        // the artboard so named in view (its tab clicked)
+        bool show(const QString &board) {
+            js(QString("Array.prototype.forEach.call(document.querySelectorAll('button'), function (b) { if (b.textContent === '%1') b.click(); })").arg(board));
+            return QTest::qWaitFor([&] { return ask("window.sbCanvas.inView().id") == "\"" + board + "\""; }, 10000);
+        }
+        // the image button's menu, open on the artboard in view
+        QObject *imageMenu() {
+            QObject *menu = big->findChild<QObject *>("canvasImageMenu");
+            QMetaObject::invokeMethod(big, "openImageMenu");
+            return menu && QTest::qWaitFor([&] { return menu->property("opened").toBool() && !menu->property("board").isNull(); }, 10000) ? menu : nullptr;
+        }
+        // its row so named, clicked
+        bool choose(const QString &row) {
+            QObject *menu = imageMenu();
+            return menu && press(menu, row);
+        }
+        bool press(QObject *menu, const QString &row, const QString &section = {}) {
+            QQuickItem *i = nullptr;
+            for (QQuickItem *r : itemsNamed(qvariant_cast<QQuickItem *>(menu->property("contentItem")), row))
+                if (section.isEmpty() || r->property("lead").toString() == section)
+                    i = r;
+            if (!i || !i->isVisible() || !settledOn(*w, i))
+                return false;
+            QTest::mouseClick(w, Qt::LeftButton, {}, i->mapToScene({i->width() / 2, i->height() / 2}).toPoint());
+            return true;
+        }
+        QObject *pictures() { return big->findChild<QObject *>("canvasPictures"); }
+        QString toast() { return big->findChild<QObject *>("artifactToast")->property("message").toString(); }
         QVariantMap pick() { return big->property("pick").value<QJSValue>().toVariant().toMap(); }
         QString pickId() { return pick().value("id").toString(); }
         // a real click of the mouse on the page (the user's own: the app sees it)
@@ -1327,6 +1359,11 @@ private slots:
     void canvasKeptCommentsTakeTurns();
     void canvasKeptCommentKeepsItsVersion();
     void canvasCommentsReachAServer();
+    void canvasCopiesFromItsMenu();
+    void canvasCopyAlwaysEnds();
+    void canvasSavesPicturesAndPdfs();
+    void canvasExportCancels();
+    void canvasOffersSections();
     // documents_tests.cpp
     void documentPreviewsInTheModel();
     void documentCardShowsFirstPage();

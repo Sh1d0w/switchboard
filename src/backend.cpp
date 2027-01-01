@@ -4735,16 +4735,18 @@ QVariantList Backend::pasteFiles() {
     if (!md)
         return {};
     QVariantList out;
-    if (md->hasUrls()) { // files copied in a file manager
-        for (const QUrl &u : md->urls())
-            if (u.isLocalFile())
-                out << localFile(u.toString());
-        if (!out.isEmpty())
-            return out;
-    }
-    if (!md->hasImage() || md->hasText()) // text with a picture of it (an office app) pastes as text
+    QList<QUrl> urls = md->urls(); // files copied in a file manager
+    if (urls.isEmpty()) // (only in file managers' own format: Clipboard::copyImage)
+        for (const QByteArray &line : md->data(QStringLiteral("x-special/gnome-copied-files")).split('\n').mid(1))
+            urls << QUrl::fromEncoded(line.trimmed());
+    for (const QUrl &u : std::as_const(urls))
+        if (u.isLocalFile())
+            out << localFile(u.toString());
+    if (!out.isEmpty())
+        return out;
+    if (md->hasText()) // text with a picture of it (an office app) pastes as text
         return {};
-    const QImage img = qvariant_cast<QImage>(md->imageData());
+    const QImage img = md->hasImage() ? qvariant_cast<QImage>(md->imageData()) : QImage::fromData(md->data(QStringLiteral("image/png")));
     if (img.isNull())
         return {};
     // into the attachment cache, which forgets it in two weeks
@@ -6076,18 +6078,8 @@ static QString ownExtension(const QString &name) {
     return m.hasMatch() ? m.captured(1) : QString();
 }
 
-// title as a safe file name ending in .e (" vN" before it for version > 0), fallback when
-// nothing is left of the title; at most 200 bytes of UTF-8 before the extension
-static QString safeFileName(const QString &title, const QString &e, int version, const QString &fallback) {
-    // (Windows keeps CON, NUL, COM1… for devices, whatever follows a dot: "CON.html.png" too)
-    static const QRegularExpression reserved(R"(^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(?= *(\.|$)))", QRegularExpression::CaseInsensitiveOption);
-    QString name = cleanName(title);
-    if (name.endsWith("." + e, Qt::CaseInsensitive))
-        name.chop(e.size() + 1);
-    name = tidyName(name);
-    // at most 200 bytes of UTF-8 with the version, cut between characters, never in a pair
-    const QString suffix = version > 0 ? QStringLiteral(" v%1").arg(version) : QString();
-    const int room = 200 - int(suffix.toUtf8().size());
+// name within room bytes of UTF-8, cut between characters, never in a pair
+static QString cutName(const QString &name, int room) {
     int bytes = 0, end = 0;
     while (end < name.size()) {
         const int len = name.at(end).isHighSurrogate() && end + 1 < name.size() ? 2 : 1;
@@ -6097,7 +6089,21 @@ static QString safeFileName(const QString &title, const QString &e, int version,
         bytes += b;
         end += len;
     }
-    name = tidyName(name.left(end));
+    return name.left(end);
+}
+
+// title as a safe file name ending in .e (" vN" before it for version > 0), fallback when
+// nothing is left of the title; at most 200 bytes of UTF-8 before the extension
+static QString safeFileName(const QString &title, const QString &e, int version, const QString &fallback) {
+    // (Windows keeps CON, NUL, COM1… for devices, whatever follows a dot: "CON.html.png" too)
+    static const QRegularExpression reserved(R"(^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(?= *(\.|$)))", QRegularExpression::CaseInsensitiveOption);
+    QString name = cleanName(title);
+    if (name.endsWith("." + e, Qt::CaseInsensitive))
+        name.chop(e.size() + 1);
+    name = tidyName(name);
+    // at most 200 bytes of UTF-8 with the version
+    const QString suffix = version > 0 ? QStringLiteral(" v%1").arg(version) : QString();
+    name = tidyName(cutName(name, 200 - int(suffix.toUtf8().size())));
     if (name.isEmpty())
         name = fallback;
     name += suffix;
@@ -6112,6 +6118,11 @@ QString Backend::artifactFileName(const QString &title, const QString &ext, int 
         e = !own.isEmpty() && codeExtensions().contains(own.toLower()) ? own : QStringLiteral("txt");
     }
     return safeFileName(title, e, version, QStringLiteral("artifact"));
+}
+
+QString Backend::partTitle(const QString &title, const QString &part) {
+    const QString tail = QStringLiteral(" - ") + cutName(cleanName(part), 90);
+    return cutName(cleanName(title), 190 - int(tail.toUtf8().size())) + tail; // (10: a version)
 }
 
 QString Backend::pictureFileName(const QString &name, const QString &mime) {

@@ -106,6 +106,7 @@ int main(int argc, char *argv[]) {
     preview.setMediaFetch([&backend](const QString &path, const QByteArray &range, QObject *ctx, auto done) { backend.fetchMedia(path, range, ctx, std::move(done)); });
     Schedule schedule; // the automations editor's timetable logic
     Clipboard clipboard;
+    CanvasExport canvasExport;
 
     // All QML network access (images, markdown resources) may reach only the daemon, and its
     // blob loads carry this app's device token (blobs are device-scope on a hardened server).
@@ -134,6 +135,7 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("preview", &preview);
     engine.rootContext()->setContextProperty("schedule", &schedule);
     engine.rootContext()->setContextProperty("clipboard", &clipboard);
+    engine.rootContext()->setContextProperty("canvasExport", &canvasExport);
     engine.rootContext()->setContextProperty("notifier", &notifier);
     // Backend::request() hands JSON to QML callbacks through this engine.
     backend.setEngine(&engine);

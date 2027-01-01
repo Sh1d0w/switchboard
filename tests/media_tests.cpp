@@ -1526,9 +1526,13 @@ void SwitchboardTests::chatPanePictures() {
     h.shot("chatpane-pictures");
 }
 
-// A design canvas's artboard, drawn by its page as a PNG data: URL, goes on the clipboard as
-// a picture; anything that isn't a PNG is refused (the page's word is checked).
+// A design canvas's artboard, drawn by its page as a PNG data: URL, goes on the clipboard as a
+// picture and as a file of it (file managers paste only files), with the same bytes; anything
+// that isn't a PNG is refused (the page's word is checked).
 void SwitchboardTests::clipboardCopiesPicture() {
+    TestPaths paths;
+    QDir copied(Clipboard::copiedDir());
+    copied.removeRecursively();
     Clipboard clipboard;
     QImage img(3, 2, QImage::Format_ARGB32);
     img.fill(QColor("#7aa2f7"));
@@ -1536,12 +1540,53 @@ void SwitchboardTests::clipboardCopiesPicture() {
     QBuffer buf(&png);
     buf.open(QIODevice::WriteOnly);
     QVERIFY(img.save(&buf, "PNG"));
-    QCOMPARE(clipboard.copyImage("data:image/png;base64," + QString::fromLatin1(png.toBase64())), QString());
+    const QString url = "data:image/png;base64," + QString::fromLatin1(png.toBase64());
+    QCOMPARE(clipboard.copyImage(url, "Shop #1 - A Home.png"), QString());
     const QMimeData *m = QGuiApplication::clipboard()->mimeData();
-    QVERIFY(m && m->hasImage());
-    QCOMPARE(qvariant_cast<QImage>(m->imageData()).size(), QSize(3, 2));
+    QVERIFY(m);
     QCOMPARE(m->data("image/png"), png);
-    QVERIFY(!clipboard.copyImage("data:image/svg+xml;base64,PHN2Zy8+").isEmpty());
-    QVERIFY(!clipboard.copyImage("data:image/png;base64,bm90IGEgcG5n").isEmpty());
-    QVERIFY(!clipboard.copyImage("hello").isEmpty());
+    QVERIFY(!m->hasUrls()); // (some browsers would give a page the link and no picture)
+    const QString file = copied.filePath("Shop #1 - A Home.png");
+    QCOMPARE(QFileInfo(file).fileName(), QString("Shop #1 - A Home.png"));
+    QCOMPARE(m->data("x-special/gnome-copied-files"), "copy\n" + QUrl::fromLocalFile(file).toEncoded());
+    QVERIFY(m->data("x-special/gnome-copied-files").endsWith("/Shop%20%231%20-%20A%20Home.png"));
+    QVERIFY(!m->formats().contains("text/plain")); // (a text field would paste the path)
+    QFile f(file);
+    QVERIFY(f.open(QIODevice::ReadOnly));
+    QCOMPARE(f.readAll(), png);
+    // the app's own composer attaches the file
+    Backend backend("http://127.0.0.1:1");
+    const QVariantList pasted = backend.pasteFiles();
+    QCOMPARE(pasted.size(), 1);
+    QCOMPARE(pasted.first().toMap().value("name").toString(), QString("Shop #1 - A Home.png"));
+
+    // the files copied before are kept: the newest 20, two weeks at most
+    auto put = [&](const QString &name, int daysAgo) {
+        QFile old(copied.filePath(name));
+        return old.open(QIODevice::WriteOnly) && old.write("x") == 1 && old.flush()
+               && old.setFileTime(QDateTime::currentDateTime().addDays(-daysAgo), QFileDevice::FileModificationTime);
+    };
+    for (int i = 1; i <= 25; ++i)
+        QVERIFY(put(QString("old %1.png").arg(i), 1 + i / 2));
+    QCOMPARE(clipboard.copyImage(url, "B.png"), QString());
+    QCOMPARE(copied.entryList(QDir::Files).size(), 20);
+    QVERIFY(QFile::exists(copied.filePath("B.png")) && QFile::exists(file) && !QFile::exists(copied.filePath("old 25.png")));
+    QVERIFY(put("old 1.png", 15));
+    QCOMPARE(clipboard.copyImage(url, "B.png"), QString());
+    QVERIFY(!QFile::exists(copied.filePath("old 1.png")));
+
+    // no file could be written: the picture alone
+    QVERIFY(copied.removeRecursively());
+    QFile inTheWay(copied.path());
+    QVERIFY(inTheWay.open(QIODevice::WriteOnly));
+    QCOMPARE(clipboard.copyImage(url, "B.png"), QString());
+    m = QGuiApplication::clipboard()->mimeData();
+    QCOMPARE(m->data("image/png"), png);
+    QCOMPARE(m->formats(), QStringList("image/png"));
+    QCOMPARE(backend.pasteFiles().size(), 1);
+    QVERIFY(inTheWay.remove());
+
+    QVERIFY(!clipboard.copyImage("data:image/svg+xml;base64,PHN2Zy8+", "B.png").isEmpty());
+    QVERIFY(!clipboard.copyImage("data:image/png;base64,bm90IGEgcG5n", "B.png").isEmpty());
+    QVERIFY(!clipboard.copyImage("hello", "B.png").isEmpty());
 }

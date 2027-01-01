@@ -350,6 +350,9 @@ void SwitchboardTests::artifactFileNames() {
     QCOMPARE(Backend::artifactFileName("seed.py", "", 2), QString("seed v2.py"));
     QCOMPARE(Backend::artifactFileName("Meeting notes", "md", 3), QString("Meeting notes v3.md"));
     // Windows' device names
+    // one part of a long title: shortened, the part (and a version) still in the name
+    QCOMPARE(Backend::artifactFileName(Backend::partTitle("Shop", "A3 Cart: total"), "png"), QString("Shop - A3 Cart total.png"));
+    QCOMPARE(Backend::artifactFileName(Backend::partTitle(QString(300, 'x'), "A3 Cart"), "png", 12), QString(180, 'x') + " - A3 Cart v12.png");
     QCOMPARE(Backend::artifactFileName("CON", "md"), QString("CON_.md"));
     QCOMPARE(Backend::artifactFileName("nul", "txt"), QString("nul_.txt"));
     QCOMPARE(Backend::artifactFileName("com1.txt", ""), QString("com1_.txt"));
@@ -529,7 +532,7 @@ void SwitchboardTests::artifactDownloadsEachKind() {
         auto *imageButton = itemsNamed(big, "canvasCopyImage").value(0);
         QVERIFY(imageButton);
         QTRY_VERIFY(imageButton->isVisible());
-        QCOMPARE(imageButton->property("tip").toString(), QString("Copy an artboard as an image"));
+        QCOMPARE(imageButton->property("tip").toString(), QString("Copy or save as an image or PDF"));
         QMetaObject::invokeMethod(big, "openImageMenu");
         auto *imageMenu = big->findChild<QObject *>("canvasImageMenu");
         QVERIFY(imageMenu);
@@ -537,7 +540,7 @@ void SwitchboardTests::artifactDownloadsEachKind() {
         QCOMPARE(imageButton->property("tip").toString(), QString());
         pointerLightsRows(&view, imageMenu);
         QMetaObject::invokeMethod(imageMenu, "close");
-        QTRY_COMPARE(imageButton->property("tip").toString(), QString("Copy an artboard as an image"));
+        QTRY_COMPARE(imageButton->property("tip").toString(), QString("Copy or save as an image or PDF"));
         QMetaObject::invokeMethod(big, "openImageMenu"); // (and ESC closes it, not the view under it)
         QTRY_VERIFY(imageMenu->property("opened").toBool());
         pressEscapeOnPopup(&view, imageMenu);

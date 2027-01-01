@@ -97,6 +97,8 @@
         <file>Icon.qml</file>
         <file>ArtifactPanel.qml</file>
         <file>CanvasComposer.qml</file>
+        <file>CanvasImageMenu.qml</file>
+        <file>CanvasPictures.qml</file>
         <file>DocumentCard.qml</file>
         <file>DocumentViewer.qml</file>
         <file>ArtifactViewer.qml</file>
