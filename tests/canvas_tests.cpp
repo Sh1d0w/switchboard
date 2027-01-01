@@ -1710,12 +1710,15 @@ void SwitchboardTests::canvasExportCancels() {
         const rlimit small{300001, was.rlim_max};
         QCOMPARE(out.startPdf(file, "a"), QString());
         setrlimit(RLIMIT_FSIZE, &small);
-        QString full = out.addPage("data:image/png;base64," + QString::fromLatin1(big.toBase64()), 2);
+        const QString bigUrl = "data:image/png;base64," + QString::fromLatin1(big.toBase64());
+        const QString fullPng = out.savePng(file, bigUrl);
+        QString full = out.addPage(bigUrl, 2);
         if (full.isEmpty())
             full = out.finishPdf();
         setrlimit(RLIMIT_FSIZE, &was);
         ::signal(SIGXFSZ, handler);
         QCOMPARE(full, QString::fromLocal8Bit(strerror(EFBIG)));
+        QCOMPARE(fullPng, full);
 #endif
         QCOMPARE(dir.entryList(QDir::Files | QDir::Hidden), QStringList());
     }

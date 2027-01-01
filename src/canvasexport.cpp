@@ -36,9 +36,15 @@ QByteArray CanvasExport::png(const QString &dataUrl, QImage *image) {
 QString CanvasExport::write(const QString &path, const QByteArray &bytes) {
     QSaveFile f(path);
     f.setDirectWriteFallback(true); // (a folder where only the file itself can be written)
-    if (!f.open(QIODevice::WriteOnly) || f.write(bytes) != bytes.size() || !f.commit())
+    if (!f.open(QIODevice::WriteOnly))
         return f.errorString();
-    return {};
+    WholeWrites out(&f);
+    out.write(bytes);
+    if (!out.error.isEmpty())
+        f.cancelWriting();
+    else if (!f.commit())
+        return f.errorString();
+    return out.error;
 }
 
 QString CanvasExport::savePng(const QString &fileUrl, const QString &dataUrl) const {
