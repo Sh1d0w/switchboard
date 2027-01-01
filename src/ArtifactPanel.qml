@@ -537,7 +537,8 @@ Rectangle {
             panel.sentLog = log
             panel.escFree = false
             queueList.open = false
-            panel.pageKeys()
+            if (!panel.commentOpen) // (a new one may be half typed by now)
+                panel.pageKeys()
             const said = items.length === 1 ? qsTr("Comment sent to %1").arg(toTitle) : qsTr("%1 comments sent to %2").arg(items.length).arg(toTitle)
             if (panel.visible && panel.showing)
                 toastHint.show(said)
@@ -1072,7 +1073,7 @@ Rectangle {
         if (p.uid === "")
             return comments.add(p, text, tokens)
         comments.save(p.uid, text, tokens)
-        if (text.trim() === "" && !backToList) // (emptied: gone, and back with a click)
+        if (text.trim() === "" && !(backToList && comments.count > 0)) // (emptied: gone, and back with a click; the list has its own Undo)
             toastHint.show(qsTr("Comment on %1 removed").arg(p.id), qsTr("Undo"), () => comments.undo())
         return ""
     }

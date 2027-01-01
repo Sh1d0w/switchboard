@@ -579,6 +579,19 @@ void SwitchboardTests::canvasQueueEditsRemovesAndDiscards() {
     QTRY_VERIFY(!bar->isVisible());
     QTRY_COMPARE(c.ask("document.querySelectorAll('.sb-pin').length"), QString("0"));
     QCOMPARE(c.attempts.size(), 0);
+
+    // the last one, emptied from the list: no list is left for its Undo, so the toast has it
+    QVERIFY(c.add("C3", "Total first"));
+    QVERIFY(c.review());
+    QVERIFY(settledOn(*c.w, itemsNamed(c.list(), "canvasQueueEdit").value(0)));
+    clickOn(c.w, itemsNamed(c.list(), "canvasQueueEdit").value(0));
+    QTRY_COMPARE(c.input->property("text").toString(), QString("Total first"));
+    c.cc->setProperty("text", "");
+    QTRY_VERIFY(c.input->hasActiveFocus());
+    QTest::keyClick(c.w, Qt::Key_Escape);
+    QTRY_COMPARE(c.texts().size(), 0);
+    QTRY_COMPARE(c.toast(), QString("Comment on C3 removed"));
+    QVERIFY(!c.list()->property("open").toBool());
     QVERIFY2(c.mw.ownWarnings().isEmpty(), qPrintable(c.mw.ownWarnings()));
 }
 
@@ -790,6 +803,23 @@ void SwitchboardTests::canvasFailedSendKeepsTheQueue() {
     QTRY_COMPARE(c.posted.size(), 2);
     QVERIFY(c.posted.at(1).value("text").toString().endsWith("v3, C3 \"Pay button\":\n\nTotal first") || c.posted.at(1).value("text").toString().endsWith("\n\nTotal first"));
     QTRY_COMPARE(c.texts(), QStringList());
+
+    // one half typed when the send gets through: its field keeps the keyboard
+    QVERIFY(c.add("C3", "Smaller"));
+    bool typing = false;
+    c.duringSend = [&] {
+        QMetaObject::invokeMethod(c.big, "closeList");
+        c.at("C2", "click");
+        typing = QTest::qWaitFor([&] { return c.pickId() == "C2" && c.input->hasActiveFocus(); }, 10000);
+        c.mw.type(c.w, "Half ");
+    };
+    QVERIFY(c.sendAll());
+    QTRY_COMPARE(c.posted.size(), 3);
+    QVERIFY(typing);
+    QTRY_COMPARE(c.texts(), QStringList());
+    QVERIFY(c.input->hasActiveFocus());
+    c.mw.type(c.w, "typed");
+    QCOMPARE(c.input->property("text").toString(), QString("Half typed"));
     QVERIFY2(c.mw.ownWarnings().isEmpty(), qPrintable(c.mw.ownWarnings()));
 }
 
