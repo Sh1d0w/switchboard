@@ -100,7 +100,9 @@ QVariantMap Downloads::state(const QString &kind, const QString &sha, const QStr
     if (!hex.match(sha).hasMatch())
         return {{"phase", QString()}};
     const Item *known = this->known(kind, sha, name);
-    const Item d = known ? *known : Item{kind, sha, name};
+    Item d = known ? *known : Item{kind, sha, name};
+    if (kind == "File" && d.phase == "done" && d.saved.isEmpty() && !opensHere(name))
+        d = Item{kind, sha, name}; // (fetched to open under another name: this one is still to be saved)
     const bool here = !d.active() && !cachedAs(Backend::blobPath(sha, name), sha, opensHere(name)).isEmpty();
     return {{"phase", d.phase}, {"received", double(d.received)}, {"total", double(d.total)}, {"started", d.started}, {"opened", d.opened},
             {"saving", d.saving}, {"perSecond", double(d.perSecond)}, {"left", d.left}, {"why", d.why}, {"resumable", d.resumable},

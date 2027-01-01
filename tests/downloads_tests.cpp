@@ -251,6 +251,7 @@ void SwitchboardTests::downloadUnderTwoNamesIsOne() {
     m_opened.clear();
     t.d.start("File", t.file(twin));
     const QString copy = Backend::blobPath(t.sha, name);
+    QCOMPARE(t.phase("report.html"), QString()); // (not in Downloads yet: still offered)
     QCOMPARE(m_opened, QList<QUrl>{QUrl::fromLocalFile(copy)});
     Backend again(t.host.url());
     QCOMPARE(again.m_downloads->state("File", t.sha, twin).value("here").toBool(), true);
