@@ -1403,6 +1403,7 @@ private slots:
     void machinesTailscaleVersion();
     void machinesOutdated();
     void machinesPressure();
+    void machinesMac();
     void machinePressureCard();
     void docMachineShots();
     void machineStorage();

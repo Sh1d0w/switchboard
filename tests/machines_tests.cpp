@@ -169,6 +169,43 @@ void SwitchboardTests::machinePressureCard() {
     QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
 }
 
+// A Mac: offered only by a server that takes one, by hand, with what differs there; its row says
+// what it is, and its machine has no Docker without a VM switch.
+void SwitchboardTests::machinesMac() {
+    HostSetup hostSetup;
+    QmlHarness h(900, 640); // (no server: the list is the one set here)
+    h.view.rootContext()->setContextProperty("hostSetup", &hostSetup);
+    h.backend.m_machines = {
+        QVariantMap{{"id", "local"}, {"name", "This machine"}, {"online", true}, {"state", "active"}, {"running", 1}, {"capacity", 4}, {"docker_no_vm", false},
+                    {"capability", QVariantMap{{"docker", QVariantMap{{"tier", "vm"}}}}}, {"info", QVariantMap{{"os", "linux"}, {"cpus", 16}, {"memory_mb", 64512}}}},
+        QVariantMap{{"id", "m_mac"}, {"name", "macbook"}, {"online", true}, {"state", "active"}, {"running", 2}, {"capacity", 3}, {"labels", QVariantList{"mac"}}, {"docker_no_vm", false},
+                    {"capability", QVariantMap{{"docker", QVariantMap{{"tier", "compose"}}}}},
+                    {"info", QVariantMap{{"os", "darwin"}, {"provider", "docker-desktop"}, {"hostname", "Mias-MacBook-Pro"}, {"arch", "arm64"}, {"cpus", 12}, {"memory_mb", 18432}}}},
+    };
+    const QVariantMap network{{"kind", "tailscale"}, {"primary", "https://switchboard.example.ts.net"}, {"machines", true}};
+    h.backend.m_server = QVariantMap{{"version", "1.29.0"}, {"network", network}};
+    QVERIFY2(h.load("import QtQuick\nimport QtQuick.Controls.Material\nRectangle { color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent;"
+                    " Material.background: Ui.raised; Material.foreground: Ui.strong; MachinesPane { objectName: \"pane\"; anchors.fill: parent }"
+                    " NoVmSwitch { objectName: \"noVm\"; machineId: \"m_mac\" } }"),
+             qPrintable(h.warnings.join("\n")));
+    QTRY_VERIFY(h.texts().contains("Mac (Docker Desktop) · Mias-MacBook-Pro · 12 CPUs · 18 GB"));
+    QVERIFY(!h.find("noVm")->property("visible").toBool());
+    QVERIFY(!h.find("machineMac")->property("visible").toBool()); // (an older server takes Linux only)
+
+    QVariantMap takes = network;
+    takes["machine_os"] = QVariantList{"linux", "darwin"};
+    h.backend.m_server = QVariantMap{{"version", "1.30.0"}, {"network", takes}};
+    emit h.backend.serverChanged();
+    QTRY_VERIFY(h.find("machineMac")->property("visible").toBool());
+    QVERIFY(h.texts().contains("Name a computer, then set it up over SSH or run a command on it."));
+    h.shot("machines-mac");
+    h.find("pane")->setProperty("added", QVariantMap{{"machine", QVariantMap{{"id", "m_new"}, {"name", "mac-mini"}}}, {"server", "https://switchboard.example.ts.net"}, {"token", "sbm_4f1e9c0b7d2a8e63"},
+                                                     {"install", "curl -fsSL https://raw.githubusercontent.com/Sh1d0w/switchboard-core/v1.30.0/scripts/add-machine.sh | sh -s -- 1.30.0 https://switchboard.example.ts.net"}});
+    QTRY_VERIFY(h.find("machineMacAdded")->property("visible").toBool());
+    h.shot("machines-mac-added");
+    QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+}
+
 // docs pictures: Settings -> Machines with three machines, and one machine's Usage tab
 void SwitchboardTests::docMachineShots() {
     HostSetup hostSetup;

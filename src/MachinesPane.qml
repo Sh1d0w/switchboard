@@ -21,6 +21,8 @@ ColumnLayout {
     property string setupTarget: ""
     readonly property bool settingUp: setupMachine !== null && hostSetup.state !== "idle"
     readonly property string networkName: Ui.networkName((backend.server.network || {}).kind || "")
+    readonly property bool takesMacs: ((backend.server.network || {}).machine_os || []).indexOf("darwin") >= 0
+    readonly property string computer: takesMacs ? qsTr("a computer") : qsTr("a Linux computer")
 
     function create(then) {
         backend.requestConfirmed("POST", "/machines", { name: mname.text.trim(), labels: mlabels.text.split(",").map(s => s.trim()).filter(s => s) }, qsTr("Add this machine"), (e, r) => {
@@ -57,6 +59,7 @@ ColumnLayout {
     function detail(m) {
         const i = m.info || {}
         const parts = []
+        if (i.os === "darwin") parts.push(i.provider === "docker-desktop" ? qsTr("Mac (Docker Desktop)") : i.provider ? qsTr("Mac (%1)").arg(i.provider) : qsTr("Mac"))
         if (i.hostname && i.hostname !== m.name) parts.push(i.hostname) // the name above says it when they match
         if (i.cpus) parts.push(i.cpus === 1 ? qsTr("1 CPU") : qsTr("%1 CPUs").arg(i.cpus))
         if (i.memory_mb) parts.push(qsTr("%1 GB").arg(Math.round(i.memory_mb / 1024)))
@@ -478,9 +481,9 @@ ColumnLayout {
         title: qsTr("Add a machine")
         description: ((backend.server.network || {}).machines === false)
             ? qsTr("This server is reachable on its own computer only, so other computers can't join it. Set it up on a network (Tailscale, Headscale or another mesh), or have the machine forward the port over SSH (see the docs: Add machines).")
-            : (backend.server.network || {}).kind === "tailscale" ? qsTr("Name a Linux computer, then set it up over SSH or run a command on it.")
-            : pane.networkName !== "" ? qsTr("Name a Linux computer on the server's network (%1), then set it up over SSH or run a command on it.").arg(pane.networkName)
-            : qsTr("Name a Linux computer on the server's network, then set it up over SSH or run a command on it.") // (a server that doesn't say its network)
+            : (backend.server.network || {}).kind === "tailscale" ? qsTr("Name %1, then set it up over SSH or run a command on it.").arg(pane.computer)
+            : pane.networkName !== "" ? qsTr("Name %1 on the server's network (%2), then set it up over SSH or run a command on it.").arg(pane.computer).arg(pane.networkName)
+            : qsTr("Name %1 on the server's network, then set it up over SSH or run a command on it.").arg(pane.computer) // (a server that doesn't say its network)
         SettingsCard {
             spacing: 10
             RowLayout {
@@ -519,6 +522,26 @@ ColumnLayout {
                     Tip.text: qsTr("Name the machine first")
                 }
             }
+            RowLayout { // (the setup over SSH is Linux's only)
+                objectName: "machineMac"
+                visible: pane.takesMacs && (backend.server.network || {}).machines !== false
+                Layout.fillWidth: true
+                spacing: 6
+                Icon { name: "laptop"; size: 13; color: Ui.muted }
+                Text {
+                    textFormat: Text.PlainText
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: Math.ceil(implicitWidth)
+                    text: qsTr("For an Apple Silicon Mac with Docker Desktop, install it by hand.")
+                    color: Ui.muted; font.pixelSize: Ui.fontBody
+                    elide: Text.ElideRight
+                }
+                InfoTip {
+                    text: qsTr("Its chats run Linux in Docker Desktop's VM and share its kernel: weaker isolation than a Linux machine with KVM. Android emulators, k3d, kind and Xcode projects can't run there.")
+                    doc: "how-to/mac-machines.md"
+                }
+                Item { Layout.fillWidth: true }
+            }
         }
     }
     SetupProgress { // the setup, live
@@ -539,6 +562,7 @@ ColumnLayout {
         spacing: 10
         Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: (pane.added && (pane.added.install || "").indexOf("/add-machine.sh") >= 0
                 ? qsTr("Paste this into a terminal on “%1”, and the token when it asks. It installs what's missing and joins the pool. If it stops, run it again.")
+                : pane.takesMacs ? qsTr("On “%1” (Linux with Docker, or a Mac with Docker Desktop, on the server's network), run this and paste the token when it asks:")
                 : qsTr("On “%1” (Linux with Docker, on the server's network), run this and paste the token when it asks:")).arg(pane.added ? pane.added.machine.name : ""); color: Ui.strong; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap }
         Repeater {
             model: pane.added ? [[qsTr("Command"), pane.added.install], [qsTr("Token"), pane.added.token]] : []
@@ -548,6 +572,19 @@ ColumnLayout {
                 Text { textFormat: Text.PlainText; Layout.preferredWidth: 70; text: modelData[0]; color: Ui.muted; font.pixelSize: Ui.fontBody }
                 Field { Layout.fillWidth: true; text: modelData[1]; readOnly: true; selectByMouse: true; Component.onCompleted: cursorPosition = 0; font.family: Ui.mono; font.pixelSize: Ui.fontSmall }
                 IconButton { icon: "copy"; tip: qsTr("Copy"); onClicked: { clip.text = modelData[1]; clip.selectAll(); clip.copy() } }
+            }
+        }
+        RowLayout {
+            objectName: "machineMacAdded"
+            visible: pane.takesMacs
+            Layout.fillWidth: true
+            spacing: 6
+            Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 2; name: "laptop"; size: 13; color: Ui.muted }
+            Text {
+                textFormat: Text.PlainText
+                Layout.fillWidth: true
+                text: qsTr("On a Mac, it says how chats are isolated there and waits until you accept it. Never reset or purge Docker Desktop's data while chats have work there: that deletes it.")
+                color: Ui.muted; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap
             }
         }
         Text {
