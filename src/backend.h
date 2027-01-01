@@ -159,6 +159,9 @@ class Backend : public QObject {
     // reconnect): {max_file, max_message, max_files, chunk, chunked}. A server without the route
     // (404) takes 20 MB a file and 50 MB a message by one POST each: chunked false.
     Q_PROPERTY(QVariantMap uploadLimits READ uploadLimits NOTIFY uploadLimitsChanged)
+    // While set, an agent's new version of the open artifact doesn't replace the one shown (only
+    // "latest" moves): the user is commenting on what they see.
+    Q_PROPERTY(bool artifactHeld MEMBER m_artifactHeld NOTIFY artifactHeldChanged)
     // Bumped when a video's review notes on this computer change; bind as
     // (backend.videoNotesRev, backend.videoDraftCount(id)).
     Q_PROPERTY(int videoNotesRev READ videoNotesRev NOTIFY videoNotesChanged)
@@ -819,8 +822,14 @@ public:
     Q_INVOKABLE void fetchArtifact(const QString &id, int version, const QJSValue &callback);
     // Artifacts the server no longer has (its artifacts_deleted event, a delete it just
     // confirmed, a 404): their cards in the open chat read "deleted", their cached copies and
-    // a video's notes on this computer go, artifactsGone tells the views. Safe to repeat.
+    // their notes and comments on this computer go, artifactsGone tells the views. Safe to repeat.
     Q_INVOKABLE void artifactsAreGone(const QStringList &ids);
+    // ---- comments on a design canvas not sent yet (CanvasQueue.qml), on this computer only ----
+    // {items: [{uid, id, label, version, text, mentions}]}, in the order they were added; {} for
+    // none or a bad id. Stored at once, whole or not at all: "" when saved, else why not.
+    Q_INVOKABLE QVariantMap canvasNotes(const QString &artifactId);
+    Q_INVOKABLE QString setCanvasNotes(const QString &artifactId, const QVariantMap &notes);
+    Q_INVOKABLE void removeCanvasNotes(const QString &artifactId);
     // ---- review notes on videos (VideoViewer.qml), on this computer only ----
     // An artifact's notes as stored: {drafts: {"<version>": [notes]}, sent: {"<version>":
     // [{at, notes}]}, removed: a note just removed (its Undo)}; {} for none or a bad id.
@@ -1104,6 +1113,7 @@ signals:
     // artifacts that no longer exist (deleted by the user or an agent, here or elsewhere; or
     // found gone when asked for): whatever shows one lets go of it
     void artifactsGone(const QStringList &ids);
+    void artifactHeldChanged();
     // refused: why the server saved a canvas edit as a plain page (its check refused it), else ""
     void artifactSaved(int version, const QString &refused);
     void artifactSaveFailed(const QString &error, int latestVersion);
@@ -1301,6 +1311,9 @@ private:
     QList<int> m_chunkTurn;
     void nextChunked();
     // review notes read from disk, by artifact
+    bool m_artifactHeld = false;
+    QHash<QString, QVariantMap> m_canvasNotes;
+    static QString canvasNotesDir();
     QHash<QString, QVariantMap> m_videoNotes;
     int m_videoNotesRev = 0;
     static QString videoNotesDir();

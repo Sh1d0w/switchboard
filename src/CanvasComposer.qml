@@ -7,11 +7,9 @@ import Switchboard
 // The design canvas's comment pop-up, over the canvas (ArtifactPanel lays it over the page).
 // The page only says which part of the design was clicked and where it is on screen (the
 // sb-canvas bridge); the text, the send and what was sent are the app's own, so the page can
-// never put words in a chat. One comment is one message, sent at once:
-//
-//   Feedback on [Title](artifact:<id>) v3, A3 "Hero buttons":
-//
-//   the comment
+// never put words in a chat. On a canvas the comment waits with the others (`queueing`: Add, or
+// Save for one that waits already; CanvasQueue sends them together); on a document's page it is
+// sent at once. compose() and composeAll() write the message.
 //
 // It sits above the part, with a caret pointing at it (below it when there's no room above),
 // and follows it as the canvas pans and zooms; a part out of sight keeps it at the canvas's
@@ -21,8 +19,7 @@ import Switchboard
 // picker (MentionPicker: the same trigger rules, accounts, filter and keys) and its tokens are
 // the composer's @model tokens (Mentions: atomic, styled, dropped when an edit breaks one, a
 // gone model's underlined in red, and then it won't send). The comment still goes to the
-// canvas's chat; the panel sends the tokens as the message's `mentions` (payload()), so the
-// server does what it does for a chat's message: that chat asks the model as a consult agent,
+// canvas's chat, with the tokens as the message's `mentions`, so the server does what it does for a chat's message: that chat asks the model as a consult agent,
 // a coordinator starts an agent on it.
 Item {
     id: cc
@@ -37,6 +34,12 @@ Item {
     // the last two of them, or all once "N earlier" was clicked (a list that never squeezes the
     // field and Send out: it scrolls past a few lines)
     property bool allHistory: false
+    // the comment waits for a send of them all
+    property bool queueing: false
+    property bool editing: false    // it waits already: Save
+    property var waiting: []        // the part's other comments that wait, [{uid, text, locked}]: a click edits one
+    signal editRequested(string uid)
+    signal anotherRequested()       // (editing: a second comment on the same part)
     readonly property var shownHistory: allHistory ? before : before.slice(-2)
     readonly property int earlier: before.length - shownHistory.length
     property string missing: ""      // the part isn't in the version shown: "A3 isn't in v4…"
@@ -55,6 +58,7 @@ Item {
     readonly property bool mentionListOpen: picker.shown
     // the message's `mentions` for the comment's text: [{model_id, text}], the tokens whole in it
     function payload(text) { return tokens.payload(text) }
+    function tokensNow() { return tokens.mentions.map(m => ({ model_id: m.model_id, text: m.text, start: m.start })) }
     // A part's draft into the field, with its tokens. The tokens of the part shown before go
     // first, with what an undo could bring back of them: the same words typed on another part
     // name nobody.
@@ -115,19 +119,33 @@ Item {
     }
     // The message for one comment: the artifact and version, the part (its id, and its name on
     // one line without quotes or brackets, at most 80 characters), then the comment as written.
-    // (The same text as Android's composeComment.)
+    // (The same text as Android's composeComment; the shared cases: tests/canvas-comments.)
+    function compose(title, artifactId, version, id, label, note) {
+        return "Feedback on " + linkTo(title, artifactId) + " " + onPart(version, id, label) + ":\n\n" + String(note || "").trim()
+    }
+    // The message for several, [{id, label, version, text}] in the order they were added: each
+    // under its version and part, indented, so no comment's text can pass for another's heading.
+    // One is compose()'s.
+    function composeAll(title, artifactId, items) {
+        if (items.length === 1)
+            return compose(title, artifactId, items[0].version, items[0].id, items[0].label, items[0].text)
+        return "Feedback on " + linkTo(title, artifactId) + ", " + items.length + " comments to apply together:\n\n"
+            + items.map(c => "- " + onPart(c.version, c.id, c.label) + ":\n"
+                + String(c.text || "").trim().split(/\r\n|\r|\n/).map(l => l.trim() === "" ? "" : "  " + l).join("\n")).join("\n\n")
+    }
+    function onPart(version, id, label) {
+        const name = String(label || "").replace(/\s+/g, " ").replace(/["\[\]`]/g, "").trim().slice(0, 80)
+        return "v" + (version > 0 ? version : 1) + ", " + (/^[A-Z]$/.test(id) ? "artboard " + id : id) + (name !== "" ? " \"" + name + "\"" : "")
+    }
     // The title as the server links an artifact (core.ArtifactLink: brackets as parentheses, one
     // line), at most 120 characters; none is the id.
-    function compose(title, artifactId, version, id, label, note) {
-        const name = String(label || "").replace(/\s+/g, " ").replace(/["\[\]`]/g, "").trim().slice(0, 80)
-        const part = (/^[A-Z]$/.test(id) ? "artboard " + id : id) + (name !== "" ? " \"" + name + "\"" : "")
+    function linkTo(title, artifactId) {
         let t = String(title || "").replace(/\[/g, "(").replace(/\]/g, ")").replace(/\s+/g, " ").trim()
         if (t.length > 120) { // (as Mentions::linkFor: never half of a character outside the BMP)
             const high = t.charCodeAt(118)
             t = t.slice(0, high >= 0xD800 && high <= 0xDBFF ? 118 : 119).trim() + "…"
         }
-        return "Feedback on [" + (t || artifactId) + "](artifact:" + artifactId + ") v" + (version > 0 ? version : 1)
-            + ", " + part + ":\n\n" + String(note || "").trim()
+        return "[" + (t || artifactId) + "](artifact:" + artifactId + ")"
     }
     // (asked a moment after it opens: closed again meanwhile, the keyboard stays where it is)
     function focusInput() {
@@ -138,7 +156,7 @@ Item {
     }
     readonly property bool inputFocused: input.activeFocus
     function trySend() {
-        if (busy || sent || goneMention || input.text.trim() === "")
+        if (busy || sent || (goneMention && !queueing) || (input.text.trim() === "" && !(queueing && editing)))
             return
         cc.sendRequested(input.text)
     }
@@ -208,6 +226,16 @@ Item {
                     elide: Text.ElideRight
                 }
                 IconButton {
+                    objectName: "canvasComposerAnother"
+                    visible: cc.queueing && cc.editing
+                    implicitWidth: 22; implicitHeight: 22
+                    icon: "plus"
+                    iconSize: 14
+                    tint: Ui.muted
+                    tip: qsTr("Another comment on %1").arg(cc.subject)
+                    onClicked: { cc.userActed(); cc.anotherRequested() }
+                }
+                IconButton {
                     objectName: "canvasComposerClose"
                     implicitWidth: 22; implicitHeight: 22
                     icon: "x"
@@ -215,6 +243,45 @@ Item {
                     tint: Ui.muted
                     tip: qsTr("Close"); keys: "Esc"
                     onClicked: cc.cancelRequested()
+                }
+            }
+
+            Column { // the part's comments that wait for the send: a click edits one
+                objectName: "canvasComposerWaiting"
+                Layout.fillWidth: true
+                visible: cc.waiting.length > 0
+                spacing: 2
+                Repeater {
+                    model: cc.waiting
+                    Rectangle {
+                        id: wrow
+                        required property var modelData
+                        objectName: "canvasComposerWaitingRow"
+                        width: parent ? parent.width : 0
+                        height: wtext.implicitHeight + 10
+                        radius: Ui.rowCorner
+                        color: whover.hovered && !modelData.locked ? Ui.lit : "transparent"
+                        function edit() { if (!modelData.locked) { cc.userActed(); cc.editRequested(modelData.uid) } }
+                        Icon { x: 3; y: 7; name: wrow.modelData.locked ? "loader" : "pencil"; size: 12; color: Ui.muted }
+                        Text {
+                            id: wtext
+                            x: 20; y: 5
+                            width: parent.width - 24
+                            textFormat: Text.PlainText
+                            text: wrow.modelData.text
+                            color: Ui.text
+                            font.pixelSize: Ui.fontBody
+                            wrapMode: Text.Wrap
+                            maximumLineCount: 2
+                            elide: Text.ElideRight
+                        }
+                        HoverHandler { id: whover; cursorShape: wrow.modelData.locked ? Qt.ArrowCursor : Qt.PointingHandCursor }
+                        TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: wrow.edit() }
+                        KeyPress { corner: wrow.radius; onPressed: wrow.edit() }
+                        Accessible.role: Accessible.Button
+                        Accessible.name: qsTr("Edit: %1").arg(modelData.text)
+                        Accessible.onPressAction: wrow.edit()
+                    }
                 }
             }
 
@@ -279,7 +346,7 @@ Item {
                     }
                 }
             }
-            Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Ui.line; visible: cc.shownHistory.length > 0 }
+            Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Ui.line; visible: cc.shownHistory.length > 0 || cc.waiting.length > 0 }
             RowLayout { // the version shown no longer has the part: the comment is still on the one it was picked on
                 objectName: "canvasComposerMissing"
                 Layout.fillWidth: true
@@ -305,9 +372,9 @@ Item {
                 TextArea {
                     id: input
                     objectName: "canvasComposerInput"
-                    placeholderText: cc.before.length ? qsTr("Add a follow-up…") : qsTr("Add a comment…")
+                    placeholderText: cc.before.length || cc.waiting.length ? qsTr("Add a follow-up…") : qsTr("Add a comment…")
                     Accessible.name: qsTr("Comment on %1").arg(cc.subject)
-                    KeyNavigation.tab: send
+                    KeyNavigation.tab: cc.queueing ? addButton : send
                     placeholderTextColor: Ui.muted
                     color: Ui.strong
                     font.pixelSize: Ui.fontBody
@@ -329,7 +396,7 @@ Item {
                         goneUnderline: Ui.bad // its model is gone: the comment won't go until it's replaced (goneMention)
                         onMentionsChanged: cc.mentionsEdited(mentions)
                     }
-                    // Enter sends; Shift+Enter is a new line; Esc puts the pop-up away (the text stays).
+                    // Enter sends (or adds); Shift+Enter is a new line; Esc puts the pop-up away (the text stays).
                     // While the models' list is open, its keys first (MentionPicker.handleKey: ↑/↓
                     // choose, Enter or Tab put the token in, Esc closes the list for that @).
                     Keys.onPressed: (e) => {
@@ -379,22 +446,36 @@ Item {
             RowLayout { // who it goes to, and the send
                 Layout.fillWidth: true
                 spacing: 8
-                Icon { name: cc.goneMention ? "circle-alert" : "bot"; size: 13; color: cc.goneMention ? Ui.bad : Ui.muted; visible: cc.toTitle !== "" || cc.goneMention }
+                Icon { name: cc.goneMention ? "circle-alert" : "bot"; size: 13; color: cc.goneMention ? Ui.bad : Ui.muted; visible: cc.goneMention || (!cc.queueing && cc.toTitle !== "") }
                 Text {
                     objectName: "canvasComposerTo"
                     Layout.fillWidth: true
                     textFormat: Text.PlainText
                     // (a gone model's token: why it can't go, in place of "to …", as the composer says it)
-                    text: cc.goneMention ? qsTr("A mentioned model is gone: replace it to send") : cc.toTitle !== "" ? qsTr("to %1").arg(cc.toTitle) : qsTr("No chat to send to")
+                    text: cc.goneMention ? qsTr("A mentioned model is gone: replace it to send") : cc.queueing ? (cc.editing ? qsTr("Editing · not sent yet") : qsTr("Waits until you send")) : cc.toTitle !== "" ? qsTr("to %1").arg(cc.toTitle) : qsTr("No chat to send to")
                     color: cc.goneMention ? Ui.bad : Ui.muted
                     font.pixelSize: Ui.fontBody
                     wrapMode: cc.goneMention ? Text.Wrap : Text.NoWrap
                     elide: Text.ElideRight
                     maximumLineCount: 2
                 }
+                PrimaryButton { // (Tab from the field: send's place)
+                    id: addButton
+                    objectName: "canvasComposerAdd"
+                    visible: cc.queueing
+                    enabled: input.text.trim() !== "" || cc.editing
+                    implicitHeight: 30
+                    icon: cc.editing ? "check" : "plus"
+                    text: cc.editing ? qsTr("Save") : qsTr("Add")
+                    KeyNavigation.backtab: input
+                    onClicked: { cc.userActed(); cc.trySend() }
+                    Tip.shown: pointed && enabled
+                    Tip.text: cc.editing ? qsTr("Save") : qsTr("Add to the comments to send"); Tip.keys: "Enter"
+                }
                 Rectangle { // send: busy while it goes, a check once it's there, Retry after a failure
                     id: send
                     objectName: "canvasComposerSend"
+                    visible: !cc.queueing
                     readonly property bool can: cc.toTitle !== "" && !cc.goneMention && input.text.trim() !== "" && !cc.busy && !cc.sent
                     readonly property bool retry: cc.error !== "" && !cc.busy
                     implicitWidth: cc.sent ? sentRow.implicitWidth + 20 : retry ? retryRow.implicitWidth + 20 : 30
