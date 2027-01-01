@@ -197,6 +197,7 @@ void SwitchboardTests::machinesMac() {
     h.backend.m_server = QVariantMap{{"version", "1.30.0"}, {"network", takes}};
     emit h.backend.serverChanged();
     QTRY_VERIFY(h.find("machineMac")->property("visible").toBool());
+    QVERIFY(h.texts().contains("Name a computer, then set it up over SSH or run a command on it."));
     h.shot("machines-mac");
     h.find("pane")->setProperty("added", QVariantMap{{"machine", QVariantMap{{"id", "m_new"}, {"name", "mac-mini"}}}, {"server", "https://switchboard.example.ts.net"}, {"token", "sbm_4f1e9c0b7d2a8e63"},
                                                      {"install", "curl -fsSL https://raw.githubusercontent.com/Sh1d0w/switchboard-core/v1.30.0/scripts/add-machine.sh | sh -s -- 1.30.0 https://switchboard.example.ts.net"}});

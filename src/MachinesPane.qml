@@ -22,6 +22,7 @@ ColumnLayout {
     readonly property bool settingUp: setupMachine !== null && hostSetup.state !== "idle"
     readonly property string networkName: Ui.networkName((backend.server.network || {}).kind || "")
     readonly property bool takesMacs: ((backend.server.network || {}).machine_os || []).indexOf("darwin") >= 0
+    readonly property string computer: takesMacs ? qsTr("a computer") : qsTr("a Linux computer")
 
     function create(then) {
         backend.requestConfirmed("POST", "/machines", { name: mname.text.trim(), labels: mlabels.text.split(",").map(s => s.trim()).filter(s => s) }, qsTr("Add this machine"), (e, r) => {
@@ -480,9 +481,9 @@ ColumnLayout {
         title: qsTr("Add a machine")
         description: ((backend.server.network || {}).machines === false)
             ? qsTr("This server is reachable on its own computer only, so other computers can't join it. Set it up on a network (Tailscale, Headscale or another mesh), or have the machine forward the port over SSH (see the docs: Add machines).")
-            : (backend.server.network || {}).kind === "tailscale" ? qsTr("Name a Linux computer, then set it up over SSH or run a command on it.")
-            : pane.networkName !== "" ? qsTr("Name a Linux computer on the server's network (%1), then set it up over SSH or run a command on it.").arg(pane.networkName)
-            : qsTr("Name a Linux computer on the server's network, then set it up over SSH or run a command on it.") // (a server that doesn't say its network)
+            : (backend.server.network || {}).kind === "tailscale" ? qsTr("Name %1, then set it up over SSH or run a command on it.").arg(pane.computer)
+            : pane.networkName !== "" ? qsTr("Name %1 on the server's network (%2), then set it up over SSH or run a command on it.").arg(pane.computer).arg(pane.networkName)
+            : qsTr("Name %1 on the server's network, then set it up over SSH or run a command on it.").arg(pane.computer) // (a server that doesn't say its network)
         SettingsCard {
             spacing: 10
             RowLayout {
