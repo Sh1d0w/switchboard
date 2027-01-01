@@ -14,8 +14,8 @@
 #                   against the current lock first): `swbctl release verify`;
 #   --pubkey FILE   a release public key (base64 of the 32 raw bytes, or PEM), with openssl: for
 #                   the first bump, when no pinned swbctl exists yet.
-# Then every file it uses is checked against the signed manifest, and the hashes the lock pins are the
-# ones that swbctl reads from it (`release fetch --from`).
+# Then every file it uses is checked against the signed manifest, and the hashes the lock pins are
+# the ones that swbctl reads from it (`release fetch --from`).
 set -eu
 
 ROOT="$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)"
@@ -92,9 +92,8 @@ else
   install -m755 "$rel/swbctl-linux-$here" "$work/swbctl"
   (cd "$rel" && "$trusted" release verify "swbctl-linux-$here") || die "swbctl-linux-$here isn't in the signed manifest"
 fi
-for n in swbctl-linux-amd64 swbctl-linux-arm64; do # (not --all: it wants the Mac's binary too, which the app doesn't pin)
-  (cd "$rel" && "$work/swbctl" release verify "$n") || die "$n doesn't match release $version's signed manifest"
-done
+# (not --all: it wants the Mac's binary too, which the app doesn't pin)
+(cd "$rel" && "$work/swbctl" release verify manifest.json) || die "a file of release $version doesn't match its signed manifest"
 [ "$("$work/swbctl" version --json | sed -nE 's/^\{"version":"([^"]*)".*/\1/p')" = "$version" ] || die "swbctl-linux-$here doesn't say it is $version"
 
 # 2. the hashes, as swbctl reads them from the signed manifest
