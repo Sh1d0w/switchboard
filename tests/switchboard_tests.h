@@ -1023,6 +1023,7 @@ private slots:
     void downloadSavesOnce();
     void downloadStopsAndResumes();
     void downloadWaitsAndGoesOn();
+    void downloadCountsTheLastBytes();
     void downloadFailures();
     void downloadOpensOnlyWhenQuick();
     void downloadUnderTwoNamesIsOne();

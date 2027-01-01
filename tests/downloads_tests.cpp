@@ -146,6 +146,23 @@ void SwitchboardTests::downloadWaitsAndGoesOn() {
     QCOMPARE(t.read(name), t.bytes);
 }
 
+// Bytes that come right after others are counted though nothing follows them (a line that stalls).
+void SwitchboardTests::downloadCountsTheLastBytes() {
+    DownloadsBench t('h');
+    const QString name = "disk.img";
+    t.host.blobHold = 300 * 1024;
+    t.d.start("File", t.file(name));
+    QVERIFY(t.came(name, 300 * 1024));
+    for (int i = 1; i <= 5; ++i) {
+        t.host.held->write(t.host.heldRest.left(1024));
+        t.host.heldRest.remove(0, 1024);
+        QVERIFY(t.came(name, (300 + i) * 1024));
+    }
+    t.host.letGo();
+    QTRY_COMPARE(t.phase(name), QString("done"));
+    QCOMPARE(t.read(name), t.bytes);
+}
+
 // Why it failed in words: gone for good has no Resume; what isn't on screen is told in a toast.
 void SwitchboardTests::downloadFailures() {
     DownloadsBench t('d');
@@ -239,6 +256,11 @@ void SwitchboardTests::downloadUnderTwoNamesIsOne() {
     QCOMPARE(again.m_downloads->state("File", t.sha, twin).value("here").toBool(), true);
     QCOMPARE(t.host.count("GET", "/blobs/"), 2);
     QCOMPARE(QFileInfo(copy).dir().entryList({t.sha + "-*"}, QDir::Files).size(), 1);
+    // (saved by the other name's row: this one shows the folder, and says so)
+    QCOMPARE(again.m_downloads->state("File", t.sha, twin).value("opensHere").toBool(), true);
+    QSettings().setValue("downloads/saved/" + t.sha, copy);
+    QCOMPARE(again.m_downloads->state("File", t.sha, twin).value("opensHere").toBool(), false);
+    QSettings().remove("downloads/saved/" + t.sha);
     QVERIFY(QFile::rename(copy, Backend::blobPath(t.sha, "report.html")));
     QCOMPARE(again.m_downloads->state("File", t.sha, twin).value("here").toBool(), false);
 }

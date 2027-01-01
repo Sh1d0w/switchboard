@@ -1283,6 +1283,7 @@ private:
         qint64 got = 0;            // what this reply brought
         qint64 had = 0;            // the most that was here before it
         qint64 shownAt = 0;        // (progress a few times a second)
+        bool showsLater = false;
         bool fresh = false;        // started again from 0 once (a Range the server didn't honour)
         bool ranges = true;        // the server sends the part asked for
         int tries = 0;             // dropped connections in a row that brought nothing
@@ -1293,6 +1294,7 @@ private:
     QHash<QString, std::weak_ptr<BlobParts>> m_lostBlobs; // ended early, perhaps still open in a player
     QSet<int> m_blobsHeld;                // waiting for the first /whoami
     void fetchBlobPart(const QString &sha, const QString &path);
+    void showBlobProgress(const QString &path);
     void steerBlobJob(const QString &sha, const QString &path);
     void retryBlobJob(const QString &sha, const QString &path, const QString &why, int status = 0);
     void endBlobJob(const QString &path, const QString &error, int status = 0);

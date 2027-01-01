@@ -104,7 +104,7 @@ QVariantMap Downloads::state(const QString &kind, const QString &sha, const QStr
     const bool here = !d.active() && !cachedAs(Backend::blobPath(sha, name), sha, opensHere(name)).isEmpty();
     return {{"phase", d.phase}, {"received", double(d.received)}, {"total", double(d.total)}, {"started", d.started}, {"opened", d.opened},
             {"saving", d.saving}, {"perSecond", double(d.perSecond)}, {"left", d.left}, {"why", d.why}, {"resumable", d.resumable},
-            {"recent", d.recent}, {"saved", d.saved}, {"url", d.path.isEmpty() ? QString() : QUrl::fromLocalFile(d.path).toString()}, {"here", here}, {"opensHere", opensHere(name)}};
+            {"recent", d.recent}, {"saved", d.saved}, {"url", d.path.isEmpty() ? QString() : QUrl::fromLocalFile(d.path).toString()}, {"here", here}, {"opensHere", d.saved.isEmpty() && opensHere(name)}};
 }
 
 void Downloads::start(const QString &kind, const QVariantMap &file) {

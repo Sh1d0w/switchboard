@@ -55,7 +55,7 @@
 #include <memory>
 
 Backend::Backend(const QString &baseUrl, QObject *parent)
-    : QObject(parent), m_base(baseUrl), m_downloads(new Downloads(this)) {
+    : QObject(parent), m_downloads(new Downloads(this)), m_base(baseUrl) {
     // the server's address: fine as it is, or (plain http to a name) checked in refresh()
     // before anything is sent there
     m_baseChecked = ServerAddress::check(QUrl(baseUrl)) == ServerAddress::Plain::Fine && !MeshRoute::needsMesh(QUrl(baseUrl));
@@ -5615,14 +5615,15 @@ void Backend::fetchBlobPart(const QString &sha, const QString &path) {
         }
         job->at += chunk.size();
         job->got += chunk.size();
-        const qint64 now = QDateTime::currentMSecsSinceEpoch();
-        const qint64 received = parts->received(), total = parts->total();
-        if (now - job->shownAt >= 100 || received == total) {
-            job->shownAt = now;
-            const QList<BlobWaiter> waiters = job->waiters;
-            for (const BlobWaiter &w : waiters)
-                if (w.progress)
-                    w.progress(received, total);
+        const qint64 since = QDateTime::currentMSecsSinceEpoch() - job->shownAt;
+        if (since >= 100 || since < 0 || parts->complete()) {
+            showBlobProgress(path);
+        } else if (!job->showsLater) { // (the last bytes before a stall are told too)
+            job->showsLater = true;
+            QTimer::singleShot(100 - since, parts.get(), [this, path, parts = parts.get()] {
+                if (BlobJob *job = m_blobJobs.value(path); job && job->parts.get() == parts)
+                    showBlobProgress(path);
+            });
         }
         steerBlobJob(sha, path);
     };
@@ -5683,6 +5684,17 @@ void Backend::steerBlobJob(const QString &sha, const QString &path) {
     QNetworkReply *reply = std::exchange(job->reply, nullptr);
     reply->abort();
     fetchBlobPart(sha, path);
+}
+
+void Backend::showBlobProgress(const QString &path) {
+    BlobJob *job = m_blobJobs.value(path);
+    job->shownAt = QDateTime::currentMSecsSinceEpoch();
+    job->showsLater = false;
+    const qint64 received = job->parts->received(), total = job->parts->total();
+    const QList<BlobWaiter> waiters = job->waiters;
+    for (const BlobWaiter &w : waiters)
+        if (w.progress)
+            w.progress(received, total);
 }
 
 // A video that plays and a download the user asked for go on by themselves after a drop (status 0): others resume when asked again.
