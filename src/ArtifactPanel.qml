@@ -33,6 +33,7 @@ Rectangle {
     // is written in the app.
     property bool canvas: false
     property bool canvasImage: false // the page draws an artboard as a picture (its ready line says can: image)
+    property bool canvasPart: false  // it draws a section of one too (can: part; an older server's page doesn't)
     property var canvasBoards: []
     property string canvasTool: "pan" // the page's tool: Esc leaves comment mode first
     property string canvasOf: ""   // the artifact the comments belong to
@@ -216,73 +217,22 @@ Rectangle {
                 IconButton { icon: "chevron-left"; tip: qsTr("Older version"); visible: !panel.editing && !panel.deleteArmed; enabled: (panel.a.version || 1) > 1; opacity: enabled ? 1 : 0.3; onClicked: backend.openArtifact(panel.a.id, panel.a.version - 1) }
                 Text { textFormat: Text.PlainText; visible: !panel.deleteArmed; text: "v" + (panel.a.version || 1) + (panel.a.version < panel.a.latest ? " / " + panel.a.latest : ""); color: Ui.text; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
                 IconButton { icon: "chevron-right"; tip: qsTr("Newer version"); visible: !panel.editing && !panel.deleteArmed; enabled: panel.a.version < panel.a.latest; opacity: enabled ? 1 : 0.3; onClicked: backend.openArtifact(panel.a.id, panel.a.version + 1) }
-                IconButton { // a design canvas: the artboard in view, as a picture on the clipboard
+                IconButton { // a design canvas: a part of it, or all, as a picture or a PDF
                     id: imageButton
                     objectName: "canvasCopyImage"
-                    icon: imagePoll.running || imagePoll.starting ? "loader" : "image"
+                    icon: pictures.busy ? "loader" : "image"
                     visible: panel.canvas && panel.canvasImage && !panel.editing && !panel.deleteArmed && !panel.showSource
-                    tip: imageMenu.visible ? "" : qsTr("Copy an artboard as an image") // (not over its open menu's first item)
+                    tip: imageMenu.visible ? "" : qsTr("Copy or save as an image or PDF") // (not over its open menu's first item)
                     onClicked: panel.openImageMenu()
-                    Popup {
+                    CanvasImageMenu {
                         id: imageMenu
                         objectName: "canvasImageMenu"
-                        property var board: null // {id, title}: the artboard in view when it opened
                         y: imageButton.height + 6
                         x: imageButton.width - width
-                        width: 290
-                        padding: 6
-                        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
-                        focus: true // (Esc reaches it at once)
-                        enter: Transition {
-                            NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast }
-                            NumberAnimation { property: "scale"; from: 0.95; to: 1; duration: Ui.normal; easing.type: Easing.OutCubic }
-                        }
-                        exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Ui.fast } }
-                        background: Glass {}
+                        onCopyRequested: pictures.copy(what || panel.inView, brand)
+                        onPngRequested: pictures.savePng(what || panel.inView, brand)
+                        onPdfRequested: scope === "canvas" ? pictures.savePdf(boards, "", brand) : pictures.savePdf([board || panel.inView], (board || panel.inView).file, brand)
                         Connections { target: backend; function onArtifactChanged() { imageMenu.close() } }
-                        contentItem: Column {
-                            spacing: 2
-                            Repeater {
-                                model: [
-                                    { brand: false, icon: "copy", label: imageMenu.board ? qsTr("Copy %1 as an image").arg(imageMenu.board.title) : qsTr("Copy the artboard as an image") },
-                                    { brand: true, icon: "image", label: qsTr("Copy it with the Switchboard mark") }
-                                ]
-                                PickedRow {
-                                    id: imageItem
-                                    required property var modelData
-                                    objectName: modelData.brand ? "copyImageBranded" : "copyImagePlain"
-                                    width: imageMenu.availableWidth
-                                    height: 32
-                                    lit: iih.hovered
-                                    Accessible.role: Accessible.MenuItem
-                                    Accessible.name: modelData.label
-                                    Accessible.onPressAction: imageItem.choose()
-                                    function choose() {
-                                        imageMenu.close()
-                                        panel.copyImage(imageItem.modelData.brand)
-                                    }
-                                    HoverHandler { id: iih; cursorShape: Qt.PointingHandCursor }
-                                    TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: imageItem.choose() }
-                                    KeyPress { onPressed: imageItem.choose() }
-                                    Row {
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        x: 10
-                                        width: parent.width - 20
-                                        spacing: 10
-                                        Icon { name: imageItem.modelData.icon; size: 14; color: Ui.mutedOn(imageItem.lit); anchors.verticalCenter: parent.verticalCenter }
-                                        Text {
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            width: parent.width - 24
-                                            elide: Text.ElideRight
-                                            textFormat: Text.PlainText
-                                            text: imageItem.modelData.label
-                                            color: Ui.strong
-                                            font.pixelSize: Ui.fontBody
-                                        }
-                                    }
-                                }
-                            }
-                        }
                     }
                 }
                 IconButton { // the version shown, as a file: a menu of its formats, and Save as…
@@ -430,6 +380,7 @@ Rectangle {
                     onJavaScriptConsoleMessage: (level, message, line, sourceId) => { if (panel.planPage) panel.planAnswer(message); else panel.bridge(message) }
                     onSourceChanged: panel.pageGone()
                     onKindChanged: panel.pageGone()
+                    onPageUrlChanged: panel.pageGone() // (loaded again, too: the same source)
                     // Esc the page left alone (it didn't preventDefault it): the view closes, as
                     // from anywhere else in it, unless an edit or a comment would be lost. (Only
                     // while the page has the keys; a page using Esc itself keeps it.)
@@ -692,9 +643,10 @@ Rectangle {
         }
         }
     }
+    readonly property int oldVersion: (a.version || 1) < (a.latest || 1) ? a.version : 0
     // the file name: the title, with the version when it isn't the newest (before the extension)
     function downloadName(ext) {
-        return backend.artifactFileName(a.title || "", ext, (a.version || 1) < (a.latest || 1) ? a.version : 0)
+        return backend.artifactFileName(a.title || "", ext, oldVersion)
     }
     function openDownloadMenu() {
         if (!hasArtifact)
@@ -845,82 +797,53 @@ Rectangle {
         }
     }
 
-    // ---- copy as image ----
-    // The page draws the artboard in view again on its own, as a PNG (canvas.js: no canvas marks,
-    // twice its size, optionally with a Switchboard footer); the app reads it when it's ready and
-    // puts it on the clipboard itself (the page has no clipboard). The page's answer is checked:
-    // a PNG that reads as one (Clipboard::copyImage).
+    // ---- a canvas as pictures ----
+    // An artboard as the menu and CanvasPictures know it: { id, name: "A · Home", file: "A Home" }
+    function boardWhat(id, title) {
+        return { id: id, name: title, file: (id + " " + partLabel(id)).trim() }
+    }
+    readonly property var inView: ({ id: "", name: "", file: qsTr("artboard") }) // (the page hasn't said which: it draws the one in view)
     function openImageMenu() {
-        if (!canvas || !canvasImage)
+        if (!canvas || !canvasImage || pictures.stillDrawing())
             return
+        const picked = pick ? pick.id : ""
+        imageMenu.boards = canvasBoards.map(b => boardWhat(b.id, b.title))
         imageMenu.board = null
+        imageMenu.sections = []
+        imageMenu.section = ""
+        imageMenu.scope = "board"
         page("inView", undefined, (r) => {
-            if (r && typeof r === "object" && typeof r.id === "string" && /^[A-Z]$/.test(r.id))
-                imageMenu.board = { id: r.id, title: (typeof r.title === "string" ? r.title.slice(0, 60) : "") || r.id }
+            if (!r || typeof r !== "object" || typeof r.id !== "string")
+                return
+            imageMenu.board = imageMenu.boards.find(b => b.id === r.id) || null
+            if (canvasPart && imageMenu.board)
+                page("parts", r.id, (list) => panel.sectionsOf(r.id, list, picked))
         })
         imageMenu.open()
     }
-    function copyImage(brand) {
-        // (one at a time, from the click: the page keeps only the picture asked for last)
-        if (imagePoll.running || (imagePoll.starting && imagePoll.view === pageLoader.item) || !pageLoader.item || !canvas || !canvasImage)
+    // the page's word on an artboard's sections, checked; the one picked on the canvas is the one offered first
+    function sectionsOf(board, list, picked) {
+        if (!imageMenu.board || imageMenu.board.id !== board)
             return
-        const id = imageMenu.board ? imageMenu.board.id : ""
-        imagePoll.starting = true
-        imagePoll.view = pageLoader.item
-        imagePoll.taken = a.id + "@" + a.version
-        imagePoll.title = imageMenu.board ? imageMenu.board.title : ""
-        imagePoll.token = ""
-        imagePoll.tries = 0
-        imagePoll.asking = false // (a page that went away mid-question never answered it)
-        pageLoader.item.runJavaScript("window.sbCanvas && window.sbCanvas.snapshot ? window.sbCanvas.snapshot(" + JSON.stringify(id) + "," + JSON.stringify({ brand: !!brand }) + ") : ''", (t) => {
-            imagePoll.starting = false
-            if (typeof t !== "string" || !/^[a-z0-9]{1,24}$/.test(t)) {
-                toastHint.show(qsTr("Not copied: the artboard couldn't be drawn."))
-                return
-            }
-            imagePoll.token = t
-            imagePoll.restart()
-        })
-    }
-    Timer {
-        id: imagePoll
-        property var view: null
-        property string token: ""
-        property string taken: "" // the artifact and version it draws
-        property string title: ""
-        property int tries: 0
-        property bool asking: false
-        property bool starting: false // asked of the page, its token not here yet
-        interval: 100
-        repeat: true
-        onTriggered: {
-            if (++tries > 200 || !view || taken !== a.id + "@" + a.version || view !== pageLoader.item) { // (20 s; or another page now)
-                stop()
-                toastHint.show(qsTr("Not copied: the artboard couldn't be drawn."))
-                return
-            }
-            if (asking)
-                return
-            asking = true
-            const asked = token
-            view.runJavaScript("JSON.stringify(window.sbCanvas.snapshotResult(" + JSON.stringify(token) + "))", (r) => {
-                if (asked !== imagePoll.token)
-                    return // (an answer for a picture asked before this one)
-                imagePoll.asking = false
-                if (!imagePoll.running || typeof r !== "string" || r === "null")
-                    return
-                imagePoll.stop()
-                let x = null
-                try { x = JSON.parse(r) } catch (e) {}
-                if (!x || !x.ok || typeof x.data !== "string") {
-                    toastHint.show(qsTr("Not copied: %1").arg(x && typeof x.error === "string" ? x.error.slice(0, 120) : qsTr("the artboard couldn't be drawn.")))
-                    return
-                }
-                const err = clipboard.copyImage(x.data)
-                const name = imagePoll.title || (typeof x.title === "string" ? x.title.slice(0, 60) : "")
-                toastHint.show(err ? qsTr("Not copied: %1").arg(err) : name ? qsTr("Copied %1 as an image").arg(name) : qsTr("Copied the artboard as an image"))
+        const parts = JSON.parse(JSON.stringify(list || [])) // (a list from the page is no JavaScript array yet)
+        imageMenu.sections = (Array.isArray(parts) ? parts : []).slice(0, 999)
+            .filter(p => p && typeof p.id === "string" && /^[A-Z][0-9]{1,3}$/.test(p.id) && p.id[0] === board)
+            .map(p => {
+                const label = partLabel(p.id, p.label)
+                return { id: p.id, label: label, name: label ? p.id + " · " + label : p.id, file: (p.id + " " + label).trim() }
             })
-        }
+        const on = imageMenu.sections.some(s => s.id === picked)
+        imageMenu.section = on ? picked : imageMenu.sections.length ? imageMenu.sections[0].id : ""
+        if (on)
+            imageMenu.scope = "section"
+    }
+    CanvasPictures {
+        id: pictures
+        objectName: "canvasPictures"
+        page: pageLoader.item
+        shown: panel.a.id + "@" + panel.a.version
+        fileName: (part, ext) => backend.artifactFileName((panel.a.title || "") + (part ? " - " + part : ""), ext, panel.oldVersion)
+        onSaid: (message, action, run, stay) => toastHint.show(message, action, run, stay)
     }
 
     // Deletes the artifact for good, with all its versions (as the Artifacts browser does); the
@@ -967,6 +890,7 @@ Rectangle {
                 .map(b => ({ id: b.id, title: (typeof b.title === "string" ? b.title.slice(0, 60) : "") || b.id }))
             canvas = true
             canvasImage = Array.isArray(m.can) && m.can.indexOf("image") >= 0
+            canvasPart = canvasImage && m.can.indexOf("part") >= 0
             canvasTool = "pan"
             page("hosted", 2)
             // its keys (H, V, C) work at once, without a click on it first; not while a field
@@ -1020,7 +944,7 @@ Rectangle {
     function pageGone() {
         canvas = false
         canvasImage = false
-        imagePoll.starting = false // (a page that went away answers nothing)
+        canvasPart = false
         imageMenu.close()
         canvasTool = "pan"
     }
@@ -1029,7 +953,7 @@ Rectangle {
     function page(fn, arg, done) {
         if (!pageLoader.item || !canvas)
             return
-        const allowed = ["hosted", "focus", "pick", "unpick", "mark", "tool", "inView"]
+        const allowed = ["hosted", "focus", "pick", "unpick", "mark", "tool", "inView", "parts"]
         if (!allowed.includes(fn))
             return
         const code = "window.sbCanvas && window.sbCanvas." + fn + "(" + (arg === undefined ? "" : JSON.stringify(arg)) + ")"

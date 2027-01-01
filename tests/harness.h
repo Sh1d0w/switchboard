@@ -81,6 +81,7 @@
 #include "tip.h"
 #include <QSignalSpy>
 #include <QPainter>
+#include <QPdfDocument>
 #include <QBuffer>
 #include <QImage>
 #include <QMimeData>
@@ -1343,6 +1344,7 @@ struct AppHarness {
     std::unique_ptr<Markdown> md;
     PreviewSandbox preview;
     Clipboard clipboard;
+    CanvasExport canvasExport;
     Schedule schedule;
     Backend backend;
     FakeSink sink;
@@ -1370,7 +1372,7 @@ struct AppHarness {
         view.engine()->addImageProvider("icon", new IconProvider);
         view.engine()->addImageProvider("swatch", new SwatchProvider);
         for (auto [name, obj] : std::initializer_list<std::pair<const char *, QObject *>>{
-                 {"theme", theme.get()}, {"backend", &backend}, {"swbctl", Swbctl::shared()}, {"markdown", md.get()}, {"preview", &preview}, {"clipboard", &clipboard}, {"schedule", &schedule},
+                 {"theme", theme.get()}, {"backend", &backend}, {"swbctl", Swbctl::shared()}, {"markdown", md.get()}, {"preview", &preview}, {"clipboard", &clipboard}, {"canvasExport", &canvasExport}, {"schedule", &schedule},
                  {"notifier", &notifier}})
             view.rootContext()->setContextProperty(name, obj);
         view.setResizeMode(QQuickView::SizeRootObjectToView);
@@ -1476,6 +1478,7 @@ struct MainWindowHarness {
     PreviewSandbox preview;
     Schedule schedule;
     Clipboard clipboard;
+    CanvasExport canvasExport;
     HostSetup hostSetup;
     Backend backend{host.url()};
     FakeSink sink;
@@ -1530,7 +1533,7 @@ struct MainWindowHarness {
         engine->addImageProvider("swatch", new SwatchProvider);
         for (auto [name, obj] : std::initializer_list<std::pair<const char *, QObject *>>{
                  {"translator", &translator}, {"theme", theme.get()}, {"backend", &backend}, {"hostSetup", &hostSetup}, {"swbctl", Swbctl::shared()}, {"markdown", md.get()},
-                 {"preview", &preview}, {"schedule", &schedule}, {"clipboard", &clipboard}, {"notifier", notifier.get()}})
+                 {"preview", &preview}, {"schedule", &schedule}, {"clipboard", &clipboard}, {"canvasExport", &canvasExport}, {"notifier", notifier.get()}})
             engine->rootContext()->setContextProperty(name, obj);
         backend.setEngine(engine.get());
         engine->load(QUrl("qrc:/Main.qml"));

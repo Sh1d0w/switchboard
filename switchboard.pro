@@ -21,6 +21,7 @@ HEADERS += \
     src/backend.h \
     src/blobparts.h \
     src/blobplayer.h \
+    src/canvasexport.h \
     src/clipboard.h \
     src/highlighter.h \
     src/hostsetup.h \
@@ -59,6 +60,7 @@ SOURCES += \
     src/backend.cpp \
     src/blobparts.cpp \
     src/blobplayer.cpp \
+    src/canvasexport.cpp \
     src/operator.cpp \
     src/resourcestore.cpp \
     src/workall.cpp \

@@ -1,11 +1,16 @@
 #pragma once
 
 #include <QClipboard>
+#include <QDateTime>
+#include <QDir>
 #include <QGuiApplication>
-#include <QImage>
 #include <QMimeData>
 #include <QObject>
+#include <QStandardPaths>
 #include <QTimer>
+#include <QUrl>
+
+#include "canvasexport.h"
 
 // Copy buttons put exactly this text on the clipboard (QML has no clipboard of its own).
 class Clipboard : public QObject {
@@ -45,24 +50,44 @@ public:
         m_expiry->start(ms);
     }
     // A PNG, given as a data: URL (a design canvas's artboard drawn by its page), on the
-    // clipboard as a picture: "" when it's there, else why not. Only a PNG that reads as one is
-    // put there (the page's word is checked), at most 64 MB of it.
-    Q_INVOKABLE QString copyImage(const QString &dataUrl) const {
-        static const QString prefix = QStringLiteral("data:image/png;base64,");
-        if (!dataUrl.startsWith(prefix) || dataUrl.size() > 90 * 1024 * 1024)
-            return tr("it isn't a picture");
-        const QByteArray png = QByteArray::fromBase64(QStringView(dataUrl).mid(prefix.size()).toLatin1());
-        QImage img;
-        if (png.size() > 64 * 1024 * 1024 || !img.loadFromData(png, "PNG") || img.isNull())
-            return tr("it isn't a picture");
+    // clipboard: "" when it's there, else why not. It is offered as a picture and as a file
+    // called name, as file managers paste only files. Only a PNG that reads as one is put there.
+    Q_INVOKABLE QString copyImage(const QString &dataUrl, const QString &name) const {
+        const QByteArray png = CanvasExport::png(dataUrl);
+        if (png.isEmpty())
+            return CanvasExport::tr("it isn't a picture");
         auto *mime = new QMimeData;
-        mime->setImageData(img);
-        mime->setData(QStringLiteral("image/png"), png); // (the picture as it was drawn, for apps that take PNG)
+        mime->setData(QStringLiteral("image/png"), png); // (no setImageData: Wayland would get it encoded again)
+        // (a file that can't be written leaves the picture alone; no text either way: a text field would paste the path)
+        if (const QString file = keepCopied(png, name); !file.isEmpty()) {
+            const QUrl url = QUrl::fromLocalFile(file);
+            mime->setUrls({url});
+            mime->setData(QStringLiteral("x-special/gnome-copied-files"), "copy\n" + url.toEncoded());
+        }
         QGuiApplication::clipboard()->setMimeData(mime);
         return {};
     }
+    // where the files of copied pictures are: they outlive the copy, for a paste made later
+    static QString copiedDir() { return QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/copied"); }
 
 private:
+    // The newest 20 stay, two weeks at most (a clipboard history can hold older ones); the one
+    // copied last always does.
+    static QString keepCopied(const QByteArray &png, const QString &name) {
+        const QDir dir(copiedDir());
+        if (name.isEmpty() || name.contains(QLatin1Char('/')) || !dir.mkpath(QStringLiteral(".")))
+            return {};
+        QFile::setPermissions(dir.path(), QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        const QString path = dir.filePath(name);
+        if (!CanvasExport::write(path, png).isEmpty())
+            return {};
+        const QDateTime cutoff = QDateTime::currentDateTime().addDays(-14);
+        int kept = 1;
+        for (const QFileInfo &f : dir.entryInfoList(QDir::Files | QDir::Hidden | QDir::NoSymLinks, QDir::Time))
+            if (f.fileName() != name && (++kept > 20 || f.lastModified() < cutoff))
+                QFile::remove(f.absoluteFilePath());
+        return path;
+    }
     QString m_expiring;          // the credential waiting to leave the clipboard
     QTimer *m_expiry = nullptr;  // (made on the first credential copy)
 };

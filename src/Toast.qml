@@ -2,19 +2,23 @@ import QtQuick
 
 // A short message that rises in at the bottom and fades away; it can carry one action (a
 // link-like word after it: "Saved Plan.html · Show in folder"), which stays a little longer.
+// stay: until the next message (one on something still going on).
 Rectangle {
     id: toast
     property string message: ""
     property bool shown: false
     property string actionText: ""
     property var onAction: null
-    function show(msg, action, run) {
+    function show(msg, action, run, stay) {
         message = msg
         actionText = action || ""
         onAction = run || null
         shown = true
         hide.interval = actionText ? 6000 : 3600
-        hide.restart()
+        if (stay)
+            hide.stop()
+        else
+            hide.restart()
     }
     anchors.horizontalCenter: parent.horizontalCenter
     y: parent.height - (shown ? height + 28 : 0)

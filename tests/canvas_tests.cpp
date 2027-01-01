@@ -1515,3 +1515,256 @@ void SwitchboardTests::canvasCommentsReachAServer() {
     QTest::qWait(2500);
     mw.shot(w, "canvas-e2e-chat");
 }
+
+// Copy from the image button's menu: the artboard in view, as a picture and a file of it.
+void SwitchboardTests::canvasCopiesFromItsMenu() {
+    TestPaths paths;
+    CanvasRig c;
+    c.put("ar_canvas", CanvasRig::fixture("server-canvas.html"));
+    QVERIFY2(c.start("ar_canvas"), qPrintable(c.mw.warnings.join("\n")));
+    QVERIFY(c.show("B"));
+    QGuiApplication::clipboard()->clear();
+    QObject *menu = c.imageMenu();
+    QVERIFY(menu);
+    c.mw.shot(c.w, "canvas-image-menu");
+    QVERIFY(itemsNamed(qvariant_cast<QQuickItem *>(menu->property("contentItem")), "canvasImageSection").isEmpty()); // (this page can't draw one)
+    QVERIFY(c.press(menu, "canvasImageCopy"));
+    QTRY_COMPARE_WITH_TIMEOUT(c.toast(), QString("Copied B · Product as an image"), 25000);
+    const QMimeData *m = QGuiApplication::clipboard()->mimeData();
+    QImage img;
+    QVERIFY(m && img.loadFromData(m->data("image/png"), "PNG"));
+    QCOMPARE(img.width(), 2400); // (1200 px wide, at twice its size)
+    QCOMPARE(m->urls().size(), 1);
+    QCOMPARE(m->urls().first().fileName(), QString("Fernwood autumn storefront - B Product.png"));
+    QFile f(m->urls().first().toLocalFile());
+    QVERIFY(f.open(QIODevice::ReadOnly));
+    QCOMPARE(f.readAll(), m->data("image/png"));
+    QVERIFY2(c.mw.ownWarnings().isEmpty(), qPrintable(c.mw.ownWarnings()));
+}
+
+// A copy always ends with a message, and the next one works: a page that doesn't answer (its
+// renderer stopped), one whose renderer is killed, and one loaded again meanwhile.
+void SwitchboardTests::canvasCopyAlwaysEnds() {
+#ifndef Q_OS_UNIX
+    QSKIP("stops the page's process with a signal");
+#else
+    TestPaths paths;
+    CanvasRig c;
+    c.put("ar_canvas", CanvasRig::fixture("server-canvas.html"));
+    QVERIFY2(c.start("ar_canvas"), qPrintable(c.mw.warnings.join("\n")));
+    QVERIFY(c.show("A"));
+    QObject *pics = c.pictures();
+    QVERIFY(pics);
+    const int drawMs = pics->property("drawMs").toInt();
+    auto busy = [&] { return pics->property("busy").toBool(); };
+    auto copied = [&] { return c.choose("canvasImageCopy") && QTest::qWaitFor([&] { return c.toast().startsWith("Copied "); }, 25000); };
+    auto renderer = [&] { return pid_t(c.web->property("renderProcessPid").toLongLong()); };
+
+    QObject *menu = c.imageMenu();
+    QVERIFY(menu);
+    const pid_t stopped = renderer();
+    QVERIFY(stopped > 1);
+    QCOMPARE(::kill(stopped, SIGSTOP), 0);
+    QVERIFY(c.press(menu, "canvasImageCopy"));
+    QTRY_VERIFY(busy());
+    QMetaObject::invokeMethod(c.big, "openImageMenu"); // (a second click says so)
+    QCOMPARE(c.toast(), QString("Still drawing A · Home…"));
+    QVERIFY(busy());
+    QMetaObject::invokeMethod(pics, "cancel");
+    QCOMPARE(c.toast(), QString("Cancelled"));
+    pics->setProperty("drawMs", 50);
+    QMetaObject::invokeMethod(menu, "copyRequested");
+    QTRY_COMPARE(c.toast(), QString("Not copied: the page didn't answer. Try again."));
+    QVERIFY(!busy());
+    pics->setProperty("drawMs", drawMs);
+    QCOMPARE(::kill(stopped, SIGCONT), 0);
+    QVERIFY(copied());
+
+    // killed while it draws: said at once, and still while it's gone; loaded again, it copies
+    menu = c.imageMenu();
+    QVERIFY(menu);
+    const pid_t killed = renderer();
+    QCOMPARE(::kill(killed, SIGSTOP), 0); // (so it can't finish first)
+    QVERIFY(c.press(menu, "canvasImageCopy"));
+    QTRY_VERIFY(busy());
+    QCOMPARE(::kill(killed, SIGKILL), 0);
+    QTRY_COMPARE(c.toast(), QString("Not copied: the page stopped working."));
+    QVERIFY(!busy());
+    c.big->findChild<QObject *>("artifactToast")->setProperty("message", "");
+    QMetaObject::invokeMethod(menu, "copyRequested");
+    QTRY_COMPARE(c.toast(), QString("Not copied: the page stopped working."));
+    QMetaObject::invokeMethod(c.web, "reload");
+    QVERIFY(!c.big->property("canvas").toBool());
+    QTRY_VERIFY_WITH_TIMEOUT(c.big->property("canvas").toBool(), 20000);
+    QVERIFY(copied());
+
+    // loaded again while it draws
+    menu = c.imageMenu();
+    QVERIFY(menu);
+    const pid_t held = renderer();
+    QCOMPARE(::kill(held, SIGSTOP), 0);
+    QVERIFY(c.press(menu, "canvasImageCopy"));
+    QTRY_VERIFY(busy());
+    QMetaObject::invokeMethod(c.web, "reload");
+    QCOMPARE(c.toast(), QString("Not copied: the page was loaded again. Try once more."));
+    QCOMPARE(::kill(held, SIGCONT), 0);
+    QTRY_VERIFY_WITH_TIMEOUT(c.big->property("canvas").toBool(), 20000);
+    QVERIFY(copied());
+    QVERIFY2(c.mw.ownWarnings().isEmpty(), qPrintable(c.mw.ownWarnings()));
+#endif
+}
+
+// An artboard as a PNG and a PDF, and the whole canvas as a PDF with a page each: in Downloads,
+// each page as large as its artboard, its picture not blurred by JPEG.
+void SwitchboardTests::canvasSavesPicturesAndPdfs() {
+    QTemporaryDir downloads;
+    CanvasRig c;
+    c.mw.backend.m_downloadDir = downloads.path(); // (never the real Downloads)
+    c.put("ar_canvas", CanvasRig::fixture("server-canvas.html"));
+    QVERIFY2(c.start("ar_canvas"), qPrintable(c.mw.warnings.join("\n")));
+    QVERIFY(c.show("A"));
+    const QDir dir(downloads.path());
+    const QString title = "Fernwood autumn storefront";
+    QGuiApplication::clipboard()->setText("mine");
+
+    QVERIFY(c.choose("canvasImagePng"));
+    QTRY_COMPARE_WITH_TIMEOUT(c.toast(), "Saved " + title + " - A Home.png to Downloads", 25000);
+    const QImage a(dir.filePath(title + " - A Home.png"));
+    QCOMPARE(a.width(), 2400);
+
+    QVERIFY(c.choose("canvasImagePdf"));
+    QTRY_COMPARE_WITH_TIMEOUT(c.toast(), "Saved " + title + " - A Home.pdf to Downloads", 25000);
+    {
+        QPdfDocument pdf;
+        QCOMPARE(pdf.load(dir.filePath(title + " - A Home.pdf")), QPdfDocument::Error::None);
+        QCOMPARE(pdf.pageCount(), 1);
+        QCOMPARE(pdf.metaData(QPdfDocument::MetaDataField::Title).toString(), title + " - A Home");
+        QVERIFY(qAbs(pdf.pagePointSize(0).width() - 900) < 1); // (1200 CSS pixels)
+        QVERIFY(qAbs(pdf.pagePointSize(0).height() - a.height() * 0.375) < 1);
+        // as drawn: the page at the picture's size has its pixels
+        const QImage page = pdf.render(0, a.size()).convertToFormat(QImage::Format_RGB32);
+        const QImage was = a.convertToFormat(QImage::Format_RGB32);
+        int off = 0, seen = 0;
+        for (int y = 5; y < was.height() - 5; y += 7)
+            for (int x = 5; x < was.width() - 5; x += 7) {
+                const QRgb p = was.pixel(x, y), q = page.pixel(x, y);
+                ++seen;
+                off += qAbs(qRed(p) - qRed(q)) > 2 || qAbs(qGreen(p) - qGreen(q)) > 2 || qAbs(qBlue(p) - qBlue(q)) > 2;
+            }
+        QVERIFY2(off * 200 < seen, qPrintable(QString("%1 of %2").arg(off).arg(seen)));
+    }
+
+    QObject *menu = c.imageMenu();
+    QVERIFY(menu);
+    menu->setProperty("scope", "canvas");
+    c.mw.shot(c.w, "canvas-image-menu-whole");
+    QVERIFY(c.press(menu, "canvasImagePdf"));
+    QTRY_COMPARE_WITH_TIMEOUT(c.toast(), "Saved " + title + ".pdf to Downloads", 60000);
+    c.mw.shot(c.w, "canvas-saved-pdf");
+    QPdfDocument pdf;
+    QCOMPARE(pdf.load(dir.filePath(title + ".pdf")), QPdfDocument::Error::None);
+    QCOMPARE(pdf.pageCount(), 3);
+    QVERIFY(qAbs(pdf.pagePointSize(1).width() - 900) < 1);
+    QVERIFY(qAbs(pdf.pagePointSize(2).width() - 292.5) < 1); // (the phone's, 390)
+    QVERIFY(QFileInfo(dir.filePath(title + ".pdf")).size() < 20 * 1024 * 1024);
+    QCOMPARE(QGuiApplication::clipboard()->text(), QString("mine")); // (saving leaves it alone)
+    QVERIFY2(c.mw.ownWarnings().isEmpty(), qPrintable(c.mw.ownWarnings()));
+}
+
+// A PDF cancelled, or given up, part of the way leaves no file; a page that isn't a picture too.
+void SwitchboardTests::canvasExportCancels() {
+    QTemporaryDir downloads;
+    const QDir dir(downloads.path());
+    {
+        CanvasExport out;
+        QImage img(8, 8, QImage::Format_RGB32);
+        img.fill(Qt::white);
+        QByteArray png;
+        QBuffer buf(&png);
+        QVERIFY(buf.open(QIODevice::WriteOnly) && img.save(&buf, "PNG"));
+        const QString url = "data:image/png;base64," + QString::fromLatin1(png.toBase64());
+        const QString file = QUrl::fromLocalFile(dir.filePath("a.pdf")).toString();
+        QVERIFY(!out.addPage(url, 2).isEmpty()); // (none started)
+        QCOMPARE(out.startPdf(file, "a"), QString());
+        QVERIFY(!out.finishPdf().isEmpty()); // (no pages)
+        QCOMPARE(out.startPdf(file, "a"), QString());
+        QCOMPARE(out.addPage(url, 2), QString());
+        QVERIFY(!out.addPage("data:image/png;base64,bm90IGEgcG5n", 2).isEmpty());
+        QVERIFY(!out.finishPdf().isEmpty());
+        QVERIFY(!out.startPdf(QUrl::fromLocalFile(dir.filePath("none/a.pdf")).toString(), "a").isEmpty());
+        QVERIFY(!out.savePng(file, "hello").isEmpty());
+        QCOMPARE(dir.entryList(QDir::Files | QDir::Hidden), QStringList());
+    }
+    CanvasRig c;
+    c.mw.backend.m_downloadDir = downloads.path();
+    c.put("ar_canvas", CanvasRig::fixture("server-canvas.html"));
+    QVERIFY2(c.start("ar_canvas"), qPrintable(c.mw.warnings.join("\n")));
+    QObject *menu = c.imageMenu();
+    QVERIFY(menu);
+    menu->setProperty("scope", "canvas");
+    // (B never comes, so the PDF waits on its second page)
+    QCOMPARE(c.ask("(function () { var s = window.sbCanvas.snapshotResult, d = window.sbCanvas.snapshot, b = ''; "
+                   "window.sbCanvas.snapshot = function (id, o) { var t = d(id, o); if (id === 'B') b = t; return t; }; "
+                   "window.sbCanvas.snapshotResult = function (t) { return t === b ? null : s(t); }; return true; })()"), QString("true"));
+    QVERIFY(c.press(menu, "canvasImagePdf"));
+    QTRY_COMPARE_WITH_TIMEOUT(c.toast(), QString("Drawing B · Product (2 of 3)…"), 25000);
+    QObject *toast = c.big->findChild<QObject *>("artifactToast");
+    QCOMPARE(toast->property("actionText").toString(), QString("Cancel"));
+    QMetaObject::invokeMethod(toast, "act");
+    QCOMPARE(c.toast(), QString("Cancelled"));
+    QVERIFY(!c.pictures()->property("busy").toBool());
+    QCOMPARE(dir.entryList(QDir::Files | QDir::Hidden), QStringList());
+    QVERIFY2(c.mw.ownWarnings().isEmpty(), qPrintable(c.mw.ownWarnings()));
+}
+
+// A page that draws sections (can: part) lists its artboard's: the one picked with the comment
+// tool is offered first; a section is a picture only, copied or saved. What it lists is checked.
+void SwitchboardTests::canvasOffersSections() {
+    TestPaths paths;
+    QTemporaryDir downloads;
+    CanvasRig c;
+    c.mw.backend.m_downloadDir = downloads.path();
+    c.put("ar_canvas", CanvasRig::fixture("server-canvas.html"));
+    QVERIFY2(c.start("ar_canvas"), qPrintable(c.mw.warnings.join("\n")));
+    QVERIFY(c.show("A"));
+    // (the server's page that can, as switchboard-core's canvas.js answers)
+    c.js(R"((function () { var d = window.sbCanvas.snapshot; window.asked = [];
+  window.sbCanvas.parts = function (b) { return [{ id: b + '1', label: 'Header' }, { id: b + '3', label: 'Hero\n buttons' }, { id: b + '4', label: '' },
+    { id: 'Z9', label: 'not here' }, { id: '<b>', label: 'x' }, null]; };
+  window.sbCanvas.snapshot = function (id, o) { window.asked.push(id); return d(id.slice(0, 1), o); }; })())");
+    c.say("{t:'ready',v:2,boards:[{id:'A',title:'A · Home'},{id:'B',title:'B · Product'}],can:['image','part']}");
+    QTRY_VERIFY(c.big->property("canvasPart").toBool());
+    QObject *menu = c.imageMenu();
+    QVERIFY(menu);
+    QTRY_COMPARE(menu->property("sections").value<QJSValue>().property("length").toInt(), 3);
+    QCOMPARE(menu->property("scope").toString(), QString("board")); // (nothing picked)
+    menu->setProperty("scope", "section");
+    auto *content = qvariant_cast<QQuickItem *>(menu->property("contentItem"));
+    QTRY_COMPARE(itemsNamed(content, "canvasImageSection").size(), 3);
+    QVERIFY(!itemsNamed(content, "canvasImagePdf").value(0)->isVisible());
+    pointerLightsRows(c.w, menu);
+    QMetaObject::invokeMethod(menu, "close");
+    QTRY_VERIFY(!menu->property("visible").toBool());
+
+    QTest::keyClick(c.w, Qt::Key_C);
+    QTRY_COMPARE(c.big->property("canvasTool").toString(), QString("comment"));
+    c.at("A3", "click");
+    QTRY_COMPARE(c.pickId(), QString("A3"));
+    menu = c.imageMenu();
+    QVERIFY(menu);
+    QTRY_COMPARE(menu->property("scope").toString(), QString("section"));
+    QCOMPARE(menu->property("section").toString(), QString("A3"));
+    c.mw.shot(c.w, "canvas-image-menu-sections");
+    QVERIFY(c.press(menu, "canvasImageCopy"));
+    QTRY_COMPARE_WITH_TIMEOUT(c.toast(), QString("Copied A3 · Hero buttons as an image"), 25000);
+    QCOMPARE(QGuiApplication::clipboard()->mimeData()->urls().value(0).fileName(), QString("Fernwood autumn storefront - A3 Hero buttons.png"));
+    menu = c.imageMenu();
+    QVERIFY(menu);
+    QTRY_COMPARE(menu->property("scope").toString(), QString("section"));
+    QVERIFY(c.press(menu, "canvasImageSection", "A1")); // (another one of them)
+    QCOMPARE(menu->property("section").toString(), QString("A1"));
+    QVERIFY(c.press(menu, "canvasImagePng"));
+    QTRY_COMPARE_WITH_TIMEOUT(c.toast(), QString("Saved Fernwood autumn storefront - A1 Header.png to Downloads"), 25000);
+    QCOMPARE(c.ask("window.asked"), QString(R"(["A3","A1"])"));
+    QVERIFY2(c.mw.ownWarnings().isEmpty(), qPrintable(c.mw.ownWarnings()));
+}
