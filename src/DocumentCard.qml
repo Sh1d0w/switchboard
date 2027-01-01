@@ -22,7 +22,7 @@ Rectangle {
     // a preview this big waits for a click before it's downloaded
     readonly property real autoLimit: 25 * 1024 * 1024
     readonly property bool big: preview.state === "ready" && Number(preview.size || 0) > autoLimit
-    property bool asked: false // (a big one: the user asked for it)
+    property bool asked: false // (a big one: the user asked for it, and it's here)
     property string pdfUrl: ""
     property string pdfSha: "" // (the preview pdfUrl holds)
     property string fetchError: ""
@@ -30,12 +30,20 @@ Rectangle {
     property var alive: ({ yes: true }) // (a download answering after the card went sets nothing)
     Component.onDestruction: alive.yes = false
 
-    // pending | ready | big (not downloaded yet) | loading | failed
+    DownloadInfo { // a big preview the user asked for
+        id: arriving
+        kind: "Pages"
+        file: card.big ? { sha: card.preview.sha, name: card.pdfName, size: card.preview.size, mime: "application/pdf" } : ({})
+        onPhaseChanged: if (phase === "done" && card.pdfUrl === "") { card.asked = true; card.pdfSha = sha; card.pdfUrl = info.url }
+    }
+    DownloadInfo { id: original; file: card.phase === "failed" ? card.file : ({}) } // (no preview: a click opens the file)
+
+    // pending | ready | big (not downloaded yet) | coming (on its way, stopped or failed) | loading | failed
     readonly property string phase: {
         if (preview.state === "pending") return "pending"
         if (preview.state !== "ready" || !preview.sha) return "failed"
         if (fetchError !== "" || docStatus === PdfDocument.Error) return "failed"
-        if (big && !asked && pdfUrl === "") return "big"
+        if (big && !asked && pdfUrl === "") return arriving.phase !== "" && arriving.phase !== "done" && arriving.info.opened ? "coming" : "big"
         if (docStatus === PdfDocument.Ready && firstPage.item && firstPage.item.status === Image.Ready) return "ready"
         return "loading"
     }
@@ -99,11 +107,10 @@ Rectangle {
     function open() {
         if (phase === "ready" || phase === "loading")
             card.openDocument(documentInfo())
-        else if (phase === "big") {
-            asked = true
-            fetch()
-        } else
-            backend.openBlob(file.sha, file.name) // (no preview: the file itself, as its chip did)
+        else if (phase === "big" || phase === "coming")
+            arriving.start()
+        else
+            original.start() // (no preview: the file itself, as its chip did)
     }
 
     // (its source only ever changes to another file, never to "": QtPdf warns on that)
@@ -129,7 +136,7 @@ Rectangle {
         }
         return 1
     }
-    readonly property real thumbH: phase === "ready" || phase === "loading" ? Math.min(190, Math.round(thumbW * aspect)) : 86
+    readonly property real thumbH: phase === "ready" || phase === "loading" ? Math.min(190, Math.round(thumbW * aspect)) : phase === "coming" ? 168 : 86
 
     implicitWidth: thumbW + 2
     implicitHeight: thumbArea.height + footer.height + 1
@@ -144,7 +151,7 @@ Rectangle {
     Accessible.role: Accessible.Button
     Accessible.name: (file.name || "") + (pagesText ? ", " + pagesText : "")
     Accessible.description: phase === "pending" ? qsTr("Preparing preview…") : phase === "failed" ? failure
-                          : phase === "big" ? qsTr("Show the preview (%1)").arg(Ui.fileSize(preview.size)) : ""
+                          : phase === "coming" ? arriving.status : phase === "big" ? qsTr("Show the preview (%1)").arg(Ui.fileSize(preview.size)) : ""
     Accessible.onPressAction: card.open()
 
     Item { // the first page, or what's happening to it
@@ -188,7 +195,7 @@ Rectangle {
             anchors.centerIn: parent
             width: parent.width - 28
             spacing: 6
-            visible: card.phase !== "ready"
+            visible: card.phase !== "ready" && card.phase !== "coming"
             Spinner {
                 anchors.horizontalCenter: parent.horizontalCenter
                 size: 16
@@ -217,6 +224,50 @@ Rectangle {
                 maximumLineCount: 3
                 elide: Text.ElideRight
             }
+        }
+    }
+
+    Column { // the pages on their way
+        objectName: "documentComing"
+        anchors.centerIn: thumbArea
+        width: thumbArea.width - 28
+        spacing: 8
+        visible: card.phase === "coming"
+        DownloadRing { anchors.horizontalCenter: parent.horizontalCenter; download: arriving; size: 52 }
+        Column {
+            width: parent.width
+            spacing: 2
+            Text {
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                textFormat: Text.PlainText
+                text: arriving.sizes
+                color: Ui.strong
+                font.pixelSize: Ui.fontSmall
+                font.weight: Font.Medium
+                font.features: ({ "tnum": 1 })
+            }
+            Text {
+                objectName: "documentComingState"
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                textFormat: Text.PlainText
+                text: arriving.phase === "running" && arriving.pace !== "" ? arriving.pace : arriving.status
+                color: arriving.phase === "failed" ? Ui.bad : Ui.muted
+                font.pixelSize: Ui.fontSmall
+                elide: Text.ElideRight
+                font.features: ({ "tnum": 1 })
+            }
+        }
+        PrimaryButton {
+            objectName: "documentComingButton"
+            anchors.horizontalCenter: parent.horizontalCenter
+            visible: arriving.active || !!arriving.info.resumable
+            implicitHeight: 28
+            quiet: arriving.phase !== "failed"
+            icon: arriving.active ? "x" : "rotate-ccw"
+            text: arriving.active ? qsTr("Stop") : arriving.again
+            onClicked: arriving.active ? arriving.stop() : arriving.start()
         }
     }
 
@@ -257,7 +308,7 @@ Rectangle {
                 objectName: "documentFacts"
                 width: parent.width
                 textFormat: Text.PlainText
-                text: [card.pagesText, card.ext, Ui.fileSize(card.file.size || 0)].filter((s) => s !== "").join(" · ")
+                text: original.showing || original.phase === "failed" ? [original.status, original.sizes].filter((s) => s !== "").join(" · ") : [card.pagesText, card.ext, Ui.fileSize(card.file.size || 0)].filter((s) => s !== "").join(" · ")
                 elide: Text.ElideRight
                 color: Ui.muted
                 font.pixelSize: Ui.fontSmall
@@ -269,11 +320,12 @@ Rectangle {
             anchors.right: parent.right
             anchors.rightMargin: 8
             anchors.verticalCenter: parent.verticalCenter
-            icon: "download"
-            iconSize: 15
-            tint: Ui.muted
-            tip: qsTr("Download")
-            onClicked: backend.openBlob(card.file.sha, card.file.name)
+            icon: save.icon
+            iconSize: save.showing ? 11 : 15
+            tint: save.ended ? Ui.ok : Ui.muted
+            tip: save.tip
+            onClicked: save.click(() => save.start())
+            SaveState { id: save; file: card.file }
         }
     }
 

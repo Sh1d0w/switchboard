@@ -240,9 +240,10 @@ Rectangle {
                 objectName: "videoDownload"
                 large: box.large
                 visible: !box.large // (the viewer has its own, beside its close button)
-                icon: "download"
-                tip: qsTr("Download")
-                onClicked: box.downloadRequested({ sha: box.sha, name: box.name, mime: box.mime })
+                icon: save.icon
+                tip: save.tip
+                onClicked: save.click(() => box.downloadRequested({ sha: box.sha, name: box.name, mime: box.mime }))
+                SaveState { id: save; file: ({ sha: box.sha, name: box.name, mime: box.mime }); size: 20; tint: "white"; track: Qt.rgba(1, 1, 1, 0.3) }
             }
             BarButton {
                 objectName: "videoEnlarge"

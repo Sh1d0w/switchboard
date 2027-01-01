@@ -100,7 +100,7 @@ Item {
                 Rectangle { // Download, on hover: its original file, picture or video
                     id: dl
                     objectName: "mediaGroupDownload"
-                    readonly property bool shown: visible && cellHover.hovered
+                    readonly property bool shown: visible && (cellHover.hovered || save.showing || save.ended)
                     // whether a point (in the tile's coordinates) is on the button, as shown
                     function under(p) { return shown && contains(mapFromItem(cell, p.x, p.y)) }
                     anchors.top: parent.top
@@ -111,15 +111,16 @@ Item {
                     opacity: shown ? 1 : 0
                     Behavior on opacity { NumberAnimation { duration: Ui.fast } }
                     color: Qt.rgba(0, 0, 0, dlHover.hovered ? 0.72 : 0.55)
-                    Icon { anchors.centerIn: parent; name: "download"; size: 15; color: "white" }
+                    Icon { anchors.centerIn: parent; name: save.icon; size: save.showing ? 12 : 15; color: "white" }
+                    SaveState { id: save; file: cell.modelData; tint: "white"; track: Qt.rgba(1, 1, 1, 0.3) }
                     HoverHandler { id: dlHover; cursorShape: Qt.PointingHandCursor }
-                    TapHandler { enabled: dl.shown; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: group.saveImage(cell.modelData) }
+                    TapHandler { enabled: dl.shown; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: save.click(() => group.saveImage(cell.modelData)) }
                     Tip.shown: dlHover.hovered
-                    Tip.text: qsTr("Download")
+                    Tip.text: save.tip
                     // (a screen reader reaches it without the hover, and says which file)
                     Accessible.role: Accessible.Button
-                    Accessible.name: qsTr("Download %1").arg(cell.modelData.name || (cell.video ? qsTr("video") : qsTr("picture")))
-                    Accessible.onPressAction: group.saveImage(cell.modelData)
+                    Accessible.name: save.showing ? save.tip : qsTr("Download %1").arg(cell.modelData.name || (cell.video ? qsTr("video") : qsTr("picture")))
+                    Accessible.onPressAction: save.click(() => group.saveImage(cell.modelData))
                 }
             }
         }

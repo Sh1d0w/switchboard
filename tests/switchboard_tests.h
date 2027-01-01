@@ -7,6 +7,7 @@ class SwitchboardTests : public QObject {
     Q_OBJECT
 
 public:
+    struct DownloadsBench; // downloads_tests.cpp
     QList<QUrl> m_opened; // what the app opened in a browser (none opens during the tests)
     QTemporaryDir m_data; // XDG_DATA_HOME for every test: no copy of swbctl lands in the real one
     QTemporaryDir m_swbctlDir; // the stand-in swbctl that SB_SWBCTL names for every test
@@ -1018,6 +1019,15 @@ private slots:
     void artifactsDeletedIsOneSystemLine();
     void artifactsDeletedStaysVisibleInARun();
     void artifactGoneMarksItsCard();
+    // downloads_tests.cpp
+    void downloadSavesOnce();
+    void downloadStopsAndResumes();
+    void downloadWaitsAndGoesOn();
+    void downloadFailures();
+    void downloadOpensOnlyWhenQuick();
+    void downloadNamesAreSafe();
+    void fileRowShowsItsDownload();
+    void documentCardShowsItsDownload();
     // media_tests.cpp
     void pictureFileNames();
     void pictureDownloads();

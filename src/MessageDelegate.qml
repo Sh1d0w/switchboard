@@ -1682,22 +1682,10 @@ Item {
                     onOpenDocument: (doc) => msg.openDocument(doc)
                 }
             }
-            Rectangle { // any other file (SVG too: it's markup, and an agent made it): a chip that opens it
+            FileDownload { // any other file (SVG too: it's markup, and an agent made it)
                 visible: !Ui.isImage(mime) && !Ui.isVideo(mime) && !(!!msg.meta.preview && typeof msg.meta.preview === "object")
-                implicitWidth: fileRow.implicitWidth + 20
-                implicitHeight: 28
-                radius: Ui.rowCorner
-                color: Qt.rgba(Ui.link.r, Ui.link.g, Ui.link.b, fileHover.hovered ? 0.24 : 0.14)
-                Behavior on color { ColorAnimation { duration: Ui.fast } }
-                Row {
-                    id: fileRow
-                    anchors.centerIn: parent
-                    spacing: 6
-                    Icon { anchors.verticalCenter: parent.verticalCenter; name: "file"; size: 14; color: Ui.link }
-                    Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: msg.title; color: Ui.link; font.pixelSize: Ui.fontBody; elide: Text.ElideMiddle; width: Math.min(implicitWidth, msg.colW - 60) }
-                }
-                HoverHandler { id: fileHover; cursorShape: Qt.PointingHandCursor }
-                TapHandler { onTapped: backend.openBlob(msg.meta.sha, msg.title) }
+                file: visible ? { sha: msg.meta.sha, name: msg.title, size: msg.meta.size || 0, mime: mediaRow.mime } : ({})
+                maxWidth: msg.colW
             }
             Text { // (a picture's caption is under its thumbnail)
                 textFormat: Text.PlainText

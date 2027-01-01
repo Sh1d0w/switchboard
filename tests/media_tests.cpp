@@ -1,4 +1,5 @@
 #include "switchboard_tests.h"
+#include "../src/downloads.h"
 
 // A chat's picture downloads under its own name (it may come from an agent) made safe as an
 // artifact's title is, keeping its extension when it is the picture's type, else adding it.
@@ -117,12 +118,13 @@ void SwitchboardTests::pictureDownloads() {
     QCOMPARE(QUrl(saver->property("selectedFile").toUrl()).toLocalFile(), QDir(downloads.path()).filePath("settings page (2).png"));
     QMetaObject::invokeMethod(saver, "reject");
     // accepted: the original file, as the server has it (not the scaled copy shown)
-    QSignalSpy notice(saver, SIGNAL(notice(QString,QString)));
+    h.backend.m_downloads->inFront = [] { return true; }; // (the dialog took the window's focus)
+    QSignalSpy notice(h.backend.m_downloads, &Downloads::told);
     const QString target = dir.filePath("kept #1.png");
     QMetaObject::invokeMethod(saver, "saveTo", Q_ARG(QVariant, QUrl::fromLocalFile(target).toString()));
     QTRY_COMPARE_WITH_TIMEOUT(notice.count(), 1, 5000);
     QCOMPARE(notice.at(0).at(0).toString(), QString("Saved kept #1.png"));
-    QCOMPARE(notice.at(0).at(1).toString(), target);
+    QCOMPARE(notice.at(0).at(1).toString(), QString("Show in folder"));
     QFile got(target);
     QVERIFY(got.open(QIODevice::ReadOnly));
     QCOMPARE(got.readAll(), blobs.value(shaA));
@@ -131,7 +133,7 @@ void SwitchboardTests::pictureDownloads() {
     QMetaObject::invokeMethod(saver, "reject");
     QMetaObject::invokeMethod(saver, "saveTo", Q_ARG(QVariant, QUrl::fromLocalFile(dir.filePath("gone.png")).toString()));
     QTRY_COMPARE_WITH_TIMEOUT(notice.count(), 2, 5000);
-    QVERIFY2(notice.at(1).at(0).toString().startsWith("Not saved: "), qPrintable(notice.at(1).at(0).toString()));
+    QCOMPARE(notice.at(1).at(0).toString(), QString("Couldn't download gone.png: No longer on the server"));
     QCOMPARE(notice.at(1).at(1).toString(), QString());
     QVERIFY(!QFile::exists(dir.filePath("gone.png")));
 
@@ -854,15 +856,14 @@ void SwitchboardTests::windowDownloadsAPictureFromTheViewer() {
     QVERIFY(box->property("shown").toBool());
     QTest::keyClick(w, Qt::Key_Right);
     QCOMPARE(box->property("index").toInt(), 1);
-    // what the saver says is the window's toast, over the viewer; a saved file offers its folder
-    QMetaObject::invokeMethod(saver, "notice", Q_ARG(QString, QString("Saved evil.html.png")),
-                              Q_ARG(QString, QDir(downloads.path()).filePath("evil.html.png")));
+    // how a download ended is the window's toast, over the viewer; a saved file offers its folder
+    emit mw.backend.m_downloads->told("Saved evil.html.png", "Show in folder", "Save:x");
     QTRY_VERIFY(toast->property("shown").toBool());
     QCOMPARE(toast->property("message").toString(), QString("Saved evil.html.png"));
     QCOMPARE(toast->property("actionText").toString(), QString("Show in folder"));
     QVERIFY(toast->property("z").toReal() > box->property("z").toReal());
-    QMetaObject::invokeMethod(saver, "notice", Q_ARG(QString, QString("Not saved: The server answered 404.")), Q_ARG(QString, QString()));
-    QTRY_COMPARE(toast->property("message").toString(), QString("Not saved: The server answered 404."));
+    emit mw.backend.m_downloads->told("Couldn't download evil.html.png: No longer on the server", QString(), "Save:x");
+    QTRY_COMPARE(toast->property("message").toString(), QString("Couldn't download evil.html.png: No longer on the server"));
     QCOMPARE(toast->property("actionText").toString(), QString());
     toast->setProperty("shown", false);
     // with the dialog gone, Esc is the viewer's again

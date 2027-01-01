@@ -138,7 +138,7 @@ Column {
                     Rectangle { // Download, on hover: over the picture, whatever the theme
                         id: dl
                         objectName: "attachmentDownload"
-                        readonly property bool shown: visible && cellHover.hovered
+                        readonly property bool shown: visible && (cellHover.hovered || save.showing || save.ended)
                         // whether a point (in the tile's coordinates) is on the button, as shown
                         function under(p) { return shown && contains(mapFromItem(cell, p.x, p.y)) }
                         anchors.top: parent.top
@@ -150,15 +150,16 @@ Column {
                         opacity: shown ? 1 : 0
                         Behavior on opacity { NumberAnimation { duration: Ui.fast } }
                         color: Qt.rgba(0, 0, 0, dlHover.hovered ? 0.72 : 0.55)
-                        Icon { anchors.centerIn: parent; name: "download"; size: 15; color: "white" }
+                        Icon { anchors.centerIn: parent; name: save.icon; size: save.showing ? 12 : 15; color: "white" }
+                        SaveState { id: save; file: cellBox.modelData; tint: "white"; track: Qt.rgba(1, 1, 1, 0.3) }
                         HoverHandler { id: dlHover; cursorShape: Qt.PointingHandCursor }
-                        TapHandler { enabled: dl.shown; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: grid.saveImage(cellBox.modelData) }
+                        TapHandler { enabled: dl.shown; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: save.click(() => grid.saveImage(cellBox.modelData)) }
                         Tip.shown: dlHover.hovered
-                        Tip.text: qsTr("Download")
+                        Tip.text: save.tip
                         // (a screen reader reaches it without the hover, and says which file)
                         Accessible.role: Accessible.Button
-                        Accessible.name: qsTr("Download %1").arg(cellBox.modelData.name || (cellBox.video ? qsTr("video") : qsTr("picture")))
-                        Accessible.onPressAction: grid.saveImage(cellBox.modelData)
+                        Accessible.name: save.showing ? save.tip : qsTr("Download %1").arg(cellBox.modelData.name || (cellBox.video ? qsTr("video") : qsTr("picture")))
+                        Accessible.onPressAction: save.click(() => grid.saveImage(cellBox.modelData))
                     }
                 }
                 Text { // what the agent said this picture shows
@@ -246,17 +247,22 @@ Column {
             return Math.min(grid.maxWidth, Math.max(0, w - spacing))
         }
         Repeater {
-            model: grid.others
-            delegate: FileChip {
+            model: grid.others.filter((a) => !grid.isNotes(a))
+            delegate: FileDownload {
                 required property var modelData
-                readonly property bool notes: grid.isNotes(modelData)
-                objectName: notes ? "videoNotesChip" : ""
-                name: notes ? qsTr("%n change(s) · version %1", "", grid.review.count).arg(grid.review.version) : modelData.name
-                size: modelData.size
-                mime: notes ? "video/mp4" : modelData.mime // (the film badge)
-                note: notes ? qsTr("Video review · open") : ""
+                file: modelData
+                maxWidth: grid.maxWidth
+            }
+        }
+        Repeater {
+            model: grid.others.filter((a) => grid.isNotes(a))
+            delegate: FileChip {
+                objectName: "videoNotesChip"
+                name: qsTr("%n change(s) · version %1", "", grid.review.count).arg(grid.review.version)
+                mime: "video/mp4" // (the film badge)
+                note: qsTr("Video review · open")
                 clickable: true
-                onClicked: notes ? backend.openArtifact(grid.review.id, grid.review.version, false, true) : backend.openBlob(modelData.sha, modelData.name)
+                onClicked: backend.openArtifact(grid.review.id, grid.review.version, false, true)
             }
         }
     }

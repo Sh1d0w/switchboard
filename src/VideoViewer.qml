@@ -764,8 +764,13 @@ Popup {
                         id: downloadButton
                         objectName: "videoDownload"
                         visible: !deleteArmed.on
-                        icon: "download"
-                        tip: downloadMenu.visible ? "" : qsTr("Download")
+                        icon: kept.ended ? "check" : "download"
+                        iconSize: kept.showing ? 12 : 16
+                        tip: downloadMenu.visible ? "" : kept.showing ? qsTr("Downloading, %1").arg(kept.sizes) : qsTr("Download")
+                        SaveState {
+                            id: kept
+                            file: !vv.man ? ({}) : vv.fileKept ? vv.man.file : (vv.man.review || {})
+                        }
                         onClicked: downloadMenu.open()
                         VideoDownloadMenu {
                             id: downloadMenu

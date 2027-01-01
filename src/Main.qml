@@ -716,8 +716,11 @@ ApplicationWindow {
         ImageSaver {
             id: imageSaver
             objectName: "imageSaver"
-            onNotice: (message, file) => file ? toast.show(message, qsTr("Show in folder"), () => backend.showInFolder(file)) : toast.show(message)
         }
+    }
+    Connections { // a download ended where its own row doesn't show it
+        target: backend.downloads
+        function onTold(message, action, key) { (videoViewer.opened ? videoViewer.toast : toast).show(message, action, action ? () => backend.downloads.act(key) : null) }
     }
     HelpOverlay { id: help; objectName: "help" }
 

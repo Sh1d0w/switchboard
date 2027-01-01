@@ -368,9 +368,10 @@ Rectangle {
             anchors.verticalCenter: parent.verticalCenter
             visible: !!box.current.sha
             enabled: box.barsVisible
-            icon: "download"
-            tip: qsTr("Download")
-            onClicked: box.saveImage(box.current)
+            icon: save.icon
+            tip: save.tip
+            onClicked: save.click(() => box.saveImage(box.current))
+            SaveState { id: save; file: box.current; size: 32; tint: "white"; track: Qt.rgba(1, 1, 1, 0.3) }
         }
     }
 
