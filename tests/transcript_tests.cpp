@@ -159,6 +159,34 @@ void SwitchboardTests::todoPanelStepper() {
     QCOMPARE(panel->property("allDone").toBool(), false);
     QCOMPARE(panel->property("progress").toReal(), 0.0);
 
+    // steps that stand still say so, and why, instead of "now"; a state this app doesn't know doesn't
+    const auto held = [&](const QString &id, const QString &content, const QString &status, const QString &state, const QString &why) {
+        QVariantMap t = todo(id, content, status);
+        t.insert("check", QVariantMap{{"state", state}, {"why", why}});
+        return t;
+    };
+    h.backend.m_todos = {todo("1", "Read the plan", "completed"), held("2", "Fix the login redirect", "in_progress", "paused", "Its agent was stopped"),
+                         held("3", "Add search to the sidebar", "in_progress", "waiting", "PR #9 is open"),
+                         held("4", "Write the changelog", "pending", "outdated", "No agent is working on this"), held("5", "Open the PR", "pending", "resting", "Soon")};
+    emit h.backend.todosChanged();
+    QTRY_COMPARE(text("planStatus"), QString("Step 2 of 5 · 1 done · paused"));
+    QTest::mouseClick(&h.view, Qt::LeftButton, {}, centre(named("planRibbon")));
+    QTRY_VERIFY(named("planCard")->opacity() > 0.99);
+    QTRY_VERIFY(h.texts(named("planCard")).contains("Its agent was stopped"));
+    const QString shown = h.texts(named("planCard"));
+    for (const char *t : {"paused", "waiting", "PR #9 is open", "outdated", "No agent is working on this"})
+        QVERIFY2(shown.contains(t), t);
+    QVERIFY(!shown.contains("Soon"));
+    QTRY_VERIFY(!h.texts(named("planCard")).contains("now")); // (the list before is still fading out)
+    h.shot("plan-stepper-held");
+    // it's at work again: "now" is back, and the reason goes
+    h.backend.m_todos[1] = todo("2", "Fix the login redirect", "in_progress");
+    emit h.backend.todosChanged();
+    QTRY_COMPARE(text("planStatus"), QString("Step 2 of 5 · 1 done"));
+    QTRY_VERIFY(h.texts(named("planCard")).contains("now") && !h.texts(named("planCard")).contains("Its agent was stopped"));
+    QTest::keyClick(&h.view, Qt::Key_Escape);
+    QTRY_VERIFY(!panel->property("expanded").toBool());
+
     // a pending-only list: the first step is current
     h.backend.m_todos = {todo("1", "Read the plan", "pending"), todo("2", "Build the panel", "pending")};
     emit h.backend.todosChanged();
@@ -2033,6 +2061,38 @@ void SwitchboardTests::openQuestionNeverLooksClosed() {
     b.loadInbox(); // (under way as the stream comes back: its list is from before)
     b.resync();
     QTRY_COMPARE(goneAsItLoaded, (QList<bool>{false, true}));
+}
+
+// What a step stands still for isn't replayed: the open chat's list is read again as the stream
+// comes back, unless a newer one arrived meanwhile.
+void SwitchboardTests::planStatesReadAgainAfterAReconnect() {
+    MockGitHost host;
+    host.custom = [](const MockGitHost::Req &r, int &, QByteArray &body) {
+        body = r.path == "/threads/t1" ? R"({"thread":{"id":"t1"},"todos":[{"content":"Fix login","status":"in_progress","check":{"state":"paused","why":"Its agent was stopped"}}]})" : "{}";
+        return true;
+    };
+    Backend b(host.url());
+    b.m_threadId = "t1";
+    const auto state = [&] { return b.m_todos.value(0).toMap().value("check").toMap().value("state").toString(); };
+    const QVariantMap written{{"id", 1}, {"type", "todo_update"}, {"thread_id", "t1"},
+                              {"payload", QVariantMap{{"items", QVariantList{QVariantMap{{"content", "Fix login"}, {"status", "in_progress"}}}}}}};
+    b.handleEvent(written); // (as replayed)
+    QCOMPARE(state(), QString());
+    b.resync();
+    QTRY_COMPARE(state(), QString("paused"));
+
+    host.held = [](const MockGitHost::Req &r) { return r.path == "/threads/t1"; };
+    b.refreshTodos();
+    QTRY_COMPARE(host.holding("GET", "/threads/t1"), 1);
+    QVariantMap newer = written;
+    newer["id"] = 2;
+    b.handleEvent(newer); // (at work again: the answer under way is older)
+    QCOMPARE(state(), QString());
+    host.release("GET", "/threads/t1");
+    bool after = false;
+    b.call("GET", "/after", {}, [&](const QString &, const QVariant &) { after = true; });
+    QTRY_VERIFY(after);
+    QCOMPARE(state(), QString());
 }
 
 // An agent's bootstrap script: the diff (or the whole script), the build secrets it can

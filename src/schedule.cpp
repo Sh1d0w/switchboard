@@ -133,9 +133,9 @@ QString Schedule::compose(const QVariantMap &s) {
     return s.value("cron").toString().simplified();
 }
 
-QString Schedule::describe(const QString &cron, qint64 onceAt, const QString &tz) const {
+QString Schedule::describe(const QString &cron, qint64 onceAt, const QString &tz, qint64 nowMs) const {
     if (onceAt > 0)
-        return tr("Once, %1").arg(when(onceAt, tz));
+        return tr("Once, %1").arg(when(onceAt, tz, false, nowMs));
     const QVariantMap s = parse(cron);
     const QString preset = s.value("preset").toString();
     const int m = s.value("minute").toInt(), h = s.value("hour").toInt();
@@ -275,13 +275,14 @@ QString Schedule::runText(const QVariantMap &r) const {
     return st;
 }
 
-QString Schedule::when(qint64 ms, const QString &tz, bool timeOnly) const {
+QString Schedule::when(qint64 ms, const QString &tz, bool timeOnly, qint64 nowMs) const {
     const QDateTime at = QDateTime::fromMSecsSinceEpoch(ms, zone(tz));
     const QString time = timeText(at.time().hour(), at.time().minute());
     if (timeOnly)
         return time;
     const QLocale loc;
-    if (at.date().year() != QDateTime::currentDateTime(zone(tz)).date().year()) // (another year: say which)
+    const QDateTime now = nowMs ? QDateTime::fromMSecsSinceEpoch(nowMs, zone(tz)) : QDateTime::currentDateTime(zone(tz));
+    if (at.date().year() != now.date().year()) // (another year: say which)
         return tr("%1 %2 %3 %4 %5", "weekday, day, month, year, time")
             .arg(loc.dayName(at.date().dayOfWeek(), QLocale::ShortFormat))
             .arg(at.date().day())

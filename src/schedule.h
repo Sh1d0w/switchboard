@@ -20,7 +20,7 @@ public:
     // The cron of a preset's controls ("" for once).
     Q_INVOKABLE static QString compose(const QVariantMap &s);
     // The timetable in words, e.g. "Weekdays at 09:00", "Every 2 hours at :15".
-    Q_INVOKABLE QString describe(const QString &cron, qint64 onceAt = 0, const QString &tz = {}) const;
+    Q_INVOKABLE QString describe(const QString &cron, qint64 onceAt = 0, const QString &tz = {}, qint64 nowMs = 0) const; // (nowMs 0: the clock)
 
     // 24-hour clock in this locale (else 12-hour with AM/PM)
     Q_INVOKABLE static bool use24h();
@@ -42,7 +42,7 @@ public:
     // previous run was still going", "Couldn't start: … (tried 3×)"
     Q_INVOKABLE QString runText(const QVariantMap &run) const;
     // A moment in a zone ("" = this computer's): "Mon 30 Nov 09:00", or only the time
-    Q_INVOKABLE QString when(qint64 ms, const QString &tz = {}, bool timeOnly = false) const;
+    Q_INVOKABLE QString when(qint64 ms, const QString &tz = {}, bool timeOnly = false, qint64 nowMs = 0) const;
     // A moment's calendar parts in a zone: {year, month, day, hour, minute}
     Q_INVOKABLE static QVariantMap parts(qint64 ms, const QString &tz = {});
     // The moment of those parts in a zone ("" = this computer's), in ms

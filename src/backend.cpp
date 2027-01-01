@@ -6373,6 +6373,7 @@ void Backend::resync() {
     workAllMoved();
     loadResources(); // (what changed while the stream was away: the events are ephemeral)
     loadChatUsage();
+    refreshTodos();
     loadUploadLimits(); // (the server may have been updated meanwhile)
     loadModels(); // (and its models with it; their events aren't replayed)
     loadProjects([this] {
@@ -6383,6 +6384,20 @@ void Backend::resync() {
         } else if (open) {
             loadProject(); // (an updated server may hold it in a newer shape: no event says so)
         }
+    });
+}
+
+// The open chat's list again, after the stream was away: what its steps stand still for isn't replayed.
+void Backend::refreshTodos() {
+    if (m_threadId.isEmpty())
+        return;
+    call("GET", "/threads/" + m_threadId, {}, [this, id = m_threadId, rev = m_todosRev](const QString &err, const QVariant &data) {
+        if (!err.isEmpty() || id != m_threadId || rev != m_todosRev)
+            return;
+        m_todos = data.toMap().value("todos").toList();
+        m_todosOf.insert(id, m_todos);
+        helpersTouched();
+        emit todosChanged();
     });
 }
 
@@ -6820,6 +6835,7 @@ void Backend::handleEvent(const QVariantMap &ev) {
         m_todosOf.insert(tid, p.value("items").toList());
         helpersTouched();
         if (tid == m_threadId) {
+            ++m_todosRev;
             m_todos = p.value("items").toList();
             emit todosChanged();
         }

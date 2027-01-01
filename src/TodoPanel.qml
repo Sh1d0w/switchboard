@@ -4,7 +4,8 @@ import Switchboard
 
 // The chat's plan as a ribbon above the composer: a ring, the current step and "Step 3 of 4 ·
 // 1 dropped" on one line. A click opens the stepper over the transcript: a segmented bar, done
-// steps muted, the current one lit, dropped ones folded behind one line. Rows animate in, out
+// steps muted, the current one lit, dropped ones folded behind one line. A step that stands
+// still (its agent stopped, waits, or is gone) says so and why, instead of "now". Rows animate in, out
 // and into place as the agent edits its list. Labels match switchboard-android's PlanRibbon.
 Item {
     id: panel
@@ -20,6 +21,14 @@ Item {
         return i >= 0 ? i : steps.findIndex(s => s.status !== "completed")
     }
     readonly property var current: currentIndex >= 0 ? steps[currentIndex] : undefined
+    // What the server's records say of an open step that stands still (switchboard-core:
+    // docs/site/reference/client-contract.md); "" at work, or a state this app doesn't know.
+    function held(item) {
+        const c = item && item.check, state = c && item.status !== "completed" && item.status !== "cancelled" ? String(c.state || "") : ""
+        return state === "waiting" || state === "paused" || state === "outdated" ? state : ""
+    }
+    function heldWord(state) { return state === "waiting" ? qsTr("waiting") : state === "paused" ? qsTr("paused") : state === "outdated" ? qsTr("outdated") : "" }
+    readonly property string currentHeld: held(current)
     readonly property real progress: steps.length ? completed / steps.length : 0
     readonly property bool allDone: steps.length > 0 && completed === steps.length
     readonly property bool has: items.length > 0
@@ -33,6 +42,7 @@ Item {
                           : qsTr("Step %1 of %2").arg(currentIndex + 1).arg(n))
         if (dropped > 0) parts.push(qsTr("%1 dropped").arg(dropped))
         else if (completed > 0 && !team && !allDone) parts.push(qsTr("%1 done").arg(completed))
+        if (currentHeld) parts.push(heldWord(currentHeld))
         return parts.join(" · ")
     }
     property real maxHeight: 480        // the stepper's, over the transcript
@@ -56,7 +66,8 @@ Item {
     onItemsChanged: sync()
     onShowDroppedChanged: sync()
     function sync() {
-        const want = items.map(i => ({ uid: String(i.id || ""), content: String(i.content || ""), status: String(i.status || "pending") }))
+        const want = items.map(i => ({ uid: String(i.id || ""), content: String(i.content || ""), status: String(i.status || "pending"),
+                                       hold: held(i), why: held(i) ? String(i.check.why || "") : "" }))
                           .filter(w => w.status !== "cancelled" || showDropped)
         // first drop what's gone (so the rest don't animate as moved), then insert and order
         const counts = {}
@@ -78,7 +89,8 @@ Item {
                 model.insert(i, want[i])
             else {
                 if (at !== i) model.move(at, i, 1)
-                if (model.get(i).status !== want[i].status) model.setProperty(i, "status", want[i].status)
+                for (const k of ["status", "hold", "why"])
+                    if (model.get(i)[k] !== want[i][k]) model.setProperty(i, k, want[i][k])
             }
         }
         if (model.count > want.length)
@@ -232,7 +244,7 @@ Item {
                         width: (head.width - 4 * (panel.steps.length - 1)) / Math.max(1, panel.steps.length)
                         height: 5; radius: height / 2
                         color: index < panel.steps.length && panel.steps[index].status === "completed" ? Ui.ok
-                             : index === panel.currentIndex ? Ui.accent : Ui.lineBase
+                             : index === panel.currentIndex ? (panel.currentHeld ? Ui.muted : Ui.accent) : Ui.lineBase
                         Behavior on color { ColorAnimation { duration: Ui.slow } }
                     }
                 }
@@ -280,12 +292,14 @@ Item {
                 required property string uid
                 required property string content
                 required property string status
+                required property string hold // what it stands still for ("" it doesn't), and why
+                required property string why
                 readonly property bool active: panel.current !== undefined && status !== "completed"
                                                && (uid ? String(panel.current.id || "") === uid : panel.current.content === content)
                 readonly property bool finished: status === "completed"
                 readonly property bool dropped: status === "cancelled"
                 width: ListView.view.width
-                height: label.implicitHeight + (active ? 16 : 12)
+                height: label.implicitHeight + (reason.visible ? reason.implicitHeight + 2 : 0) + (active ? 16 : 12)
 
                 Rectangle { // the current step is lit
                     anchors.fill: parent
@@ -301,7 +315,7 @@ Item {
                 Item { // status mark
                     id: mark
                     x: 14
-                    anchors.verticalCenter: label.lineCount > 1 ? undefined : parent.verticalCenter
+                    anchors.verticalCenter: label.lineCount > 1 || reason.visible ? undefined : parent.verticalCenter
                     y: label.y + 1
                     width: 16; height: 16
                     Icon { // done: a check
@@ -318,7 +332,7 @@ Item {
                         color: "transparent"
                         border.width: 1.5
                         border.color: Ui.accent
-                        opacity: row.active ? 1 : 0
+                        opacity: row.active && !row.hold ? 1 : 0
                         Behavior on opacity { NumberAnimation { duration: Ui.fast } }
                         Rectangle {
                             id: breathe
@@ -326,7 +340,7 @@ Item {
                             width: 6; height: 6; radius: height / 2
                             color: Ui.accent
                             SequentialAnimation on scale {
-                                running: row.active && panel.expanded && breathe.visible
+                                running: row.active && !row.hold && panel.expanded && breathe.visible
                                 loops: Animation.Infinite
                                 NumberAnimation { from: 0.7; to: 1.25; duration: 700; easing.type: Easing.InOutSine }
                                 NumberAnimation { from: 1.25; to: 0.7; duration: 700; easing.type: Easing.InOutSine }
@@ -337,14 +351,23 @@ Item {
                         anchors.centerIn: parent
                         name: row.dropped ? "circle-x" : "circle"; size: 15
                         color: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.7)
-                        opacity: row.finished || row.active ? 0 : 1
+                        opacity: row.finished || row.active || row.hold ? 0 : 1
                         Behavior on opacity { NumberAnimation { duration: Ui.fast } }
                     }
+                }
+                Icon { // it stands still
+                    objectName: "todoHold"
+                    x: mark.x + (mark.width - width) / 2
+                    y: mark.y + (mark.height - height) / 2
+                    visible: row.hold !== ""
+                    name: row.hold === "waiting" ? "clock" : row.hold === "paused" ? "pause" : "circle-alert"
+                    size: 15
+                    color: row.hold === "outdated" ? Ui.warn : Ui.muted
                 }
                 Text {
                     id: label
                     x: 40
-                    anchors.verticalCenter: parent.verticalCenter
+                    y: (row.height - implicitHeight - (reason.visible ? reason.implicitHeight + 2 : 0)) / 2
                     objectName: "todoLabel"
                     width: row.width - x - (now.visible ? now.implicitWidth + 26 : 14)
                     // a chat's id (as agents write them) shows as a link to it, by its title
@@ -364,14 +387,30 @@ Item {
                     HoverHandler { cursorShape: label.hoveredLink ? Qt.PointingHandCursor : Qt.ArrowCursor }
                 }
                 Text {
+                    id: reason
+                    objectName: "todoWhy"
+                    x: label.x
+                    y: label.y + label.implicitHeight + 2
+                    width: label.width
+                    visible: row.why !== ""
+                    textFormat: Text.PlainText
+                    text: row.why
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
+                    color: Ui.muted
+                    font.pixelSize: Ui.fontSmall
+                }
+                Text {
                     id: now
+                    objectName: "todoState"
                     anchors.right: parent.right
                     anchors.rightMargin: 14
                     anchors.verticalCenter: parent.verticalCenter
-                    visible: row.active
+                    visible: row.active || row.hold !== ""
                     textFormat: Text.PlainText
-                    text: qsTr("now")
-                    color: Ui.accentInk
+                    text: row.hold ? panel.heldWord(row.hold) : qsTr("now")
+                    color: !row.hold ? Ui.accentInk : row.hold === "outdated" ? Ui.warn : Ui.muted
                     font.pixelSize: Ui.fontSmall
                     font.weight: Font.DemiBold
                 }
