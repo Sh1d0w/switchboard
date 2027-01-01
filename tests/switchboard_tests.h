@@ -1492,6 +1492,9 @@ private slots:
     void blobPlayerPlaysWhileItComes();
     void blobPlayerPlaysWhatCameOfALostOne();
     void blobPlayerSaysWhyItFailed();
+    void blobPlayerRestsOnceItLetsGo_data();
+    void blobPlayerRestsOnceItLetsGo();
+    void videoViewerClosesWithAVideoLoaded();
     void attachmentCacheHasALimit();
     void videoNotesStore();
     void sendVideoNotesPosts();

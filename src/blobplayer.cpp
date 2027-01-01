@@ -144,13 +144,15 @@ void BlobPlayer::doAsked() {
 // (the reads end first, or the thread they hold never does)
 void BlobPlayer::release() {
     m_tick.stop();
-    if (m_stream)
-        m_stream->abort();
+    // (taken first: setSource() says it stopped, and watch() would start the timer for it again)
+    auto stream = std::move(m_stream);
+    if (stream)
+        stream->abort();
     if (m_parts)
         disconnect(m_parts.get(), nullptr, this, nullptr);
-    if (m_stream || !QMediaPlayer::source().isEmpty())
+    if (stream || !QMediaPlayer::source().isEmpty())
         setSource(QUrl());
-    m_stream.reset();
+    stream.reset(); // (before the fetch is cancelled: a reader left would keep its file as it is)
     m_parts.reset();
     if (const int handle = std::exchange(m_handle, 0); handle && m_backend)
         m_backend->cancelBlobFetch(handle);

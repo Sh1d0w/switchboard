@@ -764,6 +764,106 @@ void SwitchboardTests::blobPlayerSaysWhyItFailed() {
     QCOMPARE(failed.at(1).at(1).toBool(), false);
 }
 
+// Letting go of a stream makes the media backend say it stopped: that must not start the timer
+// again, whose next tick would read the stream that is gone.
+void SwitchboardTests::blobPlayerRestsOnceItLetsGo_data() {
+    QTest::addColumn<bool>("whole");
+    QTest::addColumn<bool>("playing");
+    QTest::addColumn<QString>("how");
+    for (const char *how : {"clear", "next", "stop", "fail"})
+        for (const bool whole : {true, false})
+            for (const bool playing : {true, false})
+                if (!whole || qstrcmp(how, "stop")) // (a whole one keeps its stream when stopped)
+                    QTest::addRow("%s-%s-%s", how, whole ? "whole" : "part", playing ? "playing" : "paused") << whole << playing << QString(how);
+}
+
+void SwitchboardTests::blobPlayerRestsOnceItLetsGo() {
+    QFETCH(bool, whole);
+    QFETCH(bool, playing);
+    QFETCH(QString, how);
+    TempCache cache;
+    VideoHost host;
+    Backend b(host.url());
+    b.m_baseChecked = true;
+    const QByteArray clip = bytesOf(FIXTURES "/clip.mp4");
+    const QString sha = VideoHost::sha(clip);
+    host.blobs.insert(sha, clip);
+    host.blobHold = clip.size() / 3;
+    QVideoSink sink;
+    BlobPlayer player;
+    QSignalSpy failed(&player, &BlobPlayer::failed);
+    player.setBlobs(&b);
+    player.setVideoOutput(&sink);
+    player.setVideo(Backend::videoUrl(sha, "clip.mp4"));
+    player.play();
+    QTRY_VERIFY(player.pictured());
+    if (!playing)
+        player.pause();
+    if (whole) {
+        host.letGo();
+        QTRY_VERIFY(QFile::exists(cachedAt(sha, "clip.mp4")));
+        QTRY_VERIFY(!player.m_tick.isActive()); // (all of it is here: nothing to watch)
+    }
+    QVERIFY(player.m_stream);
+    QCOMPARE(player.running(), playing);
+
+    if (how == "clear") {
+        player.setVideo(QUrl());
+    } else if (how == "next") {
+        player.setVideo(Backend::videoUrl(QString(64, 'e'), "gone.mp4"));
+    } else if (how == "stop") {
+        player.stop();
+    } else {
+        player.giveUp("broken", false);
+        QTRY_COMPARE(failed.count(), 1);
+    }
+    QVERIFY(!player.m_stream);
+    QVERIFY(!player.m_tick.isActive());
+    QVERIFY(!player.running() && !player.waiting() && !player.pictured());
+}
+
+// The viewer closed on a video that came while it was open, then opened on it again.
+void SwitchboardTests::videoViewerClosesWithAVideoLoaded() {
+    TempCache cache;
+    VideoHost host;
+    const QByteArray clip = bytesOf(FIXTURES "/clip.mp4");
+    const QString sha = VideoHost::sha(clip);
+    host.blobs.insert(sha, clip);
+    host.blobHold = clip.size() / 3; // (it plays from the stream, not from the whole file)
+    QmlHarness h(1280, 820, host.url());
+    h.backend.m_baseChecked = true;
+    QVERIFY2(h.load("import QtQuick\nimport QtQuick.Controls\nItem { VideoViewer { objectName: \"vv\" } }"), qPrintable(h.warnings.join("\n")));
+    QObject *vv = h.find("vv");
+    QVERIFY(vv);
+    const QJsonObject man{{"sbvideo", 1}, {"duration", 12}, {"width", 160}, {"height", 90}, {"fps", 15},
+                          {"review", QJsonObject{{"sha", sha}, {"size", clip.size()}, {"width", 160}, {"height", 90}}},
+                          {"poster", QJsonObject{{"sha", QString(64, '3')}, {"w", 160}, {"h", 90}}}};
+    const QVariantMap art{{"id", "ar_0123456789"}, {"version", 1}, {"latest", 1}, {"title", "Clip"}, {"kind", "video"},
+                          {"content", QString::fromUtf8(QJsonDocument(man).toJson())}};
+    QMetaObject::invokeMethod(vv, "show", Q_ARG(QVariant, art));
+    auto *player = h.eval(vv, "stage.player").value<BlobPlayer *>();
+    QVERIFY(player);
+    QTRY_VERIFY(player->pictured());
+    host.letGo();
+    QTRY_VERIFY(QFile::exists(cachedAt(sha, "Clip-v1-preview.mp4")));
+    QTRY_VERIFY(!player->m_tick.isActive());
+    QVERIFY(player->m_stream);
+    QTRY_VERIFY(vv->property("opened").toBool());
+    auto *x = qobject_cast<QQuickItem *>(h.find("videoClose"));
+    QVERIFY(x);
+    h.click(x);
+    QTRY_VERIFY(!vv->property("visible").toBool());
+    QVERIFY(!player->m_stream);
+    QVERIFY(!player->m_tick.isActive());
+    QVERIFY(!player->pictured());
+    // (from the cache now)
+    QMetaObject::invokeMethod(vv, "show", Q_ARG(QVariant, art));
+    QTRY_VERIFY(player->mediaStatus() == QMediaPlayer::LoadedMedia || player->mediaStatus() == QMediaPlayer::BufferedMedia);
+    QMetaObject::invokeMethod(vv, "close");
+    QTRY_VERIFY(!vv->property("visible").toBool());
+    QVERIFY(!player->m_tick.isActive());
+}
+
 // The cache keeps the files used last, within its limit, and none unused for two weeks.
 void SwitchboardTests::attachmentCacheHasALimit() {
     TempCache cache;
