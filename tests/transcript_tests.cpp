@@ -2063,6 +2063,38 @@ void SwitchboardTests::openQuestionNeverLooksClosed() {
     QTRY_COMPARE(goneAsItLoaded, (QList<bool>{false, true}));
 }
 
+// What a step stands still for isn't replayed: the open chat's list is read again as the stream
+// comes back, unless a newer one arrived meanwhile.
+void SwitchboardTests::planStatesReadAgainAfterAReconnect() {
+    MockGitHost host;
+    host.custom = [](const MockGitHost::Req &r, int &, QByteArray &body) {
+        body = r.path == "/threads/t1" ? R"({"thread":{"id":"t1"},"todos":[{"content":"Fix login","status":"in_progress","check":{"state":"paused","why":"Its agent was stopped"}}]})" : "{}";
+        return true;
+    };
+    Backend b(host.url());
+    b.m_threadId = "t1";
+    const auto state = [&] { return b.m_todos.value(0).toMap().value("check").toMap().value("state").toString(); };
+    const QVariantMap written{{"id", 1}, {"type", "todo_update"}, {"thread_id", "t1"},
+                              {"payload", QVariantMap{{"items", QVariantList{QVariantMap{{"content", "Fix login"}, {"status", "in_progress"}}}}}}};
+    b.handleEvent(written); // (as replayed)
+    QCOMPARE(state(), QString());
+    b.resync();
+    QTRY_COMPARE(state(), QString("paused"));
+
+    host.held = [](const MockGitHost::Req &r) { return r.path == "/threads/t1"; };
+    b.refreshTodos();
+    QTRY_COMPARE(host.holding("GET", "/threads/t1"), 1);
+    QVariantMap newer = written;
+    newer["id"] = 2;
+    b.handleEvent(newer); // (at work again: the answer under way is older)
+    QCOMPARE(state(), QString());
+    host.release("GET", "/threads/t1");
+    bool after = false;
+    b.call("GET", "/after", {}, [&](const QString &, const QVariant &) { after = true; });
+    QTRY_VERIFY(after);
+    QCOMPARE(state(), QString());
+}
+
 // An agent's bootstrap script: the diff (or the whole script), the build secrets it can
 // read, Save and rebuild only once all of it was read, and how it ended.
 void SwitchboardTests::bootstrapApprovalCardStates() {

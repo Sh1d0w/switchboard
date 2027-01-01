@@ -1649,6 +1649,8 @@ private:
     bool m_showDetails = false;
     // Every chat's latest todos and step, so a helper's card shows its progress live.
     QHash<QString, QVariantList> m_todosOf;
+    int m_todosRev = 0; // bumped with each todo_update (an older record's answer is dropped)
+    void refreshTodos();
     QHash<QString, QPair<QString, QString>> m_stageOf; // thread -> (stage, subject)
     int m_helperRev = 0;
     int m_dashGen = 0;

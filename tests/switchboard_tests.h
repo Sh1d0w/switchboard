@@ -1059,6 +1059,7 @@ private slots:
     void answerShowsOnItsQuestion();
     void closedQuestionLooksClosed();
     void openQuestionNeverLooksClosed();
+    void planStatesReadAgainAfterAReconnect();
     void bootstrapApprovalCardStates();
     void memoryTidiedLine();
     void questionLinksItsArtifact();
