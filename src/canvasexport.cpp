@@ -10,6 +10,16 @@
 CanvasExport::CanvasExport(QObject *parent) : QObject(parent) {}
 CanvasExport::~CanvasExport() { cancelPdf(); }
 
+qint64 WholeWrites::writeData(const char *data, qint64 size) {
+    for (qint64 done = 0; done < size && error.isEmpty();) {
+        const qint64 n = m_file->write(data + done, size - done);
+        if (n <= 0)
+            error = m_file->errorString();
+        done += n;
+    }
+    return error.isEmpty() ? size : -1;
+}
+
 QByteArray CanvasExport::png(const QString &dataUrl, QImage *image) {
     static const QString prefix = QStringLiteral("data:image/png;base64,");
     if (!dataUrl.startsWith(prefix) || dataUrl.size() > 90 * 1024 * 1024)
@@ -65,7 +75,8 @@ QString CanvasExport::addPage(const QString &dataUrl, qreal scale) {
     const QPageSize size(points, QPageSize::Point, QString(), QPageSize::ExactMatch);
     bool ok;
     if (!m_pdf) { // (the first page's size is set before the painter begins)
-        m_pdf = std::make_unique<QPdfWriter>(m_file.get());
+        m_out = std::make_unique<WholeWrites>(m_file.get());
+        m_pdf = std::make_unique<QPdfWriter>(m_out.get());
         m_pdf->setTitle(m_title);
         m_pdf->setCreator(QStringLiteral("Switchboard"));
         m_pdf->setPageMargins(QMarginsF());
@@ -78,8 +89,8 @@ QString CanvasExport::addPage(const QString &dataUrl, qreal scale) {
     }
     if (ok)
         m_painter->drawImage(QRectF(0, 0, m_pdf->width(), m_pdf->height()), img);
-    if (!ok || m_file->error() != QFileDevice::NoError) {
-        const QString why = m_file->error() != QFileDevice::NoError ? m_file->errorString() : tr("the page couldn't be written");
+    if (!ok || !m_out->error.isEmpty()) {
+        const QString why = !m_out->error.isEmpty() ? m_out->error : tr("the page couldn't be written");
         cancelPdf();
         return why;
     }
@@ -94,9 +105,12 @@ QString CanvasExport::finishPdf() {
     const bool ok = m_painter->end();
     m_painter.reset();
     m_pdf.reset();
-    QString why;
-    if (!ok || !m_file->commit())
+    QString why = m_out->error;
+    if (!why.isEmpty())
+        m_file->cancelWriting();
+    else if (!ok || !m_file->commit())
         why = m_file->error() != QFileDevice::NoError ? m_file->errorString() : tr("the file couldn't be written");
+    m_out.reset();
     m_file.reset();
     return why;
 }
@@ -106,5 +120,6 @@ void CanvasExport::cancelPdf() {
         m_file->cancelWriting();
     m_painter.reset(); // (ends into the cancelled file, before the writer and the file go)
     m_pdf.reset();
+    m_out.reset();
     m_file.reset();
 }

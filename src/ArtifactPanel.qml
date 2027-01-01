@@ -842,8 +842,13 @@ Rectangle {
         objectName: "canvasPictures"
         page: pageLoader.item
         shown: panel.a.id + "@" + panel.a.version
-        fileName: (part, ext) => backend.artifactFileName((panel.a.title || "") + (part ? " - " + part : ""), ext, panel.oldVersion)
-        onSaid: (message, action, run, stay) => toastHint.show(message, action, run, stay)
+        fileName: (part, ext) => backend.artifactFileName(part ? backend.partTitle(panel.a.title || "", part) : panel.a.title || "", ext, panel.oldVersion)
+        onSaid: (message, action, run, stay) => {
+            if (panel.showing)
+                toastHint.show(message, action, run, stay)
+            else // (closed while it drew: the window says so)
+                backend.toast(message)
+        }
     }
 
     // Deletes the artifact for good, with all its versions (as the Artifacts browser does); the

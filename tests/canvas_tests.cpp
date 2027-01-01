@@ -1,5 +1,10 @@
 #include "switchboard_tests.h"
 
+#ifdef Q_OS_UNIX
+#include <cstring>
+#include <sys/resource.h>
+#endif
+
 // The comment pop-up on its own: where it goes (above the part, below it without room, at
 // the edge with no caret when the part is out of sight) and the message it writes for one
 // comment (the same text as Android's composeComment).
@@ -1692,6 +1697,26 @@ void SwitchboardTests::canvasExportCancels() {
         QVERIFY(!out.finishPdf().isEmpty());
         QVERIFY(!out.startPdf(QUrl::fromLocalFile(dir.filePath("none/a.pdf")).toString(), "a").isEmpty());
         QVERIFY(!out.savePng(file, "hello").isEmpty());
+#ifdef Q_OS_UNIX
+        // no room part of the way, as on a full disk: the write that reaches the limit is cut short
+        QImage noise(700, 700, QImage::Format_RGB32);
+        QRandomGenerator(1).fillRange(reinterpret_cast<quint32 *>(noise.bits()), int(noise.sizeInBytes() / 4));
+        QByteArray big;
+        QBuffer into(&big);
+        QVERIFY(into.open(QIODevice::WriteOnly) && noise.save(&into, "PNG"));
+        rlimit was;
+        QCOMPARE(getrlimit(RLIMIT_FSIZE, &was), 0);
+        const auto handler = ::signal(SIGXFSZ, SIG_IGN);
+        const rlimit small{300001, was.rlim_max};
+        QCOMPARE(out.startPdf(file, "a"), QString());
+        setrlimit(RLIMIT_FSIZE, &small);
+        QString full = out.addPage("data:image/png;base64," + QString::fromLatin1(big.toBase64()), 2);
+        if (full.isEmpty())
+            full = out.finishPdf();
+        setrlimit(RLIMIT_FSIZE, &was);
+        ::signal(SIGXFSZ, handler);
+        QCOMPARE(full, QString::fromLocal8Bit(strerror(EFBIG)));
+#endif
         QCOMPARE(dir.entryList(QDir::Files | QDir::Hidden), QStringList());
     }
     CanvasRig c;
@@ -1712,6 +1737,16 @@ void SwitchboardTests::canvasExportCancels() {
     QMetaObject::invokeMethod(toast, "act");
     QCOMPARE(c.toast(), QString("Cancelled"));
     QVERIFY(!c.pictures()->property("busy").toBool());
+    QCOMPARE(dir.entryList(QDir::Files | QDir::Hidden), QStringList());
+
+    // closed meanwhile: the window says it wasn't saved
+    menu = c.imageMenu();
+    QVERIFY(menu);
+    menu->setProperty("scope", "canvas");
+    QVERIFY(c.press(menu, "canvasImagePdf"));
+    QTRY_COMPARE_WITH_TIMEOUT(c.toast(), QString("Drawing B · Product (2 of 3)…"), 25000);
+    QMetaObject::invokeMethod(c.w->findChild<QObject *>("artifactViewer"), "close");
+    QTRY_COMPARE(c.w->findChild<QObject *>("toast")->property("message").toString(), QString("Not saved: the page was closed."));
     QCOMPARE(dir.entryList(QDir::Files | QDir::Hidden), QStringList());
     QVERIFY2(c.mw.ownWarnings().isEmpty(), qPrintable(c.mw.ownWarnings()));
 }

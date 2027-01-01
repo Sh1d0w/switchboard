@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QIODevice>
 #include <QObject>
 #include <QSaveFile>
 #include <memory>
@@ -7,6 +8,21 @@
 class QImage;
 class QPainter;
 class QPdfWriter;
+
+// Writes all it is given to a file, or keeps why not: QPdfWriter drops what a full disk didn't take,
+// and the file itself then reports no error.
+class WholeWrites : public QIODevice {
+public:
+    explicit WholeWrites(QFileDevice *file) : m_file(file) { open(QIODevice::WriteOnly); }
+    QString error;
+
+protected:
+    qint64 readData(char *, qint64) override { return -1; }
+    qint64 writeData(const char *data, qint64 size) override;
+
+private:
+    QFileDevice *m_file;
+};
 
 // A design canvas's pictures as files. Its page draws each one as a PNG, a data: URL
 // (ArtifactPanel): saved as it is, or put on the pages of a PDF, one a page. The page's word is
@@ -33,6 +49,7 @@ public:
 private:
     QString m_title;
     std::unique_ptr<QSaveFile> m_file;
+    std::unique_ptr<WholeWrites> m_out;
     std::unique_ptr<QPdfWriter> m_pdf;
     std::unique_ptr<QPainter> m_painter;
 };

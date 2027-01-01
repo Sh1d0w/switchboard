@@ -350,6 +350,9 @@ void SwitchboardTests::artifactFileNames() {
     QCOMPARE(Backend::artifactFileName("seed.py", "", 2), QString("seed v2.py"));
     QCOMPARE(Backend::artifactFileName("Meeting notes", "md", 3), QString("Meeting notes v3.md"));
     // Windows' device names
+    // one part of a long title: shortened, the part (and a version) still in the name
+    QCOMPARE(Backend::artifactFileName(Backend::partTitle("Shop", "A3 Cart: total"), "png"), QString("Shop - A3 Cart total.png"));
+    QCOMPARE(Backend::artifactFileName(Backend::partTitle(QString(300, 'x'), "A3 Cart"), "png", 12), QString(180, 'x') + " - A3 Cart v12.png");
     QCOMPARE(Backend::artifactFileName("CON", "md"), QString("CON_.md"));
     QCOMPARE(Backend::artifactFileName("nul", "txt"), QString("nul_.txt"));
     QCOMPARE(Backend::artifactFileName("com1.txt", ""), QString("com1_.txt"));
