@@ -51,6 +51,7 @@ signals:
     void failed(const QString &why, bool download);
 
 private:
+    friend class SwitchboardTests; // (whether its timer rests)
     void open();
     void release();
     void startStream();

@@ -52,7 +52,6 @@ void BlobPlayer::setVideo(const QUrl &video) {
         return;
     release();
     m_video = video;
-    m_asked = Nothing;
     emit videoChanged();
     open();
 }
@@ -122,7 +121,7 @@ QVariantList BlobPlayer::downloaded() const {
 }
 
 void BlobPlayer::startStream() {
-    if (m_stream || !m_parts)
+    if (m_stream || !m_parts || m_parts->total() < 0) // (a call still queued for the last video's)
         return;
     m_stream = std::make_unique<BlobStream>(m_parts);
     m_framed = false;
@@ -144,16 +143,19 @@ void BlobPlayer::doAsked() {
 // (the reads end first, or the thread they hold never does)
 void BlobPlayer::release() {
     m_tick.stop();
-    if (m_stream)
-        m_stream->abort();
+    // (taken first: setSource() says it stopped, and watch() would start the timer for it again)
+    auto stream = std::move(m_stream);
+    if (stream)
+        stream->abort();
     if (m_parts)
         disconnect(m_parts.get(), nullptr, this, nullptr);
-    if (m_stream || !QMediaPlayer::source().isEmpty())
+    if (stream || !QMediaPlayer::source().isEmpty())
         setSource(QUrl());
-    m_stream.reset();
+    stream.reset(); // (before the fetch is cancelled: a reader left would keep its file as it is)
     m_parts.reset();
     if (const int handle = std::exchange(m_handle, 0); handle && m_backend)
         m_backend->cancelBlobFetch(handle);
+    m_asked = Nothing;
     m_lost.clear();
     m_jumped = false;
     setWaiting(false);
