@@ -398,7 +398,8 @@ private:
         QList<QJsonObject> posted, attempts; // (attempts: every POST of a message, failed ones too)
         QStringList postedTo;                // (the path of each one posted)
         int failNext = 0;
-        std::function<void()> duringSend;
+        std::function<void()> duringSend, duringGet; // (run once, before the answer)
+        bool keepNotes = false; // (true: the comments an earlier rig left on the disk are still there)
         QObject holder;
         QJSValue keep;
 
@@ -418,10 +419,27 @@ private:
             if (!mw.ready)
                 return false;
             seedWindow(mw.backend, mw.pid);
+            if (!keepNotes)
+                for (const QString &a : artifacts.keys())
+                    mw.backend.removeCanvasNotes(a);
             mw.custom = [this](const MockGitHost::Req &r, int &status, QByteArray &out) {
                 const QString path = r.path.section('?', 0, 0);
                 if (r.method == "GET" && path.startsWith("/artifacts/") && artifacts.contains(path.mid(11))) {
-                    out = QJsonDocument(artifacts.value(path.mid(11))).toJson();
+                    if (auto f = std::exchange(duringGet, nullptr))
+                        f();
+                    QJsonObject o = artifacts.value(path.mid(11));
+                    if (const int v = QUrlQuery(r.query).queryItemValue("version").toInt())
+                        o["version"] = v;
+                    out = QJsonDocument(o).toJson();
+                    return true;
+                }
+                if (r.method == "GET" && path.endsWith("/" + mw.pid + "/artifacts")) {
+                    QJsonArray all;
+                    for (QJsonObject o : std::as_const(artifacts)) {
+                        o.remove("content");
+                        all << o;
+                    }
+                    out = QJsonDocument(all).toJson();
                     return true;
                 }
                 if (r.method == "POST" && r.path.endsWith("/messages")) {
@@ -580,6 +598,52 @@ private:
         QString toast() { return big->findChild<QObject *>("artifactToast")->property("message").toString(); }
         QVariantMap pick() { return big->property("pick").value<QJSValue>().toVariant().toMap(); }
         QString pickId() { return pick().value("id").toString(); }
+        // ---- the comments that wait ----
+        QQuickItem *list() { return itemsNamed(qobject_cast<QQuickItem *>(big), "canvasQueueList").value(0); }
+        QStringList texts() {
+            QStringList out;
+            QVariant v = big->findChild<QObject *>("canvasQueue")->property("items");
+            if (v.metaType() == QMetaType::fromType<QJSValue>())
+                v = v.value<QJSValue>().toVariant();
+            for (const QVariant &m : v.toList())
+                out << m.toMap().value("text").toString();
+            return out;
+        }
+        // a comment written on a part and added (with the comment tool on)
+        bool add(const QString &part, const QString &text) {
+            at(part, "click");
+            if (!QTest::qWaitFor([&] { return pickId() == part && input->hasActiveFocus(); }, 5000))
+                return false;
+            mw.type(w, text);
+            QTest::keyClick(w, Qt::Key_Return);
+            return QTest::qWaitFor([&] { return !big->property("commentOpen").toBool(); }, 5000);
+        }
+        // "Review and send": the list, in place
+        bool review() {
+            QQuickItem *b = itemsNamed(qobject_cast<QQuickItem *>(big), "canvasQueueReview").value(0);
+            if (!b || !settledOn(*w, b))
+                return false;
+            clickOn(w, b);
+            return QTest::qWaitFor([&] { return list()->property("open").toBool() && list()->opacity() > 0.99; }, 5000)
+                   && settledOn(*w, itemsNamed(list(), "canvasQueueSend").value(0));
+        }
+        // the list's Send pressed
+        bool sendAll() {
+            if (!list()->property("open").toBool() && !review())
+                return false;
+            QQuickItem *b = itemsNamed(list(), "canvasQueueSend").value(0);
+            if (!b || !b->isEnabled() || !settledOn(*w, b))
+                return false;
+            const qsizetype before = attempts.size();
+            clickOn(w, b);
+            return QTest::qWaitFor([&] { return attempts.size() > before; }, 5000);
+        }
+        // an agent's new version: the server has it, and says so as an event
+        void agentSaves(const QString &id, int version) {
+            artifacts[id]["version"] = version;
+            artifacts[id]["latest"] = version;
+            mw.backend.handleEvent(QVariantMap{{"type", "artifact"}, {"project_id", mw.pid}, {"payload", QVariantMap{{"id", id}, {"version", version}, {"by", "h2"}}}});
+        }
         // a real click of the mouse on the page (the user's own: the app sees it)
         void clickPage(QPointF where) { QTest::mouseClick(w, Qt::LeftButton, {}, web->mapToScene(where).toPoint()); }
         // That click, through: the app has seen its press (picks are taken again) and the page has
@@ -1353,14 +1417,17 @@ private slots:
     void overviewPanelNarrowAndKeys();
     // canvas_tests.cpp
     void canvasComposerPlacesAndComposes();
+    void canvasCommentsMessageMatchesTheSharedCases();
     void canvasCommentsGoThroughTheApp();
-    void canvasSentKeepsTheNextPart();
+    void canvasPinOpensItsComment();
+    void canvasQueueEditsRemovesAndDiscards();
+    void canvasQueueHoldsTheVersionAndSurvives();
     void canvasKeysLeaveTheDesignsFields();
     void canvasCommentKeepsItsVersion();
-    void canvasFailedSendComesBack();
+    void canvasFailedSendKeepsTheQueue();
     void canvasCommentMentionsAModel();
-    void canvasCommentKeepsItsModels();
-    void canvasCommentWithTwoModelsSaysWhy();
+    void canvasFailureAfterLeavingIsSaid();
+    void canvasCommentsWithTwoModelsSayWhy();
     void canvasHistoryStaysShort();
     void canvasLevelOneAppsStillWork();
     void canvasPageCantKeepTheUser();
@@ -1369,9 +1436,6 @@ private slots:
     void canvasKeysGiveEscBack();
     void canvasPagePolicyStopsHandlers();
     void canvasTwinStartsClean();
-    void canvasFailureAfterLeavingIsSaid();
-    void canvasKeptCommentsTakeTurns();
-    void canvasKeptCommentKeepsItsVersion();
     void canvasCommentsReachAServer();
     void canvasCopiesFromItsMenu();
     void canvasCopyAlwaysEnds();

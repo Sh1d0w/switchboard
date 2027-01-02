@@ -91,11 +91,12 @@ models of their own (Project settings → Models).
 
 ## Point at the part you want changed
 
-<img src="docs/images/canvas.webp" width="100%" alt="A design canvas in the app: directions side by side at real size with the comment tool on and a comment being written above one part.">
+<img src="docs/images/canvas.webp" width="100%" alt="A design canvas in the app: directions side by side at real size with the comment tool on: one comment being written above a part, and another waiting to be sent.">
 
 Plans, documents, pages and videos come back as artifacts in a locked-down sandbox. On a
-canvas, click a region and say what's wrong: the comment goes to the agent and the spot you
-marked is what it revises. Every version is kept.
+canvas, click a region and say what's wrong, as many as you like: you read them through and
+send them together, and the agent revises what you marked in one new version. Every version is
+kept.
 
 ## Your models, at frontier level
 

@@ -37,10 +37,8 @@ Rectangle {
     property var canvasBoards: []
     property string canvasTool: "pan" // the page's tool: Esc leaves comment mode first
     property string canvasOf: ""   // the artifact the comments belong to
-    property var drafts: ({})      // part id → a comment not sent yet (kept until sent, or another artifact)
-    property var draftMentions: ({}) // part id → its draft's @model tokens, [{model_id, text, start}]
     property var sentLog: ({ order: [], byId: {} }) // what was sent on this canvas: the pins, in order
-    property var pick: null        // the part the pop-up is open on: {id, label, version} (the version it was picked on)
+    property var pick: null        // the part the pop-up is open on: {id, label, version, uid} (the version it was picked on; uid: the waiting comment it edits, "" for a new one)
     property var pickR: null       // where that part is on screen, [x, y, w, h] (null: not known); kept after a close
     property var pickArea: null    // the canvas area there, [x, y, w, h]
     property var shown: ({ id: "", label: "" }) // the part the pop-up shows (kept while it fades out)
@@ -53,59 +51,29 @@ Rectangle {
     // bring it back, however long it waits.
     property bool escFree: false
     property bool pickGated: false
-    property var keptDrafts: ({})  // artifact id → its unsent comments, kept while another one shows
-    property var keptMentions: ({}) // artifact id → those comments' @model tokens
-    property var keptErrors: ({})  // artifact id → part → {error, label, version}: why a comment wasn't sent (and the version it's on), kept with its draft
-    property string keptLast: ""   // the part the cue opened last (its next tap opens the one after it)
-    property bool keptRowOn: false // the cue's row is in the layout (decided only while no pop-up is open: the canvas doesn't jump as one opens or closes)
-    property bool commentBusy: false
+    property bool backToList: false // the pop-up edits a comment from the review list: the list comes back after it
     property bool showing: true    // the view it's in is open (not closing; set by ArtifactViewer)
-    property var clientIds: ({})   // "artifact part" → {text, to, id}: the client id its comment is sent with, until it's through
     // where the comments go (target(): read again as the chats change)
     readonly property var commentTo: (backend.rawThreads, target())
-    property string commentError: ""
-    property bool commentSent: false
     readonly property bool commentOpen: pick !== null
     // the version shown isn't the one the part was picked on (and has it): the comment says which
     readonly property string pickedOn: pick && !pickMissing && (a.version || 1) !== pick.version
         ? qsTr("On v%1, where it was picked.").arg(pick.version) : ""
-    readonly property bool feedbackDirty: Object.keys(drafts).some(k => (drafts[k] || "").trim() !== "")
-    // the parts of comments that weren't sent and wait on this canvas (whether a pop-up is open, or
-    // its page is loading again, or not)
-    readonly property var keptWaiting: {
-        if (editing)
-            return []
-        const kept = keptErrors[canvasOf] || ({})
-        return Object.keys(kept).filter(id => (drafts[id] || "").trim() !== "")
-    }
-    // the ones the cue offers: only on the page that's up, and none while a pop-up is open or a
-    // comment is being sent (one at a time)
-    readonly property var keptComments: !canvas || commentOpen || commentBusy ? [] : keptWaiting
-    // the part the cue's tap opens: the one after the part it opened last, round again after the
-    // last (Esc without sending, and the next tap opens another)
-    readonly property string keptComment: {
-        const k = keptComments
-        return k.length ? k[(k.indexOf(keptLast) + 1) % k.length] : ""
-    }
-    readonly property string keptCommentCue: keptComments.length > 1
-        ? qsTr("%n comment(s) weren't sent — click to open them", "", keptComments.length)
-        : (keptComment === "" ? "" : qsTr("A comment on %1 wasn't sent — click to open it").arg(keptComment))
-    // (at the end of the turn: a failed send that brings its pop-up back opens it right after
-    // keeping its why, and the row isn't put in for that moment)
-    onKeptWaitingChanged: Qt.callLater(syncKeptRow)
-    onCommentOpenChanged: Qt.callLater(syncKeptRow)
-    function syncKeptRow() {
-        if (!commentOpen)
-            keptRowOn = keptWaiting.length > 0
-    }
+    // the pins: the parts commented on, sent or waiting, in the order they were
+    readonly property var marks: sentLog.order.concat(comments.items.map(c => c.id).filter((id, i, all) => all.indexOf(id) === i && !sentLog.byId[id]))
+    onMarksChanged: page("mark", marks)
+    // comments wait, or one is being written: an agent's new version doesn't take the canvas away
+    readonly property bool holding: hasArtifact && a.canvas === 2 && (commentOpen || comments.count > 0)
+    Binding { target: backend; property: "artifactHeld"; value: panel.holding }
     // Esc is the canvas's while the pop-up is open or the comment tool is on (the view's own
     // Esc waits until then)
-    readonly property bool escTaken: canvas && visible && !editing && !showSource && !escFree && (commentOpen || canvasTool === "comment")
+    readonly property bool escTaken: visible && (queueList.open || canvas && !editing && !showSource && !escFree && (commentOpen || canvasTool === "comment"))
     color: Ui.sidebar
     clip: true
     onVisibleChanged: {
         if (!visible) {
             showSource = false; pendingLink = ""; deleteArmed = false
+            queueList.open = false
         } else {
             // (the pop-up's field can hold the keys while the view was closed: the page takes them back)
             Qt.callLater(() => {
@@ -123,35 +91,24 @@ Rectangle {
         // canvas isn't hosted any more)
         if (a.canvas !== 2)
             pageGone()
-        if (canvasOf !== (a.id || "")) { // another artifact: its pins don't carry over; its unsent comments wait for it
-            const kept = Object.assign({}, keptDrafts)
-            const keptM = Object.assign({}, keptMentions)
-            if (canvasOf !== "" && Object.keys(drafts).length)
-                kept[canvasOf] = drafts
-            if (canvasOf !== "" && Object.keys(draftMentions).length)
-                keptM[canvasOf] = draftMentions
+        if (canvasOf !== (a.id || "")) { // another artifact: its pins don't carry over; its comments wait on this computer
+            keepField()
+            queueList.open = false
+            backToList = false
             canvasOf = a.id || ""
-            drafts = kept[canvasOf] || ({})
-            draftMentions = keptM[canvasOf] || ({})
-            delete kept[canvasOf]
-            delete keptM[canvasOf]
-            keptDrafts = kept
-            keptMentions = keptM
             pickGated = false
-            keptLast = ""
+            comments.load(canvasOf)
             sentLog = ({ order: [], byId: {} })
             const typing = composer.inputFocused
             pick = null
             shown = ({ id: "", label: "" })
-            commentError = ""
-            commentSent = false
             pickMissing = ""
-            composer.text = ""
+            composer.load("", [])
             if (typing && pageLoader.item) // (the pop-up's field doesn't keep the keys once it's gone)
                 pageLoader.item.forceActiveFocus()
             // (the same content under another id keeps its page: the other one's pins and pick go)
             page("unpick")
-            page("mark", [])
+            page("mark", marks)
         }
         pendingLink = ""
         deleteArmed = false
@@ -214,9 +171,9 @@ Rectangle {
                     tip: panel.showSource ? qsTr("Show the preview") : qsTr("Show the source")
                     onClicked: panel.showSource = !panel.showSource
                 }
-                IconButton { icon: "chevron-left"; tip: qsTr("Older version"); visible: !panel.editing && !panel.deleteArmed; enabled: (panel.a.version || 1) > 1; opacity: enabled ? 1 : 0.3; onClicked: backend.openArtifact(panel.a.id, panel.a.version - 1) }
+                IconButton { objectName: "artifactStepOlder"; icon: "chevron-left"; tip: qsTr("Older version"); visible: !panel.editing && !panel.deleteArmed; enabled: (panel.a.version || 1) > 1; opacity: enabled ? 1 : 0.3; onClicked: backend.openArtifact(panel.a.id, panel.a.version - 1) }
                 Text { textFormat: Text.PlainText; visible: !panel.deleteArmed; text: "v" + (panel.a.version || 1) + (panel.a.version < panel.a.latest ? " / " + panel.a.latest : ""); color: Ui.text; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
-                IconButton { icon: "chevron-right"; tip: qsTr("Newer version"); visible: !panel.editing && !panel.deleteArmed; enabled: panel.a.version < panel.a.latest; opacity: enabled ? 1 : 0.3; onClicked: backend.openArtifact(panel.a.id, panel.a.version + 1) }
+                IconButton { objectName: "artifactStepNewer"; icon: "chevron-right"; tip: qsTr("Newer version"); visible: !panel.editing && !panel.deleteArmed; enabled: panel.a.version < panel.a.latest; opacity: enabled ? 1 : 0.3; onClicked: backend.openArtifact(panel.a.id, panel.a.version + 1) }
                 IconButton { // a design canvas: a part of it, or all, as a picture or a PDF
                     id: imageButton
                     objectName: "canvasCopyImage"
@@ -350,11 +307,9 @@ Rectangle {
                     tip: panel.fullWindow ? qsTr("Back to the large view") : qsTr("Full window")
                     onClicked: panel.fullWindowRequested()
                 }
-                CloseButton { // the modal's close: the artifact goes with it (not while a comment is being sent)
+                CloseButton { // the modal's close: the artifact goes with it
                     objectName: "artifactClose"
                     visible: !panel.editing
-                    enabled: !panel.commentBusy
-                    opacity: enabled ? 1 : 0.4
                     onClicked: panel.dismissRequested()
                 }
             }
@@ -382,9 +337,9 @@ Rectangle {
                     onKindChanged: panel.pageGone()
                     onPageUrlChanged: panel.pageGone() // (loaded again, too: the same source)
                     // Esc the page left alone (it didn't preventDefault it): the view closes, as
-                    // from anywhere else in it, unless an edit or a comment would be lost. (Only
+                    // from anywhere else in it, unless an edit would be lost. (Only
                     // while the page has the keys; a page using Esc itself keeps it.)
-                    onEscapeUnhandled: if (activeFocus && panel.visible && !panel.escTaken && !panel.editing && !panel.feedbackDirty) panel.dismissRequested()
+                    onEscapeUnhandled: if (activeFocus && panel.visible && !panel.escTaken && !panel.editing) panel.dismissRequested()
                     // a key the user pressed in the page (seen by the app, not said by the page):
                     // Esc is the canvas's again (C after Esc turned the tool off is comment mode)
                     onKeyPressed: panel.escFree = false
@@ -410,16 +365,16 @@ Rectangle {
                 models: true
                 coordinator: panel.commentTo.coordinator
                 chatModel: panel.commentTo.model
-                busy: panel.commentBusy
-                error: panel.commentError
-                sent: panel.commentSent
+                queueing: true
+                editing: !!panel.pick && panel.pick.uid !== ""
+                waiting: comments.onPart(panel.shown.id).filter(c => !panel.pick || c.uid !== panel.pick.uid)
+                              .map(c => ({ uid: c.uid, text: c.text, locked: comments.locked(c.uid) }))
                 missing: panel.pickMissing || panel.pickedOn
-                onEdited: (text) => panel.setDraft(text)
-                onMentionsEdited: (list) => panel.setDraftMentions(list)
-                onSendRequested: (text) => panel.sendComment(text)
+                onSendRequested: (text) => panel.addComment()
                 onCancelRequested: panel.closeComposer(true)
+                onEditRequested: (uid) => panel.editComment(uid)
+                onAnotherRequested: panel.openComposer(panel.pick.id, panel.pick.label, panel.pickR, panel.pickArea, "")
                 onUserActed: panel.escFree = false
-                onSentShown: { panel.commentSent = false; panel.closeComposer() }
             }
         }
 
@@ -537,58 +492,103 @@ Rectangle {
             }
         }
 
-        Item { // a comment that wasn't sent waits on this canvas: its row keeps its place while a pop-up is open or a comment is sent
-            objectName: "artifactKeptCommentRow"
+        CanvasQueueBar {
+            id: queueBar
+            objectName: "canvasQueueBar"
             Layout.fillWidth: true
-            implicitHeight: 34
-            visible: panel.keptRowOn && pageLoader.active && panel.a.canvas === 2
-            Rectangle { // the cue: its part (or how many), and the way back to it
-                objectName: "artifactKeptComment"
-                anchors.fill: parent
-                visible: panel.keptComment !== ""
-                color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.14)
-                Accessible.role: Accessible.Button
-                Accessible.name: panel.keptCommentCue
-                Accessible.onPressAction: panel.restoreKeptComment()
-                activeFocusOnTab: true
-                Keys.onPressed: (e) => {
-                    if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Space) {
-                        e.accepted = true
-                        panel.restoreKeptComment()
-                    }
-                }
-                border.width: activeFocus ? 2 : 0 // (Tab's ring)
-                border.color: Qt.rgba(Ui.strong.r, Ui.strong.g, Ui.strong.b, 0.7)
-                RowLayout {
-                    anchors.centerIn: parent
-                    spacing: 8
-                    Icon { name: "circle-alert"; size: 14; color: Ui.bad }
-                    Text { textFormat: Text.PlainText; text: panel.keptCommentCue; color: Ui.strong; font.pixelSize: Ui.fontBody }
-                }
-                HoverHandler { cursorShape: Qt.PointingHandCursor }
-                TapHandler { onTapped: panel.restoreKeptComment() }
-            }
+            visible: comments.count > 0 && !panel.editing
+            queue: comments
+            onReviewRequested: panel.review()
         }
 
         Rectangle {
+            id: olderBar
             Layout.fillWidth: true
             implicitHeight: 34
             visible: panel.a.version < panel.a.latest && !panel.editing
             color: Ui.fill
-            Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: qsTr("Viewing an older version — newest is v%1").arg(panel.a.latest); color: Ui.text; font.pixelSize: Ui.fontSmall }
+            Row {
+                anchors.centerIn: parent
+                spacing: 10
+                Text { objectName: "artifactOlder"; textFormat: Text.PlainText; text: panel.holding ? qsTr("v%1 is ready. You're still on v%2.").arg(panel.a.latest).arg(panel.a.version) : qsTr("Viewing an older version — newest is v%1").arg(panel.a.latest); color: Ui.text; font.pixelSize: Ui.fontSmall }
+                Text { visible: panel.holding; textFormat: Text.PlainText; text: qsTr("Show"); color: Ui.accentInk; font.pixelSize: Ui.fontSmall; font.weight: Font.DemiBold }
+            }
+            HoverHandler { cursorShape: Qt.PointingHandCursor }
             TapHandler { onTapped: backend.openArtifact(panel.a.id) }
             KeyPress { onPressed: backend.openArtifact(panel.a.id) }
         }
     }
 
-    // Esc closes the pop-up (what was typed stays), else leaves comment mode, before it closes the view
+    CanvasQueue {
+        id: comments
+        objectName: "canvasQueue"
+        title: panel.a.title || ""
+        to: panel.commentTo
+        writer: composer
+        onSent: (of, items, toTitle) => {
+            const said = items.length === 1 ? qsTr("Comment sent to %1").arg(toTitle) : qsTr("%1 comments sent to %2").arg(items.length).arg(toTitle)
+            if (of === panel.canvasOf && panel.visible && panel.showing)
+                toastHint.show(said)
+            else
+                backend.toast(said)
+            if (of !== panel.canvasOf)
+                return
+            const log = { order: panel.sentLog.order.slice(), byId: Object.assign({}, panel.sentLog.byId) }
+            for (const c of items) {
+                if (!log.byId[c.id])
+                    log.order.push(c.id)
+                log.byId[c.id] = (log.byId[c.id] || []).concat([{ text: c.text, version: c.version }])
+            }
+            panel.sentLog = log
+            panel.escFree = false
+            queueList.open = false
+            if (!panel.commentOpen) // (a new one may be half typed by now)
+                panel.pageKeys()
+        }
+        onFailed: (of, count, why, kept) => { // (the list says it; closed meanwhile, the window does)
+            if (of === panel.canvasOf && queueList.open)
+                return
+            const said = (count === 1 ? qsTr("Comment not sent: %1.") : qsTr("%1 comments not sent: %2.").arg(count)).arg(why.replace(/\.\s*$/, ""))
+            backend.toast(!kept ? said : said + " " + (count === 1 ? qsTr("It is kept.") : qsTr("They are kept.")))
+        }
+        onSaid: (message) => toastHint.show(message)
+        onDiscarded: if (panel.pick && panel.pick.uid !== "") panel.dropComposer() // (the one being edited went too; a new one stays)
+    }
+    CanvasQueueList {
+        id: queueList
+        objectName: "canvasQueueList"
+        anchors.fill: parent
+        anchors.topMargin: 52 // (the header)
+        z: 5
+        queue: comments
+        latest: panel.a.latest || 1
+        keepClear: (queueBar.visible ? queueBar.height : 0) + (olderBar.visible ? olderBar.height : 0)
+        onCloseRequested: panel.closeList()
+        onEditRequested: (uid) => { panel.editComment(uid); panel.backToList = true }
+    }
+    Connections {
+        target: backend
+        function onArtifactsGone(ids) {
+            ids.forEach(panel.dropUndo)
+            if (!ids.includes(panel.canvasOf))
+                return
+            comments.forget()
+            panel.dropComposer()
+        }
+    }
+    Connections { // (quitting with a comment half written keeps it, as closing the view does)
+        target: Qt.application
+        function onAboutToQuit() { panel.keepField() }
+    }
+
+    // Esc closes the pop-up (what was typed waits with the others), else leaves comment mode, before it closes the view
     // (not while the pop-up's models list is open: Esc closes the list first)
     Shortcut { sequence: "Escape"; enabled: panel.escTaken && !composer.mentionListOpen; onActivated: panel.canvasEscape() }
     // after the app took the comment tool off: Esc is the view's, whatever the page says or has
-    // open (unless a comment would be lost)
+    // open
     Shortcut {
         sequence: "Escape"
-        enabled: panel.canvas && panel.escFree && panel.visible && !panel.editing && !panel.feedbackDirty
+        enabled: panel.canvas && panel.escFree && panel.visible && !panel.editing && !queueList.open
         onActivated: { panel.closeComposer(true); panel.dismissRequested() }
     }
     Shortcut { sequence: "Ctrl+S"; enabled: panel.editing && panel.visible && !(panel.Window.window && panel.Window.window.saveKeyTaken); onActivated: panel.toggleEdit() }
@@ -904,26 +904,19 @@ Rectangle {
             const f = panel.Window.activeFocusItem
             if (pageLoader.item && !pick && !(f && "cursorPosition" in f))
                 pageLoader.item.forceActiveFocus()
-            if (sentLog.order.length)
-                page("mark", sentLog.order)
+            page("mark", marks)
             if (pick) { // (the pop-up stayed open over a reload: where its part is now comes next)
                 pickR = null
-                const id = pick.id, of = canvasOf, ver = a.version || 1
-                pickMissing = ""
-                page("pick", id, (found) => {
-                    // (a page that isn't the same one by now says nothing)
-                    if (found === false && panel.pick && panel.pick.id === id && panel.canvasOf === of && (panel.a.version || 1) === ver && ver !== panel.pick.version)
-                        panel.pickMissing = qsTr("%1 isn't in v%2: the comment is on v%3, where it was picked.").arg(id).arg(ver).arg(panel.pick.version)
-                })
+                pickOnPage(pick.id)
             }
         } else if (!canvas) {
             return
         } else if (m.t === "pick" && partOk(m.id)) {
-            if (pickGated) { // (put away by the user: back only with a press of theirs)
+            if (pickGated || queueList.open) { // (put away by the user: back only with a press of theirs)
                 page("unpick")
                 return
             }
-            openComposer(m.id, partLabel(m.id, m.label), box(m.r), box(m.vp))
+            openPart(m.id, partLabel(m.id, m.label), box(m.r), box(m.vp))
         } else if (m.t === "at" && pick && m.id === pick.id) {
             pickR = box(m.r)
             pickArea = box(m.vp) || pickArea
@@ -1026,41 +1019,40 @@ Rectangle {
                 backend.openArtifact(id, 0, false, false)
         })
     }
-    // The pop-up on a part (another part while one is open takes it over; its text is kept).
-    function openComposer(id, label, r, area) {
-        if (commentBusy) { // (one comment at a time: the page shows the part still being sent, or none)
-            if (pick)
-                page("pick", pick.id)
-            else
-                page("unpick")
+    // A click on a part: its one waiting comment opens for a change; with more, or none, a new one
+    // (the pop-up lists the ones that wait).
+    function openPart(id, label, r, area) {
+        if (pick && pick.id === id) { // (what's typed stays as it is)
+            pickR = r
+            pickArea = area || pickArea
+            Qt.callLater(composer.focusInput)
             return
         }
-        // (a comment that wasn't sent waits with its why: it comes back with the pop-up, to retry,
-        // still on the version it was picked on, so a Retry is the same message to the server)
-        const kept = keptErrors[canvasOf] || ({})
-        const e = kept[id]
-        pick = { id: id, label: label, version: e && e.version ? e.version : (a.version || 1) }
+        backToList = false
+        const mine = comments.onPart(id)
+        openComposer(id, label, r, area, mine.length === 1 && !comments.locked(mine[0].uid) ? mine[0].uid : "")
+    }
+    // The pop-up on a part, for a new comment or the waiting one `uid`. What another one had in its
+    // field waits with the rest.
+    function openComposer(id, label, r, area, uid) {
+        keepField()
+        const c = comments.items[comments.at(uid)]
+        pick = { id: id, label: c ? c.label : label, version: c ? c.version : (a.version || 1), uid: c ? c.uid : "" }
         pickR = r
         pickArea = area
-        shown = { id: id, label: label }
-        commentError = e ? e.error || "" : ""
-        commentSent = false
+        shown = { id: id, label: pick.label }
         pickMissing = ""
-        const ms = draftMentions[id] || [] // (read first: setting the text drops the tokens)
-        composer.load(drafts[id] || "", ms)
+        composer.load(c ? c.text : "", c ? c.mentions : [])
         Qt.callLater(composer.focusInput)
     }
-    // the cue's tap: the pop-up comes back on its part (the next one waiting, after the one it
-    // opened last), with the comment, why it wasn't sent and the version it's on
-    function restoreKeptComment() {
-        const id = keptComment
-        if (id === "")
+    // a waiting comment in the pop-up, on its part (from the list, or the part's own pop-up)
+    function editComment(uid) {
+        const c = comments.items[comments.at(uid)]
+        if (!c || comments.locked(uid))
             return
-        const e = (keptErrors[canvasOf] || {})[id]
-        keptLast = id
-        openComposer(id, e && e.label ? e.label : "", null, pickArea)
-        if (pick && pick.id === id) // (opened: not while another comment is being sent)
-            pickOnPage(id)
+        queueList.open = false
+        openComposer(c.id, c.label, pick && pick.id === c.id ? pickR : null, pickArea, uid)
+        pickOnPage(c.id)
     }
     // the page shows the open pop-up's part as picked; a version shown that hasn't it says so
     // (the comment stays on the version it was picked on)
@@ -1073,25 +1065,99 @@ Rectangle {
                 panel.pickMissing = qsTr("%1 isn't in v%2: the comment is on v%3, where it was picked.").arg(id).arg(ver).arg(panel.pick.version)
         })
     }
+    // What the pop-up's field has, into the queue → the new comment's uid ("" for none, or an edit).
+    // The field is the pop-up's again after it: nothing is kept twice.
+    function keepField() {
+        if (!pick)
+            return ""
+        const p = pick, text = composer.text, tokens = composer.tokensNow()
+        pick = null
+        if (p.uid === "")
+            return comments.add(p, text, tokens)
+        comments.save(p.uid, text, tokens)
+        if (text.trim() === "" && !(backToList && comments.count > 0)) { // (emptied: gone, and back with a click; the list has its own Undo)
+            const of = canvasOf, was = comments.removed
+            undoOf = of
+            toastHint.show(qsTr("Comment on %1 removed").arg(p.id), qsTr("Undo"), () => comments.undo(was, of))
+        }
+        return ""
+    }
+    property string undoOf: "" // the canvas the toast's Undo is about
+    function dropUndo(id) {
+        if (id !== undoOf || toastHint.actionText !== qsTr("Undo"))
+            return
+        toastHint.onAction = null // (a click as it fades does nothing)
+        toastHint.shown = false
+    }
+    // Enter, Add or Save
+    function addComment() {
+        if (!pick)
+            return
+        if (pick.uid === "" && comments.count >= comments.most) {
+            toastHint.show(qsTr("%1 comments wait already: send these first.").arg(comments.count))
+            return
+        }
+        closeComposer(false)
+    }
     // byUser: Esc, Back or its close button (a pick straight after is dropped)
     function closeComposer(byUser) {
         if (!pick)
             return
         if (byUser)
             pickGated = true
-        pick = null
-        commentError = ""
-        commentSent = false
+        keepField()
         pickMissing = ""
-        composer.text = ""
+        composer.load("", [])
         page("unpick")
-        if (pageLoader.item) // (H, C and Esc go to the canvas again)
+        if (backToList && comments.count > 0)
+            queueList.open = true
+        else
+            pageKeys()
+        backToList = false
+    }
+    function dropComposer() {
+        pick = null
+        pickGated = true
+        pickMissing = ""
+        backToList = false
+        composer.load("", [])
+        page("unpick")
+    }
+    function pageKeys() { // (H, C and Esc go to the canvas again)
+        if (pageLoader.item && visible)
             pageLoader.item.forceActiveFocus()
+    }
+    // "Review and send": the list; a comment still open is added first, so it's in it
+    function review() {
+        backToList = false
+        const open = commentOpen
+        queueList.justAdded = keepField()
+        if (open) {
+            pickGated = true
+            composer.load("", [])
+            page("unpick")
+        }
+        queueList.open = comments.count > 0
+        if (queueList.open && comments.removed)
+            dropUndo(canvasOf) // (the list has its own)
+    }
+    // the view closes: the comments stay on this computer, and it says so
+    function leaving() {
+        closeComposer(true)
+        queueList.open = false
+        if (comments.count > 0 && !comments.sending)
+            backend.toast(comments.count === 1 ? qsTr("1 comment kept, not sent") : qsTr("%1 comments kept, not sent").arg(comments.count))
+    }
+    function closeList() {
+        queueList.open = false
+        pageKeys()
     }
     // Esc on the canvas: the pop-up goes, else the comment tool (the app says so, whatever the
     // page answers), and the next Esc is the view's
     function canvasEscape() {
-        if (commentOpen) {
+        if (queueList.open) {
+            closeList()
+        } else if (commentOpen) {
             closeComposer(true)
         } else {
             page("tool", "pan")
@@ -1100,147 +1166,6 @@ Rectangle {
             pickGated = true
         }
     }
-    function setDraft(text) {
-        if (pick && !commentSent)
-            setDraftFor(pick.id, text)
-    }
-    function setDraftFor(id, text) {
-        if (text.trim() === "" && draftMentions[id]) {
-            const m = Object.assign({}, draftMentions)
-            delete m[id]
-            draftMentions = m
-        }
-        if ((drafts[id] || "") === text)
-            return
-        const d = Object.assign({}, drafts)
-        if (text.trim() === "") {
-            delete d[id]
-            // (nothing left to retry: its kept why goes with the draft)
-            const kept = Object.assign({}, keptErrors)
-            const e = kept[canvasOf]
-            if (e && e[id]) {
-                const m = Object.assign({}, e)
-                delete m[id]
-                if (Object.keys(m).length)
-                    kept[canvasOf] = m
-                else
-                    delete kept[canvasOf]
-                keptErrors = kept
-            }
-        } else
-            d[id] = text
-        drafts = d
-    }
-    // the draft's @model tokens, as the pop-up's field has them now
-    function setDraftMentions(list) {
-        if (!pick || commentSent)
-            return
-        setMentionsFor(pick.id, (list || []).map(m => ({ model_id: m.model_id, text: m.text, start: m.start })))
-    }
-    function setMentionsFor(id, list) {
-        if (JSON.stringify(draftMentions[id] || []) === JSON.stringify(list))
-            return
-        const m = Object.assign({}, draftMentions)
-        if (list.length)
-            m[id] = list
-        else
-            delete m[id]
-        draftMentions = m
-    }
-    // One comment, one message, at once (a busy chat queues it as any message): to the chat that
-    // made the canvas, no push or pull request grant, with its @model tokens as the message's
-    // `mentions` (none: no field), as the composer sends them. Sent, its part gets a pin and the
-    // pop-up says so, then goes.
-    function sendComment(text) {
-        const note = (text || "").trim()
-        const to = commentTo
-        if (!pick || commentBusy || note === "" || !to.id || composer.goneMention)
-            return
-        const id = pick.id, label = pick.label, version = pick.version, of = canvasOf
-        const ments = (draftMentions[id] || []).slice() // (they wait with the comment if it fails after leaving)
-        const mentions = composer.payload(text)
-        const msg = composer.compose(a.title || "", a.id, version, id, label, note)
-        commentBusy = true
-        commentError = ""
-        // (one client id per comment: a Retry of the same text after an answer that never came
-        // isn't posted twice; an edited one is another message)
-        // (and per chat: the same text to another chat, the canvas's chat gone meanwhile, is another message)
-        const kept = clientIds[of + " " + id]
-        const cid = kept && kept.text === msg && kept.to === to.id ? kept.id : ("cv-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10))
-        clientIds[of + " " + id] = { text: msg, to: to.id, id: cid }
-        const body = { text: msg, grant: { push: false, pr: false }, client_id: cid }
-        if (mentions.length)
-            body.mentions = mentions
-        backend.request("POST", "/threads/" + to.id + "/messages", body, (err) => {
-            panel.commentBusy = false
-            if (!err)
-                delete panel.clientIds[of + " " + id]
-            // (the why waits with the draft, whatever the view is doing now: the cue on the canvas,
-            // and the pop-up's error when its part is opened again)
-            const keptE = Object.assign({}, panel.keptErrors)
-            const mine = Object.assign({}, keptE[of] || {})
-            if (err)
-                mine[id] = { error: qsTr("Not sent: %1").arg(err), label: label, version: version }
-            else
-                delete mine[id]
-            if (Object.keys(mine).length)
-                keptE[of] = mine
-            else
-                delete keptE[of]
-            panel.keptErrors = keptE
-            if (of !== panel.canvasOf) { // (another artifact meanwhile: its comment waits for it, or is done)
-                const kept = Object.assign({}, panel.keptDrafts)
-                const keptM = Object.assign({}, panel.keptMentions)
-                if (err) {
-                    kept[of] = Object.assign({}, kept[of] || {})
-                    if (!kept[of][id]) { // (its tokens with it: it still mentions the models it named)
-                        kept[of][id] = note
-                        keptM[of] = Object.assign({}, keptM[of] || {})
-                        if (ments.length)
-                            keptM[of][id] = ments
-                        else
-                            delete keptM[of][id]
-                    }
-                    backend.toast(qsTr("Comment on %1 not sent: %2").arg(id).arg(err))
-                } else {
-                    if (kept[of]) {
-                        kept[of] = Object.assign({}, kept[of])
-                        delete kept[of][id]
-                    }
-                    if (keptM[of]) {
-                        keptM[of] = Object.assign({}, keptM[of])
-                        delete keptM[of][id]
-                    }
-                }
-                panel.keptDrafts = kept
-                panel.keptMentions = keptM
-                return
-            }
-            if (err && !(panel.visible && panel.showing)) // (the view was closed meanwhile: it says so where the user is)
-                backend.toast(qsTr("Comment on %1 not sent: %2").arg(id).arg(err))
-            if (err) {
-                // (the pop-up was put away meanwhile: it comes back on its part, with the
-                // comment and why it wasn't sent)
-                if (!panel.pick || panel.pick.id !== id) {
-                    panel.openComposer(id, label, null, panel.pickArea) // (on its version: the why kept above has it)
-                    panel.pickOnPage(id)
-                }
-                panel.commentError = qsTr("Not sent: %1").arg(err)
-                return
-            }
-            const log = { order: panel.sentLog.order.slice(), byId: Object.assign({}, panel.sentLog.byId) }
-            if (!log.byId[id])
-                log.order.push(id)
-            log.byId[id] = (log.byId[id] || []).concat([{ text: note, version: version }])
-            panel.sentLog = log
-            panel.setDraftFor(id, "")
-            panel.escFree = false
-            panel.page("mark", log.order)
-            if (panel.pick && panel.pick.id === id)
-                panel.commentSent = true // (the pop-up shows "Sent", then goes)
-        })
-    }
-
     // Stays in edit mode until the server confirms the save; a failed save keeps the text.
     function toggleEdit() {
         if (saving)

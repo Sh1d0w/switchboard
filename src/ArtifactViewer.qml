@@ -8,7 +8,7 @@ import QtQuick.Layouts
 // Main.qml opens this from any click that opens one,
 // with that artifact picked; the dock's Artifacts pill opens it on the list). Its toggle fills
 // the whole window with the artifact (fullWindow, the list hidden): the design canvas gets the
-// room of a canvas. Picking another row waits while an edit or canvas notes are unsaved. It
+// room of a canvas. Picking another row waits while an edit is unsaved. It
 // closes on Esc, a click outside or its close button (never while an edit is unsaved), and
 // takes the open artifact with it. Search across contents and delete: the browser (its search button).
 ModalFrame {
@@ -20,14 +20,17 @@ ModalFrame {
     property bool fullWindow: false
     signal browseRequested() // the search-and-delete browser
     full: fullWindow
-    readonly property bool busy: big.editing || big.feedbackDirty
+    readonly property bool busy: big.editing
     holdOpen: busy
     // (Esc is the canvas's first while its comment pop-up is open or its comment tool is on)
     escapes: !big.escTaken
     function pressEscape() { if (!busy) close() }
     initialFocus: filter.visible ? filter : null
     onArtifactOpenChanged: if (!artifactOpen) fullWindow = false // (deleted or closed: back to the list)
-    onAboutToHide: backend.dropArtifactOpens() // (a row clicked just before doesn't bring it back)
+    onAboutToHide: {
+        backend.dropArtifactOpens() // (a row clicked just before doesn't bring it back)
+        big.leaving()
+    }
     // The artifact a click asked for, while it comes (Main.qml opens the view at the click):
     // its row shows it's on its way, and with none shown yet the right side says so.
     property string opening: ""
@@ -59,10 +62,10 @@ ModalFrame {
         if (backend.artifact.id !== undefined)
             backend.closeArtifact() // (closing the view closes the artifact)
     }
-    // pick a row: the artifact on the right (not while an edit or notes would be lost)
+    // pick a row: the artifact on the right (not while an edit would be lost)
     function pick(id) {
         if (id === backend.artifact.id) return
-        if (busy) { backend.toast(qsTr("Save or cancel the edit (or send the comment) first.")); return }
+        if (busy) { backend.toast(qsTr("Save or cancel the edit first.")); return }
         backend.openArtifact(id, 0, false, true)
     }
     // In an agent's chat (any chat but the coordinator or main chat: backend.artifactScope) the

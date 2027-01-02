@@ -273,6 +273,11 @@ inline bool settledOn(QQuickWindow &view, QQuickItem *item, int timeoutMs = 1000
     return false;
 }
 
+// the mouse, on the middle of an item
+inline void clickOn(QQuickWindow *view, QQuickItem *item) {
+    QTest::mouseClick(view, Qt::LeftButton, {}, item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint());
+}
+
 // Everything in it where it was for 150 ms of drawn frames: its page is made and nothing moves.
 inline bool still(QQuickWindow *w, QQuickItem *root, int timeoutMs = 10000) {
     std::function<void(QQuickItem *, QList<QRectF> &)> look = [&](QQuickItem *item, QList<QRectF> &out) {
@@ -1565,7 +1570,7 @@ struct MainWindowHarness {
     QString ownWarnings() const {
         QStringList out;
         for (const QString &w : warnings)
-            if (QRegularExpression("(Main|Sidebar|Settings|ArchivedPane|ChatPane|ChatDock|DockChip|ModalFrame|ArtifactViewer|PullsPanel|PullDetail|PullComments|DiffFiles|BranchDetail|BranchChanges|ChangedFileList|OverflowMenu|TimersList|Composer|OperatorEntry|OperatorPage|OperatorChangeCard|OperatorPane|Work[A-Za-z]+|GlanceRow|KeyPress|Dash[A-Za-z]+|NeedsYouView|Settle|SidebarLine)\\.qml").match(w).hasMatch())
+            if (QRegularExpression("(Main|ArtifactPanel|Canvas[A-Za-z]+|Sidebar|Settings|ArchivedPane|ChatPane|ChatDock|DockChip|ModalFrame|ArtifactViewer|PullsPanel|PullDetail|PullComments|DiffFiles|BranchDetail|BranchChanges|ChangedFileList|OverflowMenu|TimersList|Composer|OperatorEntry|OperatorPage|OperatorChangeCard|OperatorPane|Work[A-Za-z]+|GlanceRow|KeyPress|Dash[A-Za-z]+|NeedsYouView|Settle|SidebarLine)\\.qml").match(w).hasMatch())
                 out << w;
         return out.join("\n");
     }

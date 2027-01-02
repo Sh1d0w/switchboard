@@ -5310,7 +5310,7 @@ void Backend::openArtifact(const QString &id, int version, bool fromLink, bool u
             return;
         }
     }
-    callStatus("GET", path, {}, [this, id, fromLink, user, click, drops = m_artifactDrops](int status, const QString &err, const QVariant &data) {
+    callStatus("GET", path, {}, [this, id, fromLink, user, click, held = m_artifactHeld, drops = m_artifactDrops](int status, const QString &err, const QVariant &data) {
         if (user && click != m_artifactClicks)
             return; // (a later click, or the view hid while this one was on its way)
         if (!err.isEmpty()) {
@@ -5336,7 +5336,8 @@ void Backend::openArtifact(const QString &id, int version, bool fromLink, bool u
             cacheArtifact(data.toMap());
         // A refresh (not a click) answers for the artifact that was open when it was asked:
         // closed or swapped for another meanwhile, it must not bring this one back.
-        if (!user && m_artifact.value("id").toString() != id)
+        // Nor replace the version the user began to comment on since (asked while held, it's the user's step).
+        if (!user && (m_artifact.value("id").toString() != id || (m_artifactHeld && !held && data.toMap().value("version") != m_artifact.value("version"))))
             return;
         showArtifact(data.toMap(), user);
     });
@@ -5397,6 +5398,7 @@ void Backend::artifactsAreGone(const QStringList &ids) {
     for (const QString &id : ids) {
         dropArtifactCache(id);
         removeVideoNotes(id); // (a video's notes on this computer go with it)
+        removeCanvasNotes(id);
     }
     m_chat.markArtifactsDeleted(ids);
     emit artifactsGone(ids);
@@ -5786,15 +5788,28 @@ static bool notesId(const QString &id) {
     return ok.match(id).hasMatch();
 }
 
+static QVariantMap readNotes(const QString &dir, const QString &artifactId) {
+    QFile f(dir + "/" + artifactId + ".json");
+    if (f.size() > 8 * 1024 * 1024 || !f.open(QIODevice::ReadOnly))
+        return {};
+    return QJsonDocument::fromJson(f.readAll()).toVariant().toMap();
+}
+
+// "" when saved (at once, whole or not at all), else why not
+static QString writeNotes(const QString &dir, const QString &artifactId, const QVariantMap &notes) {
+    QDir().mkpath(dir);
+    QSaveFile f(dir + "/" + artifactId + ".json");
+    if (!f.open(QIODevice::WriteOnly) || f.write(QJsonDocument::fromVariant(notes).toJson(QJsonDocument::Compact)) < 0 || !f.commit())
+        return f.errorString();
+    return {};
+}
+
 QVariantMap Backend::videoNotes(const QString &artifactId) {
     if (!notesId(artifactId))
         return {};
     if (const auto it = m_videoNotes.constFind(artifactId); it != m_videoNotes.constEnd())
         return *it;
-    QFile f(videoNotesDir() + "/" + artifactId + ".json");
-    QVariantMap notes;
-    if (f.size() <= 8 * 1024 * 1024 && f.open(QIODevice::ReadOnly))
-        notes = QJsonDocument::fromJson(f.readAll()).toVariant().toMap();
+    QVariantMap notes = readNotes(videoNotesDir(), artifactId);
     notes.remove("removed"); // (an Undo doesn't outlive the viewer it was offered in)
     m_videoNotes.insert(artifactId, notes);
     return notes;
@@ -5805,9 +5820,8 @@ QString Backend::setVideoNotes(const QString &artifactId, const QVariantMap &not
         return tr("not an artifact id");
     const QString dir = videoNotesDir();
     QDir().mkpath(dir + "/" + artifactId);
-    QSaveFile f(dir + "/" + artifactId + ".json");
-    if (!f.open(QIODevice::WriteOnly) || f.write(QJsonDocument::fromVariant(notes).toJson(QJsonDocument::Compact)) < 0 || !f.commit())
-        return f.errorString();
+    if (const QString err = writeNotes(dir, artifactId, notes); !err.isEmpty())
+        return err;
     m_videoNotes.insert(artifactId, notes);
     // the thumbnails no note names any more (a removed note's stays while its Undo is offered)
     const QByteArray all = QJsonDocument::fromVariant(notes).toJson(QJsonDocument::Compact);
@@ -5829,6 +5843,37 @@ void Backend::removeVideoNotes(const QString &artifactId) {
         ++m_videoNotesRev;
         emit videoNotesChanged();
     }
+}
+
+// ---------- comments on a design canvas ----------
+
+QString Backend::canvasNotesDir() { return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/canvas-notes"; }
+
+QVariantMap Backend::canvasNotes(const QString &artifactId) {
+    if (!notesId(artifactId))
+        return {};
+    auto it = m_canvasNotes.find(artifactId);
+    if (it == m_canvasNotes.end())
+        it = m_canvasNotes.insert(artifactId, readNotes(canvasNotesDir(), artifactId));
+    return *it;
+}
+
+QString Backend::setCanvasNotes(const QString &artifactId, const QVariantMap &notes) {
+    if (!notesId(artifactId))
+        return tr("not an artifact id");
+    if (notes.value("items").toList().isEmpty()) {
+        removeCanvasNotes(artifactId);
+        return {};
+    }
+    m_canvasNotes.insert(artifactId, notes); // (kept while the app runs, whatever the disk says)
+    return writeNotes(canvasNotesDir(), artifactId, notes);
+}
+
+void Backend::removeCanvasNotes(const QString &artifactId) {
+    if (!notesId(artifactId))
+        return;
+    QFile::remove(canvasNotesDir() + "/" + artifactId + ".json");
+    m_canvasNotes.remove(artifactId);
 }
 
 int Backend::videoDraftCount(const QString &artifactId) {
@@ -6844,7 +6889,7 @@ void Backend::handleEvent(const QVariantMap &ev) {
     } else if (type == "artifact") {
         dropArtifactCache(p.value("id").toString()); // (its newest version isn't known until the list answers)
         loadArtifacts();
-        if (m_artifact.value("id") == p.value("id") && p.value("by") != "user")
+        if (m_artifact.value("id") == p.value("id") && p.value("by") != "user" && !m_artifactHeld)
             openArtifact(p.value("id").toString());
     } else if (type == "artifacts_deleted") {
         // (whoever deleted them: the user's own delete, here or on another device, has no

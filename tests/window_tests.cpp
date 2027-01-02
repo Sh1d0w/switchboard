@@ -558,7 +558,7 @@ void SwitchboardTests::dockViewsStackSafely() {
     toasts.clear();
     QTest::mouseClick(w, Qt::LeftButton, {}, sceneRect(other).center().toPoint());
     QTRY_VERIFY(!toasts.isEmpty());
-    QCOMPARE(toasts.last().value(0).toString(), QString("Save or cancel the edit (or send the comment) first."));
+    QCOMPARE(toasts.last().value(0).toString(), QString("Save or cancel the edit first."));
     QMetaObject::invokeMethod(browser, "remove", Q_ARG(QVariant, QVariantList{want}));
     QTest::qWait(300);
     QCOMPARE(asked, QStringList{want}); // (nothing opened, nothing deleted)
