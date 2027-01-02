@@ -226,7 +226,7 @@ static QString copyOut(const QString &from, const QString &part, const QString &
     if (over)
         QFile::remove(to);
     for (int n = 0; n < (over ? 1 : 10); ++n, to = newName()) // (rename never replaces: another file took the name meanwhile)
-        if (QFile::rename(out.fileName(), to))
+        if (out.rename(to))
             return to;
     *why = out.errorString();
     out.remove();
