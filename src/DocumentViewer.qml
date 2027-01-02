@@ -135,26 +135,32 @@ Rectangle {
         current = 0
         selPage = -1
         pdfUrl = ""
+        let waits = false
         if (doc.pdfUrl)
             pdfUrl = doc.pdfUrl
         else if (preview.state === "ready" && preview.sha) {
-            const sha = preview.sha
-            backend.fetchDocument(sha, doc.pdfName || "document.pdf", (url, err) => {
-                if (!viewer.doc.preview || viewer.doc.preview.sha !== sha)
-                    return
-                if (url)
-                    viewer.pdfUrl = url
-                else
-                    viewer.loadError = err || qsTr("unknown error")
-            })
+            waits = true
         } else
             loadError = preview.error || qsTr("there is no preview")
         if (!shown)
             returnFocus = viewer.Window.activeFocusItem
         shown = true
+        if (waits)
+            arriving.start()
         flick.contentY = 0
         flick.contentX = 0
         viewer.forceActiveFocus()
+    }
+    DownloadInfo { // the pages on their way (they go on when the viewer closes)
+        id: arriving
+        kind: "Pages"
+        file: viewer.shown && viewer.preview.state === "ready" && !viewer.doc.pdfUrl
+            ? { sha: viewer.preview.sha, name: viewer.doc.pdfName || "document.pdf", size: viewer.preview.size, mime: "application/pdf" } : ({})
+        onInfoChanged: viewer.arrived()
+    }
+    function arrived() {
+        if (arriving.info.phase === "done" && arriving.info.url && pdfUrl === "")
+            pdfUrl = arriving.info.url
     }
     function hide() {
         if (!shown)
@@ -516,9 +522,12 @@ Rectangle {
             Rectangle { width: 1; height: 18; color: Ui.line; anchors.verticalCenter: parent.verticalCenter }
             IconButton {
                 objectName: "documentViewerDownload"
-                icon: "download"
-                tip: qsTr("Download")
-                onClicked: backend.openBlob(viewer.doc.sha, viewer.doc.name)
+                icon: save.icon
+                iconSize: save.showing ? 11 : 16
+                tint: save.ended ? Ui.ok : Ui.text
+                tip: save.tip
+                onClicked: save.click(() => save.start())
+                SaveState { id: save; file: viewer.doc }
             }
             IconButton {
                 objectName: "documentClose"
@@ -842,7 +851,7 @@ Rectangle {
             anchors.centerIn: parent
             width: Math.min(420, parent.width - 40)
             spacing: 10
-            visible: viewer.failed || viewer.pageCount === 0
+            visible: (viewer.failed || viewer.pageCount === 0) && !coming.visible
             Spinner { anchors.horizontalCenter: parent.horizontalCenter; size: 18; running: !viewer.failed && viewer.pageCount === 0; visible: running }
             Icon { anchors.horizontalCenter: parent.horizontalCenter; visible: viewer.failed; name: "circle-alert"; size: 22; color: Ui.muted }
             Text {
@@ -855,6 +864,71 @@ Rectangle {
                 color: Ui.muted
                 font.pixelSize: Ui.fontBody
                 wrapMode: Text.Wrap
+            }
+        }
+
+        Rectangle { // the pages on their way, or why they aren't
+            id: coming
+            objectName: "documentLoading"
+            anchors.centerIn: parent
+            visible: !viewer.failed && viewer.pageCount === 0 && !!arriving.info.opened && arriving.phase !== "" && arriving.phase !== "done"
+            width: Math.min(360, parent.width - 40)
+            height: comingRow.height + 28
+            radius: Ui.cardCorner
+            color: Ui.raised
+            border.color: Ui.line
+            Row {
+                id: comingRow
+                x: 14; y: 14
+                spacing: 14
+                width: parent.width - 28
+                DownloadRing { id: comingRing; download: arriving; size: 52; anchors.verticalCenter: parent.verticalCenter }
+                Column {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: parent.width - comingRing.width - comingButton.width - 28
+                    spacing: 3
+                    Text {
+                        objectName: "documentLoadingTitle"
+                        width: parent.width
+                        textFormat: Text.PlainText
+                        text: arriving.phase === "running" ? qsTr("Loading the pages") : arriving.phase === "failed" ? qsTr("Couldn't load the pages") : arriving.status
+                        color: Ui.strong
+                        font.pixelSize: Ui.fontBody
+                        font.weight: Font.Medium
+                        elide: Text.ElideRight
+                    }
+                    Text {
+                        width: parent.width
+                        textFormat: Text.PlainText
+                        text: arriving.phase === "failed" ? arriving.status : arriving.sizes
+                        color: arriving.phase === "failed" ? Ui.bad : Ui.muted
+                        font.pixelSize: Ui.fontSmall
+                        font.features: ({ "tnum": 1 })
+                        wrapMode: Text.Wrap
+                    }
+                    Text {
+                        width: parent.width
+                        visible: text !== ""
+                        textFormat: Text.PlainText
+                        text: arriving.active ? arriving.pace : arriving.phase === "failed" && arriving.info.received > 0 ? arriving.sizes : ""
+                        color: Ui.muted
+                        font.pixelSize: Ui.fontSmall
+                        font.features: ({ "tnum": 1 })
+                        elide: Text.ElideRight
+                    }
+                }
+                PrimaryButton {
+                    id: comingButton
+                    objectName: "documentLoadingButton"
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: arriving.active || !!arriving.info.resumable
+                    width: visible ? implicitWidth : 0
+                    implicitHeight: 30
+                    quiet: arriving.phase !== "failed"
+                    icon: arriving.active ? "x" : "rotate-ccw"
+                    text: arriving.active ? qsTr("Stop") : arriving.again
+                    onClicked: arriving.active ? arriving.stop() : arriving.start()
+                }
             }
         }
 

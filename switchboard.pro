@@ -52,6 +52,7 @@ HEADERS += \
     src/theme.h \
     src/tip.h \
     src/translator.h \
+    src/downloads.h \
     src/uploads.h \
     src/videoreview.h
 
@@ -90,6 +91,7 @@ SOURCES += \
     src/theme.cpp \
     src/tip.cpp \
     src/translator.cpp \
+    src/downloads.cpp \
     src/uploads.cpp \
     src/videoreview.cpp
 

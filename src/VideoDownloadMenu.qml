@@ -4,8 +4,8 @@ import QtQuick.Controls
 // The video viewer's download menu (the artifact panel's, 250 px): the full-quality file, then
 // the captions, then the frame on screen as a PNG. Only the newest version keeps its full-quality
 // file (switchboard-core: docs/site/reference/client-contract.md, "Video artifacts"): an older
-// one says so in a row of its own and offers its preview copy instead. Files save into Downloads
-// as they arrive (Backend::download, never whole in memory); a toast says where.
+// one says so in a row of its own and offers its preview copy instead. Files go to Downloads
+// (src/downloads.h): the button's ring shows how far, the file's row stops it, a toast says where.
 Popup {
     id: menu
     objectName: "videoDownloadMenu"
@@ -30,14 +30,14 @@ Popup {
         const named = (ext) => backend.artifactFileName(viewer.art.title || "video", ext, v < viewer.latest ? v : 0)
         if (viewer.fileKept) {
             out.push({ key: "file", icon: "film", label: qsTr("Video (%1)").arg(Ui.fileSize(man.file.size || 0)),
-                       sha: man.file.sha, name: named("mp4") })
+                       sha: man.file.sha, size: man.file.size || 0, name: named("mp4") })
         } else {
             out.push({ key: "gone", icon: "circle-alert", label: qsTr("Full-quality file no longer kept"), disabled: true })
             const r = man.review || {}
             const p = Math.min(r.width || 0, r.height || 0)
             out.push({ key: "review", icon: "film", label: p > 0 ? qsTr("Preview copy (%1p, %2)").arg(p).arg(Ui.fileSize(r.size || 0))
                                                                    : qsTr("Preview copy (%1)").arg(Ui.fileSize(r.size || 0)),
-                       sha: r.sha, name: backend.artifactFileName((viewer.art.title || "video") + " preview", "mp4", v < viewer.latest ? v : 0) })
+                       sha: r.sha, size: r.size || 0, name: backend.artifactFileName((viewer.art.title || "video") + " preview", "mp4", v < viewer.latest ? v : 0) })
         }
         for (const c of (man.captions || []))
             if (c && c.sha)
@@ -59,13 +59,7 @@ Popup {
             else say(qsTr("Saved %1 to Downloads").arg(name), qsTr("Show in folder"), () => backend.showInFolder(file))
             return
         }
-        const file = backend.downloadPath(row.name)
-        const name = decodeURIComponent(file.slice(file.lastIndexOf("/") + 1))
-        say(qsTr("Downloading %1…").arg(name))
-        backend.download("/blobs/" + row.sha, file, null, (err, saved) => {
-            if (err) say(qsTr("Not saved: %1").arg(err))
-            else say(qsTr("Saved %1 to Downloads").arg(name), qsTr("Show in folder"), () => backend.showInFolder(saved))
-        })
+        backend.downloads.start("Save", { sha: row.sha, name: row.name, size: row.size || 0 })
     }
 
     contentItem: Column {
@@ -82,10 +76,12 @@ Popup {
                 height: 32
                 lit: ih.hovered && !off
                 Accessible.role: Accessible.MenuItem
-                Accessible.name: modelData.label
-                Accessible.onPressAction: if (!off) menu.save(modelData)
+                Accessible.name: rowText.text
+                Accessible.onPressAction: pick()
+                function pick() { if (off) return; if (dl.active) dl.stop(); else menu.save(modelData) }
+                DownloadInfo { id: dl; kind: "Save"; file: item.modelData }
                 HoverHandler { id: ih; cursorShape: item.off ? Qt.ArrowCursor : Qt.PointingHandCursor }
-                TapHandler { enabled: !item.off; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: menu.save(item.modelData) }
+                TapHandler { enabled: !item.off; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: item.pick() }
                 Rectangle { // (the frame is set apart)
                     visible: item.modelData.key === "frame" && item.index > 0
                     width: parent.width; height: 1; y: -1
@@ -96,13 +92,14 @@ Popup {
                     x: 10
                     width: parent.width - 20
                     spacing: 10
-                    Icon { name: item.modelData.icon; size: 14; color: item.modelData.key === "gone" ? Ui.warn : Ui.mutedOn(item.lit); anchors.verticalCenter: parent.verticalCenter }
+                    Icon { name: dl.showing ? "x" : item.modelData.icon; size: 14; color: item.modelData.key === "gone" ? Ui.warn : Ui.mutedOn(item.lit); anchors.verticalCenter: parent.verticalCenter }
                     Text {
+                        id: rowText
                         anchors.verticalCenter: parent.verticalCenter
                         width: parent.width - 24
                         elide: Text.ElideRight
                         textFormat: Text.PlainText
-                        text: item.modelData.label
+                        text: dl.showing ? qsTr("Stop · %1").arg(dl.sizes) : item.modelData.label
                         color: item.off ? Ui.muted : Ui.strong
                         font.pixelSize: Ui.fontBody
                     }

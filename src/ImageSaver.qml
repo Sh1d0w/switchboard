@@ -8,10 +8,8 @@ import QtQuick.Dialogs
 // closes (saved or not) the keys go back to what had them: the viewer's Left/Right work again.
 FileDialog {
     id: saver
-    property var picture: ({}) // { sha, name, mime, file }: the one the dialog is for (file: its safe name)
+    property var picture: ({}) // { sha, name, mime, size, file }: the one the dialog is for (file: its safe name)
     property Item returnFocus: null // what had the keys when the dialog opened
-    // the outcome, for the window's toast: file is the saved file's path, "" when not saved
-    signal notice(string message, string file)
 
     title: qsTr("Download “%1”").arg(picture.file || "") // (the safe name: an agent's own may be anything)
     fileMode: FileDialog.SaveFile
@@ -27,7 +25,7 @@ FileDialog {
         const own = (/\.(mp4|webm|mov|mkv)$/i.exec(String(item.name || "")) || [])[1]
         const name = video ? backend.artifactFileName(item.name || "video", (own || "mp4").toLowerCase(), 0)
                            : backend.pictureFileName(item.name || "", item.mime || "")
-        picture = { sha: String(item.sha), name: item.name || "", mime: item.mime || "", file: name }
+        picture = { sha: String(item.sha), name: item.name || "", mime: item.mime || "", size: Number(item.size) || 0, file: name }
         const ext = name.slice(name.lastIndexOf(".") + 1)
         nameFilters = [(video ? qsTr("%1 video (*.%2)") : qsTr("%1 picture (*.%2)")).arg(ext.toUpperCase()).arg(ext), qsTr("All files (*)")]
         defaultSuffix = ext
@@ -51,11 +49,6 @@ FileDialog {
         const sha = picture.sha
         if (!sha)
             return
-        backend.download("/blobs/" + sha, file, null, (err, path) => {
-            if (err)
-                saver.notice(qsTr("Not saved: %1").arg(err), "")
-            else
-                saver.notice(qsTr("Saved %1").arg(path.slice(path.lastIndexOf("/") + 1)), path)
-        })
+        backend.downloads.saveAs({ sha: sha, name: picture.name, mime: picture.mime, size: picture.size }, file)
     }
 }

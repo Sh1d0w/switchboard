@@ -1,4 +1,5 @@
 #include "backend.h"
+#include "downloads.h"
 #include "hexcolors.h"
 #include "mentions.h"
 #include "posterimage.h"
@@ -54,7 +55,7 @@
 #include <memory>
 
 Backend::Backend(const QString &baseUrl, QObject *parent)
-    : QObject(parent), m_base(baseUrl) {
+    : QObject(parent), m_downloads(new Downloads(this)), m_base(baseUrl) {
     // the server's address: fine as it is, or (plain http to a name) checked in refresh()
     // before anything is sent there
     m_baseChecked = ServerAddress::check(QUrl(baseUrl)) == ServerAddress::Plain::Fine && !MeshRoute::needsMesh(QUrl(baseUrl));
@@ -5478,27 +5479,32 @@ void Backend::pruneCache(qint64 most) {
     }
 }
 
+QString Backend::blobPath(const QString &sha, const QString &name) {
+    static const QRegularExpression unsafe("[^A-Za-z0-9._-]");
+    return QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/attachments/" + sha + "-" + QString(name).replace(unsafe, "_").right(80);
+}
+
 // Downloads a blob once into the cache, for everyone who asks meanwhile; streaming: hears of it on its way.
 void Backend::cacheBlob(const QString &sha, const QString &name, std::function<void(const QString &path)> done,
                         std::function<void(const QString &error)> failed, std::function<void(qint64, qint64)> progress, int handle,
-                        std::function<void(const std::shared_ptr<BlobParts> &)> streaming) {
-    static const QRegularExpression unsafe("[^A-Za-z0-9._-]");
+                        std::function<void(const std::shared_ptr<BlobParts> &)> streaming, bool persists) {
     static const QRegularExpression hex("^[0-9a-f]{64}$");
     auto fail = [this, failed](const QString &why) {
+        m_blobStatus = 0;
         if (failed)
             failed(why);
         else
             emit toast(tr("Couldn't download the file: %1").arg(why));
     };
     if (!hex.match(sha).hasMatch()) {
+        m_blobStatus = 0;
         if (failed)
             failed(tr("not a file id"));
         return;
     }
-    const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/attachments";
+    const QString path = blobPath(sha, name), dir = QFileInfo(path).path();
     QDir().mkpath(dir);
     QFile::setPermissions(dir, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
-    const QString path = dir + "/" + sha + "-" + QString(name).replace(unsafe, "_").right(80);
     if (QFile::exists(path)) {
         QFile f(path); // used again: kept two more weeks
         if (f.open(QIODevice::ReadWrite))
@@ -5506,7 +5512,7 @@ void Backend::cacheBlob(const QString &sha, const QString &name, std::function<v
         done(path);
         return;
     }
-    const BlobWaiter waiter{handle, done, failed ? failed : std::function<void(const QString &)>(fail), progress, bool(streaming)};
+    const BlobWaiter waiter{handle, done, failed ? failed : std::function<void(const QString &)>(fail), progress, bool(streaming) || persists};
     if (BlobJob *job = m_blobJobs.value(path)) { // (on its way already: wait for it too)
         job->waiters.append(waiter);
         const std::shared_ptr<BlobParts> parts = job->parts;
@@ -5522,9 +5528,9 @@ void Backend::cacheBlob(const QString &sha, const QString &name, std::function<v
     case Gate::Wait:
         if (handle)
             m_blobsHeld.insert(handle);
-        return void(QTimer::singleShot(100, this, [this, sha, name, done, failed, progress, handle, streaming] {
+        return void(QTimer::singleShot(100, this, [this, sha, name, done, failed, progress, handle, streaming, persists] {
             if (!handle || m_blobsHeld.remove(handle)) // (else cancelled meanwhile)
-                cacheBlob(sha, name, done, failed, progress, handle, streaming);
+                cacheBlob(sha, name, done, failed, progress, handle, streaming, persists);
         }));
     case Gate::Refused:
         return void(QTimer::singleShot(0, this, [fail] { fail(refusedText()); }));
@@ -5538,7 +5544,7 @@ void Backend::cacheBlob(const QString &sha, const QString &name, std::function<v
     job->parts = std::make_shared<BlobParts>(path);
     m_blobJobs.insert(path, job);
     if (!job->parts->open())
-        return endBlobJob(path, tr("couldn't save it to %1").arg(path));
+        return endBlobJob(path, tr("couldn't save it to %1").arg(path), BlobNotWritten);
     connect(job->parts.get(), &BlobParts::wanted, this, [this, sha, path] { steerBlobJob(sha, path); });
     if (streaming)
         streaming(job->parts);
@@ -5610,14 +5616,15 @@ void Backend::fetchBlobPart(const QString &sha, const QString &path) {
         }
         job->at += chunk.size();
         job->got += chunk.size();
-        const qint64 now = QDateTime::currentMSecsSinceEpoch();
-        const qint64 received = parts->received(), total = parts->total();
-        if (now - job->shownAt >= 100 || received == total) {
-            job->shownAt = now;
-            const QList<BlobWaiter> waiters = job->waiters;
-            for (const BlobWaiter &w : waiters)
-                if (w.progress)
-                    w.progress(received, total);
+        const qint64 since = QDateTime::currentMSecsSinceEpoch() - job->shownAt;
+        if (since >= 100 || since < 0 || parts->complete()) {
+            showBlobProgress(path);
+        } else if (!job->showsLater) { // (the last bytes before a stall are told too)
+            job->showsLater = true;
+            QTimer::singleShot(100 - since, parts.get(), [this, path, parts = parts.get()] {
+                if (BlobJob *job = m_blobJobs.value(path); job && job->parts.get() == parts)
+                    showBlobProgress(path);
+            });
         }
         steerBlobJob(sha, path);
     };
@@ -5638,7 +5645,7 @@ void Backend::fetchBlobPart(const QString &sha, const QString &path) {
             return fetchBlobPart(sha, path);
         }
         if (reply->property("sbWriteFailed").toBool())
-            return endBlobJob(path, tr("couldn't save it to %1").arg(path));
+            return endBlobJob(path, tr("couldn't save it to %1").arg(path), BlobNotWritten);
         if (parts->received() > job->had) // (not each time it starts over)
             job->tries = 0;
         if (status >= 300 || reply->error() != QNetworkReply::NoError) {
@@ -5647,14 +5654,14 @@ void Backend::fetchBlobPart(const QString &sha, const QString &path) {
                 why = tr("the server no longer has it");
                 parts->restart(); // (the file is gone: so is the use of its part; a 5xx keeps it for the next try)
             }
-            return retryBlobJob(sha, path, why, status < 300);
+            return retryBlobJob(sha, path, why, status < 300 ? 0 : status);
         }
         if (parts->total() < 0) // (a server that didn't say: this is all of it)
             parts->setTotal(job->at);
         if (parts->complete())
-            return endBlobJob(path, parts->finish() ? QString() : tr("couldn't save it to %1").arg(path));
+            return parts->finish() ? endBlobJob(path, QString()) : endBlobJob(path, tr("couldn't save it to %1").arg(path), BlobNotWritten);
         if (job->at < (job->until >= 0 ? job->until : parts->total())) // (cut short)
-            return retryBlobJob(sha, path, tr("the download stopped before the end"), true);
+            return retryBlobJob(sha, path, tr("the download stopped before the end"));
         fetchBlobPart(sha, path);
     });
 }
@@ -5680,25 +5687,36 @@ void Backend::steerBlobJob(const QString &sha, const QString &path) {
     fetchBlobPart(sha, path);
 }
 
-// Only a video that plays goes on by itself after a drop: other downloads resume when asked again.
-void Backend::retryBlobJob(const QString &sha, const QString &path, const QString &why, bool dropped) {
+void Backend::showBlobProgress(const QString &path) {
+    BlobJob *job = m_blobJobs.value(path);
+    job->shownAt = QDateTime::currentMSecsSinceEpoch();
+    job->showsLater = false;
+    const qint64 received = job->parts->received(), total = job->parts->total();
+    const QList<BlobWaiter> waiters = job->waiters;
+    for (const BlobWaiter &w : waiters)
+        if (w.progress)
+            w.progress(received, total);
+}
+
+// A video that plays and a download the user asked for go on by themselves after a drop (status 0): others resume when asked again.
+void Backend::retryBlobJob(const QString &sha, const QString &path, const QString &why, int status) {
     static constexpr int waits[] = {1000, 2000, 5000, 10000};
     BlobJob *job = m_blobJobs.value(path);
-    const bool plays = std::any_of(job->waiters.cbegin(), job->waiters.cend(), [](const BlobWaiter &w) { return w.streams; });
-    if (!dropped || !plays || job->tries >= int(std::size(waits)))
-        return endBlobJob(path, why);
+    const bool persists = std::any_of(job->waiters.cbegin(), job->waiters.cend(), [](const BlobWaiter &w) { return w.persists; });
+    if (status != 0 || !persists || job->tries >= int(std::size(waits)))
+        return endBlobJob(path, why, status);
     QTimer::singleShot(waits[job->tries++], job->parts.get(), [this, sha, path, why, parts = job->parts.get()] {
         BlobJob *job = m_blobJobs.value(path);
         if (!job || job->parts.get() != parts || job->reply)
             return;
         QString err;
         if (!serverOk(&err) || gate("/blobs/" + sha) != Gate::Go) // (the server's state again, as at the start)
-            return retryBlobJob(sha, path, err.isEmpty() ? why : err, true);
+            return retryBlobJob(sha, path, err.isEmpty() ? why : err);
         fetchBlobPart(sha, path);
     });
 }
 
-void Backend::endBlobJob(const QString &path, const QString &error) {
+void Backend::endBlobJob(const QString &path, const QString &error, int status) {
     BlobJob *job = m_blobJobs.take(path);
     if (!job)
         return;
@@ -5709,6 +5727,7 @@ void Backend::endBlobJob(const QString &path, const QString &error) {
     }
     delete job;
     for (const BlobWaiter &w : waiters) {
+        m_blobStatus = status;
         if (!error.isEmpty())
             w.failed(error);
         else
@@ -5740,22 +5759,7 @@ bool Backend::cancelBlobFetch(int handle) {
     return false;
 }
 
-// Opens an attachment from the local cache. Its name may come from an agent, and the
-// desktop picks the app by it: only inert kinds open directly (an .html would open in the
-// browser, outside every guard; a .desktop or .jar could run). Anything else is saved and
-// its folder shown, for the user to decide.
-void Backend::openBlob(const QString &sha, const QString &name) {
-    static const QStringList inert{"png", "jpg", "jpeg", "gif", "webp", "bmp", "pdf", "txt", "md", "csv", "log", "json"};
-    const bool open = inert.contains(QFileInfo(name).suffix().toLower());
-    cacheBlob(sha, name, [this, open](const QString &path) {
-        if (open) {
-            QDesktopServices::openUrl(QUrl::fromLocalFile(path));
-            return;
-        }
-        emit toast(tr("Saved as %1").arg(QFileInfo(path).fileName()));
-        QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).absolutePath()));
-    });
-}
+QObject *Backend::downloads() const { return m_downloads; }
 
 void Backend::fetchDocument(const QString &sha, const QString &name, const QJSValue &callback) {
     QJSValue fn = callback;
@@ -6092,11 +6096,15 @@ static QString cutName(const QString &name, int room) {
     return name.left(end);
 }
 
+// (Windows keeps CON, NUL, COM1… for devices, whatever follows a dot: "CON.html.png" too)
+static QString unreserved(QString name) {
+    static const QRegularExpression reserved(R"(^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(?= *(\.|$)))", QRegularExpression::CaseInsensitiveOption);
+    return name.replace(reserved, QStringLiteral("\\1_"));
+}
+
 // title as a safe file name ending in .e (" vN" before it for version > 0), fallback when
 // nothing is left of the title; at most 200 bytes of UTF-8 before the extension
 static QString safeFileName(const QString &title, const QString &e, int version, const QString &fallback) {
-    // (Windows keeps CON, NUL, COM1… for devices, whatever follows a dot: "CON.html.png" too)
-    static const QRegularExpression reserved(R"(^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(?= *(\.|$)))", QRegularExpression::CaseInsensitiveOption);
     QString name = cleanName(title);
     if (name.endsWith("." + e, Qt::CaseInsensitive))
         name.chop(e.size() + 1);
@@ -6107,8 +6115,16 @@ static QString safeFileName(const QString &title, const QString &e, int version,
     if (name.isEmpty())
         name = fallback;
     name += suffix;
-    name.replace(reserved, QStringLiteral("\\1_"));
-    return name + "." + e;
+    return unreserved(name) + "." + e;
+}
+
+// a file's own name made safe, its extension as it is (it is saved, never opened)
+QString Backend::attachmentFileName(const QString &name) {
+    const QString clean = cleanName(name), own = ownExtension(clean);
+    if (!own.isEmpty())
+        return safeFileName(name, own, 0, QStringLiteral("file"));
+    const QString s = tidyName(cutName(clean, 200));
+    return s.isEmpty() ? QStringLiteral("file") : unreserved(s);
 }
 
 QString Backend::artifactFileName(const QString &title, const QString &ext, int version) {
@@ -6125,12 +6141,18 @@ QString Backend::partTitle(const QString &title, const QString &part) {
     return cutName(cleanName(title), 190 - int(tail.toUtf8().size())) + tail; // (10: a version)
 }
 
-QString Backend::pictureFileName(const QString &name, const QString &mime) {
-    // the extensions each picture type keeps, the first the one added
+// the extensions a picture type keeps, the first the one added (none: the apps don't show it as a picture)
+static QStringList pictureExts(const QString &mime) {
     static const QHash<QString, QStringList> types{{"image/png", {"png"}}, {"image/jpeg", {"jpg", "jpeg"}}, {"image/gif", {"gif"}},
                                                    {"image/webp", {"webp"}}, {"image/bmp", {"bmp"}}};
+    return types.value(mime.section(QLatin1Char(';'), 0, 0).trimmed().toLower());
+}
+
+bool Backend::isPicture(const QString &mime) { return !pictureExts(mime).isEmpty(); }
+
+QString Backend::pictureFileName(const QString &name, const QString &mime) {
     static const QStringList pictures{"png", "jpg", "jpeg", "gif", "webp", "bmp"};
-    const QStringList exts = types.value(mime.section(QLatin1Char(';'), 0, 0).trimmed().toLower());
+    const QStringList exts = pictureExts(mime);
     const QString own = ownExtension(cleanName(name));
     QString e;
     if (!own.isEmpty() && exts.contains(own.toLower()))

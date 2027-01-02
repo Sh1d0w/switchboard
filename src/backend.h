@@ -369,6 +369,7 @@ public:
     // with: blocking, with Update server when it can take one)
     Q_PROPERTY(QString appVersion READ appVersion CONSTANT)
     // the error request() answers when the server took longer than the request may wait
+    Q_PROPERTY(QObject *downloads READ downloads CONSTANT) // downloads.h
     Q_PROPERTY(QString timedOut READ timedOut CONSTANT)
     Q_PROPERTY(QVariantMap server READ server NOTIFY serverChanged)
 
@@ -408,6 +409,7 @@ public:
     // a build from before the releases) that can replace itself
     Q_PROPERTY(bool canUpdateServer READ canUpdateServer NOTIFY serverChanged)
     static QString appVersion() { return QStringLiteral(SB_VERSION); }
+    QObject *downloads() const;
     static QString timedOut() { return tr("The server took too long to answer."); }
     QVariantMap server() const { return m_server; }
     QString serverUpdate() const;
@@ -799,7 +801,6 @@ public:
     Q_INVOKABLE QString pictureUrl(const QString &sha) const { return "image://picture/" + sha; }
     // a video's poster: decoded strictly, a damaged one fails ("" for an invalid sha)
     Q_INVOKABLE QString posterUrl(const QString &sha) const;
-    Q_INVOKABLE void openBlob(const QString &sha, const QString &name);
     // a video, for BlobPlayer: it plays from the attachment cache, downloading into it meanwhile
     // (nothing is fetched before a player is given it)
     static constexpr QLatin1String videoScheme{"switchboard-video"};
@@ -869,6 +870,8 @@ public:
     // else with the type's added ("evil.html" as a PNG is "evil.html.png"); "image" when nothing
     // is left of the name. A type that is no picture's ends in a picture's own extension or "bin".
     Q_INVOKABLE static QString pictureFileName(const QString &name, const QString &mime);
+    static bool isPicture(const QString &mime); // (SVG is markup: a file)
+    static QString attachmentFileName(const QString &name);
     // A file:// URL in the Downloads folder for name that nothing there has yet ("Plan (2).html").
     Q_INVOKABLE QString downloadPath(const QString &name) const;
     // file (a file:// URL), or "name (2).ext"… beside it when something is there already
@@ -1158,6 +1161,7 @@ private:
     friend class SwitchboardTests; // (builds the sidebar from threads it sets)
     friend class BlobImageProvider; // (pictures and videos come through the blob cache)
     friend class BlobPlayer;
+    friend class Downloads;
     using Callback = std::function<void(const QString &error, const QVariant &data)>;
     void call(const QString &method, const QString &path, const QVariant &body, Callback cb = {});
     // the same, with the HTTP status (0 when the server wasn't reached)
@@ -1264,13 +1268,13 @@ private:
     void cacheBlob(const QString &sha, const QString &name, std::function<void(const QString &path)> done,
                    std::function<void(const QString &error)> failed = nullptr,
                    std::function<void(qint64, qint64)> progress = nullptr, int handle = 0,
-                   std::function<void(const std::shared_ptr<BlobParts> &)> streaming = nullptr);
+                   std::function<void(const std::shared_ptr<BlobParts> &)> streaming = nullptr, bool persists = false);
     // One blob on its way into the cache, shared by everyone who asks for it meanwhile
     struct BlobWaiter {
         int handle = 0;
         std::function<void(const QString &)> done, failed;
         std::function<void(qint64, qint64)> progress;
-        bool streams = false;
+        bool persists = false; // (goes on by itself after a drop)
     };
     struct BlobJob {
         std::shared_ptr<BlobParts> parts;
@@ -1280,6 +1284,7 @@ private:
         qint64 got = 0;            // what this reply brought
         qint64 had = 0;            // the most that was here before it
         qint64 shownAt = 0;        // (progress a few times a second)
+        bool showsLater = false;
         bool fresh = false;        // started again from 0 once (a Range the server didn't honour)
         bool ranges = true;        // the server sends the part asked for
         int tries = 0;             // dropped connections in a row that brought nothing
@@ -1290,9 +1295,14 @@ private:
     QHash<QString, std::weak_ptr<BlobParts>> m_lostBlobs; // ended early, perhaps still open in a player
     QSet<int> m_blobsHeld;                // waiting for the first /whoami
     void fetchBlobPart(const QString &sha, const QString &path);
+    void showBlobProgress(const QString &path);
     void steerBlobJob(const QString &sha, const QString &path);
-    void retryBlobJob(const QString &sha, const QString &path, const QString &why, bool dropped);
-    void endBlobJob(const QString &path, const QString &error);
+    void retryBlobJob(const QString &sha, const QString &path, const QString &why, int status = 0);
+    void endBlobJob(const QString &path, const QString &error, int status = 0);
+    static QString blobPath(const QString &sha, const QString &name); // where the cache keeps it
+    static constexpr int BlobNotWritten = -1;
+    int m_blobStatus = 0; // why the download that just failed did: the server's answer, or 0
+    class Downloads *const m_downloads;
     int m_blobSeq = 0;
     void loadUploadLimits();
     QVariantMap m_uploadLimits = olderServerLimits();

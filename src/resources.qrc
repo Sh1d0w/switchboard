@@ -239,7 +239,12 @@
         <file>CopyButton.qml</file>
         <file>CodeState.qml</file>
         <file>RoundedImage.qml</file>
+        <file>DownloadInfo.qml</file>
+        <file>DownloadRing.qml</file>
         <file>FileChip.qml</file>
+        <file>FileDownload.qml</file>
+        <file>ProgressRing.qml</file>
+        <file>SaveState.qml</file>
         <file>AttachButton.qml</file>
         <file>AttachmentStrip.qml</file>
         <file>AttachmentGrid.qml</file>
