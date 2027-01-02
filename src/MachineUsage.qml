@@ -222,10 +222,11 @@ ModalFrame {
     function waits(p) { // [what for, percent of the last 10 seconds]; only what the machine reported
         return [[qsTr("CPU"), p.cpu], [qsTr("Memory"), p.memory], [qsTr("Disk"), p.io]].filter(w => w[1]).map(w => [w[0], Math.round(w[1].some || 0)])
     }
+    readonly property bool hasDisks: (u.disks || []).length > 0
     GridLayout {
-        visible: dlg.usageTab && !dlg.failed
+        visible: dlg.usageTab && !dlg.failed && (dlg.pressure !== null || dlg.hasDisks)
         Layout.fillWidth: true
-        columns: dlg.wide && dlg.pressure !== null && disks.visible ? 2 : 1
+        columns: dlg.wide && dlg.pressure !== null && dlg.hasDisks ? 2 : 1
         columnSpacing: 12
         rowSpacing: 12
         Section {
@@ -275,8 +276,7 @@ ModalFrame {
             }
         }
         Section {
-            id: disks
-            visible: (dlg.u.disks || []).length > 0
+            visible: dlg.hasDisks
             Layout.fillHeight: true
             title: qsTr("Disks")
             Card {
@@ -376,6 +376,7 @@ ModalFrame {
         visible: dlg.usageTab && dlg.usage !== null
         title: qsTr("Host")
         Card {
+            objectName: "machineHostCard"
             GridLayout {
                 Layout.fillWidth: true
                 columns: dlg.wide ? 2 : 1

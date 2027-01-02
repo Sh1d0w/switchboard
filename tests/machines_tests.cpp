@@ -182,6 +182,7 @@ void SwitchboardTests::machineUsageStaysCentred() {
                             {"info", QVariantMap{{"hostname", "forge-01"}, {"cpus", 12}, {"memory_mb", 31949}, {"build", "1.30.0"}, {"tailscale_version", "1.92.3"}}},
                             {"capability", QVariantMap{{"docker", QVariantMap{{"tier", "vm"}}}, {"android", QVariantMap{{"tier", "device"}, {"limit", 2}}}, {"browser", QVariantMap{{"tier", "browser"}, {"limit", 4}}}}}};
     bool answers = false; // the usage's first reading is held back
+    bool bare = false;    // and one with little in it
     auto chat = [&](const char *id, const char *title) {
         mw.backend.m_threads.insert(id, QVariantMap{{"id", id}, {"project_id", mw.pid}, {"title", title}, {"status", "running"}});
     };
@@ -205,6 +206,11 @@ void SwitchboardTests::machineUsageStaysCentred() {
         if (r.path == "/machines") { out = QJsonDocument(QJsonArray::fromVariantList({forge})).toJson(); return true; }
         if (r.path == "/machines/m_2/usage") {
             if (!answers) { status = 503; out = R"({"error":"the machine didn't answer in time"})"; return true; }
+            if (bare) {
+                out = R"({"hostname":"forge-01","os":"Debian GNU/Linux 13","kernel":"6.12.57+deb13-amd64","uptime_s":1047600,"cpu":{"percent":34,"cores":12,"load":[4.12,3.60,2.85]},)"
+                      R"("memory":{"used":14280000000,"total":33500954624,"available":19220954624},"disks":[]})";
+                return true;
+            }
             out = R"({"hostname":"forge-01","os":"Debian GNU/Linux 13","kernel":"6.12.57+deb13-amd64","arch":"amd64","uptime_s":1047600,"cpu":{"percent":34,"cores":12,"load":[4.12,3.60,2.85]},)"
                   R"("memory":{"used":14280000000,"total":33500954624,"available":19220954624,"swap_used":644245094,"swap_total":8589934592},)"
                   R"("pressure":{"level":"ok","reason":"","cpu_percent":34,"load":4.12,"cores":12,"memory_available":19220954624,"memory_total":33500954624,)"
@@ -287,6 +293,13 @@ void SwitchboardTests::machineUsageStaysCentred() {
     QTRY_VERIFY(tile->isVisible() && tile->width() > 0);
     QTest::mouseClick(w, Qt::LeftButton, {}, tile->mapToScene(QPointF(6, tile->height() / 2)).toPoint());
     QTRY_COMPARE(m->property("tab").toString(), QString("resources"));
+    // neither pressure nor disks (an older server that can't read them): no gap in their place
+    QMetaObject::invokeMethod(m, "pick", Q_ARG(QVariant, "usage"));
+    bare = true;
+    QTRY_VERIFY(!card("machineDisksCard")->isVisible() && !card("machinePressureCard")->isVisible());
+    QTRY_VERIFY(card("machineHostCard")->mapToScene(QPointF()).y() - card("machineMemoryCard")->mapToScene(QPointF(0, card("machineMemoryCard")->height())).y() < 60);
+    bare = false;
+    QTRY_VERIFY(card("machineDisksCard")->isVisible());
     w->resize(900, 560); // (and in a smaller window)
     QTRY_VERIFY(w->height() == 560 && centred());
     for (auto [tab, shows] : tabs) {
