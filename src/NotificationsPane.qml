@@ -18,7 +18,7 @@ ColumnLayout {
             spacing: 0
             SettingRow {
                 title: qsTr("Notifications")
-                description: qsTr("A desktop notification with a short chime, either of them alone, or nothing.")
+                description: qsTr("A desktop notification, a short chime, both, or nothing.")
                 hint: qsTr("Nothing is told about the chat you're looking at. Several things at once make one notification. It closes after 5 seconds, or once answered, here or on another device. What waits stays in Needs you.")
                 hintDoc: "how-to/notifications.md"
                 controlWidth: 230
@@ -29,7 +29,7 @@ ColumnLayout {
                     currentIndex: Math.max(0, pane.modes.indexOf(notifier.mode))
                     onActivated: (i) => notifier.mode = pane.modes[i]
                     Accessible.name: qsTr("Notifications: %1").arg(currentText)
-                    Accessible.description: qsTr("A desktop notification with a short chime, either of them alone, or nothing.")
+                    Accessible.description: qsTr("A desktop notification, a short chime, both, or nothing.")
                 }
                 below: [
                     RowLayout { // no notification service on this desktop: the chime at most

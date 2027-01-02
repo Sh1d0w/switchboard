@@ -69,6 +69,7 @@ ColumnLayout {
         Layout.leftMargin: row.inset
         Layout.rightMargin: row.inset
         Layout.bottomMargin: visibleChildren.length > 0 ? 14 : 0
+        Layout.maximumHeight: visibleChildren.length > 0 ? Infinity : 0 // (content hidden as it loads would leave its height)
         spacing: 8
     }
 }
