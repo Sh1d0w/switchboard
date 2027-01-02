@@ -226,8 +226,8 @@ ColumnLayout {
         HoverHandler { id: rh }
         RowLayout {
             id: rl
-            x: 8; y: 7
-            width: parent.width - 16
+            x: 10; y: 7 // (in the card: 14 from its edge, like every other card's content)
+            width: parent.width - 20
             spacing: 10
             Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 1; name: row.icon; size: 16; color: row.muted ? Ui.muted : Ui.text }
             ColumnLayout {
@@ -277,9 +277,18 @@ ColumnLayout {
                     elide: Text.ElideRight
                 }
             }
+            RowLayout {
+                id: acts
+                Layout.alignment: Qt.AlignVCenter
+                Layout.preferredWidth: view.actW
+                Layout.minimumWidth: view.actW
+                Layout.maximumWidth: view.actW
+                spacing: 4
+                layoutDirection: Qt.RightToLeft
+            }
             Text {
                 textFormat: Text.PlainText
-                Layout.alignment: Qt.AlignTop
+                Layout.alignment: Qt.AlignVCenter
                 Layout.preferredWidth: view.sizeW
                 Layout.minimumWidth: view.sizeW // (a long detail shrinks its column, not this one: the sizes line up)
                 horizontalAlignment: Text.AlignRight
@@ -290,15 +299,6 @@ ColumnLayout {
                 HoverHandler { id: sh }
                 Tip.shown: sh.hovered && row.sizeTip !== ""
                 Tip.text: row.sizeTip
-            }
-            RowLayout {
-                id: acts
-                Layout.alignment: Qt.AlignTop
-                Layout.preferredWidth: view.actW
-                Layout.minimumWidth: view.actW
-                Layout.maximumWidth: view.actW
-                spacing: 4
-                layoutDirection: Qt.RightToLeft
             }
         }
     }
@@ -314,7 +314,7 @@ ColumnLayout {
         spacing: 4
         RowLayout {
             Layout.fillWidth: true
-            Layout.rightMargin: view.actW + 22
+            Layout.rightMargin: 14 // (over the rows' sizes)
             FieldLabel { text: sec.title }
             InfoTip { visible: sec.hint !== ""; text: sec.hint; Layout.topMargin: 7 }
             Item { Layout.fillWidth: true }
@@ -344,8 +344,8 @@ ColumnLayout {
         color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.08)
         ColumnLayout {
             id: errCol
-            x: 16; y: 14
-            width: parent.width - 32
+            x: 14; y: 14
+            width: parent.width - 28
             spacing: 4
             Text { textFormat: Text.PlainText; text: qsTr("Can't read this machine's storage"); color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
             Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: view.err; color: Ui.text; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap }

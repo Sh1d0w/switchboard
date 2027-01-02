@@ -169,6 +169,146 @@ void SwitchboardTests::machinePressureCard() {
     QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
 }
 
+// A machine's usage in the window: centred from the first frame to the last, whenever its
+// reading lands and whichever tab shows, at one height that doesn't jump between them.
+void SwitchboardTests::machineUsageStaysCentred() {
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const double GB = 1LL << 30;
+    MainWindowHarness mw;
+    QVERIFY(mw.ready);
+    seedModals(mw);
+    const auto seeded = mw.custom;
+    const QVariantMap forge{{"id", "m_2"}, {"name", "forge"}, {"online", true}, {"state", "active"}, {"running", 3}, {"capacity", 6}, {"labels", QVariantList{}},
+                            {"info", QVariantMap{{"hostname", "forge-01"}, {"cpus", 12}, {"memory_mb", 31949}, {"build", "1.30.0"}, {"tailscale_version", "1.92.3"}}},
+                            {"capability", QVariantMap{{"docker", QVariantMap{{"tier", "vm"}}}, {"android", QVariantMap{{"tier", "device"}, {"limit", 2}}}, {"browser", QVariantMap{{"tier", "browser"}, {"limit", 4}}}}}};
+    bool answers = false; // the usage's first reading is held back
+    bool bare = false;    // and one with little in it
+    auto chat = [&](const char *id, const char *title) {
+        mw.backend.m_threads.insert(id, QVariantMap{{"id", id}, {"project_id", mw.pid}, {"title", title}, {"status", "running"}});
+    };
+    chat("th_checkout", "Fix checkout flow");
+    chat("th_signup", "Test the sign-up form");
+    chat("th_ci", "Move CI to the new runners");
+    auto sized = [&](QJsonObject r, double used, double limit, int cpus) {
+        r["memory"] = QJsonObject{{"used", used * GB}, {"limit", limit * GB}};
+        r["cpus"] = cpus;
+        return r;
+    };
+    QJsonObject docker = sized(resource("th_checkout", "running", now, mw.pid, "m_2"), 2.1, 12, 6);
+    docker["detail"] = QJsonObject{{"tier", "vm"}, {"containers", 3}, {"ports", QJsonArray{8080, 5432}}};
+    QJsonObject browser = sized(resource("th_signup", "running", now, mw.pid, "m_2"), 0.6, 4, 2);
+    browser["id"] = "th_signup/browser";
+    browser["kind"] = "browser";
+    browser["detail"] = QJsonObject{};
+    browser["stops"] = QJsonObject{{"rule", "idle"}, {"after_s", 600}, {"text", "after 10 min without browser use, or with its chat"}};
+    const QJsonArray resources{docker, browser, resource("th_ci", "stopped", now, mw.pid, "m_2")};
+    mw.custom = [&, seeded](const MockGitHost::Req &r, int &status, QByteArray &out) {
+        if (r.path == "/machines") { out = QJsonDocument(QJsonArray::fromVariantList({forge})).toJson(); return true; }
+        if (r.path == "/machines/m_2/usage") {
+            if (!answers) { status = 503; out = R"({"error":"the machine didn't answer in time"})"; return true; }
+            if (bare) {
+                out = R"({"hostname":"forge-01","os":"Debian GNU/Linux 13","kernel":"6.12.57+deb13-amd64","uptime_s":1047600,"cpu":{"percent":34,"cores":12,"load":[4.12,3.60,2.85]},)"
+                      R"("memory":{"used":14280000000,"total":33500954624,"available":19220954624},"disks":[]})";
+                return true;
+            }
+            out = R"({"hostname":"forge-01","os":"Debian GNU/Linux 13","kernel":"6.12.57+deb13-amd64","arch":"amd64","uptime_s":1047600,"cpu":{"percent":34,"cores":12,"load":[4.12,3.60,2.85]},)"
+                  R"("memory":{"used":14280000000,"total":33500954624,"available":19220954624,"swap_used":644245094,"swap_total":8589934592},)"
+                  R"("pressure":{"level":"ok","reason":"","cpu_percent":34,"load":4.12,"cores":12,"memory_available":19220954624,"memory_total":33500954624,)"
+                  R"("cpu":{"some":3.2,"full":0},"memory":{"some":0,"full":0},"io":{"some":1.1,"full":0.4},"chats":{"memory":9878424781,"memory_max":29313343488}},)"
+                  R"("disks":[{"mount":"/","fs":"ext4","roles":["system","docker"],"total":510027366400,"free":234612588544,"percent":54},)"
+                  R"({"mount":"/srv/switchboard","fs":"ext4","roles":["data"],"total":1000204886016,"free":690141371351,"percent":31}],)"
+                  R"("docker":{"chats":3,"containers":5,"images":8,"images_bytes":19756849562,"cache_bytes":1288490188,"root":"/var/lib/docker"},)"
+                  R"("docker_host":{"version":"29.10.2","source":"ce","package":"docker-ce","live_restore":true}})";
+            return true;
+        }
+        if (r.path == "/machines/m_2/resources" || r.path == "/resources") {
+            out = QJsonDocument(QJsonObject{{"resources", resources}, {"shared", QJsonArray{}}}).toJson();
+            return true;
+        }
+        if (r.path == "/machines/m_2/storage") {
+            const QJsonObject ok{{"ok", true}, {"note", "comes back when a chat needs it"}}, no{{"ok", false}, {"why_not", "a chat's container uses it"}};
+            const QString built = QDateTime::currentDateTimeUtc().addDays(-3).toString(Qt::ISODate);
+            auto image = [&](const char *id, const char *name, const char *pname, const char *kind, bool inUse, double size) {
+                return QJsonObject{{"id", id}, {"names", QJsonArray{name}}, {"project_name", pname}, {"kind", kind}, {"current", true}, {"in_use", inUse},
+                                   {"size", size * GB}, {"unique", size * GB}, {"created", built}, {"clean", inUse ? no : ok}};
+            };
+            out = QJsonDocument(QJsonObject{
+                {"taken", QDateTime::currentDateTimeUtc().toString(Qt::ISODate)}, {"disk", QJsonObject{{"path", "/var/lib/docker"}, {"total", 475 * GB}, {"used", 256.5 * GB}, {"free", 218.5 * GB}}},
+                {"totals", QJsonObject{{"images", 18.4 * GB}, {"build_cache", 1.2 * GB}, {"projects", 5.6 * GB}, {"chats", 4.1 * GB}, {"other", 0.3 * GB}, {"reclaimable", 6.9 * GB}, {"tidy", 1.2 * GB}}},
+                {"images", QJsonArray{image("sha256:aaa", "sb/p-harbor:4f2a91c0d3b7", "Harbor Lights", "project", false, 5.7),
+                                      image("sha256:bbb", "sb/p-store:0a77c1e2f9d4", "Storefront", "project", true, 10.8), image("sha256:base", "switchboard/base:b6188966a61b", "", "base", true, 1.9)}},
+                {"build_cache", QJsonObject{{"size", 1.2 * GB}, {"clean", ok}}},
+                {"projects", QJsonArray{QJsonObject{{"id", "pj_store"}, {"name", "Storefront"}, {"size", 5.6 * GB}, {"parts", QJsonObject{{"repos", 1.8 * GB}, {"cache", 3.8 * GB}}},
+                                                    {"chats_here", QJsonObject{{"running", 2}}}, {"clean", no}, {"clean_cache", no}}}},
+                {"chats", QJsonArray{QJsonObject{{"id", "th_checkout"}, {"title", "Fix checkout flow"}, {"project", "pj_store"}, {"state", "running"}, {"size", 4.1 * GB},
+                                                 {"parts", QJsonObject{{"work", 3.9 * GB}, {"home", 0.2 * GB}}}, {"clean_cache", no}}}},
+                {"other", QJsonArray{QJsonObject{{"name", "assets"}, {"size", 0.3 * GB}}}}, {"foreign_images", QJsonArray{}}}).toJson();
+            return true;
+        }
+        return seeded && seeded(r, status, out);
+    };
+    QCoreApplication::installTranslator(&mw.translator); // (English, with its plurals)
+    auto removeTranslator = qScopeGuard([&] { QCoreApplication::removeTranslator(&mw.translator); });
+    std::unique_ptr<QQmlApplicationEngine> engine;
+    QQuickWindow *w = mw.open(engine);
+    QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+    w->resize(1440, 900);
+    winDo(w, "settings.openTab(4)");
+    QObject *m = w->findChild<QObject *>("machineSheet");
+    QVERIFY(m);
+    mw.backend.m_machines = {forge};
+    m->setProperty("tickMs", 100);
+    QMetaObject::invokeMethod(m, "show", Q_ARG(QVariant, forge), Q_ARG(QVariant, "usage"));
+    QTRY_VERIFY(m->property("opened").toBool());
+    auto centred = [&] {
+        return qAbs(m->property("x").toReal() + m->property("width").toReal() / 2 - w->width() / 2.0) <= 1
+            && qAbs(m->property("y").toReal() + m->property("height").toReal() / 2 - w->height() / 2.0) <= 1;
+    };
+    QTRY_VERIFY(!m->property("err").toString().isEmpty());
+    QVERIFY(centred());
+    const qreal height = m->property("height").toReal();
+    mw.shot(w, "machine-usage-waiting");
+    answers = true;
+    QTRY_VERIFY(m->property("live").toBool());
+    auto card = [&](const char *name) { return qobject_cast<QQuickItem *>(m->findChild<QObject *>(name)); };
+    for (auto [left, right] : {std::pair{"machineCpuCard", "machineMemoryCard"}, std::pair{"machinePressureCard", "machineDisksCard"}}) { // side by side, equal
+        QQuickItem *a = card(left), *b = card(right);
+        QVERIFY(a && b);
+        QTRY_VERIFY(a->width() > 0 && qAbs(a->width() - b->width()) <= 1 && a->height() == b->height());
+        QTRY_COMPARE(a->mapToScene(QPointF()).y(), b->mapToScene(QPointF()).y());
+    }
+    QTRY_VERIFY(qAbs(card("machineChatMemory")->property("shown").toDouble() - 0.337) < 0.001); // (the meters have eased in)
+    const std::initializer_list<std::pair<const char *, const char *>> tabs{{"usage", "machineDisksCard"}, {"storage", "clean:image:sha256:aaa"}, {"resources", "resourceStop"}};
+    for (auto [tab, shows] : tabs) {
+        QMetaObject::invokeMethod(m, "pick", Q_ARG(QVariant, tab));
+        QTRY_VERIFY(!itemsNamed(m->property("contentItem").value<QQuickItem *>(), shows).isEmpty()
+                    && itemsNamed(m->property("contentItem").value<QQuickItem *>(), shows).first()->isVisible());
+        QVERIFY2(centred(), tab);
+        QCOMPARE(m->property("height").toReal(), height);
+        mw.shot(w, QString("machine-tab-") + tab);
+    }
+    QMetaObject::invokeMethod(m, "pick", Q_ARG(QVariant, "usage")); // the last tile opens Resources, by its edge too
+    QTRY_VERIFY(itemsNamed(m->property("contentItem").value<QQuickItem *>(), "machineResourcesTile").value(0));
+    QQuickItem *tile = itemsNamed(m->property("contentItem").value<QQuickItem *>(), "machineResourcesTile").first();
+    QTRY_VERIFY(tile->isVisible() && tile->width() > 0);
+    QTest::mouseClick(w, Qt::LeftButton, {}, tile->mapToScene(QPointF(6, tile->height() / 2)).toPoint());
+    QTRY_COMPARE(m->property("tab").toString(), QString("resources"));
+    // neither pressure nor disks (an older server that can't read them): no gap in their place
+    QMetaObject::invokeMethod(m, "pick", Q_ARG(QVariant, "usage"));
+    bare = true;
+    QTRY_VERIFY(!card("machineDisksCard")->isVisible() && !card("machinePressureCard")->isVisible());
+    QTRY_VERIFY(card("machineHostCard")->mapToScene(QPointF()).y() - card("machineMemoryCard")->mapToScene(QPointF(0, card("machineMemoryCard")->height())).y() < 60);
+    bare = false;
+    QTRY_VERIFY(card("machineDisksCard")->isVisible());
+    w->resize(900, 560); // (and in a smaller window)
+    QTRY_VERIFY(w->height() == 560 && centred());
+    for (auto [tab, shows] : tabs) {
+        QMetaObject::invokeMethod(m, "pick", Q_ARG(QVariant, tab));
+        QVERIFY2(centred(), tab);
+        mw.shot(w, QString("machine-small-") + tab);
+    }
+}
+
 // A Mac: offered only by a server that takes one, by hand, with what differs there; its row says
 // what it is, and its machine has no Docker without a VM switch.
 void SwitchboardTests::machinesMac() {

@@ -508,7 +508,7 @@ void SwitchboardTests::modalsShareOneFrame_data() {
     const std::initializer_list<std::tuple<const char *, int, int>> all{
         {"confirm", 440, 0}, {"approve", 440, 0}, {"archive-delete", 440, 0}, {"pulls", 640, 0}, {"memory", 640, 0}, {"skills", 640, 240},
         {"mcp-connect", 640, 0}, {"mcp-tools", 640, 0}, {"or-models", 640, 0}, {"skill-file", 640, 240}, {"project-danger", 960, 600},
-        {"new-project", 960, 600}, {"artifacts", 960, 0}, {"machine-usage", 960, 0}, {"help", 960, 0}, {"memory-note", 960, 0}, {"artifact", 1392, 852}};
+        {"new-project", 960, 600}, {"artifacts", 960, 0}, {"machine-usage", 960, 684}, {"help", 960, 0}, {"memory-note", 960, 0}, {"artifact", 1392, 852}};
         // (Settings and Automations are main-area pages now, not modals: settingsAndAutomationsArePages)
     for (auto [key, width, height] : all)
         QTest::newRow(key) << QString(key) << width << height;
