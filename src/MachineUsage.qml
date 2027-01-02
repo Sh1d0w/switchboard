@@ -9,7 +9,7 @@ import Switchboard
 ModalFrame {
     id: dlg
     size: "large"
-    fixedHeight: 684 // (Usage whole; it stays centred as readings land and tabs change)
+    fixedHeight: 684 // (a usual machine's Usage whole, more scrolls; it stays centred as readings land and tabs change)
     property var machine: null
     property string tab: "usage" // usage | storage | resources
     readonly property bool usageTab: tab === "usage"
@@ -192,7 +192,7 @@ ModalFrame {
                 Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: qsTr("Over 1, 5 and 15 minutes"); color: Ui.muted; font.pixelSize: Ui.fontSmall; elide: Text.ElideRight }
                 HoverHandler { id: loadHover }
                 Tip.shown: loadHover.hovered
-                Tip.text: qsTr("Work waiting for a CPU over 1, 5 and 15 minutes")
+                Tip.text: qsTr("Work waiting for a CPU")
             }
         }
         Card {
@@ -217,7 +217,7 @@ ModalFrame {
     }
 
     // ---- pressure: what the server makes of it, and how long work there waited ----
-    readonly property var pressure: Res.pressureOf(usage ? usage.pressure : machine ? machine.pressure : null) // (the machines list's until it answers: the cards keep their places)
+    readonly property var pressure: Res.pressureOf(usage ? usage.pressure : machine && machine.online && !machine.outdated ? machine.pressure : null) // (the machines list's until it answers: the cards keep their places)
     readonly property var chatMem: pressure && pressure.chats && pressure.chats.memory_max > 0 ? pressure.chats : null
     function waits(p) { // [what for, percent of the last 10 seconds]; only what the machine reported
         return [[qsTr("CPU"), p.cpu], [qsTr("Memory"), p.memory], [qsTr("Disk"), p.io]].filter(w => w[1]).map(w => [w[0], Math.round(w[1].some || 0)])
@@ -397,9 +397,10 @@ ModalFrame {
                         required property var modelData
                         Layout.fillWidth: true
                         Layout.preferredWidth: 1
+                        Layout.alignment: Qt.AlignTop
                         spacing: 16
-                        Text { textFormat: Text.PlainText; Layout.preferredWidth: 90; text: modelData[0]; color: Ui.muted; font.pixelSize: Ui.fontBody }
-                        Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: modelData[1]; color: Ui.text; font.pixelSize: Ui.fontBody; elide: Text.ElideRight }
+                        Text { textFormat: Text.PlainText; Layout.alignment: Qt.AlignTop; Layout.preferredWidth: 90; text: modelData[0]; color: Ui.muted; font.pixelSize: Ui.fontBody }
+                        Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: modelData[1]; color: Ui.text; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap }
                     }
                 }
             }
