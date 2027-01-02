@@ -10,7 +10,6 @@ void SwitchboardTests::notifyDescribesEachItem() {
     Note n = d(inboxItem("ib1", "th_a", "question", {}, "Which  database\nshould I use?"));
     QCOMPARE(n.summary, QString("Fix login asks"));
     QCOMPARE(n.body, QString("QualiBooth · Which database should I use?"));
-    QVERIFY(n.sticky);
     QCOMPARE(n.urgency, 1);
     n = d(inboxItem("ib2", "th_a", "approval", {{"action", "push_branch"}, {"repo", "portal"}, {"chat_branch", "sb/fix-login"}, {"branch", "main"}}));
     QCOMPARE(n.summary, QString("Fix login wants to push"));
@@ -212,7 +211,7 @@ void SwitchboardTests::notifySparesTheChatInFront() {
     QCOMPARE(sink.shown[1].second.summary, QString("Search ideas asks"));
 }
 
-// Off, Sound only, Sound and notification, and the kinds; without a notification service,
+// Off, Sound only, Notification only, Sound and notification, and the kinds; without a notification service,
 // only the chime. The choices are kept, and Test notification does what the mode says.
 void SwitchboardTests::notifyModes() {
     TempPrefs prefs;
@@ -284,6 +283,104 @@ void SwitchboardTests::notifyModes() {
     QCOMPARE(sink.shown.size(), 2);
 }
 
+// Notification only: what's told is shown and never heard, an approval request and the test
+// too, and with no notification service nothing plays in its place.
+void SwitchboardTests::notifyWithoutSound() {
+    TempPrefs prefs;
+    Backend b("http://127.0.0.1:1");
+    seedNotify(b);
+    FakeSink sink;
+    FakeChime chime;
+    Notifier n(&b, &sink, &chime);
+    n.setCoalesceMs(0);
+    n.setMode("silent");
+    QCOMPARE(QSettings().value("notifications/mode").toString(), QString("silent"));
+    QCOMPARE(Notifier(&b, &sink, &chime).mode(), QString("silent"));
+    setInbox(b, {});
+    setInbox(b, {inboxItem("ib_1", "th_s", "question", {}, "Which?")});
+    QTRY_COMPARE(sink.shown.size(), 1);
+    b.m_approvals = {QVariantMap{{"id", "cf_a"}, {"device_name", "Pixel 9"}, {"status", "pending"}, {"expires_at", QDateTime::currentMSecsSinceEpoch() + 90000}}};
+    emit b.approvalsChanged();
+    QCOMPARE(sink.shown.size(), 2);
+    n.test();
+    QCOMPARE(sink.shown.size(), 3);
+    n.setMode("both"); // (what's on screen stays: both modes have it)
+    QCOMPARE(sink.open.size(), 3);
+    n.setMode("silent");
+    sink.setUp(false);
+    setInbox(b, {inboxItem("ib_2", "th_s", "question", {}, "Where?")});
+    QTRY_VERIFY(!n.m_flush.isActive());
+    n.test();
+    QCOMPARE(sink.shown.size(), 3);
+    QCOMPARE(chime.plays, 0);
+}
+
+// Everything leaves the screen after 5 s, closed from here, and is told no more: an urgent one,
+// an approval request and the test too. News gives one on screen its whole time again, an
+// answer doesn't.
+void SwitchboardTests::notifyClosesItself() {
+    TempPrefs prefs;
+    Backend b("http://127.0.0.1:1");
+    seedNotify(b);
+    FakeSink sink;
+    FakeChime chime;
+    Notifier n(&b, &sink, &chime);
+    n.setCoalesceMs(0);
+    const auto timeUp = [&n](int key) { // (its timer, run now instead of waited for)
+        QTimer *t = n.m_expiry.value(key);
+        QVERIFY(t && t->isActive() && t->isSingleShot());
+        QCOMPARE(t->interval(), 5000);
+        QMetaObject::invokeMethod(t, "timeout");
+    };
+    const QVariantMap a = inboxItem("ib_a", "th_a", "approval", {{"action", "mcp_call"}, {"server_name", "Jira"}, {"tool", "deleteIssue"}, {"destructive", "1"}}),
+                      q = inboxItem("ib_q", "th_s", "question", {}, "Which?"), r = inboxItem("ib_r", "th_s", "question", {}, "Where?");
+    setInbox(b, {});
+    setInbox(b, {a});
+    QTRY_COMPARE(sink.shown.size(), 1);
+    QCOMPARE(sink.shown[0].second.urgency, 2);
+    const int key = sink.shown[0].first;
+    QPointer<QTimer> first = n.m_expiry.value(key);
+    setInbox(b, {a, q});
+    QTRY_COMPARE(sink.shown.size(), 2);
+    QCOMPARE(sink.shown[1].first, key);
+    QTimer *second = n.m_expiry.value(key);
+    QVERIFY(second != first);
+    QVERIFY(!first || !first->isActive());
+    setInbox(b, {q}); // answered: the same time goes on
+    QTRY_COMPARE(sink.shown.size(), 3);
+    QCOMPARE(n.m_expiry.value(key), second);
+    timeUp(key);
+    QVERIFY(sink.closedKeys.contains(key));
+    QVERIFY(sink.open.isEmpty());
+    QVERIFY(n.m_expiry.isEmpty());
+    setInbox(b, {q, r}); // the next one tells of itself alone, as a notification of its own
+    QTRY_COMPARE(sink.shown.size(), 4);
+    QVERIFY(sink.shown[3].first != key);
+    QCOMPARE(sink.shown[3].second.summary, QString("Search ideas asks"));
+    emit sink.closed(sink.shown[3].first); // (dismissed: no timer is left behind)
+    sink.open.clear();
+    QVERIFY(n.m_expiry.isEmpty());
+
+    b.m_approvals = {QVariantMap{{"id", "cf_a"}, {"device_name", "Pixel 9"}, {"status", "pending"}, {"expires_at", QDateTime::currentMSecsSinceEpoch() + 90000}}};
+    emit b.approvalsChanged();
+    QCOMPARE(sink.open.size(), 1);
+    timeUp(sink.shown.last().first);
+    QVERIFY(sink.open.isEmpty());
+    emit b.approvalsChanged();
+    QVERIFY(sink.open.isEmpty()); // (still waiting, told once)
+
+    n.setFinished(true);
+    setInbox(b, {});
+    emit b.eventReceived(streamEvent(50, "run_finished", "th_s"));
+    QTRY_COMPARE(sink.open.size(), 1);
+    timeUp(sink.shown.last().first);
+    n.test();
+    QCOMPARE(sink.open.size(), 1);
+    timeUp(sink.shown.last().first);
+    QVERIFY(sink.open.isEmpty());
+    QVERIFY(n.m_expiry.isEmpty());
+}
+
 // Agent finished: a chat the user started ends its turn, unless it asks something (Needs you
 // says that), its agents still work, it was a compaction or a replay (or ended over 10 minutes
 // ago), or it works again.
@@ -309,7 +406,6 @@ void SwitchboardTests::notifyAgentFinished() {
     QTRY_COMPARE(sink.shown.size(), 1);
     QCOMPARE(sink.shown[0].second.summary, QString("Search ideas finished"));
     QCOMPARE(sink.shown[0].second.body, QString("QualiBooth · Here are three ideas."));
-    QVERIFY(!sink.shown[0].second.sticky);
     QCOMPARE(chime.plays, 1);
     clock += 5000;
     emit b.eventReceived(streamEvent(12, "run_finished", "th_s"));                       // a replay
@@ -483,7 +579,7 @@ void SwitchboardTests::notifyHeldWhileRecordIsRead() {
 // Notify's arguments in the specification's types (susssasa{sv}i): what the bus can't see
 // from here, since the tests have no notification service.
 void SwitchboardTests::notifyDBusArguments() {
-    const QVariantList a = DBusNotifications::notifyArgs(Note{"Fix login asks", "QualiBooth · <b>&</b>", 2, true}, 7, true, true, "switchboard");
+    const QVariantList a = DBusNotifications::notifyArgs(Note{"Fix login asks", "QualiBooth · <b>&</b>", 2}, 7, true, true, "switchboard");
     QCOMPARE(a.size(), 8);
     QString signature;
     for (const QVariant &v : a)
@@ -495,7 +591,7 @@ void SwitchboardTests::notifyDBusArguments() {
     QCOMPARE(a[3].toString(), QString("Fix login asks"));
     QCOMPARE(a[4].toString(), QString("QualiBooth · &lt;b&gt;&amp;&lt;/b&gt;")); // (markup: shown as written)
     QCOMPARE(a[5].toStringList(), (QStringList{"default", "Open"}));
-    QCOMPARE(a[7].toInt(), -1);
+    QCOMPARE(a[7].toInt(), 5000);
     const QVariantMap h = a[6].toMap();
     QCOMPARE(QByteArray(QDBusMetaType::typeToSignature(h.value("urgency").metaType())), QByteArray("y"));
     QCOMPARE(h.value("urgency").value<uchar>(), uchar(2));
@@ -503,14 +599,13 @@ void SwitchboardTests::notifyDBusArguments() {
     QCOMPARE(h.value("sender-pid").toLongLong(), QCoreApplication::applicationPid());
     QCOMPARE(h.value("desktop-entry").toString(), QString("switchboard"));
     QVERIFY(h.value("suppress-sound").toBool());
-    QVERIFY(h.value("omarchy-sticky").toBool());
+    QVERIFY(!h.contains("omarchy-sticky"));
     QVERIFY(!h.contains("image-path"));
     // a service without markup or actions; the icon as a picture (not installed)
-    const QVariantList p = DBusNotifications::notifyArgs(Note{"x", "a<b", 1, false}, 0, false, false, {}, "/tmp/switchboard.svg");
+    const QVariantList p = DBusNotifications::notifyArgs(Note{"x", "a<b"}, 0, false, false, {}, "/tmp/switchboard.svg");
     QCOMPARE(p[4].toString(), QString("a<b"));
     QVERIFY(p[5].toStringList().isEmpty());
     QCOMPARE(p[2].toString(), QString());
-    QVERIFY(!p[6].toMap().contains("omarchy-sticky"));
     QCOMPARE(p[6].toMap().value("image-path").toString(), QString("/tmp/switchboard.svg"));
     QCOMPARE(p[6].toMap().value("urgency").value<uchar>(), uchar(1));
 }
@@ -676,16 +771,15 @@ void SwitchboardTests::notifyOverDBus() {
     QCOMPARE(avail.size(), 1);
 
     // shown, and shown again before the first one's id is known: the second replaces it
-    dbus.show(1, Note{"Fix login asks", "QualiBooth · a <b> & c", 1, true});
-    dbus.show(1, Note{"2 things need you", "Fix login asks\nSearch ideas asks", 2, true});
+    dbus.show(1, Note{"Fix login asks", "QualiBooth · a <b> & c"});
+    dbus.show(1, Note{"2 things need you", "Fix login asks\nSearch ideas asks", 2});
     QTRY_COMPARE(fake.sent.size(), 2);
     QCOMPARE(fake.sent[0].replaces, 0u);
     QCOMPARE(fake.sent[0].summary, QString("Fix login asks"));
     QCOMPARE(fake.sent[0].body, QString("QualiBooth · a &lt;b&gt; &amp; c"));
     QCOMPARE(fake.sent[0].actions, (QStringList{"default", "Open"}));
-    QCOMPARE(fake.sent[0].timeout, -1);
+    QCOMPARE(fake.sent[0].timeout, 5000);
     QCOMPARE(fake.sent[0].hints.value("urgency").toInt(), 1);
-    QVERIFY(fake.sent[0].hints.value("omarchy-sticky").toBool());
     QVERIFY(fake.sent[0].hints.value("suppress-sound").toBool());
     QCOMPARE(fake.sent[0].hints.value("desktop-entry").toString(), QString("switchboard"));
     QCOMPARE(fake.sent[0].hints.value("sender-pid").toLongLong(), QCoreApplication::applicationPid());
@@ -765,12 +859,11 @@ void SwitchboardTests::notifyOverDBus() {
     fake.caps = QStringList{"body"};
     QVERIFY(svc.registerService(name));
     QTRY_VERIFY(dbus.available());
-    dbus.show(7, Note{"x", "a<b", 1, false});
+    dbus.show(7, Note{"x", "a<b"});
     QTRY_COMPARE(fake.sent.size(), 8);
     QCOMPARE(fake.sent[7].replaces, 0u);
     QCOMPARE(fake.sent[7].body, QString("a<b"));
     QVERIFY(fake.sent[7].actions.isEmpty());
-    QVERIFY(!fake.sent[7].hints.contains("omarchy-sticky"));
     QCOMPARE(closed.size(), 2);
     QTRY_COMPARE(pending(dbus), 0);
 }
@@ -847,7 +940,7 @@ void SwitchboardTests::notifySettingsPane() {
         QVERIFY2(texts().contains(t), qPrintable(t + QString(" in ") + texts().join(" | ")));
     auto *mode = w->findChild<QQuickItem *>("notifyMode");
     QVERIFY(mode);
-    QCOMPARE(mode->property("currentIndex").toInt(), 2); // Sound and notification
+    QCOMPARE(mode->property("currentIndex").toInt(), 3); // Sound and notification
     // what a screen reader is told: each control's name, kind and state
     QAccessibleInterface *modeA = QAccessible::queryAccessibleInterface(mode);
     QVERIFY(modeA);
@@ -883,11 +976,15 @@ void SwitchboardTests::notifySettingsPane() {
     // Sound and notification, with no notification service: the note
     auto *note = w->findChild<QQuickItem *>("notifyUnavailable");
     QVERIFY(note);
-    QMetaObject::invokeMethod(mode, "activated", Q_ARG(int, 2));
+    QMetaObject::invokeMethod(mode, "activated", Q_ARG(int, 3));
     QVERIFY(!note->isVisible());
     h.sink.setUp(false);
     QTRY_VERIFY(note->isVisible());
     QVERIFY(texts().contains("No notification service answers on this desktop, so only the sound plays."));
+    QMetaObject::invokeMethod(mode, "activated", Q_ARG(int, 2));
+    QCOMPARE(h.notifier->mode(), QString("silent"));
+    QTRY_VERIFY(texts().contains("No notification service answers on this desktop, so nothing shows."));
+    QMetaObject::invokeMethod(mode, "activated", Q_ARG(int, 3));
     h.sink.setUp(true);
     QTRY_VERIFY(!note->isVisible());
     h.shot(w, "settings-notifications");

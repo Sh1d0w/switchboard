@@ -1543,6 +1543,8 @@ private slots:
     void notifyClickOpensIt();
     void notifySparesTheChatInFront();
     void notifyModes();
+    void notifyWithoutSound();
+    void notifyClosesItself();
     void notifyAgentFinished();
     void notifyHeldWhileRecordIsRead();
     void notifyDBusArguments();

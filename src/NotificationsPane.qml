@@ -3,12 +3,13 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 // Settings → Notifications (this computer only, kept in the app's preferences): how agents reach
-// you while you're elsewhere, a desktop notification with a chime, the chime alone, or nothing;
+// you while you're elsewhere, a desktop notification with a chime, either alone, or nothing;
 // and for what. The notifier (src/notifier.cpp) decides; this page only sets it.
 ColumnLayout {
     id: pane
     spacing: 28
-    readonly property var modes: ["off", "sound", "both"]
+    readonly property var modes: ["off", "sound", "silent", "both"]
+    readonly property bool shows: notifier.mode === "silent" || notifier.mode === "both"
 
     SettingsSection {
         title: qsTr("Notify me")
@@ -17,23 +18,23 @@ ColumnLayout {
             spacing: 0
             SettingRow {
                 title: qsTr("Notifications")
-                description: qsTr("A desktop notification with a short chime, the chime alone, or nothing.")
-                hint: qsTr("Nothing is told about the chat you're looking at. Several things at once make one notification. It goes once answered, here or on another device.")
+                description: qsTr("A desktop notification, a short chime, both, or nothing.")
+                hint: qsTr("Nothing is told about the chat you're looking at. Several things at once make one notification. It closes after 5 seconds, or once answered, here or on another device. What waits stays in Needs you.")
                 hintDoc: "how-to/notifications.md"
                 controlWidth: 230
                 Select {
                     objectName: "notifyMode"
                     Layout.preferredWidth: 220
-                    model: [qsTr("Off"), qsTr("Sound only"), qsTr("Sound and notification")]
+                    model: [qsTr("Off"), qsTr("Sound only"), qsTr("Notification only"), qsTr("Sound and notification")]
                     currentIndex: Math.max(0, pane.modes.indexOf(notifier.mode))
                     onActivated: (i) => notifier.mode = pane.modes[i]
                     Accessible.name: qsTr("Notifications: %1").arg(currentText)
-                    Accessible.description: qsTr("A desktop notification with a short chime, the chime alone, or nothing.")
+                    Accessible.description: qsTr("A desktop notification, a short chime, both, or nothing.")
                 }
                 below: [
-                    RowLayout { // no notification service on this desktop: the chime alone
+                    RowLayout { // no notification service on this desktop: the chime at most
                         objectName: "notifyUnavailable"
-                        visible: notifier.mode === "both" && !notifier.available
+                        visible: pane.shows && !notifier.available
                         Layout.fillWidth: true
                         spacing: 8
                         Icon { name: "info"; size: 14; color: Ui.muted; Layout.alignment: Qt.AlignTop; Layout.topMargin: 2 }
@@ -41,7 +42,8 @@ ColumnLayout {
                             Layout.fillWidth: true
                             textFormat: Text.PlainText
                             wrapMode: Text.Wrap
-                            text: qsTr("No notification service answers on this desktop, so only the sound plays.")
+                            text: notifier.mode === "silent" ? qsTr("No notification service answers on this desktop, so nothing shows.")
+                                : qsTr("No notification service answers on this desktop, so only the sound plays.")
                             color: Ui.muted
                             font.pixelSize: Ui.fontBody
                         }
@@ -83,7 +85,7 @@ ColumnLayout {
             SettingRow {
                 divider: true
                 title: qsTr("Approval requests from your other devices")
-                description: qsTr("Another Owner device asks to confirm a risky change. Shown as a notification even with Sound only, until it's answered or expires.")
+                description: qsTr("Another Owner device asks to confirm a risky change. Shown as a notification even with Sound only.")
                 controlWidth: 60
                 MiniSwitch {
                     objectName: "notifyApprovals"
@@ -110,6 +112,7 @@ ColumnLayout {
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
             text: notifier.mode === "off" ? qsTr("Notifications are off.")
+                : notifier.mode === "silent" ? (notifier.available ? qsTr("Shows a notification, without the chime.") : qsTr("Shows nothing here."))
                 : notifier.mode === "sound" || !notifier.available ? qsTr("Plays the chime.")
                 : qsTr("Shows a notification and plays the chime.")
             color: Ui.muted

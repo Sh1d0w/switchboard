@@ -111,15 +111,13 @@ QVariantList DBusNotifications::notifyArgs(const Note &note, uint replaces, bool
         // (libnotify's: whose window a click is about; the Omarchy shell focuses it by its pid)
         {"sender-pid", QVariant::fromValue<qint64>(QCoreApplication::applicationPid())},
     };
-    if (note.sticky)
-        hints.insert("omarchy-sticky", true); // the Omarchy shell keeps it until it's seen, without a critical's alarm
     if (!imagePath.isEmpty())
         hints.insert("image-path", imagePath);
     const QStringList acts = actions ? QStringList{QStringLiteral("default"), QCoreApplication::translate("Notifier", "Open")} : QStringList();
     // (agents write what's in the body: with markup on, every character shows as itself)
     const QString body = markup ? note.body.toHtmlEscaped() : note.body;
     return {QStringLiteral("Switchboard"), QVariant::fromValue<uint>(replaces), icon, note.summary, body,
-            acts, hints, QVariant::fromValue<int>(note.timeoutMs)};
+            acts, hints, QVariant::fromValue<int>(ShowMs)};
 }
 
 void DBusNotifications::show(int key, const Note &note) {
@@ -290,7 +288,7 @@ QByteArray Chime::wav() {
 
 // ---------- what to say, and when ----------
 
-static const QStringList Modes{QStringLiteral("off"), QStringLiteral("sound"), QStringLiteral("both")};
+static const QStringList Modes{QStringLiteral("off"), QStringLiteral("sound"), QStringLiteral("silent"), QStringLiteral("both")};
 
 Notifier::Notifier(Backend *backend, NotificationSink *sink, Chime *chime, QObject *parent)
     : QObject(parent), m_backend(backend), m_sink(sink), m_chime(chime) {
@@ -313,18 +311,52 @@ Notifier::Notifier(Backend *backend, NotificationSink *sink, Chime *chime, QObje
     connect(backend, &Backend::threadSelected, this, &Notifier::seen);
     connect(sink, &NotificationSink::availableChanged, this, &Notifier::availableChanged);
     connect(sink, &NotificationSink::activated, this, &Notifier::clicked);
-    connect(sink, &NotificationSink::closed, this, [this](int key) {
-        // dismissed, expired or gone with its daemon: what it told of stays told
-        if (key == m_needs.key)
-            m_needs = {};
-        if (key == m_done.key)
-            m_done = {};
-        if (key == m_machines.key)
-            m_machines = {};
-        if (key == m_testKey)
-            m_testKey = 0;
-        m_cards.removeIf([key](auto it) { return it.value() == key; });
+    connect(sink, &NotificationSink::closed, this, &Notifier::forget);
+}
+
+bool Notifier::showsNotes() const { return m_mode == QLatin1String("both") || m_mode == QLatin1String("silent"); }
+
+// On screen for ShowMs, then closed from here: a desktop may keep one longer than it's asked to
+// (the Omarchy shell for 16 s at least, a critical one for good). Shown again as its items are
+// answered, it keeps the time it has left; news starts it anew (stopTimer()).
+void Notifier::show(int key, const Note &note) {
+    m_sink->show(key, note);
+    if (m_expiry.contains(key))
+        return;
+    auto *t = new QTimer(this);
+    t->setSingleShot(true);
+    connect(t, &QTimer::timeout, this, [this, key] {
+        close(key);
+        forget(key);
     });
+    m_expiry.insert(key, t);
+    t->start(NotificationSink::ShowMs);
+}
+
+void Notifier::stopTimer(int key) {
+    if (QTimer *t = m_expiry.take(key)) {
+        t->stop();
+        t->deleteLater();
+    }
+}
+
+void Notifier::close(int key) {
+    stopTimer(key);
+    m_sink->close(key);
+}
+
+// Its time is over, or it was dismissed or went with its daemon: what it told of stays told.
+void Notifier::forget(int key) {
+    stopTimer(key);
+    if (key == m_needs.key)
+        m_needs = {};
+    if (key == m_done.key)
+        m_done = {};
+    if (key == m_machines.key)
+        m_machines = {};
+    if (key == m_testKey)
+        m_testKey = 0;
+    m_cards.removeIf([key](auto it) { return it.value() == key; });
 }
 
 void Notifier::setMode(const QString &mode) {
@@ -332,14 +364,14 @@ void Notifier::setMode(const QString &mode) {
         return;
     m_mode = mode;
     QSettings().setValue("notifications/mode", mode);
-    if (mode != "both") { // (what's on screen goes with it)
+    if (!showsNotes()) { // (what's on screen goes with it)
         closeShown(m_needs);
         closeShown(m_machines);
         closeShown(m_done);
     }
     if (mode == "off") {
         for (int key : std::as_const(m_cards))
-            m_sink->close(key);
+            close(key);
         m_cards.clear();
     }
     emit settingsChanged();
@@ -374,7 +406,7 @@ void Notifier::setApprovals(bool on) {
     QSettings().setValue("notifications/approvals", on);
     if (!on) {
         for (int key : std::as_const(m_cards))
-            m_sink->close(key);
+            close(key);
         m_cards.clear();
     }
     emit settingsChanged();
@@ -426,7 +458,6 @@ Note Notifier::describe(const QVariantMap &item, const QString &chat, const QStr
     auto s = [&req](const char *key) { return req.value(key).toString(); };
     const QString who = chat.isEmpty() ? tr("An agent") : chat;
     Note n;
-    n.sticky = true; // something waits for the user: it stays until it's seen
     QString detail;
     if (kind == "question") {
         n.summary = tr("%1 asks").arg(who);
@@ -489,13 +520,10 @@ Note Notifier::describe(const QVariantMap &item, const QString &chat, const QStr
     return n;
 }
 
-Note Notifier::approvalNote(const QVariantMap &card, qint64 now) {
+Note Notifier::approvalNote(const QVariantMap &card) {
     Note n;
     n.summary = tr("Approve a change from %1?").arg(card.value("device_name").toString());
     n.body = tr("Open Switchboard to review it before it expires.");
-    n.sticky = true;
-    const qint64 left = card.value("expires_at").toLongLong() - now;
-    n.timeoutMs = left > 0 ? int(std::min<qint64>(left, INT_MAX)) : -1;
     return n;
 }
 
@@ -510,7 +538,7 @@ void Notifier::approvalsChanged() {
     }
     for (auto it = m_cards.begin(); it != m_cards.end();) {
         if (!cards.contains(it.key())) {
-            m_sink->close(it.value());
+            close(it.value());
             it = m_cards.erase(it);
         } else {
             ++it;
@@ -523,7 +551,6 @@ void Notifier::approvalsChanged() {
         return;
     }
     const bool front = m_window && m_window->isActive();
-    const qint64 at = now() + m_backend->clockOffset();
     bool told = false;
     for (auto it = cards.cbegin(); it != cards.cend(); ++it) {
         if (m_cardsTold.contains(it.key()))
@@ -534,7 +561,7 @@ void Notifier::approvalsChanged() {
             continue;
         const int key = m_nextKey++;
         m_cards.insert(it.key(), key);
-        m_sink->show(key, approvalNote(it.value(), at));
+        show(key, approvalNote(it.value()));
     }
     if (told)
         chime();
@@ -741,7 +768,7 @@ void Notifier::flush() {
         done.clear();
     if (needs.isEmpty() && done.isEmpty())
         return;
-    if (m_mode == "both" && m_sink->available()) {
+    if (showsNotes() && m_sink->available()) {
         // a burst is one notification; one still on screen takes the new ones in
         QStringList asks, machines;
         for (const QString &id : std::as_const(needs))
@@ -752,6 +779,7 @@ void Notifier::flush() {
                     s.ids << id;
             if (!s.key)
                 s.key = m_nextKey++;
+            stopTimer(s.key);
         };
         if (!asks.isEmpty()) {
             take(m_needs, asks);
@@ -768,6 +796,7 @@ void Notifier::flush() {
             }
             if (!m_done.key)
                 m_done.key = m_nextKey++;
+            stopTimer(m_done.key);
             showDone();
         }
     }
@@ -784,7 +813,6 @@ void Notifier::showNeeds() {
         n = needsNote(m_needs.ids.first());
     } else {
         n.summary = tr("%1 things need you").arg(m_needs.ids.size());
-        n.sticky = true;
         QStringList lines;
         for (int i = 0; i < m_needs.ids.size(); ++i) {
             const Note one = needsNote(m_needs.ids.at(i));
@@ -796,7 +824,7 @@ void Notifier::showNeeds() {
             lines << tr("and %1 more").arg(m_needs.ids.size() - 3);
         n.body = lines.join('\n');
     }
-    m_sink->show(m_needs.key, n);
+    show(m_needs.key, n);
 }
 
 void Notifier::showMachines() {
@@ -814,7 +842,7 @@ void Notifier::showMachines() {
         if (lines.size() > 3)
             n.body += '\n' + tr("and %1 more").arg(lines.size() - 3);
     }
-    m_sink->show(m_machines.key, n);
+    show(m_machines.key, n);
 }
 
 void Notifier::showDone() {
@@ -836,12 +864,12 @@ void Notifier::showDone() {
             lines << tr("and %1 more").arg(m_done.ids.size() - 3);
         n.body = lines.join('\n');
     }
-    m_sink->show(m_done.key, n);
+    show(m_done.key, n);
 }
 
 void Notifier::closeShown(Shown &s) {
     if (s.key)
-        m_sink->close(s.key);
+        close(s.key);
     s = {};
 }
 
@@ -860,6 +888,8 @@ void Notifier::seen() {
 }
 
 void Notifier::chime() {
+    if (m_mode == "silent")
+        return;
     const qint64 t = now();
     if (m_lastChime >= 0 && t - m_lastChime < 2000)
         return; // (one chime for things told close together: never over itself)
@@ -870,10 +900,11 @@ void Notifier::chime() {
 void Notifier::test() {
     if (m_mode == "off")
         return;
-    if (m_mode == "both" && m_sink->available()) {
+    if (showsNotes() && m_sink->available()) {
         if (!m_testKey)
             m_testKey = m_nextKey++;
-        m_sink->show(m_testKey, Note{tr("Notifications work"), tr("This is how agents reach you when they need you."), 1, false});
+        stopTimer(m_testKey);
+        show(m_testKey, Note{tr("Notifications work"), tr("This is how agents reach you when they need you.")});
     }
     m_lastChime = -1; // (a test always sounds)
     chime();
@@ -938,11 +969,11 @@ void Notifier::clicked(int key, const QString &token) {
             emit openChat(project, tid);
     } else if (const QString card = m_cards.key(key); !card.isEmpty()) {
         m_cards.remove(card);
-        m_sink->close(key);
+        close(key);
         raise(token);
         emit openApproval(card);
     } else if (key == m_testKey) {
-        m_sink->close(key);
+        close(key);
         m_testKey = 0;
         raise(token);
     }
