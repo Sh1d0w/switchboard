@@ -257,7 +257,7 @@ ColumnLayout {
             Text {
                 objectName: "machineResourcesEmpty"
                 visible: view.rows.length === 0
-                Layout.margins: 12
+                Layout.margins: 10
                 Layout.fillWidth: true
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
@@ -273,11 +273,11 @@ ColumnLayout {
                     required property int index
                     Layout.fillWidth: true
                     spacing: 0
-                    Rectangle { visible: one.index > 0; Layout.fillWidth: true; Layout.leftMargin: 8; Layout.rightMargin: 8; implicitHeight: 1; color: Ui.line }
+                    Rectangle { visible: one.index > 0; Layout.fillWidth: true; Layout.leftMargin: 10; Layout.rightMargin: 10; implicitHeight: 1; color: Ui.line }
                     ResourceRow {
                         Layout.fillWidth: true
                         Layout.leftMargin: 10
-                        Layout.rightMargin: 8
+                        Layout.rightMargin: 10
                         r: one.modelData
                         now: view.now
                         titleLink: true

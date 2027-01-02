@@ -1483,6 +1483,7 @@ private slots:
     void machinesPressure();
     void machinesMac();
     void machinePressureCard();
+    void machineUsageStaysCentred();
     void docMachineShots();
     void machineStorage();
     // scrolling_tests.cpp
