@@ -1138,7 +1138,7 @@ Rectangle {
             page("unpick")
         }
         queueList.open = comments.count > 0
-        if (queueList.open)
+        if (queueList.open && comments.removed)
             dropUndo(canvasOf) // (the list has its own)
     }
     // the view closes: the comments stay on this computer, and it says so

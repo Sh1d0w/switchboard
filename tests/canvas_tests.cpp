@@ -626,9 +626,28 @@ void SwitchboardTests::canvasQueueEditsRemovesAndDiscards() {
     QVERIFY(hint->property("shown").toBool());
     QVERIFY(c.review());
     QVERIFY(!hint->property("shown").toBool());
-    // it's about its canvas: another one's deletion leaves it, its own takes it away
+    // away and back, the list has no Undo of it any more: the toast's stays
     QTest::keyClick(c.w, Qt::Key_Escape);
     QTRY_VERIFY(!c.list()->property("open").toBool());
+    QVERIFY(c.add("C3", "Smaller"));
+    c.at("C3", "click");
+    QTRY_COMPARE(c.pickId(), QString("C3"));
+    c.cc->setProperty("text", "");
+    QTRY_VERIFY(c.input->hasActiveFocus());
+    QTest::keyClick(c.w, Qt::Key_Return);
+    QTRY_COMPARE(c.texts(), QStringList{"Say why"});
+    c.mw.backend.openArtifact("ar_other", 0, false, true);
+    QTRY_COMPARE(c.big->property("a").toMap().value("id").toString(), QString("ar_other"));
+    QVERIFY(c.open("ar_canvas"));
+    QVERIFY(c.review());
+    hint->property("onAction").value<QJSValue>().call();
+    QCOMPARE(c.texts(), (QStringList{"Say why", "Smaller"}));
+    QMetaObject::invokeMethod(queue, "remove", Q_ARG(QVariant, c.mw.backend.canvasNotes("ar_canvas").value("items").toList().value(1).toMap().value("uid")));
+    QTest::keyClick(c.w, Qt::Key_Escape);
+    QTRY_VERIFY(!c.list()->property("open").toBool());
+    QTest::keyClick(c.w, Qt::Key_C);
+    QTRY_COMPARE(c.big->property("canvasTool").toString(), QString("comment"));
+    // it's about its canvas: another one's deletion leaves it, its own takes it away
     c.at("C2", "click");
     QTRY_COMPARE(c.pickId(), QString("C2"));
     c.cc->setProperty("text", "");
