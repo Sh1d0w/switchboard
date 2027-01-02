@@ -76,16 +76,17 @@ QtObject {
         setError(artifactId, "")
         write(artifactId, items.filter(c => c.uid !== uid))
     }
-    // `was`: the one to bring back (a toast's Undo outlives `removed`)
-    function undo(was) {
+    // `was`, `of`: the one to bring back, and its canvas (a toast's Undo outlives both)
+    function undo(was, of) {
         was = was || removed
-        if (!was || at(was.item.uid) >= 0)
+        of = of || artifactId
+        const list = stored(of)
+        if (!was || list.some(c => c.uid === was.item.uid))
             return
-        const list = items.slice()
         list.splice(Math.min(was.index, list.length), 0, was.item)
         if (removed === was)
             removed = null
-        write(artifactId, list)
+        write(of, list)
     }
     function discard() {
         if (sending)

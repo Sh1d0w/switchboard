@@ -458,6 +458,7 @@ void SwitchboardTests::canvasPinOpensItsComment() {
 void SwitchboardTests::canvasQueueEditsRemovesAndDiscards() {
     CanvasRig c;
     c.put("ar_canvas", CanvasRig::fixture("server-canvas.html"));
+    c.put("ar_other", "<!doctype html><html><body><p>Other</p></body></html>");
     QVERIFY2(c.start("ar_canvas"), qPrintable(c.mw.warnings.join("\n")));
     QTest::keyClick(c.w, Qt::Key_C);
     QTRY_COMPARE(c.big->property("canvasTool").toString(), QString("comment"));
@@ -535,7 +536,7 @@ void SwitchboardTests::canvasQueueEditsRemovesAndDiscards() {
     QTest::keyClick(c.w, Qt::Key_Escape);
     QTRY_COMPARE(c.texts(), (QStringList{"One?", "Two!"}));
     QCOMPARE(c.toast(), QString("Comment on C2 removed"));
-    QMetaObject::invokeMethod(c.big->findChild<QObject *>("canvasQueue"), "undo", Q_ARG(QVariant, QVariant()));
+    QMetaObject::invokeMethod(c.big->findChild<QObject *>("canvasQueue"), "undo", Q_ARG(QVariant, QVariant()), Q_ARG(QVariant, QVariant()));
     QCOMPARE(c.texts(), (QStringList{"One?", "Two!", "Three"}));
 
     // 50: no more by Add, and the words stay in the field
@@ -598,9 +599,35 @@ void SwitchboardTests::canvasQueueEditsRemovesAndDiscards() {
     clickOn(c.w, itemsNamed(c.list(), "canvasQueueRemove").value(0));
     QTRY_COMPARE(c.texts().size(), 0);
     auto *hint = c.big->findChild<QQuickItem *>("artifactToast");
-    QTRY_VERIFY(hint->property("shown").toBool());
     hint->property("onAction").value<QJSValue>().call();
     QCOMPARE(c.texts(), QStringList{"Total first"});
+    // from another artifact too, and back on its own canvas
+    QTest::keyClick(c.w, Qt::Key_Escape);
+    QTRY_VERIFY(!c.list()->property("open").toBool());
+    c.at("C3", "click");
+    QTRY_COMPARE(c.pickId(), QString("C3"));
+    c.cc->setProperty("text", "");
+    QTRY_VERIFY(c.input->hasActiveFocus());
+    QTest::keyClick(c.w, Qt::Key_Return);
+    QTRY_COMPARE(c.texts().size(), 0);
+    c.mw.backend.openArtifact("ar_other", 0, false, true);
+    QTRY_COMPARE(c.big->property("a").toMap().value("id").toString(), QString("ar_other"));
+    hint->property("onAction").value<QJSValue>().call();
+    QCOMPARE(c.texts().size(), 0);
+    QVERIFY(c.open("ar_canvas"));
+    QCOMPARE(c.texts(), QStringList{"Total first"});
+    // emptied, then the list opened: its own Undo is the only one
+    QTest::keyClick(c.w, Qt::Key_C);
+    QTRY_COMPARE(c.big->property("canvasTool").toString(), QString("comment"));
+    QVERIFY(c.add("C2", "Say why"));
+    c.at("C3", "click");
+    QTRY_COMPARE(c.pickId(), QString("C3"));
+    c.cc->setProperty("text", "");
+    QTest::keyClick(c.w, Qt::Key_Return);
+    QTRY_COMPARE(c.texts(), QStringList{"Say why"});
+    QVERIFY(hint->property("shown").toBool());
+    QVERIFY(c.review());
+    QVERIFY(!hint->property("shown").toBool());
     QVERIFY2(c.mw.ownWarnings().isEmpty(), qPrintable(c.mw.ownWarnings()));
 }
 

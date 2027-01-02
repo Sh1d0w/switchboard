@@ -573,6 +573,8 @@ Rectangle {
                 return
             comments.forget()
             panel.dropComposer()
+            if (toastHint.actionText === qsTr("Undo"))
+                toastHint.shown = false
         }
     }
     Connections { // (quitting with a comment half written keeps it, as closing the view does)
@@ -1076,7 +1078,7 @@ Rectangle {
         comments.save(p.uid, text, tokens)
         if (text.trim() === "" && !(backToList && comments.count > 0)) { // (emptied: gone, and back with a click; the list has its own Undo)
             const of = canvasOf, was = comments.removed
-            toastHint.show(qsTr("Comment on %1 removed").arg(p.id), qsTr("Undo"), () => { if (panel.canvasOf === of) comments.undo(was) })
+            toastHint.show(qsTr("Comment on %1 removed").arg(p.id), qsTr("Undo"), () => comments.undo(was, of))
         }
         return ""
     }
@@ -1129,6 +1131,8 @@ Rectangle {
             page("unpick")
         }
         queueList.open = comments.count > 0
+        if (queueList.open && toastHint.actionText === qsTr("Undo"))
+            toastHint.shown = false // (the list has its own)
     }
     // the view closes: the comments stay on this computer, and it says so
     function leaving() {
