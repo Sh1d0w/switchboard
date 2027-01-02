@@ -52,7 +52,6 @@ void BlobPlayer::setVideo(const QUrl &video) {
         return;
     release();
     m_video = video;
-    m_asked = Nothing;
     emit videoChanged();
     open();
 }
@@ -122,7 +121,7 @@ QVariantList BlobPlayer::downloaded() const {
 }
 
 void BlobPlayer::startStream() {
-    if (m_stream || !m_parts)
+    if (m_stream || !m_parts || m_parts->total() < 0) // (a call still queued for the last video's)
         return;
     m_stream = std::make_unique<BlobStream>(m_parts);
     m_framed = false;
@@ -156,6 +155,7 @@ void BlobPlayer::release() {
     m_parts.reset();
     if (const int handle = std::exchange(m_handle, 0); handle && m_backend)
         m_backend->cancelBlobFetch(handle);
+    m_asked = Nothing;
     m_lost.clear();
     m_jumped = false;
     setWaiting(false);

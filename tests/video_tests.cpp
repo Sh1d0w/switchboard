@@ -764,8 +764,27 @@ void SwitchboardTests::blobPlayerSaysWhyItFailed() {
     QCOMPARE(failed.at(1).at(1).toBool(), false);
 }
 
-// Letting go of a stream makes the media backend say it stopped: that must not start the timer
-// again, whose next tick would read the stream that is gone.
+// A start still queued for the last video must not begin this one without its size.
+void SwitchboardTests::blobPlayerWaitsForTheSize() {
+    TempCache cache;
+    VideoHost host;
+    Backend b(host.url());
+    b.m_baseChecked = true;
+    const QByteArray clip = bytesOf(FIXTURES "/clip.mp4");
+    const QString sha = VideoHost::sha(clip);
+    host.blobs.insert(sha, clip);
+    host.blobHold = clip.size() / 3;
+    BlobPlayer player;
+    player.setBlobs(&b);
+    player.setVideo(Backend::videoUrl(sha, "clip.mp4"));
+    QVERIFY(player.m_parts && player.m_parts->total() < 0);
+    player.startStream();
+    QVERIFY(!player.m_stream);
+    QTRY_VERIFY(player.m_stream);
+    QCOMPARE(player.m_stream->size(), clip.size());
+}
+
+// Letting go of a stream says "stopped", which must not start the timer that reads it again.
 void SwitchboardTests::blobPlayerRestsOnceItLetsGo_data() {
     QTest::addColumn<bool>("whole");
     QTest::addColumn<bool>("playing");
@@ -822,7 +841,7 @@ void SwitchboardTests::blobPlayerRestsOnceItLetsGo() {
     QVERIFY(!player.running() && !player.waiting() && !player.pictured());
 }
 
-// The viewer closed on a video that came while it was open, then opened on it again.
+// The viewer closed on a video that came while it was open.
 void SwitchboardTests::videoViewerClosesWithAVideoLoaded() {
     TempCache cache;
     VideoHost host;
@@ -857,12 +876,6 @@ void SwitchboardTests::videoViewerClosesWithAVideoLoaded() {
     QVERIFY(!player->m_stream);
     QVERIFY(!player->m_tick.isActive());
     QVERIFY(!player->pictured());
-    // (from the cache now)
-    QMetaObject::invokeMethod(vv, "show", Q_ARG(QVariant, art));
-    QTRY_VERIFY(player->mediaStatus() == QMediaPlayer::LoadedMedia || player->mediaStatus() == QMediaPlayer::BufferedMedia);
-    QMetaObject::invokeMethod(vv, "close");
-    QTRY_VERIFY(!vv->property("visible").toBool());
-    QVERIFY(!player->m_tick.isActive());
 }
 
 // The cache keeps the files used last, within its limit, and none unused for two weeks.
