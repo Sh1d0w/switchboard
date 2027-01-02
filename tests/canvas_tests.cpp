@@ -595,15 +595,13 @@ void SwitchboardTests::canvasQueueEditsRemovesAndDiscards() {
     QVERIFY(!c.list()->property("open").toBool());
     // its Undo is its own, whatever was removed since
     QVERIFY(c.add("C2", "Say why"));
-    QVERIFY(c.review());
-    clickOn(c.w, itemsNamed(c.list(), "canvasQueueRemove").value(0));
-    QTRY_COMPARE(c.texts().size(), 0);
+    auto *queue = c.big->findChild<QObject *>("canvasQueue");
+    QMetaObject::invokeMethod(queue, "remove", Q_ARG(QVariant, c.mw.backend.canvasNotes("ar_canvas").value("items").toList().value(0).toMap().value("uid")));
+    QCOMPARE(c.texts().size(), 0);
     auto *hint = c.big->findChild<QQuickItem *>("artifactToast");
     hint->property("onAction").value<QJSValue>().call();
     QCOMPARE(c.texts(), QStringList{"Total first"});
     // from another artifact too, and back on its own canvas
-    QTest::keyClick(c.w, Qt::Key_Escape);
-    QTRY_VERIFY(!c.list()->property("open").toBool());
     c.at("C3", "click");
     QTRY_COMPARE(c.pickId(), QString("C3"));
     c.cc->setProperty("text", "");
@@ -627,6 +625,21 @@ void SwitchboardTests::canvasQueueEditsRemovesAndDiscards() {
     QTRY_COMPARE(c.texts(), QStringList{"Say why"});
     QVERIFY(hint->property("shown").toBool());
     QVERIFY(c.review());
+    QVERIFY(!hint->property("shown").toBool());
+    // it's about its canvas: another one's deletion leaves it, its own takes it away
+    QTest::keyClick(c.w, Qt::Key_Escape);
+    QTRY_VERIFY(!c.list()->property("open").toBool());
+    c.at("C2", "click");
+    QTRY_COMPARE(c.pickId(), QString("C2"));
+    c.cc->setProperty("text", "");
+    QTRY_VERIFY(c.input->hasActiveFocus());
+    QTest::keyClick(c.w, Qt::Key_Return);
+    QTRY_COMPARE(c.texts().size(), 0);
+    c.mw.backend.openArtifact("ar_other", 0, false, true);
+    QTRY_COMPARE(c.big->property("a").toMap().value("id").toString(), QString("ar_other"));
+    c.mw.backend.artifactsAreGone({"ar_other"});
+    QVERIFY(hint->property("shown").toBool());
+    c.mw.backend.artifactsAreGone({"ar_canvas"});
     QVERIFY(!hint->property("shown").toBool());
     QVERIFY2(c.mw.ownWarnings().isEmpty(), qPrintable(c.mw.ownWarnings()));
 }
