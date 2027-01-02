@@ -1203,6 +1203,34 @@ void SwitchboardTests::workDetailNamesModels() {
     QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
 }
 
+// A seen piece that New results keeps for its open request looks as read as one in Earlier.
+void SwitchboardTests::workKeptByItsRequestLooksSeen() {
+    MainWindowHarness mw;
+    QVERIFY(mw.ready);
+    seedWindow(mw.backend, mw.pid);
+    WorkSeed work;
+    QJsonObject seen = work.card("k1", "Gift wrap at checkout", "new", "", "", 9, 30), fresh = work.card("k2", "Faster product search", "new", "report", "Results in 90 ms", 9, 20);
+    seen["status"] = "stopped";
+    seen["pulls"] = QJsonArray{work.pull("storefront", 219, "Gift wrap at checkout", true, "pending")};
+    work.cards = QJsonArray{seen, fresh};
+    work.serve(mw);
+    std::unique_ptr<QQmlApplicationEngine> engine;
+    QQuickWindow *w = mw.open(engine);
+    QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+    w->resize(1440, 900);
+    QQuickItem *page = workTab(w);
+    QTRY_COMPARE(groupsOf(page), QString("needs 0, ready 0, new 2, working 0, earlier 0"));
+    auto tint = [&](const char *title) {
+        for (QQuickItem *p = workNamed(page, title); p; p = p->parentItem())
+            if (const QVariant g = p->property("glyph"); g.isValid()) return g.value<QJSValue>().property("tint").toVariant().value<QColor>();
+        return QColor();
+    };
+    QVERIFY(tint("Gift wrap at checkout").isValid());
+    QVERIFY(tint("Gift wrap at checkout") != tint("Faster product search"));
+    QVERIFY2(textsIn(workNamed(page, "Gift wrap at checkout")).contains("Stopped"), qPrintable(textsIn(page)));
+    QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+}
+
 // The chat page too, but for what the agent wrote as a message and the user's answer.
 void SwitchboardTests::chatNamesModels() {
     MainWindowHarness mw;
