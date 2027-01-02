@@ -318,7 +318,7 @@ void SwitchboardTests::approvalModalShowsHowARemoteEndEnded() {
 }
 
 // An approval request is told as a notification of its own: once per card, keyed by it,
-// naming only the device, living as long as the card, even with "Sound only"; it closes
+// naming only the device, even with "Sound only"; it closes
 // when the card goes, and the setting's own switch silences it.
 void SwitchboardTests::notifyApprovalRequests() {
     TempPrefs prefs;
@@ -341,8 +341,6 @@ void SwitchboardTests::notifyApprovalRequests() {
     const Note note = sink.shown[0].second;
     QCOMPARE(note.summary, QString("Approve a change from Pixel 9?"));
     QVERIFY(!note.body.contains("secret words") && !note.body.contains("backup"));
-    QVERIFY(note.sticky);
-    QCOMPARE(note.timeoutMs, 90000);
     QCOMPARE(chime.plays, 1);
     const int keyA = sink.shown[0].first;
     // the same card again: not told twice; a second card: its own notification

@@ -2,7 +2,8 @@
 
 // Desktop notifications and the chime: what needs the user (an inbox item: an approval, a
 // question, a sign-in, an automation that couldn't start) and, if asked for, a chat the user
-// started finishing its turn. Settings → Notifications: Off, Sound only, Sound and notification.
+// started finishing its turn. Settings → Notifications: Off, Sound only, Notification only, Sound and
+// notification.
 // Notifier decides what to say and when; a NotificationSink shows it (DBusNotifications: the
 // freedesktop service over the session bus) and a Chime plays the sound, so tests give it fakes.
 
@@ -22,11 +23,9 @@ class QWindow;
 
 // One notification as the app means it; the sink turns it into the desktop's.
 struct Note {
-    QString summary;     // plain text
-    QString body;        // plain text (a sink whose desktop reads markup escapes it)
-    int urgency = 1;     // 0 low, 1 normal, 2 critical
-    bool sticky = false; // waits until it's seen (Omarchy's shell keeps it on screen)
-    int timeoutMs = -1;  // expire_timeout: -1 the desktop's default, 0 never
+    QString summary; // plain text
+    QString body;    // plain text (a sink whose desktop reads markup escapes it)
+    int urgency = 1; // 0 low, 1 normal, 2 critical
 };
 
 // Where notifications go. show() under a key the app picks: again under the same key, it
@@ -36,6 +35,7 @@ class NotificationSink : public QObject {
     Q_OBJECT
 public:
     using QObject::QObject;
+    static constexpr int ShowMs = 5000; // how long one stays on screen (Notifier closes it then)
     virtual bool available() const = 0; // a notification service answers
     virtual void show(int key, const Note &note) = 0;
     virtual void close(int key) = 0;
@@ -99,7 +99,7 @@ private:
     friend class SwitchboardTests;
 };
 
-// The sound: played for each notification (and alone in "Sound only").
+// The sound: played for each notification but in "Notification only" (and alone in "Sound only").
 class Chime : public QObject {
     Q_OBJECT
 public:
@@ -112,7 +112,7 @@ public:
 
 class Notifier : public QObject {
     Q_OBJECT
-    // "off", "sound" (the chime only) or "both" (a notification and the chime)
+    // "off", "sound" (the chime only), "silent" (a notification only) or "both"
     Q_PROPERTY(QString mode READ mode WRITE setMode NOTIFY settingsChanged)
     Q_PROPERTY(bool needsYou READ needsYou WRITE setNeedsYou NOTIFY settingsChanged)
     Q_PROPERTY(bool finished READ finished WRITE setFinished NOTIFY settingsChanged)
@@ -147,7 +147,7 @@ public:
     // What one inbox item says: chat is the chat's name, project the project's.
     static Note describe(const QVariantMap &item, const QString &chat, const QString &project);
     // What an approval request says: the device only, never the change (a lock screen shows it).
-    static Note approvalNote(const QVariantMap &card, qint64 now);
+    static Note approvalNote(const QVariantMap &card);
 
 signals:
     void settingsChanged();
@@ -171,6 +171,11 @@ private:
     void streamEvent(const QVariantMap &ev);
     void modelWaitEnded(const QString &threadId);
     void flush();
+    bool showsNotes() const; // the mode has notifications, not the chime alone
+    void show(int key, const Note &note);
+    void stopTimer(int key); // the next show() gives it its whole time again
+    void close(int key);
+    void forget(int key);
     void showNeeds();
     void showMachines();
     void showDone();
@@ -210,6 +215,7 @@ private:
     QHash<QString, QString> m_failed;
     Shown m_needs, m_done;
     Shown m_machines; // machines' notices, which aren't in Needs you (Ui.machineNotice)
+    QHash<int, QTimer *> m_expiry; // what's on screen, by key: closed when its time is over
     int m_nextKey = 1, m_testKey = 0;
     qint64 m_lastFinish = 0;            // the newest run_finished event taken (a replay is older)
     qint64 m_lastChime = -1;
