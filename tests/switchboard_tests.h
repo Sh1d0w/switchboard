@@ -1027,7 +1027,9 @@ private slots:
     void downloadFailures();
     void downloadOpensOnlyWhenQuick();
     void downloadUnderTwoNamesIsOne();
+    void downloadResumesUnderTheNameClicked();
     void downloadNamesAreSafe();
+    void downloadKeepsAnSvgsName();
     void fileRowShowsItsDownload();
     void documentCardShowsItsDownload();
     // media_tests.cpp

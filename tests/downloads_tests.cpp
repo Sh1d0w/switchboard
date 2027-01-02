@@ -203,7 +203,7 @@ void SwitchboardTests::downloadOpensOnlyWhenQuick() {
         t.d.start("File", t.file(name));
         if (!t.came(name, 1024))
             return false;
-        t.clock += ms;
+        t.pass(ms);
         t.host.letGo();
         return QTest::qWaitFor([&] { return t.phase(name) == "done"; }, 5000);
     };
@@ -220,6 +220,7 @@ void SwitchboardTests::downloadOpensOnlyWhenQuick() {
     t.d.shows(key, false);
     QCOMPARE(t.state(name).value("recent").toBool(), false);
     t.front = false;
+    t.d.shows(key, true); // (quick and its row shown, but the user is in another app)
     QVERIFY(run(100));
     QVERIFY(m_opened.isEmpty());
     QCOMPARE(t.told.count(), 0);
@@ -250,7 +251,7 @@ void SwitchboardTests::downloadUnderTwoNamesIsOne() {
     QCOMPARE(t.host.log.last().headers.value("range"), QByteArray("bytes=307200-"));
     m_opened.clear();
     t.d.start("File", t.file(twin));
-    const QString copy = Backend::blobPath(t.sha, name);
+    const QString copy = Backend::blobPath(t.sha, twin);
     QCOMPARE(t.phase("report.html"), QString()); // (not in Downloads yet: still offered)
     QCOMPARE(m_opened, QList<QUrl>{QUrl::fromLocalFile(copy)});
     Backend again(t.host.url());
@@ -266,6 +267,39 @@ void SwitchboardTests::downloadUnderTwoNamesIsOne() {
     QCOMPARE(again.m_downloads->state("File", t.sha, twin).value("here").toBool(), false);
 }
 
+// Resumed from the row that names it otherwise, it ends as that name says: saved, or opened.
+void SwitchboardTests::downloadResumesUnderTheNameClicked() {
+    DownloadsBench t('i');
+    const QString csv = "page.csv", html = "page.html", key = "File:" + t.sha;
+    QDesktopServices::setUrlHandler("file", this, "opened");
+    const auto unhandle = qScopeGuard([] { QDesktopServices::unsetUrlHandler("file"); });
+    m_opened.clear();
+    t.d.shows(key, true);
+    auto half = [&](const QString &name) {
+        t.host.blobHold = 300 * 1024;
+        t.d.start("File", t.file(name));
+        const bool here = t.came(name, 300 * 1024);
+        t.clock += 1000;
+        t.d.stop(key);
+        return here;
+    };
+    QVERIFY(half(csv));
+    t.d.start("File", t.file(html));
+    QTRY_COMPARE(t.phase(html), QString("done"));
+    QCOMPARE(t.saved(), QStringList{html});
+    QCOMPARE(t.read(html), t.bytes);
+    QCOMPARE(t.host.log.last().headers.value("range"), QByteArray("bytes=307200-"));
+    QVERIFY(m_opened.isEmpty());
+    // the other way round: what is opened never has the unsafe name
+    QVERIFY(QFile::remove(t.folder.filePath(html)) && QFile::remove(Backend::blobPath(t.sha, html)));
+    QVERIFY(half(html));
+    t.d.start("File", t.file(csv));
+    QTRY_COMPARE(m_opened, QList<QUrl>{QUrl::fromLocalFile(Backend::blobPath(t.sha, csv))});
+    QVERIFY(t.saved().isEmpty());
+    QCOMPARE(t.host.log.last().headers.value("range"), QByteArray("bytes=307200-"));
+    QCOMPARE(t.host.count("GET", "/blobs/"), 4);
+}
+
 // An agent's name can't lead out of Downloads, nor replace what is there.
 void SwitchboardTests::downloadNamesAreSafe() {
     DownloadsBench t('f');
@@ -274,6 +308,10 @@ void SwitchboardTests::downloadNamesAreSafe() {
     QCOMPARE(Backend::attachmentFileName("site.tar.gz"), QString("site.tar.gz"));
     QCOMPARE(Backend::attachmentFileName("nul.zip"), QString("nul_.zip"));
     QCOMPARE(Backend::attachmentFileName("..."), QString("file"));
+    // (an id that is no blob's is never looked for, nor remembered)
+    t.d.start("File", {{"sha", "../../x"}, {"name", "a.txt"}});
+    t.d.saveAs({{"sha", "../../x"}, {"name", "a.txt"}}, t.folder.filePath("a.txt"));
+    QVERIFY(t.d.m_runs.isEmpty() && t.d.m_items.isEmpty());
     QFile mine(t.folder.filePath("x.desktop"));
     QVERIFY(mine.open(QIODevice::WriteOnly) && mine.write("mine") == 4);
     mine.close();
@@ -286,6 +324,22 @@ void SwitchboardTests::downloadNamesAreSafe() {
     QCOMPARE(t.read("x.desktop"), QByteArray("mine"));
     QTRY_COMPARE(t.phase("../x.desktop"), QString("done"));
     QVERIFY(!(QFile::permissions(t.folder.filePath("x (2).desktop")) & QFileDevice::ExeOwner));
+}
+
+// An SVG is a file, not a picture: its extension stays. A copy the app's end cut short is cleared.
+void SwitchboardTests::downloadKeepsAnSvgsName() {
+    DownloadsBench t('j');
+    QVariantMap svg = t.file("logo.svg");
+    svg["mime"] = "image/svg+xml";
+    t.d.start("File", svg);
+    QTRY_COMPARE(t.saved(), QStringList{"logo.svg"});
+    QTRY_COMPARE(t.phase("logo.svg"), QString("done"));
+    QFile half(t.folder.filePath("big.zip.0123abcd.part"));
+    QVERIFY(half.open(QIODevice::WriteOnly) && half.setFileTime(QDateTime::currentDateTime().addSecs(-3600), QFileDevice::FileModificationTime));
+    half.close();
+    QSettings().setValue("downloads/copying/0123abcd", half.fileName());
+    Backend again(t.host.url());
+    QCOMPARE(t.saved(), QStringList{"logo.svg"});
 }
 
 // The row in the chat: it opens into its progress, its buttons stop it and go on, it ends with

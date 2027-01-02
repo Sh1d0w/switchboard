@@ -16,7 +16,12 @@
 #include <QUuid>
 #include <algorithm>
 
-static const QString savedKeys = QStringLiteral("downloads/saved"), askedKeys = QStringLiteral("downloads/asked");
+static const QString savedKeys = QStringLiteral("downloads/saved"), askedKeys = QStringLiteral("downloads/asked"), copyKeys = QStringLiteral("downloads/copying");
+
+static bool isSha(const QString &sha) {
+    static const QRegularExpression hex("^[0-9a-f]{64}$");
+    return hex.match(sha).hasMatch();
+}
 
 // a whole copy of it in the cache, under whatever name it was first asked for ("" none);
 // toOpen: only under a name that is safe to open
@@ -56,6 +61,15 @@ Downloads::Downloads(Backend *backend) : QObject(backend), m_backend(backend) {
     for (const QString &k : s.childKeys())
         if (keptOf(Backend::blobPath(k.section('-', 1), s.value(k).toMap().value("name").toString())) == 0)
             s.remove(k);
+    s.endGroup();
+    s.beginGroup(copyKeys); // (the app ended in the middle of a copy)
+    for (const QString &k : s.childKeys()) {
+        const QFileInfo part(s.value(k).toString());
+        if (part.exists() && part.lastModified().secsTo(QDateTime::currentDateTime()) < 60)
+            continue; // (another window of the app may be writing it)
+        QFile::remove(part.filePath());
+        s.remove(k);
+    }
 }
 
 // Only inert kinds open directly: the name may come from an agent, and the desktop picks the app
@@ -96,8 +110,7 @@ Downloads::Item *Downloads::known(const QString &kind, const QString &sha, const
 }
 
 QVariantMap Downloads::state(const QString &kind, const QString &sha, const QString &name) {
-    static const QRegularExpression hex("^[0-9a-f]{64}$");
-    if (!hex.match(sha).hasMatch())
+    if (!isSha(sha))
         return {{"phase", QString()}};
     const Item *known = this->known(kind, sha, name);
     Item d = known ? *known : Item{kind, sha, name};
@@ -111,7 +124,7 @@ QVariantMap Downloads::state(const QString &kind, const QString &sha, const QStr
 
 void Downloads::start(const QString &kind, const QVariantMap &file) {
     const QString sha = file.value("sha").toString(), name = file.value("name").toString(), key = kind + ":" + sha;
-    if (m_runs.contains(key))
+    if (!isSha(sha) || m_runs.contains(key))
         return;
     const Item *was = known(kind, sha, name);
     if (was && was->phase == "done" && !was->saved.isEmpty()) {
@@ -136,14 +149,17 @@ void Downloads::saveAs(const QVariantMap &file, const QString &target) {
     Item item{QStringLiteral("Save"), file.value("sha").toString(), file.value("name").toString(), file.value("mime").toString()};
     item.total = file.value("size").toLongLong();
     item.target = target.startsWith(QLatin1String("file:"), Qt::CaseInsensitive) ? QUrl(target).toLocalFile() : target;
-    if (!item.target.isEmpty() && !m_runs.contains(item.key()))
+    if (isSha(item.sha) && !item.target.isEmpty() && !m_runs.contains(item.key()))
         begin(item);
 }
 
 void Downloads::begin(Item item) {
     const QString key = item.key();
     if (const Item *was = known(item.kind, item.sha, item.name); was && was->phase != "done") {
-        item.name = was->name; // (another row may name it otherwise: what came is under the first name)
+        // (another row names it otherwise: what came goes on under this name, which says what becomes of it)
+        const QString old = Backend::blobPath(item.sha, was->name), path = Backend::blobPath(item.sha, item.name);
+        if (old != path && !m_backend->m_blobJobs.contains(old) && !m_backend->m_blobJobs.contains(path) && keptOf(path) == 0)
+            QFile::rename(old + ".part", path + ".part");
         item.received = was->received;
         item.opened = was->opened;
         if (item.total <= 0)
@@ -182,9 +198,8 @@ void Downloads::begin(Item item) {
 }
 
 // Copies from to dir/name (a new name when one is there), or over target. On a thread of the pool.
-static QString copyOut(const QString &from, const QString &target, bool over, const std::function<QString()> &newName, QString *why) {
-    // (a name of its own: NAME.part may be a browser's)
-    QFile in(from), out(target + "." + QUuid::createUuid().toString(QUuid::Id128).left(8) + ".part");
+static QString copyOut(const QString &from, const QString &part, const QString &target, bool over, const std::function<QString()> &newName, QString *why) {
+    QFile in(from), out(part);
     if (!in.open(QIODevice::ReadOnly)) {
         *why = in.errorString();
         return {};
@@ -210,7 +225,7 @@ static QString copyOut(const QString &from, const QString &target, bool over, co
     QString to = target;
     if (over)
         QFile::remove(to);
-    for (int n = 0; n < 10; ++n, to = newName()) // (rename never replaces: another file took the name meanwhile)
+    for (int n = 0; n < (over ? 1 : 10); ++n, to = newName()) // (rename never replaces: another file took the name meanwhile)
         if (QFile::rename(out.fileName(), to))
             return to;
     *why = out.errorString();
@@ -234,16 +249,27 @@ void Downloads::arrived(const QString &key, int handle, const QString &path) {
     if (!item.saving)
         return done(key);
     const bool over = !item.target.isEmpty();
-    const QString name = item.mime.startsWith("image/") ? Backend::pictureFileName(item.name, item.mime) : Backend::attachmentFileName(item.name);
+    const QString name = Backend::isPicture(item.mime) ? Backend::pictureFileName(item.name, item.mime) : Backend::attachmentFileName(item.name);
     auto local = [](const QString &url) { return url.startsWith(QLatin1String("file:")) ? QUrl(url).toLocalFile() : url; };
     const QString target = over ? item.target : local(m_backend->downloadPath(name));
+    // (a name of its own: NAME.part may be a browser's)
+    const QString id = QUuid::createUuid().toString(QUuid::Id128).left(8), part = target + "." + id + ".part";
+    QSettings().setValue(copyKeys + "/" + id, part);
     const QPointer<Downloads> alive(this);
-    QThreadPool::globalInstance()->start([alive, key, handle, path, target, over] {
-        const QFileInfo t(target);
+    QThreadPool::globalInstance()->start([alive, key, handle, path, target, over, name, id, part] {
+        const QFileInfo t(target), plain(name);
         int n = 1;
         QString why;
-        const QString base = t.completeBaseName(), ext = t.suffix().isEmpty() ? QString() : "." + t.suffix();
-        const QString saved = copyOut(path, target, over, [&] { return t.dir().filePath(QStringLiteral("%1 (%2)%3").arg(base).arg(++n).arg(ext)); }, &why);
+        const QString base = plain.completeBaseName(), ext = plain.suffix().isEmpty() ? QString() : "." + plain.suffix();
+        auto newName = [&] {
+            QString to;
+            do
+                to = t.dir().filePath(QStringLiteral("%1 (%2)%3").arg(base).arg(++n).arg(ext));
+            while (QFile::exists(to));
+            return to;
+        };
+        const QString saved = copyOut(path, part, target, over, newName, &why);
+        QSettings().remove(copyKeys + "/" + id);
         const bool room = !saved.isEmpty() || roomIn(t.path(), QFileInfo(path).size());
         QMetaObject::invokeMethod(qApp, [alive, key, handle, saved, room, why] {
             if (alive)
@@ -288,8 +314,10 @@ void Downloads::done(const QString &key) {
         if (item.kind != "Pages" || item.total > 20 * 1024 * 1024)
             tell(item);
     } else if (item.kind == "File" && item.saved.isEmpty()) {
-        if (quick)
+        if (quick && inFront())
             QDesktopServices::openUrl(QUrl::fromLocalFile(item.path));
+        else if (!item.opened)
+            tell(item);
     } else if (!item.saved.isEmpty() && !item.opened) {
         tell(item);
     }
@@ -340,6 +368,8 @@ void Downloads::returned() {
         emit told(tr("Downloaded %n files", "", int(ended.size())), tr("Show in folder"), ended.last().key());
         return;
     }
+    // (each replaces the one before: a failure stays)
+    std::stable_partition(ended.begin(), ended.end(), [](const Item &i) { return i.phase == "done"; });
     for (const Item &item : std::as_const(ended))
         tell(item);
 }
@@ -395,7 +425,10 @@ void Downloads::shows(const QString &key, bool on) {
 void Downloads::tick() {
     const qint64 t = now();
     for (const QString &key : m_runs.keys()) {
-        Run &run = m_runs[key];
+        const auto it = m_runs.find(key);
+        if (it == m_runs.end()) // (ended by who heard of another)
+            continue;
+        Run &run = *it;
         Item item = m_items.value(key);
         if (item.saving) {
             if (!item.opened && t - run.at >= OpenMs) {

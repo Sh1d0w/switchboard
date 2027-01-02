@@ -5497,6 +5497,7 @@ void Backend::cacheBlob(const QString &sha, const QString &name, std::function<v
             emit toast(tr("Couldn't download the file: %1").arg(why));
     };
     if (!hex.match(sha).hasMatch()) {
+        m_blobStatus = 0;
         if (failed)
             failed(tr("not a file id"));
         return;
@@ -5658,7 +5659,7 @@ void Backend::fetchBlobPart(const QString &sha, const QString &path) {
         if (parts->total() < 0) // (a server that didn't say: this is all of it)
             parts->setTotal(job->at);
         if (parts->complete())
-            return endBlobJob(path, parts->finish() ? QString() : tr("couldn't save it to %1").arg(path), BlobNotWritten);
+            return parts->finish() ? endBlobJob(path, QString()) : endBlobJob(path, tr("couldn't save it to %1").arg(path), BlobNotWritten);
         if (job->at < (job->until >= 0 ? job->until : parts->total())) // (cut short)
             return retryBlobJob(sha, path, tr("the download stopped before the end"));
         fetchBlobPart(sha, path);
@@ -6140,12 +6141,18 @@ QString Backend::partTitle(const QString &title, const QString &part) {
     return cutName(cleanName(title), 190 - int(tail.toUtf8().size())) + tail; // (10: a version)
 }
 
-QString Backend::pictureFileName(const QString &name, const QString &mime) {
-    // the extensions each picture type keeps, the first the one added
+// the extensions a picture type keeps, the first the one added (none: the apps don't show it as a picture)
+static QStringList pictureExts(const QString &mime) {
     static const QHash<QString, QStringList> types{{"image/png", {"png"}}, {"image/jpeg", {"jpg", "jpeg"}}, {"image/gif", {"gif"}},
                                                    {"image/webp", {"webp"}}, {"image/bmp", {"bmp"}}};
+    return types.value(mime.section(QLatin1Char(';'), 0, 0).trimmed().toLower());
+}
+
+bool Backend::isPicture(const QString &mime) { return !pictureExts(mime).isEmpty(); }
+
+QString Backend::pictureFileName(const QString &name, const QString &mime) {
     static const QStringList pictures{"png", "jpg", "jpeg", "gif", "webp", "bmp"};
-    const QStringList exts = types.value(mime.section(QLatin1Char(';'), 0, 0).trimmed().toLower());
+    const QStringList exts = pictureExts(mime);
     const QString own = ownExtension(cleanName(name));
     QString e;
     if (!own.isEmpty() && exts.contains(own.toLower()))

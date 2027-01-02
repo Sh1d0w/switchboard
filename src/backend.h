@@ -870,6 +870,7 @@ public:
     // else with the type's added ("evil.html" as a PNG is "evil.html.png"); "image" when nothing
     // is left of the name. A type that is no picture's ends in a picture's own extension or "bin".
     Q_INVOKABLE static QString pictureFileName(const QString &name, const QString &mime);
+    static bool isPicture(const QString &mime); // (SVG is markup: a file)
     static QString attachmentFileName(const QString &name);
     // A file:// URL in the Downloads folder for name that nothing there has yet ("Plan (2).html").
     Q_INVOKABLE QString downloadPath(const QString &name) const;
