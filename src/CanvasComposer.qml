@@ -7,9 +7,7 @@ import Switchboard
 // The design canvas's comment pop-up, over the canvas (ArtifactPanel lays it over the page).
 // The page only says which part of the design was clicked and where it is on screen (the
 // sb-canvas bridge); the text, the send and what was sent are the app's own, so the page can
-// never put words in a chat. On a canvas the comment waits with the others (`queueing`: Add, or
-// Save for one that waits already; CanvasQueue sends them together); on a document's page it is
-// sent at once. compose() and composeAll() write the message.
+// never put words in a chat. On a canvas it waits with the others (`queueing`), else it is sent at once.
 //
 // It sits above the part, with a caret pointing at it (below it when there's no room above),
 // and follows it as the canvas pans and zooms; a part out of sight keeps it at the canvas's
@@ -19,8 +17,8 @@ import Switchboard
 // picker (MentionPicker: the same trigger rules, accounts, filter and keys) and its tokens are
 // the composer's @model tokens (Mentions: atomic, styled, dropped when an edit breaks one, a
 // gone model's underlined in red, and then it won't send). The comment still goes to the
-// canvas's chat, with the tokens as the message's `mentions`, so the server does what it does for a chat's message: that chat asks the model as a consult agent,
-// a coordinator starts an agent on it.
+// canvas's chat, the tokens as its `mentions`: that chat asks the model as a consult agent, a
+// coordinator starts an agent on it.
 Item {
     id: cc
     objectName: "canvasComposer"

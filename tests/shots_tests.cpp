@@ -146,7 +146,7 @@ void SwitchboardTests::readmeCaptures() {
     noCaret();
     mw.shot(w, "readme-chat");
 
-    // the design canvas, large: a comment written above one part, a pin on one sent before
+    // the design canvas, large: a comment written above one part, one on another part waiting
     w->resize(1640, 880); // (wide and short: the artboards get the room)
     b.openArtifact("ar_canvas", 0, false, true);
     auto *viewer = w->findChild<QObject *>("artifactViewer");
@@ -163,9 +163,9 @@ void SwitchboardTests::readmeCaptures() {
     QObject *big = viewer->property("panel").value<QObject *>();
     QTRY_VERIFY_WITH_TIMEOUT(big->property("canvas").toBool(), 20000);
     QTest::qWait(800);
-    big->setProperty("sentLog", QVariantMap{{"order", QVariantList{"B2"}},
-                                           {"byId", QVariantMap{{"B2", QVariantList{QVariantMap{{"text", "Price first, then the grind"}, {"version", 3}}}}}}});
-    QMetaObject::invokeMethod(big, "page", Q_ARG(QVariant, "mark"), Q_ARG(QVariant, QVariantList{"B2"}), Q_ARG(QVariant, QVariant()));
+    auto *queue = big->findChild<QObject *>("canvasQueue");
+    QVERIFY(queue);
+    QMetaObject::invokeMethod(queue, "add", Q_ARG(QVariant, (QVariantMap{{"id", "B2"}, {"label", "Price"}, {"version", 3}})), Q_ARG(QVariant, "Price first, then the grind"), Q_ARG(QVariant, QVariantList{}));
     QMetaObject::invokeMethod(big, "page", Q_ARG(QVariant, "tool"), Q_ARG(QVariant, "comment"), Q_ARG(QVariant, QVariant()));
     // (synthetic pointer events through the page's own handlers: the click path)
     QMetaObject::invokeMethod(web, "runJavaScript", Q_ARG(QString, QStringLiteral(R"((function click() {
@@ -183,9 +183,8 @@ void SwitchboardTests::readmeCaptures() {
     QTest::qWait(1200);
     QTest::mouseMove(w, QPoint(1630, 870));
     mw.shot(w, "readme-canvas");
-    // (the comment put away unsent: its draft would hold the view open)
-    big->setProperty("drafts", QVariantMap{});
-    QMetaObject::invokeMethod(big, "closeComposer", Q_ARG(QVariant, false));
+    QMetaObject::invokeMethod(big, "dropComposer");
+    QMetaObject::invokeMethod(queue, "discard");
     QMetaObject::invokeMethod(viewer, "close");
     w->resize(1480, 1140);
 

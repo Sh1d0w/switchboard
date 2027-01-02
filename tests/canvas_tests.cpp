@@ -535,7 +535,7 @@ void SwitchboardTests::canvasQueueEditsRemovesAndDiscards() {
     QTest::keyClick(c.w, Qt::Key_Escape);
     QTRY_COMPARE(c.texts(), (QStringList{"One?", "Two!"}));
     QCOMPARE(c.toast(), QString("Comment on C2 removed"));
-    QMetaObject::invokeMethod(c.big->findChild<QObject *>("canvasQueue"), "undo");
+    QMetaObject::invokeMethod(c.big->findChild<QObject *>("canvasQueue"), "undo", Q_ARG(QVariant, QVariant()));
     QCOMPARE(c.texts(), (QStringList{"One?", "Two!", "Three"}));
 
     // 50: no more by Add, and the words stay in the field
@@ -592,6 +592,15 @@ void SwitchboardTests::canvasQueueEditsRemovesAndDiscards() {
     QTRY_COMPARE(c.texts().size(), 0);
     QTRY_COMPARE(c.toast(), QString("Comment on C3 removed"));
     QVERIFY(!c.list()->property("open").toBool());
+    // its Undo is its own, whatever was removed since
+    QVERIFY(c.add("C2", "Say why"));
+    QVERIFY(c.review());
+    clickOn(c.w, itemsNamed(c.list(), "canvasQueueRemove").value(0));
+    QTRY_COMPARE(c.texts().size(), 0);
+    auto *hint = c.big->findChild<QQuickItem *>("artifactToast");
+    QTRY_VERIFY(hint->property("shown").toBool());
+    hint->property("onAction").value<QJSValue>().call();
+    QCOMPARE(c.texts(), QStringList{"Total first"});
     QVERIFY2(c.mw.ownWarnings().isEmpty(), qPrintable(c.mw.ownWarnings()));
 }
 
@@ -629,8 +638,14 @@ void SwitchboardTests::canvasQueueHoldsTheVersionAndSurvives() {
         // the user steps to the newest by hand, and comments there: each keeps its own version
         QTest::keyClick(c.w, Qt::Key_Escape);
         QTRY_VERIFY(!c.list()->property("open").toBool());
-        c.mw.backend.openArtifact("ar_canvas", 0, false, true);
-        QTRY_COMPARE(c.big->property("a").toMap().value("version").toInt(), 5);
+        const auto press = [&](const char *name) { clickOn(c.w, itemsNamed(qobject_cast<QQuickItem *>(c.big), name).value(0)); };
+        const auto shows = [&] { return c.big->property("a").toMap().value("version").toInt(); };
+        press("artifactStepNewer");
+        QTRY_COMPARE(shows(), 4);
+        press("artifactStepOlder");
+        QTRY_COMPARE(shows(), 3);
+        press("artifactOlder");
+        QTRY_COMPARE(shows(), 5);
         // half written as the view closes: kept too, and the window says so
         QVERIFY(c.open("ar_canvas"));
         QTest::keyClick(c.w, Qt::Key_C);
@@ -660,11 +675,26 @@ void SwitchboardTests::canvasQueueHoldsTheVersionAndSurvives() {
     QTRY_VERIFY(!c.mw.backend.property("artifactHeld").toBool());
     c.agentSaves("ar_canvas", 6);
     QTRY_COMPARE(c.big->property("a").toMap().value("version").toInt(), 6);
-    // deleted: its comments go with it, the one half written too
     QTRY_VERIFY_WITH_TIMEOUT(c.big->property("canvas").toBool(), 20000);
-    QMetaObject::invokeMethod(c.big, "openComposer", Q_ARG(QVariant, QString("B2")), Q_ARG(QVariant, QString("Price")), Q_ARG(QVariant, QVariant()), Q_ARG(QVariant, QVariant()), Q_ARG(QVariant, QString()));
-    c.cc->setProperty("text", "Gone with it");
+    const auto openOn = [&](const QString &uid) {
+        QMetaObject::invokeMethod(c.big, "openComposer", Q_ARG(QVariant, QString("B2")), Q_ARG(QVariant, QString("Price")), Q_ARG(QVariant, QVariant()), Q_ARG(QVariant, QVariant()), Q_ARG(QVariant, uid));
+    };
+    // v7 is on its way when the user begins to comment: v6 stays
+    bool held = false;
+    c.duringGet = [&] { openOn(QString()); held = c.mw.backend.property("artifactHeld").toBool(); };
+    c.agentSaves("ar_canvas", 7);
+    QTRY_VERIFY(held);
+    QTRY_COMPARE(c.big->property("a").toMap().value("latest").toInt(), 7);
+    c.cc->setProperty("text", "Waits");
+    QMetaObject::invokeMethod(c.big, "addComment");
+    QCOMPARE(c.texts(), QStringList{"Waits"});
+    QCOMPARE(c.big->property("a").toMap().value("version").toInt(), 6);
+    // deleted: its comments go with it, the one open in the pop-up too, and nothing offers an Undo
+    openOn(c.mw.backend.canvasNotes("ar_canvas").value("items").toList().value(0).toMap().value("uid").toString());
+    QCOMPARE(c.cc->property("text").toString(), QString("Waits"));
     c.mw.backend.artifactsAreGone({"ar_canvas"});
+    QVERIFY(!c.big->property("commentOpen").toBool());
+    QVERIFY2(!c.toast().contains("removed"), qPrintable(c.toast()));
     c.mw.backend.closeArtifact();
     QCOMPARE(c.mw.backend.canvasNotes("ar_canvas"), QVariantMap());
     QVERIFY2(c.mw.ownWarnings().isEmpty(), qPrintable(c.mw.ownWarnings()));
@@ -1043,6 +1073,7 @@ void SwitchboardTests::canvasFailureAfterLeavingIsSaid() {
     };
     QVERIFY(c.sendAll());
     QTRY_COMPARE(c.posted.size(), 1);
+    QTRY_VERIFY2(toast->property("message").toString().startsWith("Comment sent to "), qPrintable(toast->property("message").toString()));
     QCOMPARE(sent(2), opus);
     QTRY_COMPARE(c.mw.backend.canvasNotes("ar_canvas"), QVariantMap());
     QVERIFY(c.open("ar_canvas"));

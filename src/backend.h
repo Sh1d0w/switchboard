@@ -159,8 +159,7 @@ class Backend : public QObject {
     // reconnect): {max_file, max_message, max_files, chunk, chunked}. A server without the route
     // (404) takes 20 MB a file and 50 MB a message by one POST each: chunked false.
     Q_PROPERTY(QVariantMap uploadLimits READ uploadLimits NOTIFY uploadLimitsChanged)
-    // While set, an agent's new version of the open artifact doesn't replace the one shown (only
-    // "latest" moves): the user is commenting on what they see.
+    // The user is commenting on the version shown: an agent's new one only moves "latest".
     Q_PROPERTY(bool artifactHeld MEMBER m_artifactHeld NOTIFY artifactHeldChanged)
     // Bumped when a video's review notes on this computer change; bind as
     // (backend.videoNotesRev, backend.videoDraftCount(id)).
@@ -825,8 +824,7 @@ public:
     // their notes and comments on this computer go, artifactsGone tells the views. Safe to repeat.
     Q_INVOKABLE void artifactsAreGone(const QStringList &ids);
     // ---- comments on a design canvas not sent yet (CanvasQueue.qml), on this computer only ----
-    // {items: [{uid, id, label, version, text, mentions}]}, in the order they were added; {} for
-    // none or a bad id. Stored at once, whole or not at all: "" when saved, else why not.
+    // {items: [{uid, id, label, version, text, mentions}]}; setting answers "" or why it isn't saved.
     Q_INVOKABLE QVariantMap canvasNotes(const QString &artifactId);
     Q_INVOKABLE QString setCanvasNotes(const QString &artifactId, const QVariantMap &notes);
     Q_INVOKABLE void removeCanvasNotes(const QString &artifactId);

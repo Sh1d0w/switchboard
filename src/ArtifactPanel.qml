@@ -171,9 +171,9 @@ Rectangle {
                     tip: panel.showSource ? qsTr("Show the preview") : qsTr("Show the source")
                     onClicked: panel.showSource = !panel.showSource
                 }
-                IconButton { icon: "chevron-left"; tip: qsTr("Older version"); visible: !panel.editing && !panel.deleteArmed; enabled: (panel.a.version || 1) > 1; opacity: enabled ? 1 : 0.3; onClicked: backend.openArtifact(panel.a.id, panel.a.version - 1) }
+                IconButton { objectName: "artifactStepOlder"; icon: "chevron-left"; tip: qsTr("Older version"); visible: !panel.editing && !panel.deleteArmed; enabled: (panel.a.version || 1) > 1; opacity: enabled ? 1 : 0.3; onClicked: backend.openArtifact(panel.a.id, panel.a.version - 1) }
                 Text { textFormat: Text.PlainText; visible: !panel.deleteArmed; text: "v" + (panel.a.version || 1) + (panel.a.version < panel.a.latest ? " / " + panel.a.latest : ""); color: Ui.text; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
-                IconButton { icon: "chevron-right"; tip: qsTr("Newer version"); visible: !panel.editing && !panel.deleteArmed; enabled: panel.a.version < panel.a.latest; opacity: enabled ? 1 : 0.3; onClicked: backend.openArtifact(panel.a.id, panel.a.version + 1) }
+                IconButton { objectName: "artifactStepNewer"; icon: "chevron-right"; tip: qsTr("Newer version"); visible: !panel.editing && !panel.deleteArmed; enabled: panel.a.version < panel.a.latest; opacity: enabled ? 1 : 0.3; onClicked: backend.openArtifact(panel.a.id, panel.a.version + 1) }
                 IconButton { // a design canvas: a part of it, or all, as a picture or a PDF
                     id: imageButton
                     objectName: "canvasCopyImage"
@@ -526,6 +526,11 @@ Rectangle {
         to: panel.commentTo
         writer: composer
         onSent: (of, items, toTitle) => {
+            const said = items.length === 1 ? qsTr("Comment sent to %1").arg(toTitle) : qsTr("%1 comments sent to %2").arg(items.length).arg(toTitle)
+            if (of === panel.canvasOf && panel.visible && panel.showing)
+                toastHint.show(said)
+            else
+                backend.toast(said)
             if (of !== panel.canvasOf)
                 return
             const log = { order: panel.sentLog.order.slice(), byId: Object.assign({}, panel.sentLog.byId) }
@@ -539,11 +544,6 @@ Rectangle {
             queueList.open = false
             if (!panel.commentOpen) // (a new one may be half typed by now)
                 panel.pageKeys()
-            const said = items.length === 1 ? qsTr("Comment sent to %1").arg(toTitle) : qsTr("%1 comments sent to %2").arg(items.length).arg(toTitle)
-            if (panel.visible && panel.showing)
-                toastHint.show(said)
-            else
-                backend.toast(said)
         }
         onFailed: (of, count, why, kept) => { // (the list says it; closed meanwhile, the window does)
             if (of === panel.canvasOf && queueList.open)
@@ -571,9 +571,8 @@ Rectangle {
         function onArtifactsGone(ids) {
             if (!ids.includes(panel.canvasOf))
                 return
-            composer.load("", []) // (nothing to keep it for)
             comments.forget()
-            panel.closeComposer(true)
+            panel.dropComposer()
         }
     }
     Connections { // (quitting with a comment half written keeps it, as closing the view does)
@@ -1075,8 +1074,10 @@ Rectangle {
         if (p.uid === "")
             return comments.add(p, text, tokens)
         comments.save(p.uid, text, tokens)
-        if (text.trim() === "" && !(backToList && comments.count > 0)) // (emptied: gone, and back with a click; the list has its own Undo)
-            toastHint.show(qsTr("Comment on %1 removed").arg(p.id), qsTr("Undo"), () => comments.undo())
+        if (text.trim() === "" && !(backToList && comments.count > 0)) { // (emptied: gone, and back with a click; the list has its own Undo)
+            const of = canvasOf, was = comments.removed
+            toastHint.show(qsTr("Comment on %1 removed").arg(p.id), qsTr("Undo"), () => { if (panel.canvasOf === of) comments.undo(was) })
+        }
         return ""
     }
     // Enter, Add or Save

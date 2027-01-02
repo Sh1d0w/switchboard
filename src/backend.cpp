@@ -5309,7 +5309,7 @@ void Backend::openArtifact(const QString &id, int version, bool fromLink, bool u
             return;
         }
     }
-    callStatus("GET", path, {}, [this, id, fromLink, user, click, drops = m_artifactDrops](int status, const QString &err, const QVariant &data) {
+    callStatus("GET", path, {}, [this, id, fromLink, user, click, held = m_artifactHeld, drops = m_artifactDrops](int status, const QString &err, const QVariant &data) {
         if (user && click != m_artifactClicks)
             return; // (a later click, or the view hid while this one was on its way)
         if (!err.isEmpty()) {
@@ -5335,8 +5335,8 @@ void Backend::openArtifact(const QString &id, int version, bool fromLink, bool u
             cacheArtifact(data.toMap());
         // A refresh (not a click) answers for the artifact that was open when it was asked:
         // closed or swapped for another meanwhile, it must not bring this one back.
-        // So must one asked before the user began to comment (artifactHeld).
-        if (!user && (m_artifact.value("id").toString() != id || (m_artifactHeld && data.toMap().value("version") != m_artifact.value("version"))))
+        // Nor replace the version the user began to comment on since (asked while held, it's the user's step).
+        if (!user && (m_artifact.value("id").toString() != id || (m_artifactHeld && !held && data.toMap().value("version") != m_artifact.value("version"))))
             return;
         showArtifact(data.toMap(), user);
     });

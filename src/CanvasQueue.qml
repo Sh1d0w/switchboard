@@ -1,10 +1,7 @@
 import QtQuick
 import Switchboard
 
-// The comments on a design canvas that wait to be sent together: kept on this computer
-// (Backend::setCanvasNotes), so closing the view or the app loses none, and sent as one message.
-// CanvasQueueBar shows how many, CanvasQueueList is where they're read, changed and sent.
-// A comment keeps the part's name and the version it was written on, whatever shows later.
+// The comments on a design canvas that wait on this computer to be sent together, as one message.
 QtObject {
     id: queue
     property string artifactId: ""
@@ -79,12 +76,15 @@ QtObject {
         setError(artifactId, "")
         write(artifactId, items.filter(c => c.uid !== uid))
     }
-    function undo() {
-        if (!removed)
+    // `was`: the one to bring back (a toast's Undo outlives `removed`)
+    function undo(was) {
+        was = was || removed
+        if (!was || at(was.item.uid) >= 0)
             return
         const list = items.slice()
-        list.splice(Math.min(removed.index, list.length), 0, removed.item)
-        removed = null
+        list.splice(Math.min(was.index, list.length), 0, was.item)
+        if (removed === was)
+            removed = null
         write(artifactId, list)
     }
     function discard() {

@@ -397,7 +397,7 @@ private:
         QList<QJsonObject> posted, attempts; // (attempts: every POST of a message, failed ones too)
         QStringList postedTo;                // (the path of each one posted)
         int failNext = 0;
-        std::function<void()> duringSend;
+        std::function<void()> duringSend, duringGet; // (run once, before the answer)
         bool keepNotes = false; // (true: the comments an earlier rig left on the disk are still there)
         QObject holder;
         QJSValue keep;
@@ -424,7 +424,12 @@ private:
             mw.custom = [this](const MockGitHost::Req &r, int &status, QByteArray &out) {
                 const QString path = r.path.section('?', 0, 0);
                 if (r.method == "GET" && path.startsWith("/artifacts/") && artifacts.contains(path.mid(11))) {
-                    out = QJsonDocument(artifacts.value(path.mid(11))).toJson();
+                    if (auto f = std::exchange(duringGet, nullptr))
+                        f();
+                    QJsonObject o = artifacts.value(path.mid(11));
+                    if (const int v = QUrlQuery(r.query).queryItemValue("version").toInt())
+                        o["version"] = v;
+                    out = QJsonDocument(o).toJson();
                     return true;
                 }
                 if (r.method == "GET" && path.endsWith("/" + mw.pid + "/artifacts")) {
