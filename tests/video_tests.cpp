@@ -843,8 +843,9 @@ void SwitchboardTests::videoViewerClosesWithAVideoLoaded() {
     QMetaObject::invokeMethod(vv, "show", Q_ARG(QVariant, art));
     auto *player = h.eval(vv, "stage.player").value<BlobPlayer *>();
     QVERIFY(player);
+    QTRY_VERIFY(player->m_stream);
+    host.letGo(); // (before its picture: the seek for it waits for the rest when the reader is stuck)
     QTRY_VERIFY(player->pictured());
-    host.letGo();
     QTRY_VERIFY(QFile::exists(cachedAt(sha, "Clip-v1-preview.mp4")));
     QTRY_VERIFY(!player->m_tick.isActive());
     QVERIFY(player->m_stream);
